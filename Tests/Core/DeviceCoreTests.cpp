@@ -117,7 +117,7 @@ TEST_CASE("the record of a Buffer and of a Texture are separate types a backend 
 TEST_CASE("the retire hook sees each released record exactly once, at the frame it retires", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     const Buffer buffer = core.pool<Buffer>().allocate({ "test.buffer" });
@@ -145,7 +145,7 @@ TEST_CASE("the retire hook sees each released record exactly once, at the frame 
 TEST_CASE("destroying a device drains live and pending records through the hook once", "[core]")
 {
     Seen seen;
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     const Buffer released = core.pool<Buffer>().allocate({ "pending.buffer" });
@@ -160,7 +160,7 @@ TEST_CASE("destroying a device drains live and pending records through the hook 
 TEST_CASE("a type with no hook retires its record without one", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen)); // Buffer and Texture have hooks; Fence has none.
     const Fence fence = core.pool<Fence>().allocate({ "test.fence" });
@@ -174,7 +174,7 @@ TEST_CASE("a type with no hook retires its record without one", "[core]")
 TEST_CASE("the core is empty by the time it is destroyed", "[core]")
 {
     Seen seen;
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     core.pool<Buffer>().allocate({ "live.buffer" });
@@ -184,7 +184,7 @@ TEST_CASE("the core is empty by the time it is destroyed", "[core]")
 
 TEST_CASE("a type with no hook is released without one", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks({});
     core.pool<Fence>().allocate({ "test.fence" });
@@ -194,7 +194,7 @@ TEST_CASE("a type with no hook is released without one", "[core]")
 
 TEST_CASE("capability and format queries read the tables the core keeps", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     CHECK(&device.capabilities() == &core.capabilities());
     core.setFormatCapabilities(Format::R8Unorm, FormatCapabilities{ .sampled = true });

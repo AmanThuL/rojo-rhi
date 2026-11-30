@@ -149,6 +149,117 @@ TEST_CASE("a malformed or missing second line is DriverFailure naming line 2", "
     checkRefused(bytesOf("rojorhi.d3d12.shaderlibrary\n"), ErrorCategory::DriverFailure, "line 2");
 }
 
+TEST_CASE("the drawid line names the entries that read the draw identifier, and without one every entry does", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry fsMain fragment 0 0 0 8\nentry tsMain task "
+                                "1 1 1 8\nentry msMain mesh 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil + kDxil + kDxil;
+    const auto reads = [&](std::string_view line) {
+        const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(blobOf(goodAbi(), entries + std::string(line), "32", payload));
+        REQUIRE(result.has_value());
+        std::vector<bool> flags;
+        for (const d3d12::LibraryEntry& entry : result->entries)
+        {
+            flags.push_back(entry.readsDrawId);
+        }
+        return flags;
+    };
+    CHECK(reads("drawid vsMain msMain\n") == std::vector<bool>{ true, false, false, true });
+    CHECK(reads("drawid\n") == std::vector<bool>{ false, false, false, false });
+    // A library packaged before 1.1 carries no line.
+    CHECK(reads("") == std::vector<bool>{ true, true, true, true });
+}
+
+TEST_CASE("DrawOracle as 1.0.4 packaged it parses unchanged, every entry reading, and today's names one", "[d3d12]")
+{
+    const auto reads = [](const std::vector<std::byte>& blob) {
+        const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(blob);
+        REQUIRE(result.has_value());
+        std::vector<bool> flags;
+        for (const d3d12::LibraryEntry& entry : result->entries)
+        {
+            flags.push_back(entry.readsDrawId);
+        }
+        return flags;
+    };
+    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
+    REQUIRE_FALSE(old.empty());
+    CHECK(reads(old) == std::vector<bool>{ true, true, true, true });
+    if (!kD3D12LibrariesBuilt)
+    {
+        SKIP("the build had no DXC");
+    }
+    CHECK(reads(test::shaderLibraryFile("DrawOracle")) == std::vector<bool>{ true, false, false, false });
+}
+
+TEST_CASE("loadShaderLibrary carries each entry's drawid flag into Core's records, the pipeline's included", "[d3d12]")
+{
+    REQUIRE(kD3D12LibrariesBuilt);
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    core::DeviceCore& core = DeviceImpl::of(*created).core;
+    const auto entryReads = [&](ShaderLibrary library) {
+        std::vector<bool> flags;
+        for (const core::ShaderEntryRecord& entry : core.pool<ShaderLibrary>().lookup(library).record->entries)
+        {
+            flags.push_back(entry.readsDrawId);
+        }
+        return flags;
+    };
+    const auto pipelineReads = [&](ShaderLibrary library, std::string_view vertex, std::string_view fragment) {
+        const std::array targets{ ColorTarget{ .format = Format::RGBA16Float } };
+        const Result<Pipeline> pipeline = created->createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, vertex }, .fragment = { library, fragment }, .colors = targets, .label = "test.drawIdOracle" }
+        );
+        REQUIRE(pipeline.has_value());
+        return core.pool<Pipeline>().lookup(*pipeline).record->readsDrawId;
+    };
+    const std::vector<std::byte> today = test::shaderLibraryFile("DrawOracle");
+    const Result<ShaderLibrary> current = created->loadShaderLibrary(today, "test.drawOracle");
+    REQUIRE(current.has_value());
+    CHECK(entryReads(*current) == std::vector<bool>{ true, false, false, false });
+    CHECK(pipelineReads(*current, "oracleVertexMain", "oracleFragmentMain"));
+    CHECK_FALSE(pipelineReads(*current, "fullscreenVertexMain", "solidFragmentMain"));
+    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
+    REQUIRE_FALSE(old.empty());
+    const Result<ShaderLibrary> released = created->loadShaderLibrary(old, "test.drawOracle104");
+    REQUIRE(released.has_value());
+    CHECK(entryReads(*released) == std::vector<bool>{ true, true, true, true });
+    CHECK(pipelineReads(*released, "fullscreenVertexMain", "solidFragmentMain"));
+    destroyDevice(*created);
+}
+
+TEST_CASE("a malformed drawid line is DriverFailure naming its line", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry fsMain fragment 0 0 0 8\nentry csMain compute 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil + kDxil;
+    const auto refused = [&](std::string_view tail, std::string_view text) {
+        checkRefused(blobOf(goodAbi(), entries + std::string(tail), "24", payload), ErrorCategory::DriverFailure, text);
+    };
+    refused("drawid vsMain\ndrawid\n", "line 7: is a second `drawid` line, after line 6");
+    refused("drawid vsMain vsMain\n", "line 6: the `drawid` line names \"vsMain\" twice");
+    refused("drawid otherMain\n", "line 6: the `drawid` line names \"otherMain\", which is no entry of the library");
+    refused("drawid fsMain\n", "line 6: the `drawid` line names the fragment entry \"fsMain\"");
+    refused("drawid csMain\n", "line 6: the `drawid` line names the compute entry \"csMain\"");
+    refused("drawid vsMain \n", "line 6: the `drawid` line has an empty name");
+    // The line comes after the last entry line, so a library of no entries carries none.
+    checkRefused(blobOf(goodAbi(), "drawid\n", "0", ""), ErrorCategory::DriverFailure, "line 3: is a `drawid` line before any `entry` line");
+    // An entry line after the drawid line, with the byte counts still adding up.
+    checkRefused(
+        blobOf(goodAbi(), "entry vsMain vertex 0 0 0 8\ndrawid\nentry fsMain fragment 0 0 0 8\n", "16", kDxil + kDxil),
+        ErrorCategory::DriverFailure,
+        "line 5: follows the `drawid` line of line 4"
+    );
+}
+
+TEST_CASE("a library stamped with another ABI is ShaderAbiMismatch before a malformed drawid line", "[d3d12]")
+{
+    const std::string wrongAbi = std::to_string(core::kShaderAbiVersion + 1);
+    checkRefused(
+        blobOf(wrongAbi, "entry a vertex 0 0 0 8\ndrawid otherMain\ndrawid\n", "8", kDxil), ErrorCategory::ShaderAbiMismatch, "ABI version " + wrongAbi
+    );
+}
+
 TEST_CASE("loadShaderLibrary keeps each entry's DXIL from Standard.d3d12lib and the library retires with its frame", "[d3d12]")
 {
     REQUIRE(kD3D12LibrariesBuilt);

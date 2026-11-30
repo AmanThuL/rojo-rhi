@@ -12,10 +12,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <dxcore_interface.h>
 #include <dxgi1_6.h>
 
 #include <charconv>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,6 +31,43 @@ namespace {
         support.Format = format;
         REQUIRE(SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, static_cast<UINT>(sizeof(support)))));
         return support;
+    }
+
+    // The adapter's kind as DXCore states it: software, integrated or discrete, or unknown where DXCore can't say. DXCore
+    // is loaded at run time, so the test executable links nothing more.
+    const char* adapterKind(const LUID& luid)
+    {
+        HMODULE dxcore = LoadLibraryExW(L"dxcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (dxcore == nullptr)
+        {
+            return "unknown";
+        }
+        using Create = HRESULT(WINAPI*)(REFIID, void**);
+        const auto create = reinterpret_cast<Create>(GetProcAddress(dxcore, "DXCoreCreateAdapterFactory"));
+        const char* kind = "unknown";
+        {
+            d3d12::Com<IDXCoreAdapterFactory> factory;
+            d3d12::Com<IDXCoreAdapter> adapter;
+            if (create != nullptr && SUCCEEDED(create(IID_PPV_ARGS(factory.put()))) && SUCCEEDED(factory->GetAdapterByLuid(luid, IID_PPV_ARGS(adapter.put()))))
+            {
+                bool hardware = true;
+                bool integrated = false;
+                if (adapter->IsPropertySupported(DXCoreAdapterProperty::IsHardware) &&
+                    SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsHardware, &hardware)) && !hardware)
+                {
+                    kind = "software";
+                }
+                else if (
+                    adapter->IsPropertySupported(DXCoreAdapterProperty::IsIntegrated) &&
+                    SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsIntegrated, &integrated))
+                )
+                {
+                    kind = integrated ? "integrated" : "discrete";
+                }
+            }
+        }
+        FreeLibrary(dxcore);
+        return kind;
     }
 } // namespace
 
@@ -63,6 +102,23 @@ TEST_CASE("the adapter name is the adapter's description", "[d3d12]")
     CHECK(name.find("Microsoft Basic Render Driver") != std::string::npos);
 #endif
     destroyDevice(*created);
+}
+
+TEST_CASE("the device names the adapter it was created on", "[d3d12]")
+{
+    // Tools/d3d12_report.py reads this line to show which GPU the contract cases ran on, on a machine with more than one.
+    // The kind tells two GPUs of one vendor apart, which the family the report shows cannot. The device is destroyed
+    // before any assertion, so a failed one leaves no device behind for the cases after it.
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    const std::string name(created->capabilities().adapterName);
+    DXGI_ADAPTER_DESC1 adapter = {};
+    const HRESULT described = DeviceImpl::of(*created).loaded.adapter->GetDesc1(&adapter);
+    destroyDevice(*created);
+    REQUIRE(SUCCEEDED(described));
+    REQUIRE_FALSE(name.empty());
+    std::printf("rojorhi.adapter: %s; %s\n", name.c_str(), adapterKind(adapter.AdapterLuid));
+    std::fflush(stdout);
 }
 
 TEST_CASE("the limits are the D3D12 column of the reference", "[d3d12]")

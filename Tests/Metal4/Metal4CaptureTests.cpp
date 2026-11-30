@@ -61,7 +61,7 @@ namespace {
 TEST_CASE("capture reports whether the process can write a GPU trace document", "[metal4]")
 {
     // The manager answers false until the process has a Metal device, so the device comes first.
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     bool writable = false;
     {
         const metal4::AutoreleasePool pool;
@@ -80,7 +80,7 @@ TEST_CASE("beginCapture without MTL_CAPTURE_ENABLED is unsupported and leaves no
     {
         SKIP("MTL_CAPTURE_ENABLED is set");
     }
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<void> first = device.beginCapture("rojorhi-capture-disabled.gputrace");
     REQUIRE_FALSE(first.has_value());
     CHECK(first.error().category == ErrorCategory::Unsupported);
@@ -100,7 +100,7 @@ TEST_CASE("a capture writes a gputrace document around a submission and a frame"
         SKIP("MTL_CAPTURE_ENABLED is not set");
     }
     const std::filesystem::path path = freshTracePath("rojorhi-capture-test.gputrace");
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     HeldCapture held = holdCapture();
     const Counters before = device.counters();
     const Result<void> started = beginHeldCapture(device, held, path);
@@ -129,8 +129,8 @@ TEST_CASE("a second device cannot begin a capture while one is in progress", "[m
     }
     const std::filesystem::path path = freshTracePath("rojorhi-capture-first.gputrace");
     const std::filesystem::path other = freshTracePath("rojorhi-capture-second.gputrace");
-    Device first = *createDevice();
-    Device second = *createDevice();
+    Device first = *createDevice({ .pipelineCacheData = false });
+    Device second = *createDevice({ .pipelineCacheData = false });
     HeldCapture held = holdCapture();
     REQUIRE(beginHeldCapture(first, held, path).has_value());
 
@@ -155,7 +155,7 @@ TEST_CASE("a capture path below a regular file is refused and leaves no capture 
     const std::filesystem::path file = freshTracePath("rojorhi-not-a-directory");
     std::ofstream(file) << "x";
     const std::filesystem::path missing = file / "x.gputrace";
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     HeldCapture held = holdCapture();
     const Result<void> refused = beginHeldCapture(device, held, missing);
     REQUIRE_FALSE(refused.has_value());

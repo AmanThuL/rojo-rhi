@@ -37,6 +37,8 @@ namespace {
     // An RGBA16Float target holds every oracle value exactly while each drawId plus one is at most 2048.
     constexpr uint32_t kHalfExact = 2047;
 
+    // The full depth range [0, 1], with no depth target and no depth test: `MeshRootOracle` carries a value in the
+    // triangle's depth, which its fragment entry reads back exactly only while clip-space z reaches it unchanged.
     constexpr Viewport kFull{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) };
     constexpr Rect2D kFullRect{ 0, 0, kEdge, kEdge };
 
@@ -103,6 +105,12 @@ namespace {
 
         void draw(uint32_t drawId, uint32_t group, uint32_t y = 0, uint32_t z = 0)
         {
+            // The bounds within which `MeshOracle`'s fragment entry decodes the identifier and group from its pixel.
+            REQUIRE(drawId < kPlaneCells);
+            REQUIRE((format == Format::R32Float || drawId <= kHalfExact));
+            REQUIRE(group < kEdge * kEdge / kGroupCells);
+            REQUIRE(y < 2);
+            REQUIRE(z < 2);
             set(drawId + kGroupCells * group + kPlaneCells * (y + 2 * z), { static_cast<float>(drawId + 1), static_cast<float>(group + 1), 0.0f, 1.0f });
         }
 
@@ -481,7 +489,11 @@ TEST_CASE("each stage of an indirect mesh draw reads the root recorded before it
         *kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" });
     // drawIds 5 to 20 for the first draw and 25 to 40 for the second, so the texel each draw samples differs from its drawId
     // and a draw that took the other's root shows it.
-    const std::array<std::vector<DrawMeshTasksIndirectArgs>, 2> records{ meshRecords(maxCount, 5), meshRecords(maxCount, 25) };
+    std::array<std::vector<DrawMeshTasksIndirectArgs>, 2> records{ meshRecords(maxCount, 5), meshRecords(maxCount, 25) };
+    // One record launches a single group. The fragment decodes its group from the pixel it lands on, so only a group
+    // that is alone shows where the mesh stage placed it: a mesh stage that swapped groups 0 and 1 leaves this
+    // record's pixel empty and fills its neighbour's.
+    records[0][0].x = 1;
     const uint64_t bytes = maxCount * sizeof(DrawMeshTasksIndirectArgs);
     const std::array args{ kit.buffer(bytes, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records[0]))),
                            kit.buffer(bytes, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records[1]))) };
@@ -513,12 +525,18 @@ TEST_CASE("each stage of an indirect mesh draw reads the root recorded before it
         {
             for (uint32_t group = 0; group < record.x; ++group)
             {
+                // The bounds within which the fragment entry decodes its values: the identifier from below
+                // `kGroupCells`, the cell within the target, and the task's value below the depth's scale of 1024.
+                const uint32_t taskValue = bound.taskBias + kTexelBase + record.drawId % kTexels;
+                REQUIRE(record.drawId < kGroupCells);
+                REQUIRE(record.drawId + bound.meshShift + kGroupCells * group < kEdge * kEdge);
+                REQUIRE(taskValue < 1024);
+                // And every channel a whole number the RGBA16Float target holds exactly.
+                REQUIRE(record.drawId <= kHalfExact);
+                REQUIRE(group + 1 + bound.fragmentBias <= kHalfExact + 1);
                 expected.set(
                     record.drawId + bound.meshShift + kGroupCells * group,
-                    { static_cast<float>(record.drawId + 1),
-                      static_cast<float>(bound.taskBias + kTexelBase + record.drawId % kTexels),
-                      static_cast<float>(group + 1 + bound.fragmentBias),
-                      1.0f }
+                    { static_cast<float>(record.drawId + 1), static_cast<float>(taskValue), static_cast<float>(group + 1 + bound.fragmentBias), 1.0f }
                 );
             }
         }

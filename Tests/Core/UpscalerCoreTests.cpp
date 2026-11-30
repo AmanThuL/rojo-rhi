@@ -8,6 +8,8 @@
 #include "Core/Upscalers.h"
 #include "Support/UpscaleKit.h"
 
+#include "Support/Death.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -24,9 +26,31 @@ namespace {
     }
 } // namespace
 
+TEST_CASE("the smallest content keeps its scale to the output within the maximum", "[core]")
+{
+    // 128 over 3 is 42.67: 42 would pass a maximum scale of 3, so 43.
+    const Extent2D third = core::smallestContent({ 64, 64 }, { 128, 128 }, 3.0f);
+    CHECK(third.width == 43);
+    CHECK(third.height == 43);
+    // An exact quotient is the smallest itself, per axis.
+    const Extent2D half = core::smallestContent({ 100, 60 }, { 200, 120 }, 2.0f);
+    CHECK(half.width == 100);
+    CHECK(half.height == 60);
+    // Never above the input, never below one texel.
+    const Extent2D capped = core::smallestContent({ 10, 10 }, { 128, 128 }, 2.0f);
+    CHECK(capped.width == 10);
+    CHECK(capped.height == 10);
+    const Extent2D one = core::smallestContent({ 1, 4 }, { 1, 4 }, 4.0f);
+    CHECK(one.width == 1);
+    CHECK(one.height == 1);
+    // An output above 2^24 has no exact float: 16777217 over 4 is 4194304.25, so 4194305, not the 4194304 a float gives.
+    const Extent2D wide = core::smallestContent({ 8388608, 1 }, { 16777217, 1 }, 4.0f);
+    CHECK(wide.width == 4194305);
+}
+
 TEST_CASE("an upscaler's record keeps its description", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Upscaler upscaler = *device.createUpscaler(
         UpscalerDesc{ .kind = UpscalerKind::FSR,
                       .input = { 40, 30 },
@@ -56,7 +80,7 @@ TEST_CASE("an upscaler's record keeps its description", "[core]")
 
 TEST_CASE("an unlabelled upscaler takes the default label", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
     CHECK(recordOf(device, upscaler).label == "rojorhi.upscaler.unnamed");
     destroyDevice(device);
@@ -64,16 +88,38 @@ TEST_CASE("an unlabelled upscaler takes the default label", "[core]")
 
 TEST_CASE("Auto resolves to the first kind the device lists", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().upscalers = kShortList;
     const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } });
     CHECK(recordOf(device, upscaler).kind == UpscalerKind::FSR);
     destroyDevice(device);
 }
 
+TEST_CASE("Auto passes over XeSS for the next kind the device lists", "[core]")
+{
+    constexpr std::array<UpscalerSupport, 2> kXessFirst = { { { UpscalerKind::XeSS, 0.5f, 1.0f }, { UpscalerKind::FSR, 0.5f, 1.0f } } };
+    Device device = *createDevice({ .pipelineCacheData = false });
+    core::coreOf(device).capabilities().upscalers = kXessFirst;
+    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } });
+    CHECK(recordOf(device, upscaler).kind == UpscalerKind::FSR);
+    destroyDevice(device);
+}
+
+TEST_CASE("Auto on a device that lists only XeSS is an error", "[core]")
+{
+    constexpr std::array<UpscalerSupport, 1> kXessOnly = { { { UpscalerKind::XeSS, 0.5f, 1.0f } } };
+    Device device = *createDevice({ .pipelineCacheData = false });
+    core::coreOf(device).capabilities().upscalers = kXessOnly;
+    const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
+    REQUIRE_FALSE(upscaler.has_value());
+    CHECK(upscaler.error().category == ErrorCategory::Unsupported);
+    CHECK(core::coreOf(device).pool<Upscaler>().liveCount() == 0);
+    destroyDevice(device);
+}
+
 TEST_CASE("a kind missing from a shorter list is an error and a listed one still works", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().upscalers = kShortList;
     const Result<Upscaler> missing = device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::MetalFX, .input = { 8, 8 }, .output = { 8, 8 } });
     REQUIRE_FALSE(missing.has_value());
@@ -85,7 +131,7 @@ TEST_CASE("a kind missing from a shorter list is an error and a listed one still
 
 TEST_CASE("Auto on a device that lists no kind is an error", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().upscalers = {};
     const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
     REQUIRE_FALSE(upscaler.has_value());
@@ -95,7 +141,7 @@ TEST_CASE("Auto on a device that lists no kind is an error", "[core]")
 
 TEST_CASE("prepareUpscaler resolves Auto and rejects an unlisted kind without allocating", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.capabilities().upscalers = kShortList;
     const Result<core::UpscalerRecord> resolved =
@@ -139,4 +185,31 @@ TEST_CASE("an upscaler created in a reused slot starts with no frame stamp", "[c
     CHECK(recordOf(kit.kit.device, reused).lastFrame.frame == 0);
     kit.kit.list.upscale(reused, kit.params);
     kit.kit.finish();
+}
+
+TEST_CASE("VU-rojo-upscale-0018 a DLSS upscale's content is below the upscaler's smallest", "[core][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0018", [] {
+        UpscalerDesc desc = UpscaleKit::defaultDesc();
+        desc.kind = UpscalerKind::DLSS;
+        UpscaleKit kit(QueueType::Graphics, desc);
+        // Null models every kind but MetalFX as taking any content, so the case sets the smallest a DLSS mode would.
+        core::coreOf(kit.kit.device).pool<Upscaler>().lookup(kit.upscaler).record->minInputContent = { 40, 40 };
+        kit.params.inputContent = { 40, 39 };
+        kit.upscale();
+    });
+}
+
+TEST_CASE("a MetalFX or FSR upscale's content below the stored smallest is not VU-rojo-upscale-0018's", "[core]")
+{
+    for (const UpscalerKind kind : { UpscalerKind::MetalFX, UpscalerKind::FSR })
+    {
+        UpscalerDesc desc = UpscaleKit::defaultDesc();
+        desc.kind = kind;
+        UpscaleKit kit(QueueType::Graphics, desc);
+        core::coreOf(kit.kit.device).pool<Upscaler>().lookup(kit.upscaler).record->minInputContent = { 40, 40 };
+        kit.params.inputContent = { 32, 32 };
+        kit.upscale();
+        kit.kit.finish();
+    }
 }

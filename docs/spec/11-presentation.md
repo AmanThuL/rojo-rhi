@@ -1,7 +1,7 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
@@ -111,12 +111,12 @@ struct SwapchainDesc {
 |---|---|---|---|
 | Surface | `CA::MetalLayer` | `HWND` | `VkSurfaceKHR` |
 | Image count | `CA::MetalLayer::setMaximumDrawableCount` | `BufferCount` | `minImageCount` |
-| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresentKHR`, which needs `VK_KHR_present_wait` |
+| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first (the extensions' class is decided with the backend's device change) |
 | Cost | cheap: `maxLatency` is enforced by the backend, since a layer has no latency setting | native | cheap: `maxLatency` is enforced by the backend through present waits |
 
 ### `Device::createSwapchain`
 ```cpp
-Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc);
+Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept;
 ```
 Binds a swapchain to `desc.nativeSurface` for the graphics queue, at the surface's current extent.
 Creation returns an error when the color space or present mode is unavailable for the surface or
@@ -136,7 +136,7 @@ Creation is free-threaded.
 
 ### `Swapchain::resize`
 ```cpp
-void Swapchain::resize(Extent2D extent);
+void Swapchain::resize(Extent2D extent) noexcept;
 ```
 Sets the extent of every image of the swapchain to `extent`
 ([`Extent2D`](01-fundamentals.md#extent2d)). Resizing is presentation setup outside the frame
@@ -158,13 +158,14 @@ presentation while the window has a zero extent.
 
 ### `Swapchain::acquire`
 ```cpp
-Texture Swapchain::acquire();
+Texture Swapchain::acquire() noexcept;
 ```
 Returns the next image of the swapchain, labelled after the swapchain, with undefined contents. The
 call first waits while `maxLatency` presents of this swapchain are pending, then until an image is
 free. These are the only waits inside the frame loop besides frame pacing in `Device::beginFrame`
-([device](02-device.md)). It returns a null `Texture` when no image became free within one second; a
-null result means the frame presents nothing to this swapchain. The call never changes the extent.
+([device](02-device.md)). It returns a null `Texture` when no image became free within one second,
+and when the swapchain can no longer present to its surface, which lasts until `Swapchain::resize`;
+a null result means the frame presents nothing to this swapchain. The call never changes the extent.
 
 The caller's first barrier on the image names `Layout::Undefined` as its old layout, on the first
 acquire of an image and on every later one. That is the one rule every backend can honour: a
@@ -190,12 +191,12 @@ it.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `CA::MetalLayer::nextDrawable`; the next `Queue::submit` or `Queue::present` on the graphics queue calls `MTL4::CommandQueue::wait` with the drawable | a wait of at most one second on `GetFrameLatencyWaitableObject`, then `GetCurrentBackBufferIndex`; the texture borrows that back buffer and its render-target view, which its retirement does not release | `vkAcquireNextImageKHR` signalling a binary semaphore |
+| Call | `CA::MetalLayer::nextDrawable`; the next `Queue::submit` or `Queue::present` on the graphics queue calls `MTL4::CommandQueue::wait` with the drawable | a wait of at most one second on `GetFrameLatencyWaitableObject`, then `GetCurrentBackBufferIndex`; the texture borrows that back buffer and its render-target view, which its retirement does not release | `vkAcquireNextImageKHR` signalling a binary semaphore; `VK_ERROR_OUT_OF_DATE_KHR` is the null result, which Metal 4 and D3D12 never reach, and `VK_SUBOPTIMAL_KHR` returns the image |
 | Cost | cheap: the backend enforces `maxLatency` (one load below the limit, a wait at it) and files the drawable for the graphics queue's wait; one deadline of one second from the call bounds the latency wait, and `nextDrawable` keeps Core Animation's own one-second timeout, which hand-written code pays as well, so a null result takes about two seconds at worst; a swapchain of zero extent returns null without calling `nextDrawable` | native | native: the semaphore joins the next graphics submission |
 
 ### `Queue::present`
 ```cpp
-void Queue::present(Swapchain swapchain);
+void Queue::present(Swapchain swapchain) noexcept;
 ```
 Hands the swapchain's acquired image to the display once all work submitted earlier to this queue
 completes, following the swapchain's `PresentMode`. The call does not wait. The caller transitions
@@ -215,5 +216,5 @@ Presentation is serialized with submission on the queue.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::CommandQueue::signalDrawable`, then `MTL::Drawable::present` | `IDXGISwapChain::Present` with the mode's sync interval and flags; `DXGI_STATUS_OCCLUDED`, returned for a window the display does not show, is a successful present | `vkQueuePresentKHR` waiting on a binary semaphore the last submission signals |
+| Call | `MTL4::CommandQueue::signalDrawable`, then `MTL::Drawable::present` | `IDXGISwapChain::Present` with the mode's sync interval and flags; `DXGI_STATUS_OCCLUDED`, returned for a window the display does not show, is a successful present | `vkQueuePresentKHR` waiting on a binary semaphore the last submission signals; a present that returns `VK_ERROR_OUT_OF_DATE_KHR` presents nothing |
 | Cost | native | native | native |

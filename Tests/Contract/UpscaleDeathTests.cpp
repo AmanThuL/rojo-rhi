@@ -9,7 +9,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <optional>
 #include <string>
+#include <thread>
 
 using namespace rojoRHI;
 using rojoRHI::test::UpscaleKit;
@@ -17,10 +20,37 @@ using rojoRHI::test::UpscaleKit;
 namespace {
     template<typename Change> void createWith(Change change)
     {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         UpscalerDesc desc = UpscaleKit::defaultDesc();
         change(desc);
         (void)device.createUpscaler(desc);
+    }
+
+    // Skips the case unless the default device lists XeSS.
+    void requireXess()
+    {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const auto upscalers = device.capabilities().upscalers;
+        const bool listed = std::ranges::find(upscalers, UpscalerKind::XeSS, &UpscalerSupport::kind) != upscalers.end();
+        destroyDevice(device);
+        if (!listed)
+        {
+            SKIP("the device lists no XeSS upscaler");
+        }
+    }
+
+    UpscalerDesc xessDesc()
+    {
+        UpscalerDesc desc = UpscaleKit::defaultDesc();
+        desc.kind = UpscalerKind::XeSS;
+        return desc;
+    }
+
+    // Runs `body` on a thread of its own and joins it.
+    template<typename Body> void onAnotherThread(Body body)
+    {
+        std::thread other(body);
+        other.join();
     }
 } // namespace
 
@@ -57,6 +87,16 @@ TEST_CASE("VU-rojo-upscale-0003 the output format is a block-compressed format",
 TEST_CASE("VU-rojo-upscale-0003 the depth format is a color format", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.depth = Format::RGBA16Float; }); });
+}
+
+TEST_CASE("VU-rojo-upscale-0003 the color format is an unsigned-integer format of API version 1.1", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.color = Format::RGBA16Uint; }); });
+}
+
+TEST_CASE("VU-rojo-upscale-0003 the output format is an unsigned-integer format of API version 1.1", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.outputFormat = Format::R32Uint; }); });
 }
 
 TEST_CASE("VU-rojo-upscale-0003 the motion format has four channels", "[contract][death]")
@@ -474,7 +514,7 @@ TEST_CASE("VU-rojo-upscale-0011 the output is also the exposure input", "[contra
     desc.outputFormat = Format::R16Float;
     // The output, in the exposure's format, stands in as the exposure. It is not 1x1, but VU-rojo-upscale-0011 is checked before
     // the exposure's own rule. Creation may refuse the output format, and the case then skips.
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<Upscaler> created = device.createUpscaler(desc);
     if (!created)
     {
@@ -571,6 +611,98 @@ TEST_CASE("VU-rojo-upscale-0012 the reactive height is not the input height", "[
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0012", [] {
         UpscaleKit kit;
         kit.params.reactive = kit.make(Format::R8Unorm, { kit.desc.input.width, kit.desc.input.height * 2 }, TextureUsage::Sampled);
+        kit.upscale();
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0017 a second thread creates an XeSS upscaler while one lives", "[contract][death]")
+{
+    requireXess();
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)*device.createUpscaler(xessDesc());
+        onAnotherThread([&] { (void)device.createUpscaler(xessDesc()); });
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0017 a second thread records an upscale of an XeSS upscaler", "[contract][death]")
+{
+    requireXess();
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
+        UpscaleKit kit(QueueType::Graphics, xessDesc());
+        onAnotherThread([&] { kit.upscale(); });
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0017 a second thread creates a device while an XeSS upscaler lives", "[contract][death]")
+{
+    requireXess();
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)*device.createUpscaler(xessDesc());
+        onAnotherThread([] { (void)createDevice({ .pipelineCacheData = false }); });
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0017 a second thread's beginFrame releases an XeSS upscaler", "[contract][death]")
+{
+    requireXess();
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
+        Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+        device.destroy(*device.createUpscaler(xessDesc()));
+        onAnotherThread([&] {
+            for (int frame = 0; frame < 4; ++frame)
+            {
+                device.beginFrame();
+                device.endFrame();
+            }
+        });
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0017 a second thread's destroyDevice releases an XeSS upscaler", "[contract][death]")
+{
+    requireXess();
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)*device.createUpscaler(xessDesc());
+        onAnotherThread([&] { destroyDevice(device); });
+    });
+}
+
+TEST_CASE("VU-rojo-upscale-0018 an upscale's content is one texel below a DLSS or XeSS upscaler's smallest", "[contract][death]")
+{
+    // The first listed DLSS or XeSS kind whose smallest content is above one texel in an axis.
+    std::optional<UpscalerKind> chosen;
+    {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        for (const UpscalerSupport& support : device.capabilities().upscalers)
+        {
+            if (support.kind != UpscalerKind::DLSS && support.kind != UpscalerKind::XeSS)
+            {
+                continue;
+            }
+            UpscalerDesc desc = UpscaleKit::defaultDesc();
+            desc.kind = support.kind;
+            const Result<Upscaler> upscaler = device.createUpscaler(desc);
+            if (upscaler.has_value() && device.minInputContent(*upscaler).height > 1)
+            {
+                chosen = support.kind;
+                break;
+            }
+        }
+        destroyDevice(device);
+    }
+    if (!chosen.has_value())
+    {
+        SKIP("the device lists no DLSS or XeSS upscaler with a smallest content above one texel");
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0018", [kind = *chosen] {
+        UpscalerDesc desc = UpscaleKit::defaultDesc();
+        desc.kind = kind;
+        UpscaleKit kit(QueueType::Graphics, desc);
+        const Extent2D least = kit.kit.device.minInputContent(kit.upscaler);
+        kit.params.inputContent = { least.width, least.height - 1 };
         kit.upscale();
     });
 }

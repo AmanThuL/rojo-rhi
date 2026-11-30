@@ -181,7 +181,7 @@ namespace rojoRHI::d3d12 {
     // event armed, since D3D12 cannot disarm one: a later wake from it finds the value unreached and waits on, and the
     // thread's exit leaves the event open, so no handle that reuses its value is signalled. On a removed device the
     // wait ends at once with UINT64_MAX, so a caller checks `completed` before it passes a value to
-    // `core::completeFence`. Logs and aborts, in every build, when no event can be made or armed or the wait fails.
+    // `core::closeWait` or `core::closeQuery`. Logs and aborts, in every build, when no event can be made or armed or the wait fails.
     FenceWait waitForFence(ID3D12Fence* fence, uint64_t value, uint64_t timeoutNs, std::string_view what);
 
     // The failure path of `requireSucceeded`, out of line.

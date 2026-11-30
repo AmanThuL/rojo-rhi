@@ -22,6 +22,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rojoRHI::d3d12 {
     namespace {
@@ -100,6 +101,23 @@ namespace rojoRHI::d3d12 {
         std::lock_guard lock(pool.mutex);
         ROJORHI_INTERNAL_ASSERT(ordinal < pool.lists.size(), "a list ordinal its frame slot's pool never made");
         return *pool.lists[ordinal];
+    }
+
+    std::vector<const CommandListImpl*> ListPools::all() const
+    {
+        std::vector<const CommandListImpl*> found;
+        for (std::array<ListPool, 3>& slot : m_slots)
+        {
+            for (ListPool& pool : slot)
+            {
+                std::lock_guard lock(pool.mutex);
+                for (const std::unique_ptr<CommandListImpl>& list : pool.lists)
+                {
+                    found.push_back(list.get());
+                }
+            }
+        }
+        return found;
     }
 
     DeviceImpl& deviceOf(const CommandListImpl& list)

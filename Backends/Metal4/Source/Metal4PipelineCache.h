@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <shared_mutex>
 #include <span>
 #include <string>
@@ -75,7 +76,9 @@ namespace rojoRHI::metal4 {
         PipelineCache(const PipelineCache&) = delete;
         PipelineCache& operator=(const PipelineCache&) = delete;
 
-        Result<void> create(MTL::Device* device);
+        // Without `record` (`DeviceDesc::pipelineCacheData` cleared) there is no serializer: `serializer` returns null
+        // and `data` an empty blob, while `load` and the look-ups work as with one.
+        Result<void> create(MTL::Device* device, bool record);
 
         MTL4::PipelineDataSetSerializer* serializer() const;
 
@@ -116,6 +119,9 @@ namespace rojoRHI::metal4 {
         std::vector<TemporaryFile> m_files;                      // Removed after the archives.
         MTL4::CompilerTaskOptions* m_options = nullptr;          // +1, or null without an archive.
         std::vector<std::vector<std::byte>> m_written;
-        std::shared_mutex m_mutex; // Held by `data` exclusively, guarding `m_written`, and shared by `compiling`'s holders.
+        // A flushed archive whose read failed: the serializer no longer holds it, so the next `data` reads it again first.
+        std::optional<TemporaryFile> m_unread;
+        // Held by `data` exclusively, guarding `m_written` and `m_unread`, and shared by `compiling`'s holders.
+        std::shared_mutex m_mutex;
     };
 } // namespace rojoRHI::metal4

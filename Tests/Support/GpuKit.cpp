@@ -34,10 +34,18 @@ namespace rojoRHI::test {
             case Format::RG16Float:
             case Format::D32Float:
             case Format::R32Float:
-            case Format::RGB10A2Unorm: return { 1, 4 };
-            case Format::RGBA16Float: return { 1, 8 };
-            case Format::R8Unorm: return { 1, 1 };
-            case Format::R16Float: return { 1, 2 };
+            case Format::RGB10A2Unorm:
+            case Format::R32Uint:
+            case Format::RG16Uint:
+            case Format::RGBA8Uint: return { 1, 4 };
+            case Format::RGBA16Float:
+            case Format::RG32Uint:
+            case Format::RGBA16Uint: return { 1, 8 };
+            case Format::RGBA32Uint: return { 1, 16 };
+            case Format::R8Unorm:
+            case Format::R8Uint: return { 1, 1 };
+            case Format::R16Float:
+            case Format::R16Uint: return { 1, 2 };
             case Format::BC1Unorm:
             case Format::BC1Unorm_sRGB: return { 4, 8 };
             case Format::Undefined:
@@ -63,8 +71,12 @@ namespace rojoRHI::test {
     GpuKit::GpuKit(uint32_t framesInFlight, bool scopeTimings, bool validation, bool debugMarkers)
     {
         device = *createDevice(
-            DeviceDesc{
-                .validation = validation, .scopeTimings = scopeTimings, .framesInFlight = framesInFlight, .label = "kit.device", .debugMarkers = debugMarkers }
+            DeviceDesc{ .validation = validation,
+                        .scopeTimings = scopeTimings,
+                        .framesInFlight = framesInFlight,
+                        .label = "kit.device",
+                        .debugMarkers = debugMarkers,
+                        .pipelineCacheData = false }
         );
         m_fence = *device.createFence(0, "kit.fence");
         device.beginFrame();

@@ -140,24 +140,33 @@ namespace rojoRHI::metal4 {
         return std::min(slot.cursor.load(std::memory_order_relaxed), kSlotEntries);
     }
 
-    std::optional<double> Timestamps::milliseconds(const Slot& slot, uint32_t index) const
+    std::optional<uint64_t> Timestamps::tick(const Slot& slot, uint32_t index) const
     {
         const NS::Data* data = slot.resolved[index / kHeapEntries];
         const uint32_t entry = index % kHeapEntries;
-        if (data == nullptr || (entry + 2) * sizeof(MTL4::TimestampHeapEntry) > data->length())
+        if (data == nullptr || (entry + 1) * sizeof(MTL4::TimestampHeapEntry) > data->length())
         {
             return std::nullopt;
         }
-        const auto* entries = static_cast<const MTL4::TimestampHeapEntry*>(data->bytes());
-        const uint64_t begin = entries[entry].timestamp;
-        const uint64_t end = entries[entry + 1].timestamp;
+        const uint64_t value = static_cast<const MTL4::TimestampHeapEntry*>(data->bytes())[entry].timestamp;
         // Metal resolves an entry no timestamp wrote, in a new heap or after an invalidation, to zero; the error value is
         // what Metal documents for one, and is taken as unwritten too.
-        if (begin == 0 || end == 0 || begin == MTL::CounterErrorValue || end == MTL::CounterErrorValue || end < begin)
+        if (value == 0 || value == MTL::CounterErrorValue)
         {
             return std::nullopt;
         }
-        return static_cast<double>(end - begin) * 1000.0 / static_cast<double>(m_frequency);
+        return value;
+    }
+
+    std::optional<core::ScopeTicks> Timestamps::ticks(const Slot& slot, uint32_t index) const
+    {
+        const std::optional<uint64_t> begin = tick(slot, index);
+        const std::optional<uint64_t> end = tick(slot, index + 1);
+        if (!begin || !end || *end < *begin)
+        {
+            return std::nullopt;
+        }
+        return core::ScopeTicks{ .begin = *begin, .end = *end };
     }
 
     void Timestamps::resolve(uint32_t slot, std::span<const core::ScopeRecord> records, std::span<ScopeTiming> report, core::DeviceCounts& counts)
@@ -184,6 +193,26 @@ namespace rojoRHI::metal4 {
             state.resolvedFrame = true;
             state.frame = report.empty() ? 0 : report.front().frame;
         }
+        if (report.empty())
+        {
+            return;
+        }
+        core::ScopeClock& clock = m_clocks[static_cast<size_t>(report.front().queue)];
+        // The queue's base is fixed at the first frame that reports a time, one tick before the earliest begin written so far,
+        // a pair whose end went unwritten included.
+        if (!clock.fixed() && m_frequency != 0)
+        {
+            for (const core::ScopeRecord& record : records)
+            {
+                if (record.timestamp != core::kNoTimestamp)
+                {
+                    if (const std::optional<uint64_t> begin = tick(state, record.timestamp))
+                    {
+                        clock.observe(*begin);
+                    }
+                }
+            }
+        }
         for (size_t i = 0; i < records.size(); ++i)
         {
             if (records[i].timestamp == core::kNoTimestamp)
@@ -193,18 +222,17 @@ namespace rojoRHI::metal4 {
             }
             // A device that reports no timestamp frequency converts no tick to a time: every pair reports zero, and none is
             // counted as unwritten, since the GPU may have written it.
-            if (m_frequency == 0)
+            const std::optional<core::ScopeTicks> pair = m_frequency != 0 ? ticks(state, records[i].timestamp) : std::nullopt;
+            if (!pair)
             {
                 report[i].gpuMilliseconds = 0.0;
+                report[i].gpuBeginMilliseconds = 0.0;
+                state.unwritten += m_frequency != 0 ? 1 : 0;
                 continue;
             }
-            const std::optional<double> time = milliseconds(state, records[i].timestamp);
-            report[i].gpuMilliseconds = time.value_or(0.0);
-            if (!time)
-            {
-                ++state.unwritten;
-            }
+            clock.convert(*pair, static_cast<double>(m_frequency), report[i]);
         }
+        clock.warnOutOfOrder(report.front().frame, report.front().queue);
     }
 
     void Timestamps::reuse(uint32_t slot, core::DeviceCounts& counts)

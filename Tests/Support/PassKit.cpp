@@ -14,7 +14,7 @@ namespace rojoRHI::test {
     PassKit::PassKit(QueueType listType, bool validation, bool scopeTimings, bool debugMarkers)
         : type(listType), m_validation(validation), m_moveTargets(!validation && layoutsAreNative())
     {
-        device = *createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers });
+        device = *createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers, .pipelineCacheData = false });
         device.beginFrame();
         list = device.acquireCommandList(type, "kit.list");
     }
@@ -150,8 +150,11 @@ namespace rojoRHI::test {
         }
         for (const QueueType other : { QueueType::Compute, QueueType::Copy })
         {
+            // The fence is signalled from two queues, so each signal waits on the one before it (VU-rojo-queue-0009); the
+            // first waits on the initial value, which orders nothing.
+            const std::array<FenceValue, 1> previous{ FenceValue{ m_join, m_joined } };
             const std::array<FenceValue, 1> joined{ FenceValue{ m_join, ++m_joined } };
-            device.queue(other).submit({}, {}, joined);
+            device.queue(other).submit({}, previous, joined);
             device.queue(QueueType::Graphics).submit({}, joined);
         }
     }

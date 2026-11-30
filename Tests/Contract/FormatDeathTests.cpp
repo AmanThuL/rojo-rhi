@@ -14,15 +14,15 @@ using namespace rojoRHI;
 TEST_CASE("VU-rojo-format-0001 a Format value is not an enumerator", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0001", [] {
-        Device device = *createDevice();
-        (void)device.formatCapabilities(static_cast<Format>(14));
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.formatCapabilities(static_cast<Format>(static_cast<uint32_t>(Format::RGBA32Uint) + 1));
     });
 }
 
 TEST_CASE("VU-rojo-format-0005 formatCapabilities is asked about Undefined", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0005", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.formatCapabilities(Format::Undefined);
     });
 }
@@ -30,7 +30,7 @@ TEST_CASE("VU-rojo-format-0005 formatCapabilities is asked about Undefined", "[c
 TEST_CASE("VU-rojo-format-0003 a Sampled texture is created in a format the device cannot sample", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         FormatCapabilities capabilities = device.formatCapabilities(Format::RGBA8Unorm);
         capabilities.sampled = false;
         core::coreOf(device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
@@ -41,7 +41,7 @@ TEST_CASE("VU-rojo-format-0003 a Sampled texture is created in a format the devi
 TEST_CASE("VU-rojo-format-0003 a Storage view reinterprets the format as one without storage", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Storage });
         (void)device.createView(texture, TextureViewDesc{ .format = Format::RGBA8Unorm_sRGB, .usage = TextureUsage::Storage });
     });
@@ -50,7 +50,7 @@ TEST_CASE("VU-rojo-format-0003 a Storage view reinterprets the format as one wit
 TEST_CASE("VU-rojo-format-0004 a block-compressed texture is not a multiple of 4 wide", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.createTexture({ .format = Format::BC1Unorm, .extent = { 6, 8, 1 }, .usage = TextureUsage::Sampled });
     });
 }

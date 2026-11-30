@@ -175,7 +175,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Result<Device> createDevice(const DeviceDesc& desc)
+    Result<Device> createDevice(const DeviceDesc& desc) noexcept
     {
         if (Result<void> valid = core::validateDeviceDesc(desc); !valid)
         {
@@ -217,34 +217,34 @@ namespace rojoRHI {
         return DeviceImpl::wrap(impl.release());
     }
 
-    void destroyDevice(Device device)
+    void destroyDevice(Device device) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(device);
         impl.core.beginDestroy();
         delete &impl;
     }
 
-    const Capabilities& Device::capabilities() const
+    const Capabilities& Device::capabilities() const noexcept
     {
         return DeviceImpl::of(*this).core.capabilities();
     }
 
-    FormatCapabilities Device::formatCapabilities(Format format) const
+    FormatCapabilities Device::formatCapabilities(Format format) const noexcept
     {
         return DeviceImpl::of(*this).core.formatCapabilities(format);
     }
 
-    void Device::beginFrame()
+    void Device::beginFrame() noexcept
     {
         DeviceImpl::of(*this).core.beginFrame();
     }
 
-    Counters Device::counters() const
+    Counters Device::counters() const noexcept
     {
         return DeviceImpl::of(*this).core.counters();
     }
 
-    std::span<const ScopeTiming> Device::scopeTimings()
+    std::span<const ScopeTiming> Device::scopeTimings() noexcept
     {
         core::DeviceCore& core = DeviceImpl::of(*this).core;
         const std::span<const ScopeTiming> report = core.scopeTimings();
@@ -256,22 +256,22 @@ namespace rojoRHI {
         return report;
     }
 
-    Result<void> Device::beginCapture(std::string_view path)
+    Result<void> Device::beginCapture(std::string_view path) noexcept
     {
         return core::beginCapture(DeviceImpl::of(*this).core, path);
     }
 
-    void Device::endCapture()
+    void Device::endCapture() noexcept
     {
         core::endCapture(DeviceImpl::of(*this).core);
     }
 
-    void Device::endFrame()
+    void Device::endFrame() noexcept
     {
         DeviceImpl::of(*this).core.endFrame();
     }
 
-    Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial, Placement placement)
+    Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const PlacementRequirements requirements = placement.heap.bits != 0 ? nullBufferRequirements(desc) : PlacementRequirements{};
@@ -306,7 +306,7 @@ namespace rojoRHI {
         return buffer;
     }
 
-    Result<Heap> Device::createHeap(const HeapDesc& desc)
+    Result<Heap> Device::createHeap(const HeapDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const Heap heap = impl.core.pool<Heap>().allocate(core::prepareHeap(desc));
@@ -317,21 +317,21 @@ namespace rojoRHI {
         return heap;
     }
 
-    PlacementRequirements Device::placementRequirements(const BufferDesc& desc)
+    PlacementRequirements Device::placementRequirements(const BufferDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkBufferRequirementsQuery(impl.core, desc);
         return nullBufferRequirements(desc);
     }
 
-    PlacementRequirements Device::placementRequirements(const TextureDesc& desc)
+    PlacementRequirements Device::placementRequirements(const TextureDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkTextureRequirementsQuery(impl.core, desc);
         return nullTextureRequirements(desc);
     }
 
-    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement)
+    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const PlacementRequirements requirements = placement.heap.bits != 0 ? nullTextureRequirements(desc) : PlacementRequirements{};
@@ -339,7 +339,7 @@ namespace rojoRHI {
         return core::addTexture(impl.core, core::prepareTexture(impl.core, desc, initial, placement, requirements));
     }
 
-    Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc)
+    Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // No native object: the slot's payload is null.
@@ -347,7 +347,7 @@ namespace rojoRHI {
         return core::addView(impl.core, texture, nullptr);
     }
 
-    Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc)
+    Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // No native object: the slot's payload is null.
@@ -355,12 +355,12 @@ namespace rojoRHI {
         return core::addSampler(impl.core, nullptr);
     }
 
-    Result<IndexRange> Device::reserveViews(uint32_t count)
+    Result<IndexRange> Device::reserveViews(uint32_t count) noexcept
     {
         return core::reserveViews(DeviceImpl::of(*this).core, count);
     }
 
-    void Device::writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc)
+    void Device::writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         (void)core::checkViewWrite(impl.core, range, index, texture, desc);
@@ -368,12 +368,12 @@ namespace rojoRHI {
         (void)core::placeView(impl.core, range, index, texture, nullptr);
     }
 
-    Result<IndexRange> Device::reserveSamplers(uint32_t count)
+    Result<IndexRange> Device::reserveSamplers(uint32_t count) noexcept
     {
         return core::reserveSamplers(DeviceImpl::of(*this).core, count);
     }
 
-    void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc)
+    void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkSamplerWrite(impl.core, range, index, desc);
@@ -381,12 +381,12 @@ namespace rojoRHI {
         (void)core::placeSampler(impl.core, range, index, nullptr);
     }
 
-    void Device::release(IndexRange range)
+    void Device::release(IndexRange range) noexcept
     {
         core::releaseRange(DeviceImpl::of(*this).core, range);
     }
 
-    Addr Device::address(Buffer buffer, uint64_t offset)
+    Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkBufferAddress(core::checkedBuffer(impl.core, buffer), offset, impl.core.capabilities().limits.maxAddrOffset);
@@ -394,7 +394,7 @@ namespace rojoRHI {
         return Addr{ core::HandlePool<Buffer, core::BufferRecord>::slotIndex(buffer), static_cast<uint32_t>(offset) };
     }
 
-    std::byte* Device::cpuPointer(Buffer buffer)
+    std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
@@ -402,42 +402,42 @@ namespace rojoRHI {
         return static_cast<std::byte*>(record.native);
     }
 
-    TileShape Device::tileShape(Texture texture)
+    TileShape Device::tileShape(Texture texture) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, texture);
     }
 
-    TileShape Device::tileShape(Buffer buffer)
+    TileShape Device::tileShape(Buffer buffer) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, buffer);
     }
 
-    void Device::destroy(Buffer buffer)
+    void Device::destroy(Buffer buffer) noexcept
     {
         core::destroyBuffer(DeviceImpl::of(*this).core, buffer);
     }
 
-    void Device::destroy(Texture texture)
+    void Device::destroy(Texture texture) noexcept
     {
         core::destroyTexture(DeviceImpl::of(*this).core, texture);
     }
 
-    void Device::destroy(Pipeline pipeline)
+    void Device::destroy(Pipeline pipeline) noexcept
     {
         DeviceImpl::of(*this).core.destroy(pipeline);
     }
 
-    void Device::destroy(ShaderLibrary library)
+    void Device::destroy(ShaderLibrary library) noexcept
     {
         DeviceImpl::of(*this).core.destroy(library);
     }
 
-    void Device::destroy(Heap heap)
+    void Device::destroy(Heap heap) noexcept
     {
         core::destroyHeap(DeviceImpl::of(*this).core, heap);
     }
 
-    Queue Device::queue(QueueType type)
+    Queue Device::queue(QueueType type) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const size_t index = static_cast<size_t>(type);
@@ -445,7 +445,7 @@ namespace rojoRHI {
         return QueueImpl::wrap(&impl.queues[index]);
     }
 
-    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label)
+    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::ShaderLibraryRecord record = core::prepareShaderLibrary(blob, label);
@@ -463,7 +463,7 @@ namespace rojoRHI {
         return library;
     }
 
-    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const Pipeline pipeline = impl.core.pool<Pipeline>().allocate(core::prepareGraphicsPipeline(impl.core, desc));
@@ -471,11 +471,14 @@ namespace rojoRHI {
         {
             return std::unexpected(core::tableFull("pipeline", impl.core.pool<Pipeline>().capacity()));
         }
-        ++impl.cachedPipelines;
+        if (impl.core.recordsPipelines())
+        {
+            ++impl.cachedPipelines;
+        }
         return pipeline;
     }
 
-    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const Pipeline pipeline = impl.core.pool<Pipeline>().allocate(core::prepareComputePipeline(impl.core, desc));
@@ -483,16 +486,25 @@ namespace rojoRHI {
         {
             return std::unexpected(core::tableFull("pipeline", impl.core.pool<Pipeline>().capacity()));
         }
-        ++impl.cachedPipelines;
+        if (impl.core.recordsPipelines())
+        {
+            ++impl.cachedPipelines;
+        }
         return pipeline;
     }
 
-    Result<std::vector<std::byte>> Device::pipelineCacheData()
+    Result<std::vector<std::byte>> Device::pipelineCacheData() noexcept
     {
-        return serializeNullPipelineCache(DeviceImpl::of(*this).cachedPipelines);
+        const DeviceImpl& impl = DeviceImpl::of(*this);
+        // A device created with `DeviceDesc::pipelineCacheData` cleared records nothing (chapter 06).
+        if (!impl.core.recordsPipelines())
+        {
+            return std::vector<std::byte>{};
+        }
+        return serializeNullPipelineCache(impl.cachedPipelines);
     }
 
-    Result<Fence> Device::createFence(uint64_t initial, std::string_view label)
+    Result<Fence> Device::createFence(uint64_t initial, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const Fence fence = impl.core.pool<Fence>().allocate(core::prepareFence(initial, label));
@@ -503,7 +515,7 @@ namespace rojoRHI {
         return fence;
     }
 
-    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc)
+    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         Result<core::UpscalerRecord> record = core::prepareUpscaler(impl.core, desc);
@@ -511,46 +523,65 @@ namespace rojoRHI {
         {
             return std::unexpected(std::move(record.error()));
         }
+        // Null's model of each kind: MetalFX takes the smallest content its listed range takes, as Metal 4 does; the
+        // others take any content, as FSR does.
+        if (record->kind == UpscalerKind::MetalFX)
+        {
+            const std::span<const UpscalerSupport> offered = impl.core.capabilities().upscalers;
+            const auto support = std::ranges::find(offered, UpscalerKind::MetalFX, &UpscalerSupport::kind);
+            ROJORHI_INTERNAL_ASSERT(support != offered.end(), "a prepared upscaler's kind is listed");
+            record->minInputContent = core::smallestContent(record->input, record->output, 1.0f / support->minInputScale);
+        }
+        const UpscalerKind kind = record->kind;
         const Upscaler upscaler = impl.core.pool<Upscaler>().allocate(std::move(*record));
         if (upscaler.bits == 0)
         {
             return std::unexpected(core::tableFull("upscaler", impl.core.pool<Upscaler>().capacity()));
         }
+        core::noteUpscalerCreated(kind);
         return upscaler;
     }
 
-    uint64_t Device::completedValue(Fence fence)
+    uint64_t Device::completedValue(Fence fence) noexcept
     {
-        return core::completedValue(DeviceImpl::of(*this).core, fence);
+        // Null has no native fence: raising by zero leaves the record's completed value, read through the pin.
+        core::DeviceCore& core = DeviceImpl::of(*this).core;
+        const core::FencePin pin = core::admitQuery(core, fence);
+        return pin ? core::closeQuery(core, pin, fence, 0) : 0;
     }
 
-    bool Device::wait(FenceValue value, uint64_t timeoutNs)
+    bool Device::wait(FenceValue value, uint64_t timeoutNs) noexcept
     {
         // Work completes during Queue::submit, so a value not reached now is never reached by waiting.
-        return core::checkWait(DeviceImpl::of(*this).core, value, timeoutNs);
+        return core::admitWait(DeviceImpl::of(*this).core, value, timeoutNs).reached;
     }
 
-    void Device::destroy(Fence fence)
+    void Device::destroy(Fence fence) noexcept
     {
         core::destroyFence(DeviceImpl::of(*this).core, fence);
     }
 
-    void Device::destroy(Upscaler upscaler)
+    void Device::destroy(Upscaler upscaler) noexcept
     {
         DeviceImpl::of(*this).core.destroy(upscaler);
     }
 
-    void Device::destroy(ViewIndex view)
+    Extent2D Device::minInputContent(Upscaler upscaler) const noexcept
+    {
+        return core::minInputContent(DeviceImpl::of(*this).core, upscaler);
+    }
+
+    void Device::destroy(ViewIndex view) noexcept
     {
         core::destroyView(DeviceImpl::of(*this).core, view);
     }
 
-    void Device::destroy(SamplerIndex sampler)
+    void Device::destroy(SamplerIndex sampler) noexcept
     {
         core::destroySampler(DeviceImpl::of(*this).core, sampler);
     }
 
-    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc)
+    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // A Null swapchain reads nothing from its surface: the core only compares it with the surfaces of live swapchains.
@@ -564,18 +595,18 @@ namespace rojoRHI {
         return SwapchainImpl::wrap(raw);
     }
 
-    void Swapchain::resize(Extent2D extent)
+    void Swapchain::resize(Extent2D extent) noexcept
     {
         core::resizeSwapchain(SwapchainImpl::of(*this).core, extent);
     }
 
-    Texture Swapchain::acquire()
+    Texture Swapchain::acquire() noexcept
     {
         // No native object: the texture's payload is null.
         return core::acquireImage(SwapchainImpl::of(*this).core, nullptr);
     }
 
-    void Device::destroy(Swapchain swapchain)
+    void Device::destroy(Swapchain swapchain) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         SwapchainImpl& target = SwapchainImpl::of(swapchain);

@@ -10,11 +10,20 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
 namespace rojoRHI::core {
     struct CommandListCore;
+
+    // A draw or dispatch that ran. One that declared no access logs no event of its own, so the tracker sees it only here.
+    struct WorkRecord
+    {
+        uint64_t command = 0;
+        bool dispatch = false;
+        bool declared = false;
+    };
 
     // Only a list of a device created with validation appends to it, and only in a Debug build; `Queue::submit` replays it.
     struct TrackerLog
@@ -33,6 +42,12 @@ namespace rojoRHI::core {
         // The swapchain images in `otherRefs`, which replay checks are still the swapchain's (VU-rojo-present-0019). Releasing
         // the counts keeps it; `beginList` clears it with the rest of the log, so a recycled list names no earlier image.
         std::vector<Texture> images;
+#ifndef NDEBUG
+        // In recording order; it leaves `events` and `commands` as they are. Advice exists in a Debug build only.
+        std::vector<WorkRecord> work;
+        // Replay collects it under the tracker's lock and `releaseSubmitted` emits it after the lock is released.
+        std::vector<std::string> advice;
+#endif
     };
 
     void logUseChecked(CommandListCore& list, const UseEvent& use);

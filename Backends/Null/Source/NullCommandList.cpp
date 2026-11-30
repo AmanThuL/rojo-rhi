@@ -38,6 +38,8 @@ namespace rojoRHI {
 
     std::byte* allocateHostMemory(uint64_t size)
     {
+        // Null's buffer and frame-arena bytes stand for device memory, so their failure is reported as a device would
+        // report it, `OutOfMemory`, and is not one of RojoRHI's own host allocations (ADR 0055).
         void* const memory = ::operator new(size, std::align_val_t{ core::kArenaPageAlignment }, std::nothrow);
         if (memory != nullptr)
         {
@@ -94,7 +96,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    CommandList Device::acquireCommandList(QueueType type, std::string_view label)
+    CommandList Device::acquireCommandList(QueueType type, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkAcquire(impl.core);
@@ -113,12 +115,12 @@ namespace rojoRHI {
         return CommandListImpl::wrap(list);
     }
 
-    void CommandList::end()
+    void CommandList::end() noexcept
     {
         core::endList(CommandListImpl::of(*this).core);
     }
 
-    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment)
+    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         const core::ArenaAllocation place = core::allocateFrameData(*list.device, list, bytes, alignment, createArenaPage, list.device);
@@ -127,7 +129,7 @@ namespace rojoRHI {
         return Addr{ core::HandlePool<Buffer, core::BufferRecord>::slotIndex(place.page), static_cast<uint32_t>(place.offset) };
     }
 
-    void CommandList::beginRenderPass(const RenderPassDesc& desc)
+    void CommandList::beginRenderPass(const RenderPassDesc& desc) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::beginPass(list, desc);
@@ -136,7 +138,7 @@ namespace rojoRHI {
         noteMarker(list);
     }
 
-    void CommandList::endRenderPass()
+    void CommandList::endRenderPass() noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::endPass(list);
@@ -144,75 +146,75 @@ namespace rojoRHI {
         noteMarker(list);
     }
 
-    void CommandList::beginScope(std::string_view label)
+    void CommandList::beginScope(std::string_view label) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::beginScope(list, label);
         noteMarker(list);
     }
 
-    void CommandList::endScope()
+    void CommandList::endScope() noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::endScope(list);
         noteMarker(list);
     }
 
-    void CommandList::setPipeline(Pipeline pipeline)
+    void CommandList::setPipeline(Pipeline pipeline) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::bindPipeline(list, pipeline);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setViewport(const Viewport& viewport)
+    void CommandList::setViewport(const Viewport& viewport) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setViewport(list, viewport);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setScissor(const Rect2D& rect)
+    void CommandList::setScissor(const Rect2D& rect) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setScissor(list, rect);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setStencilReference([[maybe_unused]] uint8_t reference)
+    void CommandList::setStencilReference([[maybe_unused]] uint8_t reference) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setStencilReference(list);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setBlendConstants([[maybe_unused]] float r, [[maybe_unused]] float g, [[maybe_unused]] float b, [[maybe_unused]] float a)
+    void CommandList::setBlendConstants([[maybe_unused]] float r, [[maybe_unused]] float g, [[maybe_unused]] float b, [[maybe_unused]] float a) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setBlendConstants(list);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setPrimitiveTopology(PrimitiveTopology topology)
+    void CommandList::setPrimitiveTopology(PrimitiveTopology topology) noexcept
     {
         core::setPrimitiveTopology(CommandListImpl::of(*this).core, topology);
     }
 
-    void CommandList::setDepthBias([[maybe_unused]] float constant, [[maybe_unused]] float slopeScaled, [[maybe_unused]] float clamp)
+    void CommandList::setDepthBias([[maybe_unused]] float constant, [[maybe_unused]] float slopeScaled, [[maybe_unused]] float clamp) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setDepthBias(list);
         core::noteNativeCall(list);
     }
 
-    void CommandList::setRoot(Addr root)
+    void CommandList::setRoot(Addr root) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::setRoot(list, root);
         core::noteNativeCall(list);
     }
 
-    void CommandList::draw(uint32_t vertices, uint32_t instances, [[maybe_unused]] uint32_t firstVertex, [[maybe_unused]] uint32_t firstInstance)
+    void CommandList::draw(uint32_t vertices, uint32_t instances, [[maybe_unused]] uint32_t firstVertex, [[maybe_unused]] uint32_t firstInstance) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::draw(list, vertices, instances);
@@ -227,98 +229,98 @@ namespace rojoRHI {
         uint32_t firstIndex,
         [[maybe_unused]] int32_t baseVertex,
         [[maybe_unused]] uint32_t firstInstance
-    )
+    ) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::drawIndexed(list, indices, type, count, instances, firstIndex);
         core::noteNativeCall(list);
     }
 
-    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z)
+    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::drawMeshTasks(list, x, y, z);
         core::noteNativeCall(list);
     }
 
-    void CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z)
+    void CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::dispatch(list, x, y, z);
         core::noteNativeCall(list);
     }
 
-    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::drawIndirect(list, args, maxCount, count);
         core::noteNativeCall(list);
     }
 
-    void CommandList::drawIndexedIndirect(Buffer indices, [[maybe_unused]] IndexType type, Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndexedIndirect(Buffer indices, [[maybe_unused]] IndexType type, Addr args, uint32_t maxCount, Addr count) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::drawIndexedIndirect(list, indices, args, maxCount, count);
         core::noteNativeCall(list);
     }
 
-    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::drawMeshTasksIndirect(list, args, maxCount, count);
         core::noteNativeCall(list);
     }
 
-    void CommandList::dispatchIndirect(Addr args)
+    void CommandList::dispatchIndirect(Addr args) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::dispatchIndirect(list, args);
         core::noteNativeCall(list);
     }
 
-    void CommandList::copyBuffer(Buffer src, uint64_t srcOffset, Buffer dst, uint64_t dstOffset, uint64_t size)
+    void CommandList::copyBuffer(Buffer src, uint64_t srcOffset, Buffer dst, uint64_t dstOffset, uint64_t size) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::copyBuffer(list, src, srcOffset, dst, dstOffset, size);
         core::noteNativeCall(list);
     }
 
-    void CommandList::copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst, const TextureRegion& region)
+    void CommandList::copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst, const TextureRegion& region) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::copyBufferToTexture(list, src, layout, dst, region);
         core::noteNativeCall(list);
     }
 
-    void CommandList::copyTextureToBuffer(Texture src, const TextureRegion& region, Buffer dst, const BufferTextureLayout& layout)
+    void CommandList::copyTextureToBuffer(Texture src, const TextureRegion& region, Buffer dst, const BufferTextureLayout& layout) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::copyTextureToBuffer(list, src, region, dst, layout);
         core::noteNativeCall(list);
     }
 
-    void CommandList::copyTexture(Texture src, const TextureRegion& srcRegion, Texture dst, const TextureRegion& dstRegion)
+    void CommandList::copyTexture(Texture src, const TextureRegion& srcRegion, Texture dst, const TextureRegion& dstRegion) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::copyTexture(list, src, srcRegion, dst, dstRegion);
         core::noteNativeCall(list);
     }
 
-    void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, [[maybe_unused]] uint32_t pattern)
+    void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, [[maybe_unused]] uint32_t pattern) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::fillBuffer(list, dst, offset, size);
         core::noteNativeCall(list);
     }
 
-    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value)
+    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::clearTexture(list, texture, range, value);
         core::noteNativeCall(list);
     }
 
-    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params)
+    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         noteMarker(list);
@@ -327,12 +329,12 @@ namespace rojoRHI {
         noteMarker(list);
     }
 
-    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses)
+    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses) noexcept
     {
         core::declareAccess(CommandListImpl::of(*this).core, accesses);
     }
 
-    void CommandList::barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures)
+    void CommandList::barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         core::barrier(list, globals, buffers, textures);

@@ -361,7 +361,7 @@ TEST_CASE("the tracker follows a texture from creation through submission to des
 TEST_CASE("the tracker follows a swapchain image from acquire to present", "[core]")
 {
 #ifndef NDEBUG
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface, .label = "core.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();

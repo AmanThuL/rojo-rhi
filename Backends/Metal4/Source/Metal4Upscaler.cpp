@@ -43,17 +43,6 @@ namespace rojoRHI {
         // Below it, MetalFX's creation aborts on an internal texture of zero extent.
         constexpr uint32_t kMinOutputExtent = 4;
 
-        uint32_t smallestContent(uint32_t input, uint32_t output, float maxScale)
-        {
-            auto smallest = static_cast<uint32_t>(std::ceil(static_cast<float>(output) / maxScale));
-            // The division may round below the exact quotient; the scale of the result must not pass the maximum.
-            while ((smallest < input) && (static_cast<float>(output) / static_cast<float>(smallest) > maxScale))
-            {
-                ++smallest;
-            }
-            return std::clamp(smallest, 1u, input);
-        }
-
         Error refusal(const core::UpscalerRecord& record, std::string_view reason)
         {
             return Error{
@@ -194,7 +183,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc)
+    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // The descriptor is checked and the kind resolved first; a kind the device does not list never reaches MetalFX.
@@ -242,8 +231,9 @@ namespace rojoRHI {
         }
         state.mask = *mask;
         state.input = record.input;
-        state.minContent = { smallestContent(record.input.width, record.output.width, maxSupported),
-                             smallestContent(record.input.height, record.output.height, maxSupported) };
+        // The smallest content the scaler's range takes: `upscale` raises a smaller one to it, and `minInputContent` returns it.
+        state.minContent = core::smallestContent(record.input, record.output, maxSupported);
+        record.minInputContent = state.minContent;
         auto* payload = new metal4::UpscalerState(state);
         record.native = payload;
         const Upscaler upscaler = impl.core.pool<Upscaler>().allocate(std::move(record));
@@ -258,12 +248,17 @@ namespace rojoRHI {
         return upscaler;
     }
 
-    void Device::destroy(Upscaler upscaler)
+    void Device::destroy(Upscaler upscaler) noexcept
     {
         DeviceImpl::of(*this).core.destroy(upscaler);
     }
 
-    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params)
+    Extent2D Device::minInputContent(Upscaler upscaler) const noexcept
+    {
+        return core::minInputContent(DeviceImpl::of(*this).core, upscaler);
+    }
+
+    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params) noexcept
     {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;

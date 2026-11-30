@@ -12,7 +12,7 @@ using namespace rojoRHI;
 
 TEST_CASE("Null reports every scope with a duration of zero", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "null.list");
     list.beginScope("scope");
@@ -26,13 +26,15 @@ TEST_CASE("Null reports every scope with a duration of zero", "[null]")
     device.beginFrame();
     REQUIRE(device.scopeTimings().size() == 1);
     CHECK(device.scopeTimings()[0].gpuMilliseconds == 0.0);
+    // Chapter 14: a scope that reports no time reports zero in both fields.
+    CHECK(device.scopeTimings()[0].gpuBeginMilliseconds == 0.0);
     device.endFrame();
     destroyDevice(device);
 }
 
 TEST_CASE("Null has no capture tool: beginCapture is Unsupported and starts nothing", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK_FALSE(device.capabilities().capture);
     const Result<void> first = device.beginCapture("capture.gputrace");
     REQUIRE_FALSE(first.has_value());

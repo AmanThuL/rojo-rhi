@@ -51,7 +51,7 @@ namespace {
 
 TEST_CASE("a Null address holds the buffer's slot index in lo and the offset in hi", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer first = *device.createBuffer({ .size = 1024 });
     const Buffer second = *device.createBuffer({ .size = 1024 });
     CHECK(device.address(first).lo == slotOf(first));
@@ -65,7 +65,7 @@ TEST_CASE("a Null address holds the buffer's slot index in lo and the offset in 
 
 TEST_CASE("Null operator+ adds to the offset word and keeps the index word", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 1024 });
     const Addr moved = device.address(buffer, 100) + 28;
     CHECK(moved.lo == slotOf(buffer));
@@ -75,7 +75,7 @@ TEST_CASE("Null operator+ adds to the offset word and keeps the index word", "[n
 
 TEST_CASE("an address one byte below maxAddrOffset is accepted", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 1ull << 32 }); // A Gpu buffer holds no host memory.
     const Addr reached = device.address(buffer) + (device.capabilities().limits.maxAddrOffset - 1);
     CHECK(reached.hi == 0x1FFF'FFFEu);
@@ -84,7 +84,7 @@ TEST_CASE("an address one byte below maxAddrOffset is accepted", "[null]")
 
 TEST_CASE("an Upload buffer without initial data is zero-filled", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 32, .memory = Memory::Upload });
     const std::byte* pointer = device.cpuPointer(buffer);
     bool zero = true;
@@ -98,7 +98,7 @@ TEST_CASE("an Upload buffer without initial data is zero-filled", "[null]")
 
 TEST_CASE("the unwritten tail of an Upload buffer with initial data is zero", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::array<std::byte, 2> bytes = { std::byte{ 5 }, std::byte{ 6 } };
     const Buffer buffer = *device.createBuffer({ .size = 8, .memory = Memory::Upload }, bytes);
     const std::byte* pointer = device.cpuPointer(buffer);
@@ -109,7 +109,7 @@ TEST_CASE("the unwritten tail of an Upload buffer with initial data is zero", "[
 
 TEST_CASE("only Upload and Readback buffers hold host memory", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(nativeOf(device, *device.createBuffer({ .size = 100, .memory = Memory::Gpu })) == nullptr);
     CHECK(nativeOf(device, *device.createBuffer({ .size = 64, .memory = Memory::Upload })) != nullptr);
     CHECK(nativeOf(device, *device.createBuffer({ .size = 16, .memory = Memory::Readback })) != nullptr);
@@ -118,7 +118,7 @@ TEST_CASE("only Upload and Readback buffers hold host memory", "[null]")
 
 TEST_CASE("host memory is freed when the frame that released the buffer retires", "[null]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     Spy spy;
     spy.inner = core.retireHooks();
@@ -146,7 +146,7 @@ TEST_CASE("host memory is freed when the frame that released the buffer retires"
 
 TEST_CASE("the Null decode of an address is its buffer's slot index and its byte offset", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const core::DecodedAddr decoded = core::decodeAddr(core::coreOf(device), Addr{ 7, 4096 });
     CHECK(decoded.slot == 7);
     CHECK(decoded.offset == 4096);

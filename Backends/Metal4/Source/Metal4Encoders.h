@@ -113,8 +113,9 @@ namespace rojoRHI::metal4 {
         MTL4::RenderCommandEncoder* openPass(core::CommandListCore& list, ListState& state, const MTL4::RenderPassDescriptor* descriptor);
 
         // Every shader of a draw reads the reserved bindings through the list's table (ADR 0018), which the open render
-        // encoder takes at the vertex and fragment stages before its first draw that is not an execute: an indirect
-        // command buffer's commands bind their own buffers, so an encoder that only executes binds no table.
+        // encoder takes at the vertex and fragment stages before its first draw that is not an execute, of a pipeline that
+        // uses one of them (chapter 07 part 2): an indirect command buffer's commands bind their own buffers, so an encoder
+        // that only executes binds no table, and a draw of a pipeline that uses none leaves the binding as it is.
         void bindTable(core::CommandListCore& list, const ListState& state)
         {
             if (m_tableBound) [[likely]]
@@ -124,6 +125,12 @@ namespace rojoRHI::metal4 {
             m_render->setArgumentTable(state.table, MTL::RenderStageVertex | MTL::RenderStageFragment);
             core::noteNativeCall(list);
             m_tableBound = true;
+        }
+
+        // The open render encoder holds the list's table at its vertex and fragment stages.
+        bool tableBound() const
+        {
+            return m_tableBound;
         }
 
         // Its opening barrier's hold on `stages` is spent.

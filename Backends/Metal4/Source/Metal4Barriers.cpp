@@ -351,7 +351,7 @@ namespace rojoRHI {
 
     [[clang::always_inline]] void CommandList::barrier(
         std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures
-    )
+    ) noexcept
     {
         // The entry is inlined into each caller under link-time optimization (ADR 0012), which its size alone would not get it,
         // so a batch the open encoder holds back costs no call: about 1.5 ns less CPU per barrier on C6 at K = 10,000 on an M3

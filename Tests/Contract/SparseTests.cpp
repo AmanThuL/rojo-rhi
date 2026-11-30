@@ -38,7 +38,7 @@ TEST_CASE("a sparse texture's tile shape has extents, bytes and a tail inside it
 
 TEST_CASE("a texture too small for a tail reports its mip count as the first tail level", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 1024, 1024, 1 }, .usage = TextureUsage::Sparse });
     const TileShape shape = device.tileShape(texture);
     CHECK(shape.mipTailFirst == 1);

@@ -14,6 +14,7 @@
 #include "D3D12Common.h"
 #include "D3D12Debug.h"
 #include "D3D12Descriptors.h"
+#include "D3D12Dlss.h"
 #include "D3D12Fences.h"
 #include "D3D12Kernels.h"
 #include "D3D12ListState.h"
@@ -25,6 +26,7 @@
 #include "D3D12Swapchain.h"
 #include "D3D12Timestamps.h"
 #include "D3D12Upscaler.h"
+#include "D3D12Xess.h"
 
 #include <array>
 #include <atomic>
@@ -94,6 +96,9 @@ namespace rojoRHI {
         core::DeviceCore core;
         d3d12::Loaded loaded;
         d3d12::FsrRuntime fsr;
+        d3d12::DlssRuntime dlss; // NGX, when DLSS is compiled in and its runtime is beside the executable.
+        d3d12::XessRuntime xess;
+        d3d12::UpscalerList upscalerList; // The storage `Capabilities::upscalers` views.
         d3d12::MessageRouter messages;
         d3d12::DeviceFeatures features;
         std::array<QueueImpl, 3> queues = {}; // Indexed by `QueueType`.

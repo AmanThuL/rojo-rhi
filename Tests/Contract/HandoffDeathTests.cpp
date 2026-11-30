@@ -106,7 +106,7 @@ TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a texture handed over in
 TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a swapchain image handed over in General starts from ShaderRead", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true });
+        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
         const Fence fence = *device.createFence(0, "test.fence");
         const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };

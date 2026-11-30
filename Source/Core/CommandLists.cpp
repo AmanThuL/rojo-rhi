@@ -27,12 +27,12 @@ namespace rojoRHI::core {
         // Every field starts afresh in place: one assignment resets the plain fields, and each container and string is cleared
         // and keeps its capacity, so no state is built, moved and destroyed for a recycled list.
         static_cast<ListFields&>(list) = ListFields{ .device = &core, .type = type, .frame = core.frameNumber() };
-        resetPass(list.pass);
         list.scopes.clear();
         list.label.assign(label.empty() ? std::string_view{ "rojorhi.commandlist.unnamed" } : label);
         list.scopeLog.clear();
         list.scopeCopySource.clear();
 #ifndef NDEBUG
+        resetPass(list.pass);
         // Only Debug-tier code writes them, so a Release list holds them empty and its acquisition leaves them untouched.
         list.pendingAccesses.clear();
         list.trackerLog.events.clear();
@@ -40,10 +40,13 @@ namespace rojoRHI::core {
         list.trackerLog.command = 0;
         list.trackerLog.passUses.clear();
         list.trackerLog.images.clear();
-#endif
+        list.trackerLog.work.clear();
+        list.trackerLog.advice.clear();
         core.noteListAcquired();
+#endif
     }
 
+#ifndef NDEBUG
     void resetPass(PassState& pass)
     {
         // Field by field, so the color formats keep their capacity and no state is built, moved and destroyed.
@@ -54,6 +57,7 @@ namespace rojoRHI::core {
         pass.viewportSet = false;
         pass.scissorSet = false;
     }
+#endif
 
     void checkRecording([[maybe_unused]] const CommandListCore& list)
     {
@@ -104,7 +108,9 @@ namespace rojoRHI::core {
             list.state = ListState::Submitted;
             core.submitScopes(list);
             core.counts().fold(list.counts);
+#ifndef NDEBUG
             core.noteListSubmitted();
+#endif
         }
     }
 
@@ -121,15 +127,23 @@ namespace rojoRHI::core {
         checkRecording(list);
     }
 
+    namespace {
+        void stampArenaFrame([[maybe_unused]] DeviceCore& core, [[maybe_unused]] const CommandListCore& list)
+        {
+#ifndef NDEBUG
+            // Only Debug-tier code reads the claiming frame (VU-rojo-buffer-0020 and the tracker's references), so a Release
+            // claim or adoption takes no buffer-pool lock to write it (ADR 0041).
+            core.pool<Buffer>().update(list.page.buffer, [&](BufferRecord& record) { record.arenaFrame = list.frame; });
+#endif
+        }
+    } // namespace
+
     void claimArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, ArenaPageSource source, void* context)
     {
         const uint32_t slot = static_cast<uint32_t>(list.frame % core.framesInFlight());
-        list.page = core.arena().claim(slot, size, core.capabilities().limits.maxBufferSize, source, context);
-#ifndef NDEBUG
-        // Only Debug-tier code reads the claiming frame (VU-rojo-buffer-0020 and the tracker's references), so a Release claim
-        // takes no buffer-pool lock to write it (ADR 0041).
-        core.pool<Buffer>().update(list.page.buffer, [&](BufferRecord& record) { record.arenaFrame = list.frame; });
-#endif
+        const bool keep = list.keptPage.host == nullptr;
+        list.page = core.arena().claim(slot, size, core.capabilities().limits.maxBufferSize, source, context, keep);
+        stampArenaFrame(core, list);
         ROJORHI_INTERNAL_ASSERT(
             reinterpret_cast<uintptr_t>(list.page.host) % kArenaPageAlignment == 0, "an arena page's host memory is not aligned to kArenaPageAlignment"
         );
@@ -139,10 +153,31 @@ namespace rojoRHI::core {
         // reach still lands at offset zero of a page of its own. Capping the limit here keeps the bump at the compare it had.
         const uint64_t maxAddrOffset = core.capabilities().limits.maxAddrOffset;
         list.limit = list.page.host + (list.page.size < maxAddrOffset ? list.page.size : maxAddrOffset);
+        // The arena marked the same page kept: both test the claim's `keep` and the page's size.
+        if (keep && list.page.size == kFrameArenaPageBytes)
+        {
+            list.keptPage = list.page;
+            list.keptLimit = list.limit;
+#ifndef NDEBUG
+            list.keptSlot = slot;
+#endif
+        }
     }
 
     ArenaAllocation bumpArenaPageSlow(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context)
     {
+        // Adopted only when it supplies this allocation, at its offset zero, so the stamp marks a page the list writes: an
+        // upload past the kept page's reach claims a page as before, and the kept page keeps the frame that last wrote it.
+        if (list.page.host == nullptr && list.keptPage.host != nullptr && size <= static_cast<uint64_t>(list.keptLimit - list.keptPage.host))
+        {
+            // The slot's rewind left the page claimed for this list, and the frame wait before it proved the GPU done with
+            // it, as for any page a claim returns after a rewind.
+            ROJORHI_INTERNAL_ASSERT(list.keptSlot == list.frame % core.framesInFlight(), "a list recorded outside the frame slot that keeps its arena page");
+            list.page = list.keptPage;
+            list.cursor = list.page.host;
+            list.limit = list.keptLimit;
+            stampArenaFrame(core, list);
+        }
         uint64_t offset = list.page.host == nullptr ? 0 : (pageUsedBytes(list) + alignment - 1) & ~(uint64_t{ alignment } - 1);
         if (list.page.host == nullptr || offset + size > static_cast<uint64_t>(list.limit - list.page.host))
         {

@@ -28,7 +28,7 @@ namespace {
 
 TEST_CASE("an acquired list records its type, frame and label and is recording", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     const core::CommandListCore& state = core::coreOf(list);
@@ -45,7 +45,7 @@ TEST_CASE("an acquired list records its type, frame and label and is recording",
 
 TEST_CASE("a list without a label is recorded as rojorhi.commandlist.unnamed", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, {});
     CHECK(core::coreOf(list).label == "rojorhi.commandlist.unnamed");
@@ -56,7 +56,7 @@ TEST_CASE("a list without a label is recorded as rojorhi.commandlist.unnamed", "
 
 TEST_CASE("end and submit move a list through its states", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.end();
@@ -70,7 +70,7 @@ TEST_CASE("end and submit move a list through its states", "[core]")
 
 TEST_CASE("a list is reused when its frame slot is reused and not before", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList inFrameOne = device.acquireCommandList(QueueType::Graphics, "frame1");
     const core::CommandListCore* const firstState = &core::coreOf(inFrameOne);
@@ -96,7 +96,7 @@ TEST_CASE("a list is reused when its frame slot is reused and not before", "[cor
 
 TEST_CASE("a reused list starts empty and keeps the capacity of its scope stack", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList first = device.acquireCommandList(QueueType::Graphics, "frame1");
     for (int i = 0; i < 8; ++i)
@@ -133,7 +133,7 @@ TEST_CASE("a reused list starts empty and keeps the capacity of its scope stack"
 
 TEST_CASE("a reused list resets every field it recorded and keeps its containers' capacity", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList first = device.acquireCommandList(QueueType::Graphics, "a list label longer than any short string can hold");
     const std::array<std::byte, 16> bytes = {};
@@ -168,9 +168,11 @@ TEST_CASE("a reused list resets every field it recorded and keeps its containers
             CHECK(state.root.hi == 0);
             CHECK(state.rootBuffer.bits == 0);
             CHECK_FALSE(state.passOpen);
+#ifndef NDEBUG
             CHECK_FALSE(state.pipeline.bound);
             CHECK(state.pass.area.width == 0);
             CHECK(state.pass.colors.empty());
+#endif
             CHECK(state.passScopeBase == 0);
             CHECK(state.page.host == nullptr);
             CHECK(state.cursor == nullptr);
@@ -193,7 +195,7 @@ TEST_CASE("a reused list resets every field it recorded and keeps its containers
 
 TEST_CASE("a slot hands out distinct lists within one frame", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     device.beginFrame();
     CommandList a = device.acquireCommandList(QueueType::Graphics, "a");
     CommandList b = device.acquireCommandList(QueueType::Graphics, "b");
@@ -206,7 +208,7 @@ TEST_CASE("a slot hands out distinct lists within one frame", "[core]")
 
 TEST_CASE("the frame arena counts its pages", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     CHECK(core.arena().growths() == 0);
     device.beginFrame();
@@ -226,7 +228,7 @@ TEST_CASE("a list bumps an arena page only as far as maxAddrOffset and claims a 
     // upload above 512 MiB is at the portable floor, and the test allocates no such page.
     constexpr uint64_t kReach = 64 * 1024;
     constexpr size_t kChunk = 4 * 1024;
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     core.capabilities().limits.maxAddrOffset = kReach;
     device.beginFrame();
@@ -263,41 +265,41 @@ TEST_CASE("a list bumps an arena page only as far as maxAddrOffset and claims a 
     destroyDevice(device);
 }
 
-TEST_CASE("a render pass records its attachments, a pipeline its fields in Debug, and both clear when the pass ends", "[core]")
+TEST_CASE("a render pass records its state and a pipeline its fields in Debug, and both clear when the pass ends", "[core]")
 {
     test::PassKit kit;
     const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA16Float, 4) } };
     kit.list.beginRenderPass(test::fullPass(colors));
     const core::CommandListCore& state = core::coreOf(kit.list);
     CHECK(state.passOpen);
-    CHECK(state.pass.area.width == test::PassKit::kSize);
+    constexpr std::array<Format, 1> formats = { Format::RGBA16Float };
 #ifndef NDEBUG
-    // The attachments' formats and samples and the pipeline's fields feed the Debug-tier checks; a Release build reads no
-    // record to fill them (ADR 0041).
+    // The pass and pipeline state feed the Debug-tier checks only; a Release list holds neither (ADR 0041).
+    CHECK(state.pass.area.width == test::PassKit::kSize);
     CHECK(state.pass.colors == std::vector<Format>{ Format::RGBA16Float });
     CHECK(state.pass.samples == 4);
-#else
-    CHECK(state.pass.colors.empty());
-#endif
     CHECK(state.pass.depthFormat == Format::Undefined);
     CHECK_FALSE(state.pipeline.bound);
     kit.list.setViewport({ .width = 1.0f, .height = 1.0f });
     CHECK(state.pass.viewportSet);
     CHECK_FALSE(state.pass.scissorSet);
-    constexpr std::array<Format, 1> formats = { Format::RGBA16Float };
     kit.list.setPipeline(kit.graphics(formats, Format::Undefined, 4, PrimitiveClass::Line, true));
-#ifndef NDEBUG
     CHECK(state.pipeline.bound);
     CHECK(state.pipeline.primitive == PrimitiveClass::Line);
     CHECK(state.pipeline.depthBias);
 #else
-    CHECK_FALSE(state.pipeline.bound);
+    kit.list.setViewport({ .width = 1.0f, .height = 1.0f });
+    kit.list.setPipeline(kit.graphics(formats, Format::Undefined, 4, PrimitiveClass::Line, true));
 #endif
     kit.list.endRenderPass();
     CHECK_FALSE(state.passOpen);
+#ifndef NDEBUG
     CHECK_FALSE(state.pipeline.bound);
+#endif
     kit.beginSimplePass();
+#ifndef NDEBUG
     CHECK_FALSE(state.pass.viewportSet);
+#endif
     kit.list.endRenderPass();
     kit.finish();
 }

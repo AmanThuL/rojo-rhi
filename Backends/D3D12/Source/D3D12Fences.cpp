@@ -239,13 +239,13 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    void Device::beginFrame()
+    void Device::beginFrame() noexcept
     {
         // The core waits for the frame whose slot it reuses through the waitFrame hook, after its own checks.
         DeviceImpl::of(*this).core.beginFrame();
     }
 
-    void Device::endFrame()
+    void Device::endFrame() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         impl.core.endFrame();
@@ -255,7 +255,7 @@ namespace rojoRHI {
         core::DeviceCounts::add(impl.core.counts().nativeSubmitCalls);
     }
 
-    Result<Fence> Device::createFence(uint64_t initial, std::string_view label)
+    Result<Fence> Device::createFence(uint64_t initial, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::FenceRecord record = core::prepareFence(initial, label);
@@ -276,41 +276,46 @@ namespace rojoRHI {
         return handle;
     }
 
-    uint64_t Device::completedValue(Fence fence)
+    uint64_t Device::completedValue(Fence fence) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // The handle rules fire before the payload is read.
-        (void)impl.core.pool<Fence>().checked(fence, false);
-        auto* native = static_cast<ID3D12Fence*>(impl.core.pool<Fence>().native(fence));
-        const uint64_t completed = native->GetCompletedValue();
+        // The handle rules fire before the payload is read; the pin keeps the native fence through a destroy on
+        // another thread (#576).
+        const core::FencePin pin = core::admitQuery(impl.core, fence);
+        if (!pin)
+        {
+            return 0;
+        }
+        const uint64_t completed = static_cast<ID3D12Fence*>(pin.native())->GetCompletedValue();
         if (completed == UINT64_MAX)
         {
             abortIfRemoved(impl, "Device::completedValue");
         }
-        core::completeFence(impl.core, FenceValue{ fence, completed });
         // The core counts the native read and tells the validation tracker what the value orders complete.
-        return core::completedValue(impl.core, fence);
+        return core::closeQuery(impl.core, pin, fence, completed);
     }
 
-    bool Device::wait(FenceValue value, uint64_t timeoutNs)
+    bool Device::wait(FenceValue value, uint64_t timeoutNs) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // VU-rojo-queue-0008; a value the core already saw reached needs no native wait.
-        if (core::checkWait(impl.core, value, timeoutNs))
+        // VU-rojo-queue-0008; a value the core already saw reached needs no native wait. The pin keeps the native fence
+        // through a destroy on another thread, and the wait closes through it, never through the handle (#576).
+        core::AdmittedWait admitted = core::admitWait(impl.core, value, timeoutNs);
+        if (admitted.reached || !admitted.pin)
         {
-            return true;
+            return admitted.reached;
         }
-        auto* native = static_cast<ID3D12Fence*>(impl.core.pool<Fence>().native(value.fence));
+        auto* native = static_cast<ID3D12Fence*>(admitted.pin.native());
         if (!waitOn(impl, native, value.value, timeoutNs, "a caller fence", "Device::wait"))
         {
             return false;
         }
-        core::completeFence(impl.core, value);
         // Publishes the reached value to the validation tracker.
-        return core::checkWait(impl.core, value, timeoutNs);
+        core::closeWait(impl.core, admitted.pin, value);
+        return true;
     }
 
-    void Device::destroy(Fence fence)
+    void Device::destroy(Fence fence) noexcept
     {
         // The fence's retirement keeps its native fence until every queue has passed the submissions made before this call.
         core::destroyFence(DeviceImpl::of(*this).core, fence);

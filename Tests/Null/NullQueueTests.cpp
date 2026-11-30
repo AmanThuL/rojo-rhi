@@ -13,7 +13,7 @@ using namespace rojoRHI;
 
 TEST_CASE("a Null submission completes its signals before submit returns", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "null.fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 100 } };
     device.queue(QueueType::Copy).submit({}, {}, signal);
@@ -40,7 +40,7 @@ TEST_CASE("a Null submission completes its signals before submit returns", "[nul
 
 TEST_CASE("a Null wait on a value below the signalled one returns at once", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "null.fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 100 } };
     device.queue(QueueType::Graphics).submit({}, {}, signal);
@@ -50,7 +50,7 @@ TEST_CASE("a Null wait on a value below the signalled one returns at once", "[nu
 
 TEST_CASE("a Null wait that cannot be satisfied returns false without blocking", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "null.fence");
     CHECK_FALSE(device.wait({ fence, 1 }, 10'000'000'000));
     destroyDevice(device);

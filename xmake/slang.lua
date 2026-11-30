@@ -23,18 +23,26 @@
 --
 -- Inputs: every add_files input declares at least one [shader("<stage>")] entry outside comments, or the build
 -- fails; shared modules are reached through slang.includedirs, never listed. Outputs are flat, so basenames are
--- unique case-insensitively, and no entry is named `main` (the MSL compile would rename it). Basenames
--- are checked per target only, so two targets sharing a targetdir must not reuse an entry basename.
+-- unique case-insensitively, no two entry files write one output name (a file of several entries writes
+-- <name>.<entry>.dxil, which a file named <name>.<entry> also writes), and no entry is named `main` (the MSL compile
+-- would rename it). Basenames are checked per target only, so two targets sharing a targetdir must not reuse an
+-- entry basename.
 --
--- Outputs land in <targetdir>/Shaders/, per entry file <name>: <name>.metal, <name>.metal.json (the reflection
--- of the MSL compile), <name>.spv, <name>.hlsl and <name>.nulllib on every host; <name>.metallib and
--- <name>.metal4lib with the Metal toolchain; <name>.dxil (or <name>.<entry>.dxil for a file of several entries)
--- and <name>.d3d12lib with a DXC beside slangc. A d3d12 configure requires DXIL and fails without that DXC.
--- Tools/shader_library.py packages each library from the reflection: the .metal4lib is the metallib behind a
--- text header with the ROJORHI_SHADER_ABI_VERSION stamp and each entry's stage and threadgroup size (read from
--- the SPIR-V module), the .d3d12lib the same around each entry's signed DXIL, and the .nulllib the text header
--- alone, which the Null backend loads. Metallibs target the macOS 26 deployment floor. Requirements: Python 3 on
--- every host (python3, else python, on PATH), the Metal toolchain for metallibs, a DXC for DXIL.
+-- Outputs land in <targetdir>/Shaders/, per entry file <name>: <name>.metal, <name>.metal.json (the reflection of
+-- the MSL compile), <name>.spv (and <name>.<entry>.spv, each entry alone, for a file of several entries),
+-- <name>.vklib, <name>.hlsl and <name>.nulllib on every host; <name>.metallib and <name>.metal4lib with the Metal
+-- toolchain; <name>.dxil (or <name>.<entry>.dxil for a file of several entries) and <name>.d3d12lib with a DXC
+-- beside slangc. A d3d12 configure requires DXIL and fails without that DXC. Tools/shader_library.py packages each
+-- library from the reflection: the .metal4lib is the metallib behind a text header with the
+-- ROJORHI_SHADER_ABI_VERSION stamp and each entry's stage and threadgroup size (read from the file's SPIR-V module),
+-- the .d3d12lib the same around each entry's signed DXIL, the .vklib the same around each entry's SPIR-V module,
+-- compiled alone, with a `drawid` line naming the entries that read DrawIndex, and the .nulllib the text header
+-- alone, with the .vklib's `drawid` line, which the Null backend loads; the .d3d12lib's `drawid` line is read from
+-- each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
+-- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
+-- binds through the two descriptor heaps and holds no descriptor set or binding (ADR 0051). Metallibs target the
+-- macOS 26 deployment floor. Requirements: Python 3 on every host (python3, else python, on PATH), the Metal toolchain for
+-- metallibs, a DXC for DXIL.
 --
 -- Generated headers land in $(builddir)/rojorhi/<target>/, which the rule adds to that target's include path
 -- only, and are rewritten only when their text changes, so a no-op build recompiles nothing:
@@ -57,12 +65,31 @@
 -- The work runs in before_build so the generated headers exist before the target's C++ compiles. Each output is
 -- skipped while it is newer than every entry, every module under moduledir and slang.includedirs, the compiler
 -- and this rule. A shader library is also rebuilt when its metallib or DXIL, reflection, SPIR-V or the packaging
--- tool is newer. Each entry file's compile policy (the compiler's path and version, the -I directories in order,
--- whether the Metal toolchain and DXIL probes passed, and the precision flags) is recorded in <name>.precision,
--- written after every output of the file is built: a record that is missing or names another policy removes the
--- record and every output of the file first, so a changed policy or a probe that flips between builds rebuilds
--- the whole file under one policy, even when the build that changed it failed partway. The first build after
--- the record was introduced, or after it gained the probes, rebuilds every file once.
+-- tool is newer. Each entry file's compile policy (the target's full name, namespace included, the compiler's
+-- path and version, the -I directories in order, whether the Metal toolchain and DXIL probes passed, and the
+-- precision flags) is recorded in <name>.precision: a record that is missing or names another policy removes
+-- every name the file writes first, so a changed policy or a probe that flips between builds rebuilds the whole
+-- file under one policy, even when the build that changed it failed partway. The first build after the record
+-- was introduced, or after it gained the probes, the target or the outputs, rebuilds every file once.
+--
+-- The record also lists, one `output` line each, the outputs of the file. Before a file's first compile its
+-- record lists what the build writes and what it still owns of the last listing, starting `pending` under a
+-- changed policy so that a failed build resets the file again, and it is rewritten after each output is
+-- published, so every published output is listed and never newer than its record. After the file's last
+-- compile the record lists exactly its outputs. A record is written under Shaders/.partial/ and moved into
+-- place, and only its lines that end in a newline are read.
+--
+-- Before any compile, and before the DXIL probe, every record of this target has each output it owns removed that no
+-- current entry file writes, and the record of a file that is no longer an entry file goes with them, so a removed
+-- entry's DXIL and a deleted file's outputs go. A record owns a listed output only while the output is no newer than
+-- the record: one written since came from another producer, such as another rule or target writing into Shaders/, and
+-- is kept. Names compare folded on macOS and Windows hosts and exactly elsewhere. A record naming no target, as written
+-- before outputs were listed, or another target is left alone, with the files it names, so a target that is renamed
+-- leaves its old records and outputs in place for good. Each compiler and packaging step, the DXIL probe included,
+-- writes into Shaders/.partial/ and its output is moved into place only when it succeeds, so no step that fails or is
+-- cut short leaves an output. Two limits remain. Times are whole seconds, so a file another producer writes in the same
+-- second as a record reads as that record's and can be removed. A build stopped between moving an output into place and
+-- rewriting its record leaves the output newer than the record, so it is kept for good: a leak, never a wrong removal.
 
 -- Script scope does not see this file's locals, so the helpers live inside the callback.
 rule("rojorhi.slang")
@@ -234,29 +261,128 @@ rule("rojorhi.slang")
         local function stale(output)
             return not os.isfile(output) or os.mtime(output) < newest
         end
-        -- slangc (v2026.14.1) leaves an -o file untouched when its new text is identical, which would keep
-        -- it stale on every later build, so a compile first removes the outputs it rewrites; os.rm raises when
-        -- an output exists and cannot be removed.
-        local function clear(...)
-            for _, output in ipairs({...}) do
-                os.rm(output)
+
+        local outdir = path.join(target:targetdir(), "Shaders")
+        local partial = path.join(outdir, ".partial")
+        os.mkdir(partial)
+        -- Output names compare as the host's default file system compares them: folded on macOS and Windows,
+        -- exactly elsewhere, where a case-only rename leaves two spellings to tell apart.
+        local fold = is_host("macosx", "windows")
+        local function key(name)
+            return fold and name:lower() or name
+        end
+        -- The names an entry file writes: its record, one per extension, its DXIL, <name>.dxil for a file of
+        -- one entry and <name>.<entry>.dxil for each entry of a file of several, and in a file of several, each
+        -- entry's SPIR-V module, <name>.<entry>.spv. No two entry files may write one name, which a file of several
+        -- entries and a file named after one of them would.
+        local extensions = {"metal", "metal.json", "spv", "vklib", "hlsl", "nulllib", "metallib", "metal4lib", "d3d12lib"}
+        local function dxil_names(name, entries)
+            if #entries == 1 then
+                return {name .. ".dxil"}
+            end
+            local result = {}
+            for _, entry in ipairs(entries) do
+                table.insert(result, format("%s.%s.dxil", name, entry.name))
+            end
+            return result
+        end
+        -- Vulkan takes each entry compiled alone: in a module of several entries the pinned Slang fills the
+        -- draw index's copy only in the first entry that reads it (ADR 0051, chapter 05).
+        -- A file of one entry compiles to one module, <name>.spv, which is that entry's.
+        local function spirv_names(name, entries)
+            local result = {}
+            if #entries == 1 then
+                return result
+            end
+            for _, entry in ipairs(entries) do
+                table.insert(result, format("%s.%s.spv", name, entry.name))
+            end
+            return result
+        end
+        local produced, writers = {}, {}
+        for _, source in ipairs(sources) do
+            local name = path.basename(source)
+            local own = {name .. ".precision"}
+            for _, extension in ipairs(extensions) do
+                table.insert(own, name .. "." .. extension)
+            end
+            for _, output in ipairs(table.join(own, dxil_names(name, entries_of[source]),
+                                               spirv_names(name, entries_of[source]))) do
+                if writers[output:lower()] then
+                    os.raise("rojorhi.slang: %s and %s both write %s", writers[output:lower()], source, output)
+                end
+                writers[output:lower()] = source
+                produced[key(output)] = source
             end
         end
 
-        local outdir = path.join(target:targetdir(), "Shaders")
-        os.mkdir(outdir)
+        -- A record holds its policy lines, the target's full name among them, then one `output <file>` line for
+        -- each output its file wrote. Only lines ending in a newline are read, so a write cut short names no
+        -- output it did not finish.
+        local function read_record(record)
+            local policy, outputs, owner = {}, {}, nil
+            for line in io.readfile(record):gmatch("([^\n]*)\n") do
+                local output = line:match("^output (.+)$")
+                if output then
+                    table.insert(outputs, output)
+                elseif line ~= "" then
+                    owner = owner or line:match("^target (.+)$")
+                    table.insert(policy, line .. "\n")
+                end
+            end
+            return table.concat(policy), outputs, owner
+        end
+        -- A record is written under .partial/ and moved into place, so it is never seen half written. POSIX
+        -- rename replaces the old record in one step; Windows may refuse an existing destination, so it is
+        -- removed first there.
+        local function write_record(record, text)
+            local staging = path.join(partial, path.filename(record))
+            io.writefile(staging, text)
+            os.mv(staging, record, {force = is_host("windows")})
+        end
+        -- The listed outputs a record proves this rule wrote: each is rewritten before its record, so one newer
+        -- than the record was written since by another producer, another rule or target writing into Shaders/,
+        -- and is not this rule's to remove.
+        local function owned(record, outputs)
+            local result = {}
+            local written = os.mtime(record)
+            for _, output in ipairs(outputs) do
+                local file = path.join(outdir, output)
+                if output == path.filename(output) and output ~= "." and output ~= ".." and os.isfile(file)
+                   and os.mtime(file) <= written then
+                    table.insert(result, output)
+                end
+            end
+            return result
+        end
+        -- Before any compile or probe, each record of this target has every output it owns removed that no
+        -- current entry file writes, and the record of a file that is no longer an entry file goes with them.
+        for _, record in ipairs(os.files(path.join(outdir, "*.precision"))) do
+            local _, outputs, owner = read_record(record)
+            if owner == target:fullname() then
+                for _, output in ipairs(owned(record, outputs)) do
+                    if not produced[key(output)] then
+                        os.rm(path.join(outdir, output))
+                    end
+                end
+                if not produced[key(path.filename(record))] then
+                    os.rm(record)
+                end
+            end
+        end
+
         -- DXIL needs a DXC the compiler can load, so one known-good compile decides, once per build,
         -- whether DXIL is attempted at all. Without a DXC, slangc (v2026.14.1, macOS) exits non-zero
         -- with, among other lines: "error[E00100]: failed to load downstream compiler 'dxc'". Only
         -- this probe may turn a failure into a skip: when it succeeds, every DXIL failure on a real
         -- shader fails the build. A d3d12 configure has no skip: the probe failing fails the build.
-        local probe = path.join(outdir, "DxilProbe.slang")
+        local probe = path.join(partial, "DxilProbe.slang")
         io.writefile(probe, "[shader(\"compute\")]\n[numthreads(1, 1, 1)]\nvoid probeMain() {}\n")
         local dxil_available, probe_err = run_tool(slangc, "slangc", {probe, "-D", "ROJORHI_TARGET_HLSL",
             "-target", "dxil", "-entry", "probeMain", "-stage", "compute",
-            "-o", path.join(outdir, "DxilProbe.dxil")}, nil, true)
+            "-o", path.join(partial, "DxilProbe.dxil")}, nil, true)
         os.tryrm(probe)
-        os.tryrm(path.join(outdir, "DxilProbe.dxil"))
+        os.tryrm(path.join(partial, "DxilProbe.dxil"))
         if not dxil_available then
             local reason = probe_err:match("[^\n]*failed to load[^\n]*") or probe_err:match("[^\n]+") or "unknown"
             if get_config("rojorhi_backend") == "d3d12" then
@@ -297,13 +423,45 @@ rule("rojorhi.slang")
         for _, dir in ipairs(includedirs) do
             table.join2(include_args, {"-I", dir})
         end
-        -- Each file's record names the compiler, its version, the -I directories and both probes besides its
-        -- precision flags, so a probe that flips rebuilds every output of the file, not only those it gates.
+        -- Each file's record names the target, the compiler, its version, the -I directories and both probes
+        -- besides its precision flags, so a probe that flips rebuilds every output of the file, not only those it
+        -- gates.
         local version_out, version_err = os.iorunv(slangc, {"-version"})
         local version = ((version_out or "") .. (version_err or "")):trim()
-        local common_policy = format("slangc %s %s\nincludes %s\nmetallib %s\ndxil %s\n", path.absolute(slangc),
-                                     version, table.concat(include_args, " "), has_metal and "yes" or "no",
-                                     dxil_available and "yes" or "no")
+        -- The SPIR-V flags bind through the descriptor heaps (ADR 0051); the record names them, so a module built
+        -- under other bindings is rebuilt, whatever its time.
+        local spirv_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name",
+                             "-capability", "spvDescriptorHeapEXT"}
+        local common_policy = format("target %s\nslangc %s %s\nincludes %s\nmetallib %s\ndxil %s\nspirv %s\n",
+                                     target:fullname(), path.absolute(slangc), version, table.concat(include_args, " "),
+                                     has_metal and "yes" or "no", dxil_available and "yes" or "no",
+                                     table.concat(spirv_flags, " "))
+
+        -- A compile writes its outputs under .partial/, by the same names, and they replace the outputs only once
+        -- it succeeds; the outputs are removed first, so a failed compile leaves none. `compile` receives the
+        -- partial paths in the order of `outputs`. slangc (v2026.14.1) leaves an -o file untouched when its new
+        -- text is identical, which would keep it stale on every later build, so the partial paths are removed
+        -- too; os.rm raises when a file exists and cannot be removed.
+        local function staged(outputs, compile)
+            local paths = {}
+            for _, output in ipairs(outputs) do
+                os.rm(output)
+                local staging = path.join(partial, path.filename(output))
+                os.rm(staging)
+                table.insert(paths, staging)
+            end
+            local failure
+            try {function () compile(table.unpack(paths)) end, catch {function (errors) failure = errors end}}
+            if failure then
+                for _, staging in ipairs(paths) do
+                    os.tryrm(staging)
+                end
+                raise("%s", tostring(failure))
+            end
+            for index, output in ipairs(outputs) do
+                os.mv(paths[index], output)
+            end
+        end
         for _, source in ipairs(sources) do
             local name = path.basename(source)
             local entries = entries_of[source]
@@ -313,20 +471,61 @@ rule("rojorhi.slang")
             local base = table.join({source}, include_args, slang_args)
 
             -- No output's time says which flags built it, so the record does: a missing or different record
-            -- removes itself, then every output of the file, and the per-output checks below rebuild them all.
+            -- removes every name the file writes, and the per-output checks below rebuild them all.
             local record = path.join(outdir, name .. ".precision")
             local policy = common_policy .. format("fp-mode %s\ndxc %s\nmetal %s\n", table.concat(slang_args, " "),
                                                    table.concat(dxc_args, " "), table.concat(metal_args, " "))
-            local recorded = os.isfile(record) and io.readfile(record) == policy
+            local old_text, old_policy, kept = nil, "", {}
+            if os.isfile(record) then
+                local outputs
+                old_text = io.readfile(record)
+                old_policy, outputs = read_record(record)
+                kept = owned(record, outputs)
+            end
+            local recorded = old_policy == policy
             if not recorded then
-                os.rm(record)
-                for _, extension in ipairs({"metal", "metal.json", "spv", "hlsl", "nulllib", "metallib", "metal4lib",
-                                            "dxil", "d3d12lib"}) do
+                for _, extension in ipairs(extensions) do
                     os.rm(path.join(outdir, name .. "." .. extension))
                 end
-                for _, entry in ipairs(entries) do
-                    os.rm(path.join(outdir, format("%s.%s.dxil", name, entry.name)))
+                for _, output in ipairs(table.join(dxil_names(name, entries), spirv_names(name, entries))) do
+                    os.rm(path.join(outdir, output))
                 end
+            end
+            -- The outputs this build writes, by the probes; each is listed in the record before it is compiled.
+            local writes = table.join({name .. ".metal", name .. ".metal.json", name .. ".spv", name .. ".vklib",
+                                       name .. ".hlsl", name .. ".nulllib"}, spirv_names(name, entries))
+            if has_metal then
+                table.join2(writes, {name .. ".metallib", name .. ".metal4lib"})
+            end
+            if dxil_available then
+                table.join2(writes, dxil_names(name, entries))
+                table.insert(writes, name .. ".d3d12lib")
+            end
+            local function record_text(head, outputs)
+                local lines = {}
+                for _, output in ipairs(table.unique(outputs)) do
+                    table.insert(lines, "output " .. output .. "\n")
+                end
+                table.sort(lines)
+                return head .. table.concat(lines)
+            end
+            -- Before any compile the record lists what this build writes and what it still owns of its last
+            -- listing, so an output a build publishes before it fails is listed somewhere. Under another policy
+            -- the record starts `pending`, which matches no policy, so the next build resets the file again.
+            local listed = table.copy(writes)
+            for _, output in ipairs(kept) do
+                if produced[key(output)] == source and os.isfile(path.join(outdir, output)) then
+                    table.insert(listed, output)
+                end
+            end
+            local pending = record_text((recorded and "" or "pending\n") .. policy, listed)
+            if pending ~= old_text then
+                write_record(record, pending)
+            end
+            -- The record is rewritten after each output is published, so it is never older than an output it lists.
+            local function publish(outputs, compile)
+                staged(outputs, compile)
+                write_record(record, pending)
             end
             -- The source is named once, before its first stale output is rebuilt, so a no-op build prints none.
             local announced = false
@@ -343,59 +542,118 @@ rule("rojorhi.slang")
             -- is an error: every target keeps the source name.
             local msl = path.join(outdir, name .. ".metal")
             local reflection = path.join(outdir, name .. ".metal.json")
+            local reflection_built = false
             if stale(msl) or stale(reflection) then
-                clear(msl, reflection)
-                run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
-                    "-warnings-as-errors", "40100", "-reflection-json", reflection, "-o", msl}))
+                publish({msl, reflection}, function (msl_out, reflection_out)
+                    run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
+                        "-warnings-as-errors", "40100", "-reflection-json", reflection_out, "-o", msl_out}))
+                end)
+                reflection_built = true
             end
-            -- The SPIR-V module gives the shader library each entry's threadgroup size, by entry name; without
-            -- the flag a module with one entry names it `main`.
+            -- The file's SPIR-V module gives the Metal 4 and D3D12 libraries each entry's threadgroup size, by
+            -- entry name; without the flag a module with one entry names it `main`. Vulkan packages no part of it.
             local spv = path.join(outdir, name .. ".spv")
+            local spv_built = false
             if stale(spv) then
-                clear(spv)
-                run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_SPIRV", "-target", "spirv",
-                    "-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-o", spv}))
+                publish({spv}, function (spv_out)
+                    run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_SPIRV", "-target", "spirv"},
+                        spirv_flags, {"-o", spv_out}))
+                end)
+                spv_built = true
+            end
+            -- Each entry compiled alone is the module the Vulkan library carries for it, as for DXIL; a file of
+            -- one entry's module is already that.
+            local entry_args, entry_files = {}, {}
+            for _, entry in ipairs(entries) do
+                local module_file = #entries == 1 and spv or path.join(outdir, format("%s.%s.spv", name, entry.name))
+                if #entries > 1 and stale(module_file) then
+                    publish({module_file}, function (module_out)
+                        run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_SPIRV", "-target", "spirv",
+                            "-entry", entry.name, "-stage", entry.stage}, spirv_flags, {"-o", module_out}))
+                    end)
+                    spv_built = true
+                end
+                table.join2(entry_args, {"--spirv-entry", entry.name .. "=" .. module_file})
+                table.insert(entry_files, module_file)
+            end
+            -- The Vulkan library is each entry's module behind the header, with its drawid line. Times are whole
+            -- seconds, so a module or reflection this build republished repackages it whatever the times say.
+            local vklib = path.join(outdir, name .. ".vklib")
+            local vk_inputs = math.max(newest, os.mtime(reflection), os.mtime(spv), os.mtime(tool))
+            for _, module_file in ipairs(entry_files) do
+                vk_inputs = math.max(vk_inputs, os.mtime(module_file))
+            end
+            local vklib_built = false
+            if spv_built or reflection_built or not os.isfile(vklib) or os.mtime(vklib) < vk_inputs then
+                publish({vklib}, function (vklib_out)
+                    run(python, "shader_library", table.join({tool, "--format", "vulkan", "--module", module,
+                        "--reflection", reflection, "--spirv", spv}, entry_args, {"--out", vklib_out}))
+                end)
+                vklib_built = true
             end
             -- HLSL has no single-output form for several entries, so its text is the compiler's
             -- standard output, which holds every entry of the file.
             local hlsl = path.join(outdir, name .. ".hlsl")
             if stale(hlsl) then
-                run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "hlsl",
-                    "-profile", "sm_6_6"}), hlsl)
+                publish({hlsl}, function (hlsl_out)
+                    run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "hlsl",
+                        "-profile", "sm_6_6"}), hlsl_out)
+                end)
             end
-            -- The Null library lists the reflection's entries, in the order the other two libraries use.
+            -- The Null library lists the reflection's entries, in the order the other two libraries use, with the
+            -- Vulkan library's drawid line, from the same SPIR-V modules. Its packaging, which runs on every host, also
+            -- warns from the MSL of each mesh output that a fragment stage cannot read on Metal 4 (chapter 05 part 3).
+            -- Times are whole seconds, so the MSL, reflection or a module this build republished repackages it whatever
+            -- the times say, and so does an MSL of the library's own second, which a build stopped between the two, or
+            -- an MSL replaced from outside, can leave behind. A Vulkan library this build repackaged repackages it too,
+            -- so a module replaced in the library's own second cannot leave the two drawid lines apart.
             local nulllib = path.join(outdir, name .. ".nulllib")
-            if not os.isfile(nulllib) or os.mtime(nulllib) < math.max(newest, os.mtime(reflection), os.mtime(tool)) then
-                run(python, "shader_library", {tool, "--format", "null", "--module", module,
-                    "--reflection", reflection, "--out", nulllib})
+            if spv_built or reflection_built or vklib_built or not os.isfile(nulllib) or os.mtime(nulllib) < vk_inputs
+                    or os.mtime(nulllib) <= os.mtime(msl) then
+                publish({nulllib}, function (nulllib_out)
+                    run(python, "shader_library", table.join({tool, "--format", "null", "--module", module,
+                        "--reflection", reflection, "--spirv", spv, "--msl", msl}, entry_args, {"--out", nulllib_out}))
+                end)
             end
 
             if has_metal then
                 -- ADR 0010's floor is macOS 26; without the flag the AIR targets the host SDK's version.
                 local lib = path.join(outdir, name .. ".metallib")
+                local lib_built = false
                 if stale(lib) then
-                    clear(lib)
-                    run("xcrun", "metal", table.join({"-sdk", "macosx", "metal", "-std=metal4.0",
-                        "-mmacosx-version-min=26.0"}, metal_args, {"-o", lib, msl}))
+                    publish({lib}, function (lib_out)
+                        run("xcrun", "metal", table.join({"-sdk", "macosx", "metal", "-std=metal4.0",
+                            "-mmacosx-version-min=26.0"}, metal_args, {"-o", lib_out, msl}))
+                    end)
+                    lib_built = true
                 end
+                -- As for the Vulkan library, an input this build republished repackages it whatever the times say,
+                -- so the MSL and metallib it reads are always the ones the packaging checked.
                 local library = path.join(outdir, name .. ".metal4lib")
-                local inputs = math.max(newest, os.mtime(lib), os.mtime(reflection), os.mtime(spv), os.mtime(tool))
-                if not os.isfile(library) or os.mtime(library) < inputs then
-                    run(python, "shader_library", {tool, "--module", module, "--reflection", reflection,
-                        "--spirv", spv, "--metallib", lib, "--out", library})
+                local inputs = math.max(newest, os.mtime(lib), os.mtime(msl), os.mtime(reflection), os.mtime(spv),
+                                        os.mtime(tool))
+                if lib_built or reflection_built or spv_built or not os.isfile(library)
+                        or os.mtime(library) < inputs then
+                    publish({library}, function (library_out)
+                        run(python, "shader_library", {tool, "--module", module, "--reflection", reflection,
+                            "--spirv", spv, "--msl", msl, "--metallib", lib, "--out", library_out})
+                    end)
                 end
             end
 
             -- DXIL needs an entry and stage per output; a failure here is a real error. Each entry's DXIL
             -- then goes into the shader library, in the order of the reflection.
-            local dxil_args, dxil_files = {}, {}
+            local dxil_args, dxil_files, dxil_built = {}, {}, false
             for _, entry in ipairs(entries) do
                 local dxil = path.join(outdir, #entries == 1 and (name .. ".dxil")
                                        or format("%s.%s.dxil", name, entry.name))
                 if dxil_available and stale(dxil) then
-                    clear(dxil)
-                    run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "dxil",
-                        "-profile", "sm_6_6", "-entry", entry.name, "-stage", entry.stage, "-o", dxil}, dxc_args))
+                    publish({dxil}, function (dxil_out)
+                        run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "dxil",
+                            "-profile", "sm_6_6", "-entry", entry.name, "-stage", entry.stage, "-o", dxil_out},
+                            dxc_args))
+                    end)
+                    dxil_built = true
                 end
                 table.insert(dxil_args, "--dxil")
                 table.insert(dxil_args, entry.name .. "=" .. dxil)
@@ -407,14 +665,19 @@ rule("rojorhi.slang")
                 for _, dxil in ipairs(dxil_files) do
                     inputs = math.max(inputs, os.mtime(dxil))
                 end
-                if not os.isfile(library) or os.mtime(library) < inputs then
-                    run(python, "shader_library", table.join({tool, "--format", "d3d12", "--module", module,
-                        "--reflection", reflection, "--spirv", spv}, dxil_args, {"--out", library}))
+                if dxil_built or reflection_built or spv_built or not os.isfile(library)
+                        or os.mtime(library) < inputs then
+                    publish({library}, function (library_out)
+                        run(python, "shader_library", table.join({tool, "--format", "d3d12", "--module", module,
+                            "--reflection", reflection, "--spirv", spv}, dxil_args, {"--out", library_out}))
+                    end)
                 end
             end
-            -- Every compile above raised on failure, so the outputs on disk were all built under this policy.
-            if not recorded then
-                io.writefile(record, policy)
+            -- Every compile above raised on failure, so the outputs on disk were all built under this policy, and
+            -- the record, which holds the pending text now, is rewritten to list exactly them.
+            local final = record_text(policy, writes)
+            if final ~= pending then
+                write_record(record, final)
             end
         end
 
@@ -439,8 +702,9 @@ rule("rojorhi.slang")
                 known[name] = true
             end
             local backend = get_config("rojorhi_backend")
-            local embed_format = (backend == "metal4" or backend == "d3d12") and backend or "null"
-            local extension = "." .. embed_format .. "lib"
+            local embed_format = (backend == "metal4" or backend == "d3d12" or backend == "vulkan") and backend or "null"
+            -- A Vulkan library is a .vklib (chapter 05); every other format names its file after itself.
+            local extension = embed_format == "vulkan" and ".vklib" or ("." .. embed_format .. "lib")
             local embed_tool = path.join(root, "Tools", "embed_library.py")
             assert(os.isfile(embed_tool), format("rojorhi.slang: %s is missing", embed_tool))
             local args = {embed_tool, "--out", path.join(config.builddir(), "rojorhi", target:name(), embed),

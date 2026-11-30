@@ -10,7 +10,7 @@ using namespace rojoRHI;
 
 TEST_CASE("the Null device reports every optional feature and the floor name Null", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Capabilities& caps = device.capabilities();
     CHECK(caps.adapterName == "Null");
     CHECK(caps.floorName == "Null");
@@ -33,7 +33,7 @@ TEST_CASE("the Null device reports every optional feature and the floor name Nul
 
 TEST_CASE("the Null limits are the Floor column of the reference", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Capabilities& caps = device.capabilities();
     const Limits& limits = caps.limits;
     CHECK(caps.maxViews == 996'926);
@@ -68,7 +68,7 @@ TEST_CASE("the Null limits are the Floor column of the reference", "[null]")
 
 TEST_CASE("a Null device with validation selected is created in Debug and unsupported in Release", "[null]")
 {
-    Result<Device> created = createDevice({ .validation = true });
+    Result<Device> created = createDevice({ .validation = true, .pipelineCacheData = false });
 #ifdef NDEBUG
     CHECK_FALSE(created.has_value());
 #else

@@ -58,6 +58,60 @@ namespace rojoRHI::core {
         m_values.emplace_back(value, clock);
     }
 
+    void FenceClocks::noteSignalled(QueueType queue, uint64_t position, uint64_t value)
+    {
+        const uint64_t before = m_last.has_value() ? m_last->value : m_initial;
+        m_last = Signal{ .queue = queue, .position = position, .value = value, .before = before };
+        m_ownWaits = {};
+        m_ownObserved = false;
+    }
+
+    void FenceClocks::noteWait(QueueType queue, uint64_t value, uint64_t position)
+    {
+        uint64_t& earliest = m_ownWaits[static_cast<size_t>(queue)];
+        if (m_last.has_value() && value > m_last->before && earliest == 0)
+        {
+            earliest = position;
+        }
+    }
+
+    void FenceClocks::noteObserved(uint64_t value)
+    {
+        if (m_last.has_value() && value > m_last->before)
+        {
+            m_ownObserved = true;
+        }
+    }
+
+    bool FenceClocks::orderedAfterLast(QueueType queue, const Clock& ordered) const
+    {
+        if (!m_last.has_value() || m_last->queue == queue || m_ownObserved)
+        {
+            return true;
+        }
+        // A later submission on the signal's queue takes a greater position than the signalling one, whose own signals all
+        // carry its position.
+        if (covers(ordered, m_last->queue, m_last->position + 1))
+        {
+            return true;
+        }
+        for (size_t other = 0; other < m_ownWaits.size(); ++other)
+        {
+            const uint64_t earliest = m_ownWaits[other];
+            // Queue order carries a wait on `queue` itself; another queue's reaches this one through the clocks.
+            if (earliest != 0 && (other == static_cast<size_t>(queue) || covers(ordered, static_cast<QueueType>(other), earliest)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::optional<FenceClocks::Signal> FenceClocks::lastSignal() const
+    {
+        return m_last;
+    }
+
     void FenceClocks::prune(const Clock& host)
     {
         // The stored meets rise along the list, since each is at most the next, so the values the host clock covers are a

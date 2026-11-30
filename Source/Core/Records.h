@@ -100,6 +100,9 @@ namespace rojoRHI::core {
     {
         std::string name;
         ShaderStage stage = ShaderStage::Vertex;
+        // The library's `drawid` line names the entry, or the library has no line and was packaged before 1.1, which
+        // takes every vertex, task and mesh entry to read the draw identifier (chapter 05 part 4).
+        bool readsDrawId = true;
     };
 
     struct ShaderLibraryRecord
@@ -128,6 +131,7 @@ namespace rojoRHI::core {
         uint32_t blendMask = 0; // Bit `i` is set when color target `i` blends.
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil face operation is not `Keep`.
+        bool readsDrawId = false;  // The vertex, task or mesh entry may read the draw identifier; never a compute pipeline.
         ListReferences refs = {};
         void* native = nullptr;
     };
@@ -181,7 +185,8 @@ namespace rojoRHI::core {
         Format motion = Format::RG16Float;
         Format outputFormat = Format::RGBA16Float;
         UpscalerFlags flags = UpscalerFlags::None;
-        FrameStamp lastFrame; // The frame of the latest upscale.
+        Extent2D minInputContent = { 1, 1 }; // Set by the backend at creation; `Device::minInputContent` returns it.
+        FrameStamp lastFrame;                // The frame of the latest upscale.
         ListReferences refs = {};
         void* native = nullptr;
     };

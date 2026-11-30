@@ -319,7 +319,108 @@ TEST_CASE("AbiFragment adds the record's drawId", "[conformance]")
     CHECK(wrong == 0);
 }
 
-TEST_CASE("AbiMesh runs its task and mesh entries directly and indirectly under the validation layer", "[conformance]")
+TEST_CASE("AbiMesh's portable mesh entry covers exactly the pixels of the draws' identifiers", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    // The direct draw runs on every device; the indirect forms only where the device reports meshTasksIndirect.
+    const bool indirect = kit.device.capabilities().meshTasksIndirect;
+    constexpr uint32_t kEdge = 16;
+    const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");
+    const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
+    const Pipeline pipeline = *kit.device.createPipeline(
+        GraphicsPipelineDesc{ .task = { library, "taskMain" },
+                              .mesh = { library, "meshPortableMain" },
+                              .fragment = { library, "fragmentMain" },
+                              .colors = targets,
+                              .label = "test.abiMeshPortable" }
+    );
+    // Groups beyond the first carry the same identifier, so they cover the same pixel: a draw shows as one pixel. The
+    // fifth record, alone, is pixel (5, 2), so a decode that kept only the row would show.
+    const std::array<DrawMeshTasksIndirectArgs, 5> records{
+        DrawMeshTasksIndirectArgs{ .drawId = 3, .x = 1, .y = 1, .z = 1 },  DrawMeshTasksIndirectArgs{ .drawId = 5, .x = 2, .y = 1, .z = 1 },
+        DrawMeshTasksIndirectArgs{ .drawId = 7, .x = 1, .y = 2, .z = 1 },  DrawMeshTasksIndirectArgs{ .drawId = 9, .x = 1, .y = 1, .z = 2 },
+        DrawMeshTasksIndirectArgs{ .drawId = 37, .x = 1, .y = 1, .z = 1 },
+    };
+    const Buffer args = kit.buffer(sizeof(records), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(records)));
+    const uint32_t three = 3;
+    const Buffer count = kit.buffer(sizeof(three), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&three, 1)));
+    enum class Form : uint8_t
+    {
+        Direct,
+        Indirect,
+        Counted,
+        LoneIndirect,
+        LoneCounted,
+    };
+    struct Case
+    {
+        Form form;
+        std::string_view name;
+        std::vector<uint32_t> covered;
+    };
+    std::vector<Case> cases{ Case{ Form::Direct, "direct", { 0 } } };
+    if (indirect)
+    {
+        cases.push_back(Case{ Form::Indirect, "indirect", { 3, 5, 7, 9 } });
+        cases.push_back(Case{ Form::Counted, "counted", { 3, 5, 7 } });
+        cases.push_back(Case{ Form::LoneIndirect, "a lone record", { 37 } });
+        cases.push_back(Case{ Form::LoneCounted, "a lone counted record", { 37 } });
+    }
+    const Addr lone = kit.device.address(args, 4 * sizeof(DrawMeshTasksIndirectArgs));
+    std::vector<Texture> drawn;
+    CommandList list = kit.list(QueueType::Graphics, "test.abiMeshPortable");
+    for (const Case& form : cases)
+    {
+        const Texture target = *kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        );
+        drawn.push_back(target);
+        const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+        test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kEdge, kEdge }, .label = "test.pass" });
+        list.setPipeline(pipeline);
+        list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+        list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
+        switch (form.form)
+        {
+        case Form::Direct: list.drawMeshTasks(2, 1, 1); break;
+        case Form::Indirect: list.drawMeshTasksIndirect(kit.device.address(args), 4); break;
+        case Form::Counted: list.drawMeshTasksIndirect(kit.device.address(args), 4, kit.device.address(count)); break;
+        case Form::LoneIndirect: list.drawMeshTasksIndirect(lone, 1); break;
+        case Form::LoneCounted: list.drawMeshTasksIndirect(lone, 1, kit.device.address(count)); break;
+        }
+        list.endRenderPass();
+        test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+    }
+    kit.run(std::array{ list });
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        const Case& form = cases[i];
+        INFO(form.name);
+        const std::vector<std::byte> bytes = kit.readTexture(drawn[i], TextureRegion{ .extent = { kEdge, kEdge, 1 } }, Format::RGBA8Unorm);
+        REQUIRE(bytes.size() == size_t{ kEdge } * kEdge * 4);
+        std::vector<uint32_t> covered;
+        uint32_t partial = 0;
+        for (uint32_t pixel = 0; pixel < kEdge * kEdge; ++pixel)
+        {
+            uint32_t value = 0;
+            std::memcpy(&value, &bytes[size_t{ pixel } * 4], sizeof(value));
+            if (value == 0xFFFFFFFFu)
+            {
+                covered.push_back(pixel);
+            }
+            else if (value != 0)
+            {
+                ++partial;
+            }
+        }
+        CHECK(covered == form.covered);
+        CHECK(partial == 0);
+    }
+}
+
+TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under the validation layer", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
@@ -328,8 +429,10 @@ TEST_CASE("AbiMesh runs its task and mesh entries directly and indirectly under 
         SKIP("the device does not report meshTasksIndirect, so drawMeshTasksIndirect cannot be recorded");
     }
     const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");
-    // No fragment entry and no depth format: rasterization is off, so the entries store nothing observable, and the case
-    // checks that every form runs to completion with no validation error.
+    // `meshMain` calls `rojoRHI::drawId` under a task stage, the form ADR 0051 deprecates: Metal 4 and D3D12 run it, and
+    // the Vulkan backend's case that refuses it belongs to that backend. No fragment entry and no depth format:
+    // rasterization is off, so the entries store nothing observable, and the case checks that every form runs to
+    // completion with no validation error.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
     const Pipeline pipeline = *kit.device.createPipeline(
         GraphicsPipelineDesc{ .task = { library, "taskMain" }, .mesh = { library, "meshMain" }, .colors = targets, .label = "test.abiMesh" }

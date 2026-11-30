@@ -244,7 +244,7 @@ TEST_CASE("a buffer destroyed and created again in its slot starts with no hazar
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false });
     const BufferDesc desc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" };
     const Buffer first = *device.createBuffer(desc);
     device.beginFrame();

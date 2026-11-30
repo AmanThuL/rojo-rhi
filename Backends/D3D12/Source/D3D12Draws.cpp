@@ -58,16 +58,15 @@ namespace rojoRHI {
     } // namespace d3d12
 
     namespace {
-        // Also writes 0 to the draw-record constant b1, which `rojoRHI::drawId` reads for a direct draw, unless the
-        // native list holds 0 there: after acquisition it holds no value; after an indirect draw the runtime has reset it
-        // to 0, so that write is redundant but kept.
+        // Also writes 0 to the draw-record constant b1, which `rojoRHI::drawId` reads for a direct draw, when the native
+        // list holds no value there, after a root signature was set; after an indirect draw the runtime has set it to 0.
         void prepareDirect(CommandListImpl& list)
         {
             d3d12::flushGraphics(list, d3d12::kDirectDrawDirty);
         }
     } // namespace
 
-    void CommandList::draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, uint32_t firstInstance)
+    void CommandList::draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, uint32_t firstInstance) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::draw(list.core, vertices, instances);
@@ -83,7 +82,7 @@ namespace rojoRHI {
 
     void CommandList::drawIndexed(
         Buffer indices, IndexType type, uint32_t count, uint32_t instances, uint32_t firstIndex, int32_t baseVertex, uint32_t firstInstance
-    )
+    ) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndexed(list.core, indices, type, count, instances, firstIndex);
@@ -98,7 +97,7 @@ namespace rojoRHI {
         core::noteNativeCall(list.core);
     }
 
-    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z)
+    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawMeshTasks(list.core, x, y, z);

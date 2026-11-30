@@ -14,7 +14,7 @@ using namespace rojoRHI;
 
 TEST_CASE("a buffer without a label is recorded as rojorhi.buffer.unnamed", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 8 });
     const auto found = core::coreOf(device).pool<Buffer>().lookup(buffer);
     REQUIRE(found.record != nullptr);
@@ -24,7 +24,7 @@ TEST_CASE("a buffer without a label is recorded as rojorhi.buffer.unnamed", "[co
 
 TEST_CASE("a buffer's record keeps its label, size, memory and usage", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 96, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
     const auto found = core::coreOf(device).pool<Buffer>().lookup(buffer);
     REQUIRE(found.record != nullptr);
@@ -37,7 +37,7 @@ TEST_CASE("a buffer's record keeps its label, size, memory and usage", "[core]")
 
 TEST_CASE("a buffer's record keeps the length of its initial data, also for a Gpu buffer", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::byte bytes[12] = {};
     const Buffer gpu = *device.createBuffer({ .size = 64 }, bytes);
     const Buffer none = *device.createBuffer({ .size = 64 });

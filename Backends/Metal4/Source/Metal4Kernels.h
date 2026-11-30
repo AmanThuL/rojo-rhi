@@ -51,13 +51,15 @@ namespace rojoRHI::metal4 {
     // One dispatch covers one mip of the range.
     struct ClearParams
     {
-        float color[4];     // Red to alpha; a storage format converts it as a shader write does.
+        // Red to alpha, as the bits of four floats, which a storage format converts as a shader write does, or of four
+        // unsigned integers, which the unsigned kernels write unchanged.
+        uint32_t color[4];
         uint32_t baseLayer; // Counting faces for cube types; 0 for a 3D texture.
         uint32_t mip;
         uint32_t width;
         uint32_t height;      // 1 for 1D types.
         uint32_t layers;      // Or the mip's depth for a 3D texture.
-        uint32_t reserved[3]; // Pads to the size of the Metal counterpart, whose `float4` aligns it to 16 bytes.
+        uint32_t reserved[3]; // Pads to the size of the Metal counterpart, whose `uint4` aligns it to 16 bytes.
     };
     // The clear kernels declare the same struct in Metal4Clear.metal; the two must keep this size and member order.
     static_assert(sizeof(ClearParams) == 48);
@@ -148,8 +150,10 @@ namespace rojoRHI::metal4 {
     {
         MTL::Library* library = nullptr; // Labelled `rojorhi.kernels`.
         MTL::ComputePipelineState* fill = nullptr;
-        // One pipeline per `ClearKernel`.
+        // One pipeline per `ClearKernel`, writing `float` texels.
         std::array<MTL::ComputePipelineState*, kClearKernelCount> clear = {};
+        // One pipeline per `ClearKernel`, writing `uint` texels, for the unsigned-integer formats.
+        std::array<MTL::ComputePipelineState*, kClearKernelCount> clearUint = {};
         // Each command binds the reserved buffers on the vertex and fragment stages.
         MTL::ComputePipelineState* encodeDraw = nullptr;
         MTL::ComputePipelineState* encodeIndexed = nullptr;

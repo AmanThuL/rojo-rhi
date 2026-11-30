@@ -13,7 +13,7 @@ using namespace rojoRHI;
 
 TEST_CASE("Auto on Null resolves to MetalFX and the record stores the resolved kind", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 16, 16 } });
     CHECK(core::coreOf(device).pool<Upscaler>().lookup(upscaler).record->kind == UpscalerKind::MetalFX);
     destroyDevice(device);
@@ -21,7 +21,7 @@ TEST_CASE("Auto on Null resolves to MetalFX and the record stores the resolved k
 
 TEST_CASE("Null creates every concrete upscaler kind", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const UpscalerKind kind : { UpscalerKind::MetalFX, UpscalerKind::DLSS, UpscalerKind::FSR, UpscalerKind::XeSS })
     {
         const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { 8, 8 }, .output = { 16, 16 } });

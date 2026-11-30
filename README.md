@@ -224,6 +224,10 @@ xmake f -m debug -y --rojorhi_backend=null
 xmake test RojoRHITests/contract
 ```
 
+A consumer's own CMake project can add RojoRHI from a release tree instead, with
+`add_subdirectory` or FetchContent. The CMake build compiles the library alone, on the Null
+backend so far; [the CMake guide](docs/guides/cmake-consumer.md) gives both forms and the options.
+
 Examples fetch GLFW, so they are opt-in: `xmake f --rojorhi_examples=y`, then
 `xmake run 01_HelloCompute`. See [`Examples/README.md`](Examples/README.md).
 

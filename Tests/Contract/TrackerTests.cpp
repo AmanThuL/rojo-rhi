@@ -81,7 +81,7 @@ TEST_CASE("the tracker carries layouts from one submission to the next", "[contr
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     const Texture texture =
         *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" });
     // A fence orders the Compute transition after the Graphics one (VU-rojo-queue-0005).
@@ -113,7 +113,7 @@ TEST_CASE("lists are judged in queue submission order, not in the order they wer
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     const Texture texture =
         *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" });
     device.beginFrame();
@@ -152,7 +152,7 @@ TEST_CASE("each acquire of a swapchain image starts a chain from Undefined", "[c
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .imageCount = 2, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     // Three frames reuse an image of two: its second acquire starts from Undefined again, though it was left in Present.
@@ -180,7 +180,7 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     device.beginFrame();
     // Each thread creates, transitions, submits and destroys its own textures, so every layout chain is correct whatever
     // order the two queues' submissions interleave in.
@@ -344,7 +344,7 @@ TEST_CASE("a declared read passes in each layout a read through any view permits
 TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present is presented", "[contract]")
 {
 #ifndef NDEBUG
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();

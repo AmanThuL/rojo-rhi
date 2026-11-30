@@ -9,6 +9,11 @@ local metalcpp_commit = "c595afef4a5dc388f4047cd0c69f9e7f9468d9ed"
 -- Dear ImGui, the docking branch (1.93.0 WIP), at the same commit as the consumer's pin. It is test-only: the
 -- adapter's cases compile its core files, and nothing else links it. Git verifies the commit.
 local imgui_pin = "83f668625ad45364de71d385aeb6a5dd04bee02e"
+-- The Vulkan headers a vulkan build compiles against, fetched on Windows by the commit of tag v1.4.363, the header
+-- version of the Vulkan SDK the floor was measured with (ADR 0050). Git verifies the commit. The backend links no Vulkan
+-- library, so a build needs no SDK.
+local vulkan_headers_tag = "v1.4.363"
+local vulkan_headers_pin = "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
 -- Every downloaded archive is checked by its SHA-256 before anything is extracted from it, and the
 -- Slang compiler binary is checked again by its own hash after extraction. metal-cpp is pinned by
 -- commit, which git verifies.
@@ -18,6 +23,17 @@ local slang_macos_archive_sha256 = "2976c3a9a6f4d77b5734d00b5d841d1ff087d9965d90
 -- The Windows archive's compiler, checked by the hash of bin/slangc.exe.
 local slang_windows_sha256 = "b9f786a651569aa4f968e4014d04b6e2f4f1a6c9584f47ea9f4ccc841fdeeeeb"
 local slang_windows_archive_sha256 = "5ed0a59d650a0af0aca45d5db4e083b3d8fb5cea05748747dd95dfbe9c580658"
+-- The Linux x86-64 archive's compiler, checked by the hash of bin/slangc and of the two libraries a compile loads from
+-- the archive: the one slangc links and the GLSL module it opens for every target. Linux hosts no backend; the Null
+-- backend builds there and its shader rule needs Slang, the only pin a Linux host fetches.
+local slang_linux_files = {
+    {path = "bin/slangc", sha256 = "a77714aea1b997c7919c7796066f207e10a8a9cbff3fdff56c6aadd51f26fc3d"},
+    {path = "lib/libslang-compiler.so.0.2026.14.1",
+     sha256 = "b1090648853ef4ca4a7e76b329572030d595587af4a707cb4cf27d6d9543958a"},
+    {path = "lib/libslang-glsl-module-2026.14.1.so",
+     sha256 = "70f720815d5a0fbcfb37318b3732e6dd2e8d3623b1270966411c06cd058fb8c8"},
+}
+local slang_linux_archive_sha256 = "d7c02e044b5f2f4ceb8e220a2cf8f7d053418db1877da2656fb59e1ce545f8dd"
 -- The shader compiler Slang loads to produce DXIL on Windows, placed beside slangc.exe.
 local dxc_pin    = "v1.9.2607"
 local dxc_archive = "dxc_2026_07_29.zip"
@@ -56,6 +72,56 @@ local fidelityfx_files = {
     {from = "Kits/FidelityFX/docs/license.md", to = "license.md",
      sha256 = "6757f2fec461238da6f84f83536ec195e8c036b1773a06f6f34301b9ed8c0963"},
 }
+-- Fetched only with --rojorhi_dlss=y: the DLSS SDK's NGX headers, the NGX static libraries the D3D12 backend links (static
+-- and dynamic CRT, release and debug CRT), the release DLSS runtime a D3D12 executable loads from beside itself, and
+-- NVIDIA's licence: raw files of the tag (commit 9981c6350dc58c0ce21f024fd65e31e851c31689), each checked by the SHA-256
+-- of the file downloaded. NGX finds the driver's NGX core itself; the DLL is NVIDIA's signed binary, under the licence in
+-- LICENSE.txt.
+local dlss_pin = "v310.9.16"
+local dlss_files = {
+    {from = "include/nvsdk_ngx.h", to = "include/nvsdk_ngx.h",
+     sha256 = "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848"},
+    {from = "include/nvsdk_ngx_defs.h", to = "include/nvsdk_ngx_defs.h",
+     sha256 = "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e"},
+    {from = "include/nvsdk_ngx_params.h", to = "include/nvsdk_ngx_params.h",
+     sha256 = "943bc8cc5cdae03b6303016fbad3183636f2335ae27a2d18776798c3b4efabbc"},
+    {from = "include/nvsdk_ngx_helpers.h", to = "include/nvsdk_ngx_helpers.h",
+     sha256 = "5bcbadfe7478b802cf6d3aca4dc5ddd7d0889b99726e69c63f9e9bd555f44471"},
+    {from = "include/nvsdk_ngx_helpers_d3d.h", to = "include/nvsdk_ngx_helpers_d3d.h",
+     sha256 = "ec75224f36ed6580baaf250fa83620405ad81a1d98c2c436654a0c9cf6a6b8ba"},
+    {from = "include/nvsdk_ngx_helpers_cuda.h", to = "include/nvsdk_ngx_helpers_cuda.h",
+     sha256 = "f2851a76107bdf4fbcb7b261f3c35573c312d8ecb4bc18fb02d9e2cec7705042"},
+    {from = "lib/Windows_x86_64/x64/nvsdk_ngx_s.lib", to = "lib/nvsdk_ngx_s.lib",
+     sha256 = "7b9a5239c1145af5f645ab472aa066f9ea79db36ac819562312aae69d65f3765"},
+    {from = "lib/Windows_x86_64/x64/nvsdk_ngx_s_dbg.lib", to = "lib/nvsdk_ngx_s_dbg.lib",
+     sha256 = "d4beb60cfd83468ea1f58ac885c3e826011a1199e358ba159e7fa0604ace290e"},
+    {from = "lib/Windows_x86_64/x64/nvsdk_ngx_d.lib", to = "lib/nvsdk_ngx_d.lib",
+     sha256 = "bc43df9ec032004fde681d3e3afd01cde239e03a0125b822e88674c84287f99c"},
+    {from = "lib/Windows_x86_64/x64/nvsdk_ngx_d_dbg.lib", to = "lib/nvsdk_ngx_d_dbg.lib",
+     sha256 = "3f804d50b0323baa2c4976c4c94e2454c4a3f9c6c04e7d1f2302392d5add0009"},
+    {from = "lib/Windows_x86_64/rel/nvngx_dlss.dll", to = "bin/nvngx_dlss.dll",
+     sha256 = "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"},
+    {from = "LICENSE.txt", to = "LICENSE.txt",
+     sha256 = "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0"},
+}
+-- Fetched only with --rojorhi_xess=y: the XeSS SDK's API headers, the XeSS runtime a D3D12 executable loads from beside
+-- itself, Intel's licence and the third-party notices it names: raw files of the tag (commit
+-- 8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0), each checked by the SHA-256 of the file downloaded. The headers keep their
+-- layout under xess/, which xess_d3d12.h's include of xess.h needs; the DLL is Intel's signed binary, under the licence in
+-- LICENSE.txt.
+local xess_pin = "v3.0.2"
+local xess_files = {
+    {from = "inc/xess/xess.h", to = "include/xess/xess.h",
+     sha256 = "98dc435f5aed252d83a161fc1f86223f20c67eb863214fe3b5cb215a3f6e3319"},
+    {from = "inc/xess/xess_d3d12.h", to = "include/xess/xess_d3d12.h",
+     sha256 = "a582a60c3e39ee6fd6aa4871e23082cfb5ec510f98a19fc04acf7a7edb2f6b6c"},
+    {from = "bin/libxess.dll", to = "bin/libxess.dll",
+     sha256 = "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"},
+    {from = "LICENSE.txt", to = "LICENSE.txt",
+     sha256 = "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df"},
+    {from = "third-party-programs.txt", to = "third-party-programs.txt",
+     sha256 = "e8d8899dbfc4de0e8ca25560be9358e03c1405d7c956d20a1838c3c709b9b51c"},
+}
 
 task("setup")
     -- An explicit (even empty) options table is required for -P to work with this task: a
@@ -65,6 +131,7 @@ task("setup")
     on_run(function ()
         import("net.http")
         import("utils.archive")
+        import("core.project.config")
         local thirdparty = path.join(os.projectdir(), "ThirdParty")
 
         -- Downloads a pinned archive and checks its SHA-256 before extracting it. Returns false when
@@ -177,9 +244,38 @@ task("setup")
         end
         fetch_imgui()
 
+        -- Fetches the Vulkan headers by commit and checks that the checkout is unmodified. The fetch runs in a staging
+        -- directory that replaces ThirdParty/vulkan-headers only once its commit is checked out, so an interrupted fetch
+        -- leaves nothing a later run would trust, and that run fetches again.
+        local function fetch_vulkan_headers()
+            local headers = path.join(thirdparty, "vulkan-headers")
+            if not os.isdir(path.join(headers, ".git")) then
+                local staging = path.join(thirdparty, ".fetch-vulkan-headers")
+                os.tryrm(staging)
+                os.mkdir(staging)
+                os.execv("git", {"-C", staging, "init", "-q"})
+                os.execv("git", {"-C", staging, "remote", "add", "origin", "https://github.com/KhronosGroup/Vulkan-Headers.git"})
+                os.execv("git", {"-C", staging, "fetch", "--depth", "1", "origin", vulkan_headers_pin})
+                os.execv("git", {"-C", staging, "checkout", "-q", "FETCH_HEAD"})
+                os.tryrm(headers)
+                os.mv(staging, headers)
+            end
+            local head = os.iorunv("git", {"-C", headers, "rev-parse", "HEAD"}):trim()
+            assert(head == vulkan_headers_pin, format("%s is at %s; expected %s", headers, head, vulkan_headers_pin))
+            local clean = try {function () os.iorunv("git", {"-C", headers, "diff", "--quiet", "HEAD", "--"}); return true end}
+            assert(clean, format("%s has modified files; restore them with git checkout, or delete the directory and run "
+                                 .. "xmake setup again", headers))
+        end
+
         if is_host("windows") then
             -- Slang and the D3D12 runtime are fetched on Windows: the shader checks need Slang and
-            -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP.
+            -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP. A vulkan
+            -- build compiles against the Vulkan headers, fetched only where the tree has that backend: the public
+            -- export leaves it out (#431).
+            local has_vulkan = os.isdir(path.join(os.projectdir(), "Backends/Vulkan"))
+            if has_vulkan then
+                fetch_vulkan_headers()
+            end
             local agility_url = format("https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/%s/microsoft.direct3d.d3d12.%s.nupkg",
                                        agility_pin, agility_pin)
             local agility_extract = fetch_pin("agility", agility_url, agility_sha256, format("agility-%s.zip", agility_pin),
@@ -209,6 +305,26 @@ task("setup")
             local fidelityfx_fetched = fetch_files("fidelityfx", fidelityfx_url, fidelityfx_files)
             if fidelityfx_fetched > 0 then
                 print("fidelityfx %s: %d files fetched, each matched its SHA-256", fidelityfx_pin, fidelityfx_fetched)
+            end
+            -- DLSS and XeSS are fetched only for a configure that opted into them, --rojorhi_dlss=y or --rojorhi_xess=y;
+            -- fetching is accepting the SDK's licence, so a default setup fetches neither.
+            config.load()
+            local fetched_sdks = {}
+            if config.get("rojorhi_dlss") then
+                local dlss_fetched = fetch_files("dlss", format("https://raw.githubusercontent.com/NVIDIA/DLSS/%s", dlss_pin), dlss_files)
+                if dlss_fetched > 0 then
+                    print("dlss %s: %d files fetched, each matched its SHA-256", dlss_pin, dlss_fetched)
+                end
+                table.insert(fetched_sdks, "dlss " .. dlss_pin)
+                print("dlss licence, accepted by --rojorhi_dlss=y: %s", path.join(thirdparty, "dlss", "LICENSE.txt"))
+            end
+            if config.get("rojorhi_xess") then
+                local xess_fetched = fetch_files("xess", format("https://raw.githubusercontent.com/intel/xess/%s", xess_pin), xess_files)
+                if xess_fetched > 0 then
+                    print("xess %s: %d files fetched, each matched its SHA-256", xess_pin, xess_fetched)
+                end
+                table.insert(fetched_sdks, "xess " .. xess_pin)
+                print("xess licence, accepted by --rojorhi_xess=y: %s", path.join(thirdparty, "xess", "LICENSE.txt"))
             end
 
             local slang = path.join(thirdparty, "slang")
@@ -261,8 +377,63 @@ task("setup")
                     os.cp(from, to)
                 end
             end
-            print("setup done: slang %s, agility %s, warp %s, dxc %s, fidelityfx %s, imgui %s", slang_pin, agility_pin,
-                  warp_pin, dxc_pin, fidelityfx_pin, imgui_pin:sub(1, 8))
+            print("setup done: slang %s, agility %s, warp %s, dxc %s, fidelityfx %s, %s, imgui %s%s",
+                  slang_pin, agility_pin, warp_pin, dxc_pin, fidelityfx_pin,
+                  #fetched_sdks > 0 and table.concat(fetched_sdks, ", ") or "no DLSS or XeSS", imgui_pin:sub(1, 8),
+                  has_vulkan and format(", vulkan-headers %s", vulkan_headers_tag) or "")
+            return
+        end
+        if is_host("linux") and os.arch() == "x86_64" then
+            -- Slang alone, from the x86-64 archive; the system unzip keeps slangc's executable bit, as on macOS.
+            local slang = path.join(thirdparty, "slang")
+            local slangc = path.join(slang, "bin", "slangc")
+            local slang_zip = format("slang-%s-linux-x86_64.zip", slang_pin:sub(2))
+            local slang_url = format("https://github.com/shader-slang/slang/releases/download/%s/%s",
+                                     slang_pin, slang_zip)
+            -- Why ThirdParty/slang is not the pin's install, or nil when it is: each checked file present with its
+            -- hash, and slangc executable.
+            local function slang_fault()
+                for _, file in ipairs(slang_linux_files) do
+                    local at = path.join(slang, file.path)
+                    if not os.isfile(at) then
+                        return format("%s is missing", at)
+                    end
+                    local actual = hash.sha256(at)
+                    if actual ~= file.sha256 then
+                        return format("%s checksum mismatch; expected %s, got %s", at, file.sha256, actual)
+                    end
+                end
+                if not os.isexec(slangc) then
+                    return format("%s is not executable", slangc)
+                end
+            end
+            local slang_extract = fetch_pin("slang", slang_url, slang_linux_archive_sha256, slang_zip,
+                                            path.join("bin", "slangc"), true)
+            local kept_fault = not slang_extract and slang_fault()
+            if kept_fault then
+                -- A kept install that fails its checks is fetched again, once.
+                print("setup: %s; fetching slang %s again", kept_fault, slang_pin)
+                os.rm(path.join(slang, ".archive-sha256"))
+                slang_extract = fetch_pin("slang", slang_url, slang_linux_archive_sha256, slang_zip,
+                                          path.join("bin", "slangc"), true)
+            end
+            if slang_extract then
+                os.mkdir(slang)
+                os.execv("cp", {"-Rp", slang_extract .. "/.", slang})
+                -- The layout check compares slangc's time with its stamp, and cp -p keeps the release's older time,
+                -- so the installed compiler is dated now: a layout made by another compiler is checked again.
+                os.touch(slangc, {atime = os.time(), mtime = os.time()})
+                finish_pin("slang", slang_linux_archive_sha256, slang_extract)
+            end
+            local fault = slang_fault()
+            assert(not fault, fault)
+            print("setup done: slang %s, imgui %s", slang_pin, imgui_pin:sub(1, 8))
+            return
+        end
+        if is_host("linux") then
+            -- The pin has a Linux archive for x86-64 only here; os.arch() is the host's, whatever -a configured.
+            print("setup done: imgui %s; no pinned Slang for Linux on %s, so place slangc at %s",
+                  imgui_pin:sub(1, 8), os.arch(), path.join(thirdparty, "slang", "bin", "slangc"))
             return
         end
         if not is_host("macosx") then
@@ -293,6 +464,8 @@ task("setup")
         if slang_extract then
             os.mkdir(slang)
             os.execv("cp", {"-Rp", slang_extract .. "/.", slang})
+            -- As on Linux: cp -p keeps the release's older time, which the layout check compares with its stamp.
+            os.touch(slangc, {atime = os.time(), mtime = os.time()})
             try {
                 function ()
                     os.execv("xattr", {"-dr", "com.apple.quarantine", slang})

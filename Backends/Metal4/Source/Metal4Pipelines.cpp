@@ -65,6 +65,29 @@ namespace rojoRHI {
             return function;
         }
 
+        // The reserved buffers `entry` uses, read under the pool's lock as `newFunction` reads the size; none for an absent
+        // stage.
+        uint8_t reservedOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
+        {
+            if (entry.library.bits == 0)
+            {
+                return 0;
+            }
+            const auto* payload = static_cast<const metal4::LibraryPayload*>(core.pool<ShaderLibrary>().native(entry.library));
+            uint8_t used = metal4::kAllReserved;
+            core.pool<ShaderLibrary>().update(entry.library, [&](const core::ShaderLibraryRecord& record) {
+                for (size_t i = 0; i < record.entries.size(); ++i)
+                {
+                    if (record.entries[i].stage == stage && record.entries[i].name == entry.name)
+                    {
+                        used = payload->reserved[i];
+                        break;
+                    }
+                }
+            });
+            return used;
+        }
+
         void releaseFunctions(std::initializer_list<MTL4::LibraryFunctionDescriptor*> functions)
         {
             for (MTL4::LibraryFunctionDescriptor* function : functions)
@@ -184,7 +207,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label)
+    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::ShaderLibraryRecord record = core::prepareShaderLibrary(blob, label);
@@ -243,8 +266,12 @@ namespace rojoRHI {
                            ) }
                 );
             }
-            record.entries.push_back({ entry.name, entry.stage });
+            // The reflection autoreleases, under the call's pool. Only a vertex, task or mesh entry can read the identifier.
+            const uint8_t reserved = metal4::reservedBuffers(native->reflectionForFunction(metal4::makeString(entry.name)));
+            const bool drawStage = entry.stage == core::ShaderStage::Vertex || entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh;
+            record.entries.push_back({ entry.name, entry.stage, drawStage && (reserved & metal4::kDrawRecordBit) != 0 });
             payload->sizes.push_back(entry.size);
+            payload->reserved.push_back(reserved);
         }
         native->setLabel(metal4::makeString(record.label));
         record.native = payload.get();
@@ -258,7 +285,7 @@ namespace rojoRHI {
         return library;
     }
 
-    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::PipelineRecord record = core::prepareGraphicsPipeline(impl.core, desc);
@@ -266,6 +293,11 @@ namespace rojoRHI {
         auto state = std::make_unique<metal4::PipelineState>();
         state->kind = core::PipelineKind::Graphics;
         state->mesh = desc.mesh.library.bits != 0;
+        state->readsDrawId = record.readsDrawId;
+        // Any entry, the fragment one included, that uses a reserved buffer reads it through the list's table (chapter 07
+        // part 2).
+        state->usesTable = (reservedOf(impl.core, desc.vertex, core::ShaderStage::Vertex) | reservedOf(impl.core, desc.task, core::ShaderStage::Task) |
+                            reservedOf(impl.core, desc.mesh, core::ShaderStage::Mesh) | reservedOf(impl.core, desc.fragment, core::ShaderStage::Fragment)) != 0;
         if (state->mesh && desc.fragment.library.bits == 0 && !desc.colors.empty() && rasterizes(desc))
         {
             // Metal's validation aborts on a rasterizing mesh pipeline with color targets and no fragment function.
@@ -290,7 +322,7 @@ namespace rojoRHI {
             {
                 state->release();
                 return std::unexpected(
-                    Error{ ErrorCategory::DriverFailure, std::format("the depth-stencil state of pipeline \"{}\" was not created", record.label) }
+                    Error{ ErrorCategory::OutOfMemory, std::format("the depth-stencil state of pipeline \"{}\" was not created", record.label) }
                 );
             }
         }
@@ -320,7 +352,7 @@ namespace rojoRHI {
         return pipeline;
     }
 
-    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::PipelineRecord record = core::prepareComputePipeline(impl.core, desc);
@@ -359,18 +391,18 @@ namespace rojoRHI {
         return pipeline;
     }
 
-    Result<std::vector<std::byte>> Device::pipelineCacheData()
+    Result<std::vector<std::byte>> Device::pipelineCacheData() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         return impl.pipelineCache.data(impl.device);
     }
 
-    void Device::destroy(Pipeline pipeline)
+    void Device::destroy(Pipeline pipeline) noexcept
     {
         DeviceImpl::of(*this).core.destroy(pipeline);
     }
 
-    void Device::destroy(ShaderLibrary library)
+    void Device::destroy(ShaderLibrary library) noexcept
     {
         DeviceImpl::of(*this).core.destroy(library);
     }

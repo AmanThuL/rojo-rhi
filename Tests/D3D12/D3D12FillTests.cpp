@@ -12,6 +12,7 @@
 #include "D3D12Kernels.h"
 #include "D3D12ListState.h"
 #include "Support/D3D12/D3D12Readback.h"
+#include "Support/D3D12/D3D12Waits.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -149,7 +150,7 @@ namespace {
         const std::array<FenceValue, 1> signal{ FenceValue{ done, value } };
         device.queue(QueueType::Graphics).submit(std::span(&list, 1), {}, signal);
         device.endFrame();
-        REQUIRE(device.wait({ done, value }, UINT64_MAX));
+        REQUIRE(device.wait({ done, value }, test::kCaseWaitNs));
     }
 
     // Little-endian; `offset` and `size` are multiples of 4.

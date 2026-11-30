@@ -114,9 +114,33 @@ namespace rojoRHI::d3d12 {
     {
         const QueueType queue = report.front().queue;
         const double ticksPerSecond = m_frequency[static_cast<size_t>(queue)];
+        core::ScopeClock& clock = m_clocks[static_cast<size_t>(queue)];
         // A queue's records come list by list, so the pool, whose lookup takes its mutex, is asked once per list.
         const ListTimestamps* timestamps = nullptr;
         uint32_t ordinal = core::kNoTimestamp;
+        const auto listOf = [&](uint32_t timestamp) -> const ListTimestamps& {
+            if ((timestamp >> 16) != ordinal)
+            {
+                ordinal = timestamp >> 16;
+                timestamps = &impl.lists.at(slot, queue, ordinal).state.timestamps;
+            }
+            return *timestamps;
+        };
+        // The queue's base is fixed at the first frame that reports a time, one tick before the earliest begin read so far,
+        // a pair whose end precedes it included.
+        if (!clock.fixed() && ticksPerSecond != 0.0)
+        {
+            for (const core::ScopeRecord& record : records)
+            {
+                if (record.timestamp != core::kNoTimestamp)
+                {
+                    if (const std::optional<uint64_t> begin = listOf(record.timestamp).begin(record.timestamp & 0xFFFF))
+                    {
+                        clock.observe(*begin);
+                    }
+                }
+            }
+        }
         uint64_t untimed = 0;
         for (size_t i = 0; i < records.size(); ++i)
         {
@@ -126,14 +150,18 @@ namespace rojoRHI::d3d12 {
                 ++untimed;
                 continue;
             }
-            if ((timestamp >> 16) != ordinal)
+            if (ticksPerSecond == 0.0)
             {
-                ordinal = timestamp >> 16;
-                timestamps = &impl.lists.at(slot, queue, ordinal).state.timestamps;
+                continue;
             }
-            report[i].gpuMilliseconds = timestamps->milliseconds(timestamp & 0xFFFF, ticksPerSecond);
+            // A pair the clock gives no time reports zero in both fields.
+            if (const std::optional<core::ScopeTicks> pair = listOf(timestamp).ticks(timestamp & 0xFFFF))
+            {
+                clock.convert(*pair, ticksPerSecond, report[i]);
+            }
         }
         const uint64_t frame = report.front().frame;
+        clock.warnOutOfOrder(frame, queue);
         if (untimed == 0 || frame == m_warnedFrame)
         {
             return;
@@ -200,12 +228,22 @@ namespace rojoRHI::d3d12 {
         open.clear();
     }
 
-    double ListTimestamps::milliseconds(uint32_t pair, double frequency) const
+    std::optional<uint64_t> ListTimestamps::begin(uint32_t pair) const
     {
         const size_t number = pair >> heapShift;
-        if (number >= heaps.size() || frequency == 0.0)
+        if (number >= heaps.size())
         {
-            return 0.0;
+            return std::nullopt;
+        }
+        return heaps[number].mapped[indexOf(pair)];
+    }
+
+    std::optional<core::ScopeTicks> ListTimestamps::ticks(uint32_t pair) const
+    {
+        const size_t number = pair >> heapShift;
+        if (number >= heaps.size())
+        {
+            return std::nullopt;
         }
         // READBACK memory is coherent for CPU reads once the frame fence shows the resolve complete.
         const uint64_t* ticks = heaps[number].mapped + indexOf(pair);
@@ -213,9 +251,9 @@ namespace rojoRHI::d3d12 {
         const uint64_t end = ticks[1];
         if (end < begin)
         {
-            return 0.0;
+            return std::nullopt;
         }
-        return static_cast<double>(end - begin) * 1000.0 / frequency;
+        return core::ScopeTicks{ .begin = begin, .end = end };
     }
 
     void resolveTimestamps(CommandListImpl& list)

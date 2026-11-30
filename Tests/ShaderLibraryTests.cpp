@@ -61,6 +61,7 @@ namespace {
     {
         uint64_t abi = 0;
         std::vector<LibraryEntry> entries;
+        std::optional<std::string> drawId; // What follows the word on the `drawid` line; absent with no line.
         uint64_t declaredBytes = 0;
         std::vector<char> payload; // The bytes after the closing line, to the end of the file.
         std::string error;         //"line <n>: <breach>" for the first breach; empty when there is none.
@@ -230,11 +231,29 @@ namespace {
             }
             if (line.starts_with("entry "))
             {
+                if (header.drawId)
+                {
+                    return fail("an entry line follows the drawid line");
+                }
                 std::string breach = readEntry(format, line, header, names);
                 if (!breach.empty())
                 {
                     return fail(std::move(breach));
                 }
+                continue;
+            }
+            // Chapter 05 part 4: at most one `drawid` line, after the last entry line; the backends judge its names.
+            if (line == "drawid" || line.starts_with("drawid "))
+            {
+                if (header.drawId)
+                {
+                    return fail("a second drawid line");
+                }
+                if (header.entries.empty())
+                {
+                    return fail("the drawid line follows no entry line");
+                }
+                header.drawId = std::string(line.substr(6));
                 continue;
             }
             const std::string closing = std::format("{} ", format.closing);
@@ -288,13 +307,18 @@ namespace {
         Entries entries;         // Its entries, in the order of the reflection.
     };
 
-    // One kernel per texture type of AbiTextures: seven sampled, the comparison sample, two multisample and five storage.
-    constexpr std::size_t kTextureEntries = 15;
+    // The kernels of AbiTextures: one per texture type, seven sampled, the comparison sample, two multisample and five
+    // storage, and one more per multisample type for its size.
+    constexpr std::size_t kTextureEntries = 17;
 
     std::vector<ExpectedLibrary> expectedLibraries()
     {
         return {
-            { "AbiMesh", { { "taskMain", "task", { 1, 1, 1 } }, { "meshMain", "mesh", { 3, 1, 1 } } } },
+            { "AbiMesh",
+              { { "taskMain", "task", { 1, 1, 1 } },
+                { "meshMain", "mesh", { 3, 1, 1 } },
+                { "meshPortableMain", "mesh", { 3, 1, 1 } },
+                { "fragmentMain", "fragment", { 0, 0, 0 } } } },
             { "AbiVertex", { { "vertexMain", "vertex", { 0, 0, 0 } } } },
             { "AbiFragment", { { "fragmentMain", "fragment", { 0, 0, 0 } } } },
             { "AbiCompute", { { "computeMain", "compute", { 1, 1, 1 } } } },
@@ -306,6 +330,22 @@ namespace {
                 { "msLinesMain", "mesh", { 1, 1, 1 } },
                 { "csMain", "compute", { 1, 1, 1 } } } },
             { "SharedImport", { { "sharedMain", "compute", { 1, 1, 1 } } } },
+            // Every overload of readSample and multisampleSize at every element width.
+            { "AbiMultisample",
+              { { "ms2DFloatMain", "compute", { 1, 1, 1 } },
+                { "ms2DFloat2Main", "compute", { 1, 1, 1 } },
+                { "ms2DFloat3Main", "compute", { 1, 1, 1 } },
+                { "ms2DFloat4Main", "compute", { 1, 1, 1 } },
+                { "ms2DUintMain", "compute", { 1, 1, 1 } },
+                { "ms2DUint2Main", "compute", { 1, 1, 1 } },
+                { "ms2DUint4Main", "compute", { 1, 1, 1 } },
+                { "ms2DArrayFloatMain", "compute", { 1, 1, 1 } },
+                { "ms2DArrayFloat2Main", "compute", { 1, 1, 1 } },
+                { "ms2DArrayFloat3Main", "compute", { 1, 1, 1 } },
+                { "ms2DArrayFloat4Main", "compute", { 1, 1, 1 } },
+                { "ms2DArrayUintMain", "compute", { 1, 1, 1 } },
+                { "ms2DArrayUint2Main", "compute", { 1, 1, 1 } },
+                { "ms2DArrayUint4Main", "compute", { 1, 1, 1 } } } },
         };
     }
 
@@ -369,6 +409,11 @@ namespace {
         std::vector<NullEntry> entries;
         for (std::size_t i = 2; i < lines.size(); ++i)
         {
+            if (lines[i].starts_with("drawid"))
+            {
+                REQUIRE(i + 1 == lines.size());
+                break;
+            }
             const std::vector<std::string_view> tokens = splitSpaces(lines[i]);
             REQUIRE(tokens.size() == 3);
             entries.push_back({ std::string(tokens[1]), std::string(tokens[2]) });
@@ -441,10 +486,28 @@ TEST_CASE("the D3D12 shader libraries carry each entry's stage, threadgroup size
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);
-        for (const LibraryEntry& entry : readLibrary(kD3D12, name).entries)
+        const LibraryHeader header = readLibrary(kD3D12, name);
+        std::set<std::string, std::less<>> readers;
+        for (const LibraryEntry& entry : header.entries)
         {
             INFO(entry.name);
             CHECK(entry.bytes > 0);
+            if (entry.stage == "vertex" || entry.stage == "task" || entry.stage == "mesh")
+            {
+                readers.insert(entry.name);
+            }
+        }
+        // The rule writes the drawid line, which names only vertex, task and mesh entries.
+        REQUIRE(header.drawId.has_value());
+        INFO("drawid" + *header.drawId);
+        const std::string_view names = *header.drawId;
+        if (!names.empty())
+        {
+            REQUIRE(names.starts_with(' '));
+            for (const std::string_view reader : splitSpaces(names.substr(1)))
+            {
+                CHECK(readers.contains(reader));
+            }
         }
     }
 }
@@ -492,8 +555,13 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         REQUIRE(lines.size() >= 3);
         CHECK(lines[0] == "rojorhi.null.shaderlibrary");
         CHECK(lines[1] == std::format("abi {}", core::kShaderAbiVersion));
+        // The rule writes the drawid line last, naming only vertex, task and mesh entries.
+        REQUIRE(lines.size() >= 4);
+        INFO(lines.back());
+        REQUIRE(splitSpaces(lines.back()).front() == "drawid");
         std::set<std::string, std::less<>> names;
-        for (std::size_t i = 2; i < lines.size(); ++i)
+        std::set<std::string, std::less<>> readers;
+        for (std::size_t i = 2; i + 1 < lines.size(); ++i)
         {
             INFO(lines[i]);
             const std::vector<std::string_view> tokens = splitSpaces(lines[i]);
@@ -502,6 +570,15 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
             CHECK(validName(tokens[1]));
             CHECK(names.insert(std::string(tokens[1])).second);
             CHECK(knownStage(tokens[2]));
+            if (tokens[2] == "vertex" || tokens[2] == "task" || tokens[2] == "mesh")
+            {
+                readers.insert(std::string(tokens[1]));
+            }
+        }
+        const std::vector<std::string_view> named = splitSpaces(lines.back());
+        for (std::size_t i = 1; i < named.size(); ++i)
+        {
+            CHECK(readers.contains(named[i]));
         }
     }
 }
@@ -534,6 +611,8 @@ TEST_CASE("the embedded Standard library is the configured backend's library", "
     constexpr std::string_view magic = "rojorhi.metal4.shaderlibrary\n";
 #elif defined(ROJORHI_TEST_BACKEND_D3D12)
     constexpr std::string_view magic = "rojorhi.d3d12.shaderlibrary\n";
+#elif defined(ROJORHI_TEST_BACKEND_VULKAN)
+    constexpr std::string_view magic = "rojorhi.vulkan.shaderlibrary\n";
 #elif defined(ROJORHI_TEST_BACKEND_NULL)
     constexpr std::string_view magic = "rojorhi.null.shaderlibrary\n";
 #else

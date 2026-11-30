@@ -346,3 +346,53 @@ TEST_CASE("a draining slot's native payload reads null before its record is hand
     pool.drain([&](Rec&) { readInHook = pool.native(buffer); });
     CHECK(readInHook == nullptr);
 }
+
+TEST_CASE("a pinned slot outlives its release until the last unpin", "[core]")
+{
+    BufferPool pool;
+    int payload = 0;
+    const Buffer buffer = pool.allocate({ 7, &payload });
+    const rojoRHI::core::PinnedSlot first = pool.pin(buffer);
+    REQUIRE(first.status == LookupStatus::Ok);
+    CHECK(first.native == &payload);
+    const rojoRHI::core::PinnedSlot second = pool.pin(buffer);
+    CHECK(second.index == first.index);
+    CHECK(pool.pinCount(first.index) == 2);
+    REQUIRE(pool.release(buffer, 1) == LookupStatus::Ok);
+    CHECK(pool.lookup(buffer).status == LookupStatus::StaleGeneration);
+
+    int retired = 0;
+    pool.retire(1, [&](Rec& record) { retired += record.value; });
+    CHECK(retired == 0);
+    CHECK(pool.native(buffer) == &payload);
+    pool.updatePinned(first.index, [](Rec& record) { record.value = 9; });
+    // A slot held by a pin is not reused.
+    const Buffer other = pool.allocate({ 1 });
+    CHECK(BufferPool::slotIndex(other) != first.index);
+
+    pool.unpin(first.index);
+    pool.retire(1, [&](Rec& record) { retired += record.value; });
+    CHECK(retired == 0);
+    pool.unpin(first.index);
+    CHECK(pool.pinCount(first.index) == 0);
+    pool.retire(1, [&](Rec& record) { retired += record.value; });
+    CHECK(retired == 9);
+    CHECK(pool.native(buffer) == nullptr);
+    pool.retire(1, [&](Rec& record) { retired += record.value; });
+    CHECK(retired == 9);
+}
+
+TEST_CASE("only a live handle pins, and a pin of a live slot leaves it live", "[core]")
+{
+    BufferPool pool;
+    const Buffer buffer = pool.allocate({ 3 });
+    CHECK(pool.pin(Buffer{}).status == LookupStatus::Null);
+    CHECK(pool.pin(Buffer{ buffer.bits ^ (uint64_t{ 1 } << 56) }).status == LookupStatus::WrongType);
+    const rojoRHI::core::PinnedSlot pinned = pool.pin(buffer);
+    REQUIRE(pinned.status == LookupStatus::Ok);
+    pool.unpin(pinned.index);
+    CHECK(pool.lookup(buffer).status == LookupStatus::Ok);
+    REQUIRE(pool.release(buffer, 1) == LookupStatus::Ok);
+    CHECK(pool.pin(buffer).status == LookupStatus::StaleGeneration);
+    CHECK(pool.pinCount(pinned.index) == 0);
+}

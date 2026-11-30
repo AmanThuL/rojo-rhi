@@ -92,7 +92,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial, Placement placement)
+    Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const bool placed = placement.heap.bits != 0;
@@ -160,7 +160,7 @@ namespace rojoRHI {
         return handle;
     }
 
-    Result<Heap> Device::createHeap(const HeapDesc& desc)
+    Result<Heap> Device::createHeap(const HeapDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::HeapRecord record = core::prepareHeap(desc);
@@ -197,14 +197,14 @@ namespace rojoRHI {
         return handle;
     }
 
-    PlacementRequirements Device::placementRequirements(const BufferDesc& desc)
+    PlacementRequirements Device::placementRequirements(const BufferDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkBufferRequirementsQuery(impl.core, desc);
         return placedRequirements(impl.device, desc);
     }
 
-    Addr Device::address(Buffer buffer, uint64_t offset)
+    Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
@@ -213,7 +213,7 @@ namespace rojoRHI {
         return Addr{ static_cast<uint32_t>(value), static_cast<uint32_t>(value >> 32) };
     }
 
-    std::byte* Device::cpuPointer(Buffer buffer)
+    std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
@@ -221,7 +221,7 @@ namespace rojoRHI {
         return static_cast<std::byte*>(static_cast<const metal4::BufferPayload*>(record.native)->buffer->contents());
     }
 
-    void Device::destroy(Buffer buffer)
+    void Device::destroy(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
 #ifndef NDEBUG
@@ -240,7 +240,7 @@ namespace rojoRHI {
 #endif
     }
 
-    void Device::destroy(Heap heap)
+    void Device::destroy(Heap heap) noexcept
     {
         core::destroyHeap(DeviceImpl::of(*this).core, heap);
     }

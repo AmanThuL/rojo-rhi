@@ -249,7 +249,7 @@ TEST_CASE("VU-rojo-sparse-0014 a newly mapped buffer tile is first used on anoth
 namespace {
     bool packsMipTail()
     {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const Texture texture = *device.createTexture(
             TextureDesc{ .type = TextureType::Tex2DArray,
                          .format = Format::RGBA8Unorm,

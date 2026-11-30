@@ -1,12 +1,12 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
-by heap index, add atomically to uint buffer words and mark divergent indices. The model, the layout
-rules and the root block are in [part 1](05-shader-abi.md); the built-ins are in [part
-3](05-shader-abi-part3.md). Every function lives in namespace `rojoRHI`. As [part
+by heap index and mark divergent indices. The model, the layout rules and the root block are in
+[part 1](05-shader-abi.md); the built-ins are in [part 3](05-shader-abi-part3.md), and the atomic
+functions in [part 5](05-shader-abi-part5.md). Every function lives in namespace `rojoRHI`. As [part
 1](05-shader-abi.md#model) explains, each entry states its requirements as normative prose, because
 no tier can diagnose a shader's use of them.
 
@@ -44,7 +44,7 @@ memory or a shader output first.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none for an `Addr`, a pointer rather than a descriptor index; for a `uint`, `NonUniformResourceIndex`, which Slang decorates only where the index reaches a descriptor |
+| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none: an `Addr` is a pointer, and under the descriptor heap an index needs no `NonUniform` decoration (VUID-RuntimeSpirv-None-10148, Vulkan 1.4.368; ADR 0051) |
 | Cost | native | native: divergent fetches may serialize in hardware, as in native code | native |
 
 ## Addresses
@@ -69,8 +69,8 @@ result): a uniform base is 19%
 over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot data
 belongs in root fields and heap indices, and an `Addr` hop is for bulk and cold data.
 
-In SPIR-V, with the pinned Slang, a helper that is not inlined and takes a texture parameter loses
-the `NonUniform` decoration on its fetch; the conformance shaders mark such helpers `[ForceInline]`.
+In SPIR-V for the descriptor heap no fetch needs the `NonUniform` decoration, which the pinned
+Slang drops in a helper that is not inlined; the conformance shaders mark those `[ForceInline]`.
 
 ### `rojoRHI::load`
 
@@ -127,42 +127,6 @@ uniform across the wave or marked with `rojoRHI::nonUniform`.
 | Lowering | `device T*` store | `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(index + 1)]`, then `StoreAligned<T>` at offset: one raw access for a 2- or 4-component vector `T`, or a struct member at a multiple of its size, 4-byte accesses otherwise | `PhysicalStorageBuffer` store |
 | Cost | native | costly: one descriptor fetch per base; on an RTX 3080 Ti, spike 1 measured +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
 
-### `rojoRHI::atomicAdd`
-
-```slang
-uint atomicAdd(Addr base, uint index, uint value);
-```
-
-Atomically adds `value` to the unsigned 32-bit word at byte address `base + index * 4` and returns
-its original value. Addition wraps modulo 2^32. Concurrent atomic additions to the same word form
-indivisible read-modify-write operations; each returns the word immediately before its own addition.
-
-Memory semantics are relaxed: this provides atomicity only at that location, with no implicit fence,
-ordering or publication of other locations, or synchronization between workgroups. The caller retains
-barriers from initialization to the atomic dispatch and from that dispatch to a read, copy or later
-dispatch (see [synchronization](09-synchronization.md)). Declare the atomic target at its shader stage
-with `Access::ShaderWrite`, which includes atomics; no additional `ShaderRead` access is required.
-
-Requirements: `base` is not the null address and names a buffer created with
-`BufferUsage::ShaderWrite` that is alive when the operation executes; the four target bytes lie
-inside that buffer; their byte address is a multiple of 4; and `base` is dynamically uniform across
-the wave or passed directly through `rojoRHI::nonUniform`. Ordinary reads or writes to the word do
-not race with atomic additions.
-
-The helper adds no binding and changes neither the `Addr` encoding nor any existing built-in's
-bytes or value, so it does not bump `ROJORHI_SHADER_ABI_VERSION`.
-
-#### Valid usage
-
-- None.
-
-#### Mapping
-
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Lowering | `atomic_fetch_add_explicit` through `atomic_uint device*`, `memory_order_relaxed` | `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(index + 1)]`, then `InterlockedAdd` at the byte offset, returning the original uint | `OpAtomicIAdd` through a `PhysicalStorageBuffer` uint pointer, Device scope and relaxed memory semantics; compile-checked oracle |
-| Cost | native | costly: one raw-UAV descriptor fetch per base, as for store | native |
-
 ## Heap indices
 
 On Metal 4 a heap index reads an 8-byte resource ID from a hidden table the backend binds at a
@@ -213,8 +177,67 @@ or marked with `rojoRHI::nonUniform`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but reading them miscompiles under the pinned Slang, which emits invalid MSL for `Load` and `GetDimensions`, and stays unverified until compile-and-run; the conformance multisample kernels read only the dimensions on Metal, through an `__intrinsic_asm` helper, so `Load` on a multisample texture is not exercised there | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc)) | resource descriptor heap, Slang's `__slang_resource_heap` runtime arrays, each fetch marked `NonUniform` |
-| Cost | cheap: one extra 8-byte load, measured at about 3% for `read` and 7.5% for `sample` in a fetch-only kernel | native | cheap: every fetch is marked `NonUniform`, since the `uint` marker cannot reach the handle; correct for a uniform index too |
+| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but under the pinned Slang, 2026.14.1, `Load`, the `sample` subscript and `GetDimensions` on them lower to MSL the Metal compiler rejects, which is a build error and never a wrong read; [`rojoRHI::readSample`](#rojorhireadsample) and [`rojoRHI::multisampleSize`](#rojorhimultisamplesize) are the portable forms | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc)) | the resource heap, indexed by the view index at the image descriptor's stride |
+| Cost | cheap: one extra 8-byte load, measured at about 3% for `read` and 7.5% for `sample` in a fetch-only kernel | native | native |
+
+### `rojoRHI::readSample`
+
+```slang
+// T : ITexelElement; since 1.1.0
+T readSample<T>(Texture2DMS<T> texture, uint2 coord, uint sample);
+T readSample<T>(Texture2DMSArray<T> texture, uint2 coord, uint layer, uint sample);
+```
+
+Reads sample `sample` of the texel at `coord` of a multisampled texture, in layer `layer` for the
+array form. It is the portable read of one sample: under the pinned Slang, `Load` and the `sample`
+subscript on these types do not build for Metal, as [`rojoRHI::texture`](#rojorhitexture)'s mapping
+says. Neither it nor `multisampleSize` adds a binding or changes a built-in, so
+`ROJORHI_SHADER_ABI_VERSION` stays at 3.
+
+Requirements: `texture` was returned by `rojoRHI::texture2DMS` or `rojoRHI::texture2DMSArray` and
+meets that function's requirements; `coord` is inside the view's extent, `layer` is below its layer
+count and `sample` is below its sample count. A read outside them is undefined on every backend.
+
+#### Valid usage
+
+- None.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Lowering | `texture2d_ms<T>::read(uint2, uint)` and `texture2d_ms_array<T>::read(uint2, uint, uint)`, from the module's own `__intrinsic_asm`, because Slang passes `Load`'s signed coordinate to a `read` that takes an unsigned one | `Texture2DMS<T>::Load(int2, int)` and `Texture2DMSArray<T>::Load(int3, int)` | `OpImageFetch` with the `Sample` image operand |
+| Cost | native | native | native |
+
+### `rojoRHI::multisampleSize`
+
+```slang
+// T : ITexelElement; since 1.1.0
+uint3 multisampleSize<T>(Texture2DMS<T> texture);        // width, height, sample count
+uint4 multisampleSize<T>(Texture2DMSArray<T> texture);   // width, height, layer count, sample count
+```
+
+Returns the size of a multisampled view: its width and height in texels, its layer count for the
+array form, and its sample count, in the order of HLSL's `GetDimensions`. A multisampled texture has
+one mip level, so the function takes none. It is the portable size query, because `GetDimensions` on
+these types does not build for Metal under the pinned Slang. `texture` meets `readSample`'s
+requirement.
+
+#### Valid usage
+
+- None.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Lowering | `get_width()`, `get_height()`, `get_num_samples()` and, for the array, `get_array_size()`, from the module's own `__intrinsic_asm`, because Slang passes a level argument that the multisample getters do not take | `GetDimensions` with its sample-count output | `OpImageQuerySize` and `OpImageQuerySamples` |
+| Cost | native | native | native |
+
+Both entries are verified on Metal 4 and on D3D12's one GPU: the ABI cases compile them for every
+target, and `[conformance]` cases read each multisampled format sample by sample at every reported
+count, one layer of a `float4` array, and both sizes. The per-sample case needs a sample each side
+of a texel's vertical centre line, which D3D12's quality 0, the vendor's pattern, does not promise.
 
 ### `rojoRHI::wTexture`
 
@@ -245,8 +268,8 @@ type and array form match the function, and whose format reports `storageWrite`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | an `access::write` texture of the matching shape, read from the ID table at `buffer(1)` as for `rojoRHI::texture`; `Store` is `write` | `RWTexture*` of the matching shape from `ResourceDescriptorHeap[view]`, written by subscript and never read | storage image of `Unknown` format from `__slang_resource_heap`, `NonUniform` on every fetch, written with `OpImageWrite`; it needs `StorageImageWriteWithoutFormat` alone, and Slang emits no `NonReadable` decoration |
-| Cost | cheap: one extra 8-byte load, as for `rojoRHI::texture` | native | cheap: `NonUniform` on every fetch, as for `rojoRHI::texture` |
+| Lowering | an `access::write` texture of the matching shape, read from the ID table at `buffer(1)` as for `rojoRHI::texture`; `Store` is `write` | `RWTexture*` of the matching shape from `ResourceDescriptorHeap[view]`, written by subscript and never read | storage image of `Unknown` format from the resource heap, written with `OpImageWrite`; it needs `StorageImageWriteWithoutFormat` alone, and Slang emits no `NonReadable` decoration |
+| Cost | cheap: one extra 8-byte load, as for `rojoRHI::texture` | native | native |
 
 ### `rojoRHI::sampler`
 
@@ -273,5 +296,5 @@ comparisons; and `index` is dynamically uniform across the wave or marked with
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | sampler descriptor heap, `NonUniform` on every fetch as for textures |
-| Cost | cheap: one extra 8-byte load, measured under 0.4% against a `constexpr` sampler in a fetch-only kernel | native | cheap: `NonUniform` on every fetch |
+| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | the sampler heap, indexed at the sampler descriptor's stride |
+| Cost | cheap: one extra 8-byte load, measured under 0.4% against a `constexpr` sampler in a fetch-only kernel | native | native |

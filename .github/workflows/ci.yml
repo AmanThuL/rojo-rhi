@@ -6,7 +6,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # The Null backend, which needs no GPU: the build and the contract cases on each hosted OS.
+  # The Null backend, which needs no GPU: the build and the contract cases on each hosted OS. The Windows leg also
+  # compiles the CMake build of the D3D12 backend, whose consumer takes the ThirdParty/ this job's setup fills.
   # The id is not `null`, which YAML reads as no key at all; the quoted name shows it.
   null-backend:
     name: "null (${{ matrix.os }})"
@@ -43,7 +44,68 @@ jobs:
       - run: xmake f -m debug -y --rojorhi_backend=null
       - run: xmake build RojoRHITests
       - run: xmake test RojoRHITests/contract
-  # The Metal 4 backend compiles on hosted macOS; the runners have no Metal 4 device, so nothing runs.
+      # The CMake build of the D3D12 backend (docs/guides/cmake-consumer.md), compiled and linked only, with the Visual
+      # Studio generator CMake picks: the library fetches the Agility SDK, WARP, DXC and FidelityFX at the pins of
+      # xmake/setup.lua, and the consumer project takes the ThirdParty/ xmake setup filled, through
+      # ROJORHI_D3D12_THIRDPARTY_DIR.
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          temp=$(cygpath -m "$RUNNER_TEMP"); workspace=$(cygpath -m "$GITHUB_WORKSPACE")
+          cp -R Tests/CMake/Consumer "$temp/consumer"
+          cmake -S . -B "$temp/d3d12-library" -DROJORHI_BACKEND=d3d12 -DROJORHI_WARNINGS_AS_ERRORS=ON
+          cmake -S "$temp/consumer" -B "$temp/d3d12-consumer" -DROJORHI_BACKEND=d3d12 \
+            -DROJORHI_D3D12_THIRDPARTY_DIR="$workspace/ThirdParty" -DROJORHI_WARNINGS_AS_ERRORS=ON \
+            -DROJORHI_DIR="$workspace"
+          for config in Debug Release; do
+            cmake --build "$temp/d3d12-library" --config $config --parallel
+            cmake --build "$temp/d3d12-consumer" --config $config --parallel
+          done
+          python3 Tests/CMake/check_lto.py "$temp/d3d12-library" --config Release
+  # The CMake build for consumers on the Null backend: the library alone in Debug and Release, then the consumer
+  # project, copied outside the tree as another project would be, against it (docs/guides/cmake-consumer.md).
+  cmake:
+    name: "cmake (${{ matrix.compiler }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {compiler: gcc, cxx: g++}
+          # Ubuntu 24.04's default Clang, 18, cannot compile libstdc++'s std::expected; 19 can.
+          - {compiler: clang, cxx: clang++-19}
+    runs-on: ubuntu-24.04
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build clang-19 llvm-19
+      # A configure with no backend selects null off macOS; a backend of another platform fails the configure.
+      - run: |
+          cmake -S . -B "$RUNNER_TEMP/default" -G Ninja
+          grep -q '^ROJORHI_BACKEND:STRING=null$' "$RUNNER_TEMP/default/CMakeCache.txt"
+          if cmake -S . -B "$RUNNER_TEMP/metal4" -G Ninja -DROJORHI_BACKEND=metal4; then
+            echo "::error::ROJORHI_BACKEND=metal4 configured on Linux"; exit 1
+          fi
+      - run: cp -R Tests/CMake/Consumer "$RUNNER_TEMP/consumer"
+      - run: |
+          # Each configuration is a library and a consumer; Release also builds the consumer that leaves link-time
+          # optimization off, as most consumers do.
+          for variant in Debug:ON Release:ON Release:OFF; do
+            config=${variant%%:*}; ipo=${variant##*:}
+            cmake -S . -B "build/library-$config" -G Ninja -DCMAKE_BUILD_TYPE=$config -DROJORHI_BACKEND=null \
+              -DROJORHI_WARNINGS_AS_ERRORS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            cmake --build "build/library-$config"
+            consumer="$RUNNER_TEMP/consumer-$config-ipo$ipo"
+            cmake -S "$RUNNER_TEMP/consumer" -B "$consumer" -G Ninja -DCMAKE_BUILD_TYPE=$config \
+              -DROJORHI_WARNINGS_AS_ERRORS=ON -DROJORHI_CONSUMER_IPO=$ipo -DROJORHI_DIR="$GITHUB_WORKSPACE"
+            cmake --build "$consumer"
+            ctest --test-dir "$consumer" --output-on-failure
+          done
+      # Release compiles the library for link-time optimization, and a toolchain without it only warns, so every
+      # Release compile of RojoRHI's sources must hold the flag.
+      - run: python3 Tests/CMake/check_lto.py build/library-Release
+  # The Metal 4 backend compiles on hosted macOS, with xmake and with CMake; the runners have no Metal 4 device, so
+  # nothing runs.
   metal4:
     runs-on: macos-26
     steps:
@@ -58,3 +120,19 @@ jobs:
       - run: xmake f -m debug -y --rojorhi_backend=metal4
       - run: xmake -y
       - run: xmake build RojoRHITests
+      # The CMake build of the Metal 4 backend (docs/guides/cmake-consumer.md), compiled and linked only: a configure
+      # that names no backend selects metal4 on macOS and fetches metal-cpp at the commit xmake/setup.lua pins, and the
+      # consumer project takes the checkout xmake setup made through ROJORHI_METAL_CPP_DIR.
+      - run: |
+          cp -R Tests/CMake/Consumer "$RUNNER_TEMP/consumer"
+          for config in Debug Release; do
+            cmake -S . -B "$RUNNER_TEMP/library-$config" -DCMAKE_BUILD_TYPE=$config -DROJORHI_WARNINGS_AS_ERRORS=ON \
+              -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            grep -q '^ROJORHI_BACKEND:STRING=metal4$' "$RUNNER_TEMP/library-$config/CMakeCache.txt"
+            cmake --build "$RUNNER_TEMP/library-$config" --parallel
+            cmake -S "$RUNNER_TEMP/consumer" -B "$RUNNER_TEMP/consumer-$config" -DCMAKE_BUILD_TYPE=$config \
+              -DROJORHI_BACKEND=metal4 -DROJORHI_METAL_CPP_DIR="$GITHUB_WORKSPACE/ThirdParty/metal-cpp" \
+              -DROJORHI_WARNINGS_AS_ERRORS=ON -DROJORHI_DIR="$GITHUB_WORKSPACE"
+            cmake --build "$RUNNER_TEMP/consumer-$config" --parallel
+          done
+          python3 Tests/CMake/check_lto.py "$RUNNER_TEMP/library-Release"

@@ -9,12 +9,18 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
+#include <string>
 #include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
@@ -139,7 +145,7 @@ namespace {
 TEST_CASE("a scope around GPU work reports a positive duration", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -162,7 +168,7 @@ TEST_CASE("a scope around GPU work reports a positive duration", "[conformance]"
 TEST_CASE("nested scopes report parents before children with finite non-negative durations", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -203,7 +209,7 @@ TEST_CASE("nested scopes report parents before children with finite non-negative
 TEST_CASE("scopes on the compute queue are timed and reported with their queue", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
     device.beginFrame();
     std::array<CommandList, 2> lists{ device.acquireCommandList(QueueType::Graphics, "test.graphics"),
@@ -237,7 +243,7 @@ TEST_CASE("scopes on the compute queue are timed and reported with their queue",
 TEST_CASE("an empty scope reports a finite duration of at least zero", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.empty");
@@ -255,7 +261,7 @@ TEST_CASE("an empty scope reports a finite duration of at least zero", "[conform
 TEST_CASE("a render pass that draws reports a positive duration", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -284,7 +290,7 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
 {
     test::requireGpu();
     test::requireUpscaleCompletion();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);
@@ -345,7 +351,7 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
 TEST_CASE("a render pass that draws reports more than an empty pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -376,7 +382,7 @@ TEST_CASE("a render pass that draws reports more than an empty pass", "[conforma
 TEST_CASE("a render pass of counted draws only reports a positive duration, more than an empty pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -410,7 +416,7 @@ TEST_CASE("a render pass of counted draws only reports a positive duration, more
 TEST_CASE("a scope inside a render pass reports no more than its pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -444,7 +450,7 @@ TEST_CASE("a scope inside a render pass reports no more than its pass", "[confor
 TEST_CASE("a render pass a counted draw splits reports one duration, no less than each scope inside it", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -495,7 +501,7 @@ TEST_CASE("a render pass a counted draw splits reports one duration, no less tha
 TEST_CASE("a device created without scopeTimings reports no scope of a frame that ran scopes and passes", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = *createDevice({ .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
     const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
@@ -517,5 +523,304 @@ TEST_CASE("a device created without scopeTimings reports no scope of a frame tha
     // frame its beginFrame waited for reports no scope although it ran GPU work in scopes and a pass.
     CHECK(device.scopeTimings().empty());
     device.endFrame();
+    destroyDevice(device);
+}
+
+namespace {
+    // A scope's interval and nesting, copied out of the report before the next `beginFrame` invalidates it.
+    struct Interval
+    {
+        std::string label;
+        uint64_t frame = 0;
+        uint32_t depth = 0;
+        double begin = 0.0;
+        double end = 0.0;
+        // Chapter 14's serial attribution, filled by `attribute`.
+        double share = 0.0;
+    };
+
+    // The scopes of the frame the last `beginFrame` waited for, on the graphics queue.
+    void collect(Device device, std::vector<Interval>& into)
+    {
+        for (const ScopeTiming& timing : device.scopeTimings())
+        {
+            if (timing.queue == QueueType::Graphics)
+            {
+                into.push_back(
+                    Interval{ .label = std::string(timing.label),
+                              .frame = timing.frame,
+                              .depth = timing.depth,
+                              .begin = timing.gpuBeginMilliseconds,
+                              .end = timing.gpuBeginMilliseconds + timing.gpuMilliseconds }
+                );
+            }
+        }
+    }
+
+    // Chapter 14, `ScopeTiming`: in the span's order, a scope's share is its end less the later of its begin and the latest end
+    // of any earlier scope on the queue that is not its ancestor, carried from frame to frame and never below zero. The
+    // scopes are one queue's, frames in order, and within a frame a parent comes before its children.
+    void attribute(std::vector<Interval>& scopes)
+    {
+        // The open ancestors' ends wait on a stack, joining the latest end once their scope is no longer an ancestor.
+        double latest = 0.0;
+        std::vector<const Interval*> ancestors;
+        uint64_t frame = 0;
+        for (Interval& scope : scopes)
+        {
+            if (scope.frame != frame)
+            {
+                for (const Interval* open : ancestors)
+                {
+                    latest = std::max(latest, open->end);
+                }
+                ancestors.clear();
+                frame = scope.frame;
+            }
+            while (ancestors.size() > scope.depth)
+            {
+                latest = std::max(latest, ancestors.back()->end);
+                ancestors.pop_back();
+            }
+            scope.share = std::max(0.0, scope.end - std::max(scope.begin, latest));
+            ancestors.push_back(&scope);
+        }
+    }
+
+    const Interval& scopeNamed(const std::vector<Interval>& scopes, std::string_view label, uint64_t frame)
+    {
+        for (const Interval& scope : scopes)
+        {
+            if (scope.label == label && scope.frame == frame)
+            {
+                return scope;
+            }
+        }
+        FAIL_CHECK("no scope " << label << " in frame " << frame);
+        return scopes.front();
+    }
+
+    // The fills the pass waits for: long enough that the wait dwarfs the clock's jitter.
+    constexpr uint32_t kProducerFills = 8;
+
+    // The fill frame 2 times first: small, since only its begin matters.
+    constexpr uint64_t kMarkerSize = 64 * 1024;
+
+    // Instances of each of the pass's two draws: enough that the pass's own time dwarfs the clock's jitter.
+    constexpr uint32_t kPassInstances = 8 * kInstances;
+
+    // Rounding of the doubles a begin and a duration add up to; far below a tick of either backend's clock.
+    constexpr double kRounding = 1e-6;
+} // namespace
+
+TEST_CASE("a pass that waits for earlier work at its barrier has a serial share close to the same pass without the wait", "[conformance]")
+{
+    test::requireGpu();
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
+    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    const Pipeline solid = solidPipeline(device, library);
+    // A target for each frame, so neither pass writes what the other did.
+    const std::array<Texture, 2> targets{ square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.waited"),
+                                          square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.alone") };
+    const Buffer produced = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.produced" });
+    const Buffer marker = *device.createBuffer({ .size = kMarkerSize, .usage = BufferUsage::ShaderWrite, .label = "test.marker" });
+    const std::array<BufferBarrier, 1> fillAfterFill{ BufferBarrier{
+        .buffer = produced, .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } };
+    // Frame 1 fills a buffer for a while and then draws a pass whose fragment stage waits for the fill at its barrier, as
+    // Luminex's display pass does (#220). Frame 2 first waits for all of frame 1 at a barrier, which orders every command
+    // earlier on the queue (chapter 09), then times a small fill, then draws the same pass with nothing to wait for and
+    // nothing of frame 1 to overlap.
+    const auto record = [&](bool produce) {
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        const Texture target = targets[produce ? 0 : 1];
+        if (produce)
+        {
+            list.beginScope("test.producer");
+            for (uint32_t fill = 0; fill < kProducerFills; ++fill)
+            {
+                if (fill != 0)
+                {
+                    list.barrier({}, fillAfterFill);
+                }
+                list.beginScope("test.fill");
+                list.fillBuffer(produced, 0, kBig, kUnequal + fill);
+                list.endScope();
+            }
+            list.endScope();
+            const std::array<BufferBarrier, 1> wait{ BufferBarrier{ .buffer = produced,
+                                                                    .srcStage = Stage::Copy,
+                                                                    .srcAccess = Access::CopyWrite,
+                                                                    .dstStage = Stage::FragmentShader,
+                                                                    .dstAccess = Access::ShaderRead } };
+            list.barrier({}, wait);
+        }
+        else
+        {
+            const std::array<GlobalBarrier, 1> afterFrame1{ GlobalBarrier{ .srcStage = Stage::Copy | Stage::AllGraphics,
+                                                                           .srcAccess = Access::CopyWrite | Access::ColorAttachmentWrite,
+                                                                           .dstStage = Stage::Copy | Stage::AllGraphics,
+                                                                           .dstAccess = Access::CopyWrite | Access::ColorAttachmentWrite } };
+            list.barrier(afterFrame1);
+            list.beginScope("test.after");
+            list.fillBuffer(marker, 0, kMarkerSize, kUnequal);
+            list.endScope();
+        }
+        transition(list, target, Layout::Undefined, Layout::ColorAttachment, Stage::None, Access::None, Stage::ColorAttachment, Access::ColorAttachmentWrite);
+        beginDrawing(list, target, kDrawnEdge, solid, "test.pass");
+        list.draw(3, kPassInstances);
+        list.beginScope("test.inner");
+        list.draw(3, kPassInstances);
+        list.endScope();
+        list.endRenderPass();
+        list.end();
+        // No host wait between the frames: the GPU runs the second frame's pass right after the first frame's, at the same
+        // clock, so the two passes' times compare.
+        device.queue(QueueType::Graphics).submit(std::array{ list });
+    };
+    std::vector<Interval> scopes;
+    device.beginFrame();
+    record(true);
+    device.endFrame();
+    device.beginFrame();
+    record(false);
+    device.endFrame();
+    for (uint32_t frame = 0; frame < kFramesInFlight; ++frame)
+    {
+        device.beginFrame();
+        collect(device, scopes);
+        device.endFrame();
+    }
+    REQUIRE(scopes.size() == 1 + kProducerFills + 2 + 1 + 2);
+    for (const Interval& scope : scopes)
+    {
+        CAPTURE(scope.label, scope.frame);
+        // Chapter 14: a scope that reports a time begins above zero on its queue's clock.
+        CHECK(std::isfinite(scope.begin));
+        CHECK(scope.begin > 0.0);
+        CHECK(scope.end >= scope.begin);
+    }
+    attribute(scopes);
+    const Interval& producer = scopeNamed(scopes, "test.producer", 1);
+    const Interval& waited = scopeNamed(scopes, "test.pass", 1);
+    const Interval& after = scopeNamed(scopes, "test.after", 2);
+    const Interval& alone = scopeNamed(scopes, "test.pass", 2);
+    INFO(
+        "producer " << producer.begin << " to " << producer.end << "; waited pass " << waited.begin << " to " << waited.end << ", share " << waited.share
+                    << "; pass alone " << alone.begin << " to " << alone.end << ", share " << alone.share
+    );
+
+    // A child lies inside its parent, by the begin times and durations both report: every scope at depth 1 inside the
+    // scope at depth 0 before it.
+    uint32_t children = 0;
+    const Interval* outer = nullptr;
+    for (const Interval& scope : scopes)
+    {
+        if (scope.depth == 0)
+        {
+            outer = &scope;
+            continue;
+        }
+        REQUIRE(outer != nullptr);
+        CAPTURE(outer->label, scope.label, scope.frame);
+        CHECK(scope.frame == outer->frame);
+        CHECK(scope.begin >= outer->begin - kRounding);
+        CHECK(scope.end <= outer->end + kRounding);
+        ++children;
+    }
+    CHECK(children == kProducerFills + 2);
+    // The queue's clock holds across frames and counter heaps: frame 2's first scope begins no earlier than the latest begin
+    // of frame 1, so a clock that restarted for the frame would fail. Chapter 14 promises the order of begins, not that a
+    // scope begins after the one ahead of it ends: on Metal 4 frame 2's first begin is written before the encoder that
+    // carries its barrier, and Apple orders it only after earlier work in its own command buffer. The ends are reported.
+    double latestBegin = 0.0;
+    for (const Interval& scope : scopes)
+    {
+        latestBegin = scope.frame == 1 ? std::max(latestBegin, scope.begin) : latestBegin;
+    }
+    INFO(
+        "frame 2 begins at " << after.begin << "; frame 1's latest begin is " << latestBegin << ", its producer ends at " << producer.end << " and its pass at "
+                             << waited.end
+    );
+    CHECK(after.begin >= latestBegin);
+
+    // The share leaves out the wait for the producer, so it is close to the share of the same pass with nothing to wait for,
+    // which ran after all of frame 1: no more than half as long again, and a tenth of a millisecond, and no less than a
+    // quarter. The bounds are loose because one sample of each pass is compared and the GPU's clock moves between them, and
+    // because overlap goes to the earlier scope: on a tile-based GPU the waited pass's vertex work runs during the wait, and
+    // its share keeps only what follows (on an Apple M4 Pro, 0.39 to 1.29 of the pass alone over twelve runs).
+    CHECK(waited.share > 0.0);
+    CHECK(waited.share <= alone.share * 1.5 + 0.1);
+    CHECK(waited.share >= alone.share / 4.0);
+#if defined(ROJORHI_TEST_BACKEND_METAL4)
+    // On Metal 4 the pass's begin timestamp is written as its first encoder starts, before its fragment stage's wait for
+    // the producer ends, so its wall time includes the wait (chapter 14). D3D12 writes it after the barrier.
+    CHECK(waited.begin < producer.end);
+    CHECK(waited.end - waited.begin > waited.share);
+#endif
+    destroyDevice(device);
+}
+
+namespace {
+    // How long the host leaves the GPU idle between the two frames of the idle-gap case.
+    constexpr std::chrono::milliseconds kIdleGap{ 50 };
+} // namespace
+
+TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier than the frame before it ended", "[conformance]")
+{
+    test::requireGpu();
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
+    const std::array<Buffer, 2> buffers{ *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.before" }),
+                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.after" }) };
+    const Fence done = *device.createFence(0, "test.done");
+    // Each frame times one fill of the same size into its own buffer, and signals the fence when its list completes.
+    const auto record = [&](uint32_t frame) {
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        list.beginScope(frame == 0 ? "test.before" : "test.after");
+        list.fillBuffer(buffers[frame], 0, kBig, kUnequal + frame);
+        list.endScope();
+        list.end();
+        const std::array<FenceValue, 1> signal{ FenceValue{ .fence = done, .value = frame + 1 } };
+        device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
+    };
+    // Frame 1 completes, then the host waits with nothing submitted, so the GPU idles before frame 2 (#220): without a
+    // stable power state, D3D12 promises no comparison of timestamps across such a gap.
+    device.beginFrame();
+    record(0);
+    device.endFrame();
+    REQUIRE(device.wait(FenceValue{ .fence = done, .value = 1 }, 10'000'000'000));
+    const auto idle = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(kIdleGap);
+    device.beginFrame();
+    const double hostGap = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - idle).count();
+    record(1);
+    device.endFrame();
+    std::vector<Interval> scopes;
+    for (uint32_t frame = 0; frame < kFramesInFlight; ++frame)
+    {
+        device.beginFrame();
+        collect(device, scopes);
+        device.endFrame();
+    }
+    REQUIRE(scopes.size() == 2);
+    const Interval& before = scopeNamed(scopes, "test.before", 1);
+    const Interval& after = scopeNamed(scopes, "test.after", 2);
+    const double beforeTime = before.end - before.begin;
+    const double afterTime = after.end - after.begin;
+    INFO("before " << before.begin << " to " << before.end << "; after " << after.begin << " to " << after.end);
+    CHECK(before.begin > 0.0);
+    // The queue's clock holds across the idle gap: the later frame begins no earlier than the earlier one ended.
+    CHECK(after.begin >= before.end);
+    // A duration is read within one list, so the gap leaves it alone: the same fill takes a like time in both frames, to
+    // within a factor of three for the GPU's clock, which may have dropped while it idled.
+    CHECK(afterTime > 0.0);
+    CHECK(afterTime <= beforeTime * 3.0);
+    CHECK(afterTime >= beforeTime / 3.0);
+    // Reported, not asserted: how much of the host's gap the queue's clock saw. A counter that stopped while the GPU idled
+    // reads less than the host waited.
+    WARN(
+        "idle gap: the queue's clock saw " << (after.begin - before.end) << " ms between the frames, the host waited " << hostGap
+                                           << " ms from the first frame's completion to the second frame's beginFrame"
+    );
+    device.destroy(done);
     destroyDevice(device);
 }

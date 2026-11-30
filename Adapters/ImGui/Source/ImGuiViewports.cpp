@@ -171,7 +171,7 @@ namespace rojoRHI::imgui {
         return data != nullptr ? data->presents : 0;
     }
 
-    void renderPlatformWindows(CommandList& list)
+    void renderPlatformWindows(CommandList& list) noexcept
     {
         IM_ASSERT(detail::g_state != nullptr && "rojoRHI::imgui::renderPlatformWindows before init");
         const detail::State& state = *detail::g_state;
@@ -215,7 +215,7 @@ namespace rojoRHI::imgui {
         }
     }
 
-    void presentPlatformWindows(Queue queue)
+    void presentPlatformWindows(Queue queue) noexcept
     {
         IM_ASSERT(detail::g_state != nullptr && "rojoRHI::imgui::presentPlatformWindows before init");
         const ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();

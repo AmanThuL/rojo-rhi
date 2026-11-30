@@ -82,7 +82,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    Result<void> Device::beginCapture(std::string_view path)
+    Result<void> Device::beginCapture(std::string_view path) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         Result<void> started = core::beginCapture(impl.core, path);
@@ -93,7 +93,7 @@ namespace rojoRHI {
         return started;
     }
 
-    void Device::endCapture()
+    void Device::endCapture() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::endCapture(impl.core);

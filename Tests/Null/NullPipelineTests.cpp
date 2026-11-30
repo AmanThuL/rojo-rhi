@@ -33,7 +33,7 @@ namespace {
 
 TEST_CASE("a Null library of the magic, the ABI stamp and no entries loads", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::string text = std::format("rojorhi.null.shaderlibrary\nabi {}\n", core::kShaderAbiVersion);
     CHECK(device.loadShaderLibrary(bytesOf(text), "null.library").has_value());
     destroyDevice(device);
@@ -41,7 +41,7 @@ TEST_CASE("a Null library of the magic, the ABI stamp and no entries loads", "[n
 
 TEST_CASE("a Null library of another magic is a DriverFailure", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<ShaderLibrary> library = device.loadShaderLibrary(test::nullLibrary({}, core::kShaderAbiVersion, "metallib"), "null.library");
     REQUIRE_FALSE(library.has_value());
     CHECK(library.error().category == ErrorCategory::DriverFailure);
@@ -50,7 +50,7 @@ TEST_CASE("a Null library of another magic is a DriverFailure", "[null]")
 
 TEST_CASE("a Null library with no ABI line is a DriverFailure", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<ShaderLibrary> library = device.loadShaderLibrary(bytesOf("rojorhi.null.shaderlibrary\n"), "null.library");
     REQUIRE_FALSE(library.has_value());
     CHECK(library.error().category == ErrorCategory::DriverFailure);
@@ -59,7 +59,7 @@ TEST_CASE("a Null library with no ABI line is a DriverFailure", "[null]")
 
 TEST_CASE("a Null library with an unknown stage is a DriverFailure", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<ShaderLibrary> library = device.loadShaderLibrary(test::nullLibrary({ { "main", "geometry" } }), "null.library");
     REQUIRE_FALSE(library.has_value());
     CHECK(library.error().category == ErrorCategory::DriverFailure);
@@ -68,7 +68,7 @@ TEST_CASE("a Null library with an unknown stage is a DriverFailure", "[null]")
 
 TEST_CASE("a Null library of ABI version 0 or one above the current is a ShaderAbiMismatch", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (uint32_t abi : { 0u, core::kShaderAbiVersion + 1 })
     {
         const Result<ShaderLibrary> library = device.loadShaderLibrary(test::nullLibrary({ { "main", "compute" } }, abi), "null.library");
@@ -90,6 +90,18 @@ TEST_CASE("the Null pipeline cache blob names the Null backend and the pipelines
     destroyDevice(device);
 }
 
+TEST_CASE("a Null device created with pipelineCacheData cleared returns an empty blob", "[null]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const std::vector<std::byte> blob = test::standardLibrary();
+    const ShaderLibrary library = *device.loadShaderLibrary(blob, "null.library");
+    REQUIRE(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }).has_value());
+    const Result<std::vector<std::byte>> data = device.pipelineCacheData();
+    REQUIRE(data.has_value());
+    CHECK(data->empty());
+    destroyDevice(device);
+}
+
 TEST_CASE("a Null device carries the pipelines of the cache blob it was created with", "[null]")
 {
     const std::vector<std::byte> cache = bytesOf("rojorhi.null.pipelinecache\nversion 1\npipelines 7\n");
@@ -108,7 +120,7 @@ TEST_CASE("a Null device discards a cache blob of another version and starts emp
 
 TEST_CASE("a Null library that repeats an entry name is a DriverFailure", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const auto& entries : { std::vector<test::LibraryEntry>{ { "main", "vertex" }, { "main", "vertex" } },
                                  std::vector<test::LibraryEntry>{ { "main", "vertex" }, { "main", "fragment" } } })
     {
@@ -121,7 +133,7 @@ TEST_CASE("a Null library that repeats an entry name is a DriverFailure", "[null
 
 TEST_CASE("a malformed Null library is an error and never a crash", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::string magic = "rojorhi.null.shaderlibrary";
     const std::vector<std::string> blobs{
         magic,
@@ -143,7 +155,7 @@ TEST_CASE("a malformed Null library is an error and never a crash", "[null]")
 
 TEST_CASE("every rule-built Null library loads", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);

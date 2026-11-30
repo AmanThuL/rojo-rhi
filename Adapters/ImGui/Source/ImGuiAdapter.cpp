@@ -195,7 +195,7 @@ namespace rojoRHI::imgui {
         }
     } // namespace
 
-    Result<void> init(const InitDesc& desc)
+    Result<void> init(const InitDesc& desc) noexcept
     {
         IM_ASSERT(ImGui::GetCurrentContext() != nullptr && "rojoRHI::imgui::init needs a current ImGui context");
         IM_ASSERT(g_state == nullptr && "rojoRHI::imgui::init was already called");
@@ -262,7 +262,7 @@ namespace rojoRHI::imgui {
         return {};
     }
 
-    void shutdown()
+    void shutdown() noexcept
     {
         IM_ASSERT(g_state != nullptr && "rojoRHI::imgui::shutdown before init");
         // Every platform window's swapchain and surface go first, while the platform backend still owns its windows.
@@ -290,14 +290,14 @@ namespace rojoRHI::imgui {
         g_state = nullptr;
     }
 
-    void newFrame()
+    void newFrame() noexcept
     {
         IM_ASSERT(g_state != nullptr && "rojoRHI::imgui::newFrame before init");
         g_state->ring.newFrame();
         detail::resizePlatformWindows();
     }
 
-    void prepare(CommandList& list, ImDrawData* drawData)
+    void prepare(CommandList& list, ImDrawData* drawData) noexcept
     {
         IM_ASSERT(g_state != nullptr && "rojoRHI::imgui::prepare before init");
         if (drawData == nullptr || drawData->Textures == nullptr)
@@ -334,7 +334,7 @@ namespace rojoRHI::imgui {
         }
     }
 
-    void render(CommandList& list, ImDrawData* drawData)
+    void render(CommandList& list, ImDrawData* drawData) noexcept
     {
         IM_ASSERT(g_state != nullptr && "rojoRHI::imgui::render before init");
         if (drawData == nullptr)
@@ -352,12 +352,12 @@ namespace rojoRHI::imgui {
         );
     }
 
-    ImTextureID textureId(ViewIndex view)
+    ImTextureID textureId(ViewIndex view) noexcept
     {
         return ImTextureID(static_cast<uint32_t>(view)) + 1;
     }
 
-    ViewIndex viewIndex(ImTextureID id)
+    ViewIndex viewIndex(ImTextureID id) noexcept
     {
         return ViewIndex(static_cast<uint32_t>(id - 1));
     }

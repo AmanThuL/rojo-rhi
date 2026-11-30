@@ -13,6 +13,7 @@
 #include "D3D12Capabilities.h"
 #include "D3D12Capture.h"
 #include "D3D12Common.h"
+#include "D3D12Dlss.h"
 #include "D3D12Fences.h"
 #include "D3D12Loader.h"
 #include "D3D12PipelineState.h"
@@ -21,11 +22,13 @@
 #include "D3D12Timestamps.h"
 #include "D3D12Upscaler.h"
 #include "D3D12Views.h"
+#include "D3D12Xess.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -86,6 +89,8 @@ namespace rojoRHI {
             impl->pipelineCache.release();
             d3d12::releaseSwapchains(*impl);
             d3d12::unloadFidelityFx(impl->fsr);
+            d3d12::shutdownDlss(*impl);
+            d3d12::unloadXess(impl->xess);
             impl->frames.releaseAll();
             // The factory that made the device outlives it, and the device's reference is the last one released.
             d3d12::Com<ID3D12DeviceFactory> factory = impl->loaded.factory;
@@ -156,7 +161,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Result<Device> createDevice(const DeviceDesc& desc)
+    Result<Device> createDevice(const DeviceDesc& desc) noexcept
     {
         if (Result<void> valid = core::validateDeviceDesc(desc); !valid)
         {
@@ -171,7 +176,10 @@ namespace rojoRHI {
         }
         auto impl = std::make_unique<DeviceImpl>(desc, std::move(*loaded));
         d3d12::setName(impl->device(), impl->core.label());
-        impl->fsr.fidelityFx = d3d12::loadFidelityFx(d3d12::executableDirectory());
+        const std::wstring beside = d3d12::executableDirectory();
+        impl->fsr.fidelityFx = d3d12::loadFidelityFx(beside);
+        impl->dlss = d3d12::loadDlss(*impl, beside, desc.applicationId);
+        impl->xess = d3d12::loadXess(*impl->device(), beside);
         core::RetireHooks hooks;
         hooks.context = impl.get();
         hooks.buffer = d3d12::retireBuffer;
@@ -209,22 +217,22 @@ namespace rojoRHI {
         return DeviceImpl::wrap(impl.release());
     }
 
-    void destroyDevice(Device device)
+    void destroyDevice(Device device) noexcept
     {
         teardown(&DeviceImpl::of(device));
     }
 
-    const Capabilities& Device::capabilities() const
+    const Capabilities& Device::capabilities() const noexcept
     {
         return DeviceImpl::of(*this).core.capabilities();
     }
 
-    FormatCapabilities Device::formatCapabilities(Format format) const
+    FormatCapabilities Device::formatCapabilities(Format format) const noexcept
     {
         return DeviceImpl::of(*this).core.formatCapabilities(format);
     }
 
-    Queue Device::queue(QueueType type)
+    Queue Device::queue(QueueType type) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const size_t index = static_cast<size_t>(type);
@@ -232,27 +240,27 @@ namespace rojoRHI {
         return QueueImpl::wrap(&impl.queues[index]);
     }
 
-    Counters Device::counters() const
+    Counters Device::counters() const noexcept
     {
         return DeviceImpl::of(*this).core.counters();
     }
 
-    std::span<const ScopeTiming> Device::scopeTimings()
+    std::span<const ScopeTiming> Device::scopeTimings() noexcept
     {
         return DeviceImpl::of(*this).core.scopeTimings();
     }
 
-    void Device::destroy(Pipeline pipeline)
+    void Device::destroy(Pipeline pipeline) noexcept
     {
         DeviceImpl::of(*this).core.destroy(pipeline);
     }
 
-    void Device::destroy(ShaderLibrary library)
+    void Device::destroy(ShaderLibrary library) noexcept
     {
         DeviceImpl::of(*this).core.destroy(library);
     }
 
-    void Device::destroy(Upscaler upscaler)
+    void Device::destroy(Upscaler upscaler) noexcept
     {
         DeviceImpl::of(*this).core.destroy(upscaler);
     }

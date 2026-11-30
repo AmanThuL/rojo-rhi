@@ -16,7 +16,7 @@ using namespace rojoRHI;
 namespace {
     Device makeDevice()
     {
-        Result<Device> created = createDevice();
+        Result<Device> created = createDevice({ .pipelineCacheData = false });
         REQUIRE(created.has_value());
         return *created;
     }

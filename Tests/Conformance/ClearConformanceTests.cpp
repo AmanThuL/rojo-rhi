@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <vector>
 
 using namespace rojoRHI;
@@ -286,28 +288,42 @@ TEST_CASE("clearTexture clears Storage-only textures of every type", "[conforman
         Shape{ TextureType::Cube, { 8, 8, 1 }, 2, 6 },
         Shape{ TextureType::CubeArray, { 8, 8, 1 }, 2, 12 }
     );
-    CAPTURE(static_cast<int>(shape.type));
+    struct StorageClear
+    {
+        Format format;
+        ClearValue value;
+        std::vector<std::byte> texel;
+    };
+    // Each kernel writes float texels or unsigned ones; an unsigned storage clear takes any value its channels hold, the
+    // largest included, which a render target's clear may not (VU-rojo-cmd-0075).
+    const StorageClear clear = GENERATE(
+        StorageClear{ Format::RGBA8Unorm, ClearValue{ .color = kColor }, bytesOf(kColorRGBA8) },
+        StorageClear{ Format::R32Uint, ClearValue{ .colorUint = { 0xFFFF'FFFFu, 0, 0, 0 } }, bytesOf(std::array<uint32_t, 1>{ 0xFFFF'FFFFu }) },
+        StorageClear{ Format::RGBA32Uint,
+                      ClearValue{ .colorUint = { 0xFFFF'FFFFu, 0x89AB'CDEFu, 0, 16'777'217 } },
+                      bytesOf(std::array<uint32_t, 4>{ 0xFFFF'FFFFu, 0x89AB'CDEFu, 0, 16'777'217 }) }
+    );
+    CAPTURE(static_cast<int>(shape.type), static_cast<uint32_t>(clear.format));
+    // The unsigned kernels' formats are API version 1.1's, which a backend may not implement yet (#217).
     test::GpuKit kit;
     const TextureDesc desc{ .type = shape.type,
-                            .format = Format::RGBA8Unorm,
+                            .format = clear.format,
                             .extent = shape.extent,
                             .mips = shape.mips,
                             .layers = shape.layers,
                             .usage = TextureUsage::Storage,
                             .label = "test.storage" };
     Texture texture;
-    const std::vector<std::vector<std::byte>> initial = fillTexture(kit.device, desc, 4, 40, texture);
+    const std::vector<std::vector<std::byte>> initial = fillTexture(kit.device, desc, static_cast<uint32_t>(clear.texel.size()), 40, texture);
     const uint32_t baseMip = shape.mips > 1 ? 1 : 0;
     const uint32_t baseLayer = shape.layers > 1 ? 1 : 0;
     const uint32_t endLayer = shape.layers > 2 ? shape.layers - 1 : shape.layers;
     CommandList list = kit.list(QueueType::Graphics, "test.clear");
     move(list, texture, Layout::ShaderRead, Layout::CopyDst);
-    list.clearTexture(
-        texture, SubresourceRange{ .baseMip = baseMip, .baseLayer = baseLayer, .layerCount = endLayer - baseLayer }, ClearValue{ .color = kColor }
-    );
+    list.clearTexture(texture, SubresourceRange{ .baseMip = baseMip, .baseLayer = baseLayer, .layerCount = endLayer - baseLayer }, clear.value);
     move(list, texture, Layout::CopyDst, Layout::CopySrc);
     kit.run(std::array{ list });
-    checkCleared(kit, texture, desc, initial, bytesOf(kColorRGBA8), baseMip, shape.mips, baseLayer, endLayer);
+    checkCleared(kit, texture, desc, initial, clear.texel, baseMip, shape.mips, baseLayer, endLayer);
 }
 
 TEST_CASE("clearTexture clears placed textures as it clears dedicated ones", "[conformance]")

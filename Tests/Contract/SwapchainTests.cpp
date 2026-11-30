@@ -68,14 +68,14 @@ namespace {
 
 TEST_CASE("a swapchain is created from a description with every default", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0) }).has_value());
     destroyDevice(device);
 }
 
 TEST_CASE("each color space is created with its format", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB }).has_value());
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1), .format = Format::RGBA16Float, .colorSpace = ColorSpace::ExtendedLinear })
               .has_value());
@@ -87,7 +87,7 @@ TEST_CASE("each color space is created with its format", "[contract]")
 
 TEST_CASE("every image count and present mode is accepted", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(
         device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .mode = PresentMode::Mailbox, .maxLatency = 1 }).has_value()
     );
@@ -99,7 +99,7 @@ TEST_CASE("every image count and present mode is accepted", "[contract]")
 
 TEST_CASE("acquire returns a texture a frame can draw to and present", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain swapchain = makeSwapchain(device);
     presentFrame(device, swapchain);
     destroyDevice(device);
@@ -107,7 +107,7 @@ TEST_CASE("acquire returns a texture a frame can draw to and present", "[contrac
 
 TEST_CASE("a swapchain presents frame after frame", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain swapchain = makeSwapchain(device);
     for (int frame = 0; frame < 8; ++frame)
     {
@@ -118,7 +118,7 @@ TEST_CASE("a swapchain presents frame after frame", "[contract]")
 
 TEST_CASE("an acquired image is a new texture in each frame", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture first = swapchain.acquire();
@@ -134,7 +134,7 @@ TEST_CASE("an acquired image is a new texture in each frame", "[contract]")
 
 TEST_CASE("an image acquired and presented without work is accepted", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);
@@ -145,7 +145,7 @@ TEST_CASE("an image acquired and presented without work is accepted", "[contract
 
 TEST_CASE("resize outside a frame lets the next acquire and present proceed", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     presentFrame(device, swapchain);
     swapchain.resize({ 640, 480 });
@@ -157,7 +157,7 @@ TEST_CASE("resize outside a frame lets the next acquire and present proceed", "[
 
 TEST_CASE("a destroyed swapchain's surface takes a new swapchain", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain first = makeSwapchain(device);
     device.destroy(first);
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0) }).has_value());
@@ -166,7 +166,7 @@ TEST_CASE("a destroyed swapchain's surface takes a new swapchain", "[contract]")
 
 TEST_CASE("two swapchains of one device present on their own surfaces", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain a = makeSwapchain(device, 0);
     Swapchain b = makeSwapchain(device, 1);
     device.beginFrame();
@@ -182,7 +182,7 @@ TEST_CASE("two swapchains of one device present on their own surfaces", "[contra
 
 TEST_CASE("a swapchain destroyed after many frames releases its slot", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain swapchain = makeSwapchain(device);
     for (int frame = 0; frame < 6; ++frame)
     {
@@ -199,7 +199,7 @@ TEST_CASE("a swapchain destroyed after many frames releases its slot", "[contrac
 
 TEST_CASE("a swapchain still live, with an image acquired, is drained by destroyDevice", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);
@@ -214,7 +214,7 @@ TEST_CASE("destroyDevice warns of a live swapchain once, not again for its acqui
 #else
     g_warnings.clear();
     setMessageCallback(collectWarning, nullptr);
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);

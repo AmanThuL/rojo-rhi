@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -56,13 +56,13 @@ commands, as the summary table shows.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | one `MTL4::CommandQueue` per type; Metal 4 queues are not typed | `D3D12_COMMAND_LIST_TYPE_DIRECT`, `COMPUTE`, `COPY` | queue families with graphics, compute or transfer support |
+| Call | one `MTL4::CommandQueue` per type; Metal 4 queues are not typed | `D3D12_COMMAND_LIST_TYPE_DIRECT`, `COMPUTE`, `COPY` | queues of the one family with graphics and compute, which every type uses ([queues and frames](10-queues-and-frames.md)) |
 | Cost | native | native | native |
 
 ### `Device::acquireCommandList`
 
 ```cpp
-CommandList Device::acquireCommandList(QueueType type, std::string_view label);  // per-frame pool
+CommandList Device::acquireCommandList(QueueType type, std::string_view label) noexcept;  // per-frame pool
 ```
 
 Returns a command list in the recording state from the open frame's pool. The list belongs to that
@@ -88,7 +88,7 @@ that frame's `Device::endFrame`, as `VU-rojo-device-0005` of
 ### `CommandList::end`
 
 ```cpp
-void CommandList::end();
+void CommandList::end() noexcept;
 ```
 
 Ends recording; the list records nothing further and is ready for `Queue::submit`. On Metal 4 it
@@ -106,7 +106,7 @@ carries a barrier still pending on the open encoder, or else on an encoder of it
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | for a barrier still pending, `MTL4::CommandEncoder::updateFence` of the graphics queue's carry fence on a `Graphics` list that uses it (chapter 09) and `barrierAfterStages` on the open encoder when it waited for every source stage, else on a compute encoder that holds no command after `barrierAfterQueueStages` ([synchronization](09-synchronization-part2.md#commandlistbarrier)); `endEncoding` on each; then `MTL4::CommandBuffer::endCommandBuffer` | one `ResolveQueryData` per timestamp query heap the list used, then `Close` | `vkEndCommandBuffer` |
+| Call | for a barrier still pending, `MTL4::CommandEncoder::updateFence` of the graphics queue's carry fence on a `Graphics` list that uses it (chapter 09) and `barrierAfterStages` on the open encoder when it waited for every source stage, else on a compute encoder that holds no command after `barrierAfterQueueStages` ([synchronization](09-synchronization-part2.md#commandlistbarrier)); `endEncoding` on each; then `MTL4::CommandBuffer::endCommandBuffer` | one `ResolveQueryData` per timestamp query heap the list used, then `Close` | one `vkCmdPipelineBarrier2` from `ALL_COMMANDS` and `MEMORY_WRITE` to `HOST`, the host visibility of the signal cell ([queues](10-queues-and-frames.md)), then `vkEndCommandBuffer` |
 | Cost | native | native | native |
 
 ### `LoadOp`
@@ -156,12 +156,12 @@ struct ClearColor { float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f; };
 struct ColorAttachment {
     Texture texture; uint32_t mip = 0, layer = 0;
     LoadOp load = LoadOp::Load; StoreOp store = StoreOp::Store; ClearColor clear;
-    Texture resolve = {};
+    Texture resolve = {}; ClearColorUint clearUint;  // clearUint: since 1.1.0
 };
 ```
 
 One color attachment: a single mip and array layer (a cube face counts as a layer) of `texture`.
-`clear` is used when `load` is `Clear`; integer formats receive the values converted to integers.
+`clear` is used when `load` is `Clear`; an unsigned-integer format takes `clearUint` (`ClearValue`).
 A non-null `resolve` receives the average of the samples at the end of the pass, written to its
 mip 0 and layer 0. 3D textures are not attachments in 0.1.0.
 
@@ -228,7 +228,7 @@ struct RenderPassDesc {
 ```
 
 The attachments of one render pass, the area it renders to, and the label of the scope the pass
-forms. `Rect2D` is defined in [fundamentals](01-fundamentals.md#rect2d).
+forms. `Rect2D` is defined in [fundamentals](01-fundamentals-part2.md#rect2d).
 Load and store operations may affect the whole attachment subresource, not only `area`, because
 Metal 4 and D3D12 render passes carry no render area.
 
@@ -254,7 +254,7 @@ Metal 4 and D3D12 render passes carry no render area.
 ### `CommandList::beginRenderPass`
 
 ```cpp
-void CommandList::beginRenderPass(const RenderPassDesc& desc);
+void CommandList::beginRenderPass(const RenderPassDesc& desc) noexcept;
 ```
 
 Begins a render pass. It performs the load operations and no layout transition. The pass forms its
@@ -281,7 +281,7 @@ pass's first draw that needs no kernel, at a marked or timed scope boundary in t
 ### `CommandList::endRenderPass`
 
 ```cpp
-void CommandList::endRenderPass();
+void CommandList::endRenderPass() noexcept;
 ```
 
 Ends the open render pass: performs store operations and resolves, closes the pass's scope and

@@ -1,7 +1,7 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 copies, fills and clears. All are recorded outside render passes; on Metal 4 copies and fills
@@ -82,7 +82,7 @@ A box of texels in one mip of a range of array layers. `Offset3D` and `Extent3D`
 
 ```cpp
 void CommandList::copyBuffer(Buffer src, uint64_t srcOffset, Buffer dst, uint64_t dstOffset,
-                             uint64_t size);
+                             uint64_t size) noexcept;
 ```
 
 Copies `size` bytes from `src` at `srcOffset` to `dst` at `dstOffset`.
@@ -101,14 +101,14 @@ Copies `size` bytes from `src` at `srcOffset` to `dst` at `dstOffset`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to buffer) | `CopyBufferRegion` | `vkCmdCopyBuffer2` |
+| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to buffer) | `CopyBufferRegion` | `vkCmdCopyMemoryKHR` |
 | Cost | native | native | native |
 
 ### `CommandList::copyBufferToTexture`
 
 ```cpp
 void CommandList::copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst,
-                                      const TextureRegion& region);
+                                      const TextureRegion& region) noexcept;
 ```
 
 Copies texel data laid out by `layout` in `src` into `region` of `dst`.
@@ -131,14 +131,14 @@ Copies texel data laid out by `layout` in `src` into `region` of `dst`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyBufferToImage2` |
+| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyMemoryToImageKHR` |
 | Cost | native | native | native |
 
 ### `CommandList::copyTextureToBuffer`
 
 ```cpp
 void CommandList::copyTextureToBuffer(Texture src, const TextureRegion& region, Buffer dst,
-                                      const BufferTextureLayout& layout);
+                                      const BufferTextureLayout& layout) noexcept;
 ```
 
 Copies `region` of `src` into `dst`, laid out by `layout`.
@@ -161,14 +161,14 @@ Copies `region` of `src` into `dst`, laid out by `layout`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to buffer), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` to a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyImageToBuffer2` |
+| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to buffer), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` to a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyImageToMemoryKHR` |
 | Cost | native | native | native |
 
 ### `CommandList::copyTexture`
 
 ```cpp
 void CommandList::copyTexture(Texture src, const TextureRegion& srcRegion, Texture dst,
-                              const TextureRegion& dstRegion);
+                              const TextureRegion& dstRegion) noexcept;
 ```
 
 Copies texels between textures of the same format, or of two formats that differ only in their
@@ -195,7 +195,7 @@ copy-compatible: the stored bits move unchanged.
 ### `CommandList::fillBuffer`
 
 ```cpp
-void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern);
+void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern) noexcept;
 ```
 
 Writes `pattern`, repeated in little-endian byte order, over `size` bytes of `dst` from `offset`.
@@ -214,35 +214,59 @@ needs `ShaderWrite`, and fills are invalid on `Copy` lists, which cannot dispatc
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::fillBuffer` when the four pattern bytes are equal, else the backend's fill kernel, one thread per word | the backend's compute kernel through a root unordered-access view at the window's GPU virtual address, `SetComputeRootUnorderedAccessView` and one dispatch per 2 GiB window; no descriptor | `vkCmdFillBuffer` |
+| Call | `MTL4::ComputeCommandEncoder::fillBuffer` when the four pattern bytes are equal, else the backend's fill kernel, one thread per word | the backend's compute kernel through a root unordered-access view at the window's GPU virtual address, `SetComputeRootUnorderedAccessView` and one dispatch per 2 GiB window; no descriptor | `vkCmdFillMemoryKHR` |
 | Cost | cheap: a one-byte fill value, else one dispatch per 2^31 words on the open encoder | costly: two calls and a dispatch per 2 GiB window; the kernel's root signature and pipeline stay bound until the next dispatch rebinds the caller's | native |
 
 ### `ClearValue`
 
 ```cpp
-struct ClearValue { ClearColor color; float depth = 0.0f; uint8_t stencil = 0; };
+struct ClearColorUint { uint32_t r = 0, g = 0, b = 0, a = 0; };  // since 1.1.0
+struct ClearValue {
+    ClearColor color; float depth = 0.0f; uint8_t stencil = 0;
+    ClearColorUint colorUint;  // the clear of an unsigned-integer format; since 1.1.0
+};
 ```
 
-The value `clearTexture` writes: `color` for color formats, `depth` and `stencil` for depth and
-depth-stencil formats. `ClearColor` is defined with `ColorAttachment`
-([command recording](07-command-recording.md)).
+The value `clearTexture` writes: `color` for float-class color formats, `colorUint` for
+unsigned-integer formats ([formats and limits](15-formats-and-limits.md)), `depth` and `stencil`
+for depth and depth-stencil formats. `ClearColor` is defined with `ColorAttachment`
+([command recording](07-command-recording.md)), whose `clearUint` is a `ClearColorUint` too.
+
+A `ClearColorUint` is the clear of an unsigned-integer format, in a render pass and in
+`clearTexture` alike, and is written exactly, with no conversion. The member that does not belong
+to the class of the texture's format is ignored, `color` or `clear` for an unsigned-integer format
+and the `ClearColorUint` for every other, as are the components of channels the format lacks.
+`colorUint` and `clearUint` are the last members of their descriptors, so an initializer written
+against 1.0 keeps its meaning.
+
+D3D12 takes the clear of a render target as floats, in a render pass and in `clearTexture` alike.
+A float holds every integer only up to 16,777,216, and above it the cleared value's low bits are
+zero (Direct3D 11.3 Functional Specification, 5.2.3.1), so `VU-rojo-cmd-0075` bounds that clear
+on every backend: a clear valid on one is valid on all. A texture with neither `RenderTarget` nor
+`DepthStencil` usage is cleared through its storage view and takes any value its channels hold.
+A target that needs a value for "nothing" reserves one within the bound, 0 for one.
 
 #### Valid usage
 
 - `VU-rojo-cmd-0059` `depth` lies in `[0, 1]`.
+- `VU-rojo-cmd-0074` Each component of a `ClearColorUint` that clears a channel of an
+  unsigned-integer format, as `ColorAttachment::clearUint` with `LoadOp::Clear` or as `colorUint`
+  in `clearTexture`, is at most the largest value that channel holds.
+- `VU-rojo-cmd-0075` Each such component is at most 16,777,216 as `ColorAttachment::clearUint`,
+  and as `colorUint` in `clearTexture` of a texture with `RenderTarget` usage.
 
 #### Mapping
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::ClearColor`, clear depth and clear stencil of the attachment descriptors | `ColorRGBA`, `Depth`, `Stencil` arguments | `VkClearColorValue`, `VkClearDepthStencilValue` |
+| Call | `MTL::ClearColor`, clear depth and clear stencil of the attachment descriptors | `ColorRGBA`, `Depth`, `Stencil` arguments; `Values` of `ClearUnorderedAccessViewUint` for an unsigned-integer storage texture | `VkClearColorValue` (`float32`, or `uint32` for an unsigned-integer format), `VkClearDepthStencilValue` |
 | Cost | native | native | native |
 
 ### `CommandList::clearTexture`
 
 ```cpp
 void CommandList::clearTexture(Texture texture, const SubresourceRange& range,
-                               const ClearValue& value);
+                               const ClearValue& value) noexcept;
 ```
 
 Clears every subresource in `range` ([textures and heaps](04-textures-and-heaps.md)) outside a
@@ -271,5 +295,5 @@ native transitions its clear needs and returns them to `CopyDst`. A texture in `
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view, one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `TRANSFER_DST_OPTIMAL` |
+| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view (`ClearUnorderedAccessViewUint` for an unsigned-integer format), one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `TRANSFER_DST_OPTIMAL` |
 | Cost | costly: one render encoder per mip and layer, per depth plane for a 3D texture, closing the compute encoder; or one dispatch per mip on the compute encoder | costly: two hidden transitions per call and two transient descriptors per mip of a Storage texture, within `Limits::maxStorageClearsPerFrame` | native |

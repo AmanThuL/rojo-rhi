@@ -11,6 +11,7 @@
 #include "D3D12Device.h"
 #include "D3D12ListState.h"
 #include "D3D12Timestamps.h"
+#include "Support/D3D12/D3D12Waits.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -810,7 +811,12 @@ TEST_CASE("a list past 2^16 queries records its further scopes untimed and its f
     const uint64_t ended = recordCalls(list);
     list.end();
     CHECK(recordCalls(list) - ended == 1u + state.timestamps.heaps.size());
-    device.queue(QueueType::Graphics).submit(std::span(&list, 1), {}, {});
+    // The list's work is waited for with a finite timeout first, so the frame fence's endless wait finds it done and
+    // logs no slice warning on a slow adapter, which the count of messages below would read as a second one (#587).
+    const Fence done = makeFence(device, "test.done");
+    const std::array<FenceValue, 1> signal{ FenceValue{ done, 1 } };
+    device.queue(QueueType::Graphics).submit(std::span(&list, 1), {}, signal);
+    REQUIRE(device.wait({ done, 1 }, test::kCaseWaitNs));
     retireOpenFrame(device);
     const std::span<const ScopeTiming> report = device.scopeTimings();
     REQUIRE(report.size() == kCapacity + 1u);
@@ -825,5 +831,6 @@ TEST_CASE("a list past 2^16 queries records its further scopes untimed and its f
     device.beginFrame();
     CHECK(messages.all().size() == 1u);
     device.endFrame();
+    device.destroy(done);
     destroyDevice(device);
 }

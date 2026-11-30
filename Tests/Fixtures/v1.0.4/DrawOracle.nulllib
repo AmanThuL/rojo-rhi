@@ -1,0 +1,6 @@
+rojorhi.null.shaderlibrary
+abi 3
+entry oracleVertexMain vertex
+entry oracleFragmentMain fragment
+entry fullscreenVertexMain vertex
+entry solidFragmentMain fragment

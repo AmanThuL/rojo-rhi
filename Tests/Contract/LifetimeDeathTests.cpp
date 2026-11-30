@@ -126,7 +126,7 @@ TEST_CASE("VU-rojo-device-0007 an upscaler is destroyed while an unsubmitted lis
 TEST_CASE("VU-rojo-present-0019 a list recorded before a present is submitted after it", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0019", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true });
+        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
         device.beginFrame();
         const Texture image = swapchain.acquire();

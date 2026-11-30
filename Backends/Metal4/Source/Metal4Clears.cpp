@@ -21,6 +21,8 @@
 #include <Metal/Metal.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,7 +31,7 @@ namespace rojoRHI {
     namespace {
         constexpr uint32_t kClearParamsBytes = sizeof(metal4::ClearParams);
 
-        // That of the `float4` that leads them.
+        // That of the `uint4` that leads them.
         constexpr uint32_t kClearParamsAlignment = 16;
 
         // With `kAllMips` and `kAllLayers` resolved.
@@ -81,7 +83,7 @@ namespace rojoRHI {
             const bool depth = core::isDepthFormat(format);
             const bool stencil = core::hasStencilPlane(format);
             const bool volume = texture->textureType() == MTL::TextureType3D;
-            const MTL::ClearColor color(value.color.r, value.color.g, value.color.b, value.color.a);
+            const MTL::ClearColor color = metal4::clearColorOf(texture, LoadOp::Clear, value.color, value.colorUint);
             // The encoder factory autoreleases, and so may the attachment getters: one pool covers the whole clear.
             const metal4::AutoreleasePool pool;
             for (uint32_t mip = subresources.baseMip; mip < subresources.baseMip + subresources.mips; ++mip)
@@ -129,7 +131,15 @@ namespace rojoRHI {
             core::DeviceCore& device = *list.device;
             const metal4::Kernels& kernels = static_cast<const DeviceImpl*>(device.retireHooks().context)->kernels;
             const MTL::TextureType type = texture->textureType();
-            const MTL::ComputePipelineState* pipeline = kernels.clear[static_cast<size_t>(metal4::clearKernelOf(type))];
+            // An unsigned-integer format takes the kernels that write `uint` texels, which copy the clear's bits.
+            const bool unsignedFormat = core::isUnsignedInteger(metal4::formatOf(texture->pixelFormat()));
+            const auto& pipelines = unsignedFormat ? kernels.clearUint : kernels.clear;
+            const MTL::ComputePipelineState* pipeline = pipelines[static_cast<size_t>(metal4::clearKernelOf(type))];
+            const std::array<uint32_t, 4> color = unsignedFormat ? std::array{ value.colorUint.r, value.colorUint.g, value.colorUint.b, value.colorUint.a }
+                                                                 : std::array{ std::bit_cast<uint32_t>(value.color.r),
+                                                                               std::bit_cast<uint32_t>(value.color.g),
+                                                                               std::bit_cast<uint32_t>(value.color.b),
+                                                                               std::bit_cast<uint32_t>(value.color.a) };
             const bool volume = type == MTL::TextureType3D;
             // The encoder takes the kernel table's bindings at each dispatch, so the texture is bound once for every mip.
             impl.state.kernelTable->setTexture(texture->gpuResourceID(), 0);
@@ -141,7 +151,7 @@ namespace rojoRHI {
                 // A dispatch covers every layer of the range, or every depth plane of a 3D texture's mip.
                 const uint32_t layers = volume ? std::max(static_cast<uint32_t>(texture->depth()) >> mip, 1u) : subresources.layers;
                 const metal4::ClearParams params{
-                    .color = { value.color.r, value.color.g, value.color.b, value.color.a },
+                    .color = { color[0], color[1], color[2], color[3] },
                     .baseLayer = volume ? 0 : subresources.baseLayer,
                     .mip = mip,
                     .width = width,
@@ -164,7 +174,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value)
+    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value) noexcept
     {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;

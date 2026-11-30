@@ -144,13 +144,18 @@ namespace rojoRHI {
                 const metal4::PassColor& color = draw.colors[i];
                 MTL::RenderPassColorAttachmentDescriptor* attachment = draw.colorAttachments[i];
                 metal4::HeldAttachment& held = draw.colorHeld[i];
+                if (held.texture != color.texture)
+                {
+                    held.unsignedInteger = core::isUnsignedInteger(metal4::formatOf(color.texture->pixelFormat()));
+                }
                 setPlace(attachment, held, color.texture, color.mip, color.layer);
                 const bool known = held.actionsKnown;
                 setActions(attachment, held, draw.resuming ? MTL::LoadActionLoad : loadAction(color.load), createdStore(color.store, color.resolve != nullptr));
-                if (!known || !sameClear(held.clearColor, color.clear))
+                const MTL::ClearColor clear = metal4::clearColorOf(held.unsignedInteger, color.load, color.clear, color.clearUint);
+                if (!known || !sameClear(held.clearColor, clear))
                 {
-                    attachment->setClearColor(color.clear);
-                    held.clearColor = color.clear;
+                    attachment->setClearColor(clear);
+                    held.clearColor = clear;
                 }
                 held.actionsKnown = true;
                 if (held.resolve != color.resolve)
@@ -325,17 +330,29 @@ namespace rojoRHI {
             if (command.kind == PrefixKind::MeshIndirect)
             {
                 // The task and mesh entries read the drawId from the caller's record; the native record holds no drawId.
-                list.encoders.bindTable(list.core, list.state);
+                if (command.mesh.pipeline->usesTable)
+                {
+                    list.encoders.bindTable(list.core, list.state);
+                }
                 applyRoot(list, command.mesh.root);
-                applyDrawRecord(list, command.mesh.record);
+                if (command.mesh.pipeline->readsDrawId)
+                {
+                    applyDrawRecord(list, command.mesh.record);
+                }
             }
             else if (command.kind == PrefixKind::DrawIndirect || command.kind == PrefixKind::IndexedIndirect)
             {
                 // So does the vertex entry, which also reads the root recorded before the draw; an indirect command buffer's commands
-                // bind their own buffers and take no table.
-                list.encoders.bindTable(list.core, list.state);
+                // bind their own buffers and take no table, as does a pipeline that uses no reserved buffer.
+                if (command.indirect.usesTable)
+                {
+                    list.encoders.bindTable(list.core, list.state);
+                }
                 applyRoot(list, command.indirect.root);
-                applyDrawRecord(list, command.indirect.drawRecord);
+                if (command.indirect.drawRecord != 0)
+                {
+                    applyDrawRecord(list, command.indirect.drawRecord);
+                }
             }
             {
                 // The validation layer autoreleases in a draw it checks, so each counted draw holds a pool, as a direct draw does.
@@ -367,7 +384,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    void CommandList::beginRenderPass(const RenderPassDesc& desc)
+    void CommandList::beginRenderPass(const RenderPassDesc& desc) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::beginPass(list.core, desc);
@@ -405,7 +422,8 @@ namespace rojoRHI {
                                    .layer = attachment.layer,
                                    .load = attachment.load,
                                    .store = attachment.store,
-                                   .clear = MTL::ClearColor(attachment.clear.r, attachment.clear.g, attachment.clear.b, attachment.clear.a),
+                                   .clear = attachment.clear,
+                                   .clearUint = attachment.clearUint,
                                    .resolve = resolve }
             );
         }
@@ -431,7 +449,7 @@ namespace rojoRHI {
         draw.passBegin = pair;
     }
 
-    void CommandList::endRenderPass()
+    void CommandList::endRenderPass() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::endPass(list.core);

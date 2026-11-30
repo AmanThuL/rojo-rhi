@@ -1,10 +1,11 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
-declarations, counters, scope timings and programmatic capture. The others live with the entries
+declarations, counters and scope timings here, and programmatic capture in
+[part 2](14-diagnostics-part2.md). The others live with the entries
 they extend: every object carries a label ([fundamentals](01-fundamentals.md)), debug scopes from
 `CommandList::beginScope` ([command recording](07-command-recording.md)) appear as debug groups in
 captures on a device created with `DeviceDesc::debugMarkers`, and messages leave through the single
@@ -43,6 +44,33 @@ not the tracker's: a stale or destroyed resource handle is rejected by the Debug
 A violation is reported through the message callback at error severity, naming its valid-usage
 identifier, and is then fatal like a failed `ROJORHI_VU`; a contract test asserts the identifier.
 
+### Barrier advice
+
+The tracker also advises, at warning severity, where a list synchronizes more than its observed
+accesses need. Advice is not valid usage: it names no identifier, is never fatal, changes no check
+and is absent from a Release build. `Queue::submit` emits it after judging the submission, outside
+any lock of the tracker's; a submission a violation ends emits none. The two findings are:
+
+- A barrier record that orders no observed hazard: a `BufferBarrier`, or a `TextureBarrier` with
+  equal layouts other than `Layout::Undefined`, without which every later use of its memory in the
+  submission, on its queue, passes the same checks. A layout transition, a discard from `Undefined`
+  and a `GlobalBarrier` are never advised.
+- A run of independent dispatches split by barriers: three or more dispatches of one list, each
+  declaring an access and followed by one barrier call that transitions no layout, none conflicting
+  with another, and none whose uses need a barrier call of the run before it. With two, the one
+  barrier may still be owed to a later reader; from three, two or more calls would become one.
+
+Advice is silent where the tracker cannot judge: memory no earlier use or barrier of the same
+submission names, so a record that orders only another submission's work, memory another queue
+used, a placed or sparse resource, a record only a later submission's use could need, a draw or
+dispatch that declares no access since the memory's last observed write, and past a fixed amount
+of state per submission. It reads declared and observed accesses only, so a command that declares
+some of its accesses and not others can draw wrong advice. Each finding is reported once per list
+label and per device, with the count of the first submission that finds it under that label; a
+later, larger count is not reported. Past a fixed number of labels a finding says once that it
+stops advising new ones. Every advice message begins `tracker advice:`, which a caller may filter
+on; the rest of its text may change in any release.
+
 ### `ResourceAccess`
 ```cpp
 struct ResourceAccess {
@@ -78,13 +106,14 @@ the tracker can check it. Stages and accesses are those of [synchronization](09-
 
 ### `CommandList::declareAccess`
 ```cpp
-void CommandList::declareAccess(std::span<const ResourceAccess> accesses);
+void CommandList::declareAccess(std::span<const ResourceAccess> accesses) noexcept;
 ```
 Declares shader accesses for the next draw, indexed draw, mesh-task draw or dispatch recorded on
 the list, including their indirect forms; several calls before one command accumulate. The tracker
 then checks those accesses like any observable access. With validation off the call returns at
 once, and in a Release build it is an empty inline function, so declarations cost nothing there;
-the consumer and the library are therefore built with the same `NDEBUG` setting.
+the consumer and the library are therefore built with the same `NDEBUG` setting. A command that
+declares some of its accesses and not others can draw wrong [barrier advice](#barrier-advice).
 
 #### Valid usage
 - `VU-rojo-diag-0004` The command list is recording: acquired and not yet ended.
@@ -130,7 +159,7 @@ non-portable.
 | `nativeSubmitCalls` | Native queue calls: submission, presentation, tile mapping, fence signals and waits |
 | `nativeHostCalls` | Other native calls on the CPU: residency commits, fence queries, timestamp reads |
 | `cpuAllocations` | CPU heap allocations RojoRHI makes |
-| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages |
+| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages; on Vulkan, `VkDeviceMemory` objects, which suballocated buffers and textures share |
 | `frameDataUploads` | `CommandList::uploadFrameData` calls |
 | `frameArenaBytes` | Bytes those calls copied, excluding alignment padding |
 | `frameArenaGrowths` | Frame-arena growth events |
@@ -143,6 +172,11 @@ non-portable.
 | `encodersOpened` | Native encoders on Metal 4; render passes begun elsewhere |
 | `deferredDestructionsRetired` | Deferred destructions whose native release has run |
 
+`nativeCreateCalls` is not yet counted alike on every backend. Each backend counts the creations a
+caller asks for and the releases a retiring frame makes; a backend's internal objects, and releases
+at device destruction or on a failure path, are counted only in places. Compare its values between
+two runs on one backend, not between backends.
+
 #### Valid usage
 - None.
 #### Mapping
@@ -153,7 +187,7 @@ non-portable.
 
 ### `Device::counters`
 ```cpp
-Counters Device::counters() const;
+Counters Device::counters() const noexcept;
 ```
 Returns a snapshot of the counters by value. Recording counters accumulate in each command list and
 fold into the device when the list is submitted, so recording stays lock-free; creation counters
@@ -177,6 +211,7 @@ struct ScopeTiming {
     QueueType queue = QueueType::Graphics;
     uint32_t depth = 0;
     double gpuMilliseconds = 0.0;
+    double gpuBeginMilliseconds = 0.0;
 };
 ```
 The GPU duration of one debug scope, measured by timestamps the backend writes at the scope's
@@ -193,6 +228,7 @@ follow `DeviceDesc::debugMarkers` instead (ADR
 | `queue` | Queue type of the command list that recorded the scope |
 | `depth` | Nesting depth; zero for an outermost scope |
 | `gpuMilliseconds` | GPU wall time between the scope's two timestamps |
+| `gpuBeginMilliseconds` | The scope's begin timestamp on its queue's clock, in milliseconds from a point before the queue's first timestamp, fixed for the device's life, the same for every scope on the queue and otherwise unspecified, so a scope that reports a time begins above zero; the scope ends at `gpuBeginMilliseconds + gpuMilliseconds` |
 
 Durations are wall time, not a sum of shader costs: a nested scope begins no earlier and ends no
 later than its parent, so it reports no more than its parent, and scopes on different queues overlap
@@ -202,18 +238,37 @@ longer pass; a render pass's own load and store work may fall partly outside its
 or render pass that records nothing is still reported, with a duration of about zero, and is not an
 untimed scope.
 
+Begin times order the scopes of one queue, in one frame or in different frames: a timestamp the GPU
+wrote later is never the smaller. The time between two of them is GPU wall time where the GPU stayed
+busy between them. Where it idled, the queue's clock may have stopped, and the time reads short by
+up to the idle time; D3D12 says so of its counter, and then a queue's span lies between the time the
+GPU was busy and its wall time. The shares below do not change, since they measure no idle time. A
+time compares with nothing on another queue or a CPU clock. A scope that reports no time, because it
+is untimed, its timestamps were never written, the device reports no timestamp frequency or, on
+Vulkan, its queue's clock wrapped unseen, reports zero in both fields.
+
+A scope's wall time includes the time its work waits for earlier work, at a barrier or for the GPU,
+and one scope may begin before the scope ahead of it ends, as a render pass does on a tile-based
+GPU once its vertex work is done. To give each scope its share of a queue's time without counting
+that overlap twice, a consumer takes the scopes in the span's order and, for each, its end less the
+later of its begin and the latest end of any earlier scope on the queue that is not its ancestor,
+carried from frame to frame and never below zero. This is serial attribution: overlap goes to the
+earlier scope, a scope keeps its children's time, and the outermost scopes' shares sum to no more
+than the queue's span, its latest end less its earliest begin over the scopes that report a time.
+It removes no wait for untimed work or for another queue.
+
 #### Valid usage
 - None.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Timestamps | with `scopeTimings` only, `MTL4::CounterHeap`s of timestamps the device owns per frame slot: up to eight of 4,096 timestamps, each created when a scope first needs it, so 16,384 scopes a frame. A render pass writes its pair on its encoders, at `MTL4::TimestampGranularityPrecise`: the begin timestamp first on its first render encoder, with `MTL4::RenderCommandEncoder::writeTimestamp` after `MTL::RenderStageVertex`, so its time leaves out the kernels of counted draws that run ahead of that encoder ([GPU-driven](08-gpu-driven.md)), whose compute encoder waits for no earlier work and may overlap it; the end timestamp after `MTL::RenderStageFragment` on its last render encoder, which stays open after the pass. The encoders its splits resume lie between and write none, and the one encoder of a pass that records nothing, opened at `endRenderPass`, writes both. A pass's load, store and resolve work may fall partly outside its pair, so a pass that records nothing may report about zero. A scope inside a pass writes its pair on the render encoder open at each of its ends, after `MTL::RenderStageFragment` at the same granularity. Metal may never write a timestamp after the fragment stage of a render encoder that draws nothing, so every in-pass write on an encoder that holds no draw yet, the end of a pass that records nothing included, goes after `MTL::RenderStageVertex` instead, at the encoder's start. `MTL4::CommandBuffer::writeTimestampIntoHeap` between encoders writes the pair of a scope outside a render pass and of an upscale (around its carrier encoder and MetalFX's encoders). A scope past that capacity, or whose heap Metal refuses (Metal allows 32 counter heaps per process or on the system; a refused heap is requested again after its frame slot's reuse), reports `gpuMilliseconds` 0, and `Device::beginFrame` logs one warning naming the frame | with `scopeTimings` only, `D3D12_QUERY_TYPE_TIMESTAMP` queries | with `scopeTimings` only, `VK_QUERY_TYPE_TIMESTAMP` queries |
-| Conversion | GPU ticks, converted through `MTL::Device::queryTimestampFrequency`, read once at device creation; an entry Metal resolves as unwritten gives 0 | `GetTimestampFrequency` | `timestampPeriod` |
+| Timestamps | with `scopeTimings` only, `MTL4::CounterHeap`s of timestamps the device owns per frame slot: up to eight of 4,096 timestamps, each created when a scope first needs it, so 16,384 scopes a frame. A render pass writes its pair on its encoders, at `MTL4::TimestampGranularityPrecise`: the begin timestamp first on its first render encoder, with `MTL4::RenderCommandEncoder::writeTimestamp` after `MTL::RenderStageVertex`, so its time leaves out the kernels of counted draws that run ahead of that encoder ([GPU-driven](08-gpu-driven.md)), whose compute encoder waits for no earlier work and may overlap it; the end timestamp after `MTL::RenderStageFragment` on its last render encoder, which stays open after the pass. The encoders its splits resume lie between and write none, and the one encoder of a pass that records nothing, opened at `endRenderPass`, writes both. A pass's load, store and resolve work may fall partly outside its pair, so a pass that records nothing may report about zero. A scope inside a pass writes its pair on the render encoder open at each of its ends, after `MTL::RenderStageFragment` at the same granularity. Metal may never write a timestamp after the fragment stage of a render encoder that draws nothing, so every in-pass write on an encoder that holds no draw yet, the end of a pass that records nothing included, goes after `MTL::RenderStageVertex` instead, at the encoder's start. `MTL4::CommandBuffer::writeTimestampIntoHeap` between encoders writes the pair of a scope outside a render pass and of an upscale (around its carrier encoder and MetalFX's encoders). A scope past that capacity, or whose heap Metal refuses (Metal allows 32 counter heaps per process or on the system; a refused heap is requested again after its frame slot's reuse), reports no time, and `Device::beginFrame` logs one warning naming the frame | with `scopeTimings` only, `D3D12_QUERY_TYPE_TIMESTAMP` queries, each sampled once the GPU has finished the work ahead of it on the queue, so a scope's begin follows the ends of the earlier scopes that are not its ancestors and the derivation above returns its wall time | with `scopeTimings` only, `VK_QUERY_TYPE_TIMESTAMP` queries in pools of 256 that each command list owns, made when a recording first needs one more and kept, so recording takes no lock. `vkCmdWriteTimestamp2` at `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT` writes each end of a scope. A recording holds 65,536 queries, 32,768 scopes; the scopes past them, and every scope of a queue whose family reports a `timestampValidBits` of 0, go untimed, with one warning a frame. A pool is reset from the host with `vkResetQueryPool` when it is made and when its list is next acquired, and read at the frame wait by `vkGetQueryPoolResults` with `VK_QUERY_RESULT_WITH_AVAILABILITY_BIT`; a query the GPU has not written reports no time |
+| Conversion | GPU ticks, converted through `MTL::Device::queryTimestampFrequency`, read once at device creation; a begin time is counted from a base tick the device keeps for each queue, subtracted before the conversion; that entries of different heaps and frames share one origin is not documented, and is checked by the conformance case on the GPUs it runs; an entry Metal resolves as unwritten gives 0 | the queue's `GetTimestampFrequency`; a begin time is counted from the queue's base tick. Two timestamps of one command list always compare; across lists Direct3D 12 promises it only with stable power, which RojoRHI never sets, because the counter may stop while the GPU idles. That times of different lists and frames keep their order and one origin is not documented, and is checked by the conformance case on the GPUs it runs, as on Metal 4 | `VkPhysicalDeviceLimits::timestampPeriod`, the nanoseconds of a tick; a begin time is counted from the queue's base tick. Vulkan orders the timestamps of different submissions only with calibrated timestamps enabled, which the floor requires (ADR 0058). A clock of fewer than 64 bits wraps to zero: a duration is taken modulo the clock's range, and each begin is carried past the wraps into one count that only grows, a tick being placed within half the range of the highest seen. A queue that writes no timestamp for more than half the range, about 34 s on a 36-bit clock of a nanosecond a tick, can lose a wrap, and its later begins then report no time, with a warning |
 | Cost | cheap: without `scopeTimings` none, the claim returning at once; with it a pair claimed with one atomic add and two timestamp writes; while Metal refuses a heap, one failed `MTL::Device::newCounterHeap` per frame for each refused heap the frame needs (more only when threads race to create it); outside a pass a scope boundary ends the open encoder, and a pass's and an in-pass scope's writes add no encoder. Measured on an Apple M3 Max (2026-10-19): a command buffer's `writeTimestampIntoHeap` costs about 1.5 µs of CPU and two allocations per write, and a pair of them around a render encoder made its draws about four times slower on the GPU (10,000 one-pixel draws in a pass); an encoder's `writeTimestamp`, precise or relaxed, costs neither measurably, so a pass's pair goes on its encoders. Moving the pair there took a frame of 10,000 such draws from 836 to 384 µs of GPU time (the native arm's 385) and a frame of one draw from 10.5 to 7.3 µs of CPU and from 21 to 18 allocations (Release, validation off, six processes each). The in-pass precise writes made no measurable change in a pass's duration (a pass of 64 draws with 0, 16 or 64 scopes inside it, two runs per case; the GPU clock varies between runs). On an Apple M4 Pro under macOS 27.2.1 (2026-11-18) a command buffer's write costs about one allocation: moving passes' pairs onto their encoders saved 204 allocations a frame for 200 writes, 2,006 for 2,000 and 21 for 20 (Release, validation off, the median of 200 frames after 50 warm-up frames); its CPU and GPU cost there was not measured | native: timestamp queries; none without `scopeTimings` | native: timestamp queries; none without `scopeTimings` |
 
 ### `Device::scopeTimings`
 ```cpp
-std::span<const ScopeTiming> Device::scopeTimings();
+std::span<const ScopeTiming> Device::scopeTimings() noexcept;
 ```
 Returns the scopes of the frame the most recent `Device::beginFrame` waited for, the frame
 `framesInFlight` frames before the one it opened. Timestamps become readable only once their frame
@@ -230,43 +285,3 @@ It is owned by the device, labels included, and invalidated by the next `Device:
 |---|---|---|---|
 | Call | `MTL4::CounterHeap::resolveCounterRange` once per heap the retired frame used, at `beginFrame`, then `invalidateCounterRange` over the used range; nothing without `scopeTimings` | each list resolves its queries at `CommandList::end` with `ResolveQueryData` into its own readback buffers, read at the frame wait in `beginFrame`; nothing without `scopeTimings` | `vkGetQueryPoolResults` at `beginFrame`; nothing without `scopeTimings` |
 | Cost | native: timestamps resolved at the frame wait | native: timestamps resolved at each list's `end`, read at the frame wait | native: timestamps resolved at the frame wait |
-
-## Programmatic capture
-
-### `Device::beginCapture`
-```cpp
-Result<void> Device::beginCapture(std::string_view path);
-```
-Starts a GPU capture of everything the device's queues execute until `Device::endCapture`, written
-to `path`. The caller supplies the platform's extension: `.gputrace` on Metal 4, `.wpix` on the
-D3D12 backend. The call returns an error when capture tooling is unavailable: on Metal 4 when
-capture is not enabled, or when the process-global `MTL::CaptureManager` is capturing for another
-device or tool; on the D3D12 backend when the device was created without `DeviceDesc::enableCapture`
-([device](02-device.md)), which loads the PIX GPU capturer before the native device exists, or with
-it and no capturer loaded. It also returns an error when the destination cannot be written. After an
-error no capture is in progress. `Capabilities::capture` ([device](02-device.md)) reports whether
-the call can succeed at all. RenderDoc is the Vulkan counterpart and is reserved.
-
-#### Valid usage
-- `VU-rojo-diag-0008` No capture started by this device's `Device::beginCapture` is in progress.
-- `VU-rojo-diag-0009` `path` is not empty.
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Call | `MTL::CaptureManager::startCapture` with an `MTL::CaptureDescriptor`, capturing the device to a GPU trace document | `BeginProgrammaticGpuCapture`, the export of the loaded `WinPixGpuCapturer.dll` that `PIXBeginCapture` with `PIX_CAPTURE_GPU` calls, given the absolute file name; `Unsupported` naming PIX while the capturer is not loaded | reserved: RenderDoc `StartFrameCapture` with `SetCaptureFilePathTemplate` |
-| Cost | native | native | native: RenderDoc in-application API |
-
-### `Device::endCapture`
-```cpp
-void Device::endCapture();
-```
-Ends the capture `Device::beginCapture` started and finishes writing its file. Work submitted
-before the call is in the capture.
-
-#### Valid usage
-- `VU-rojo-diag-0010` A capture started by this device's `Device::beginCapture` is in progress.
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Call | `MTL::CaptureManager::stopCapture` | `EndProgrammaticGpuCapture`, the export of `WinPixGpuCapturer.dll` that `PIXEndCapture` calls | reserved: RenderDoc `EndFrameCapture` |
-| Cost | native | native | native: RenderDoc in-application API |

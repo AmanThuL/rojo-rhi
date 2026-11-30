@@ -7,6 +7,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Counters.h"
+#include "Core/ScopeClock.h"
 #include "Core/ScopeRecord.h"
 
 #include <Foundation/Foundation.hpp>
@@ -88,13 +89,16 @@ namespace rojoRHI::metal4 {
         // The cursor, capped at the slot's capacity.
         uint32_t used(const Slot& slot) const;
 
-        // `std::nullopt` when an entry is zero or `MTL::CounterErrorValue` or the end precedes the begin. The caller
-        // handles a zero frequency.
-        std::optional<double> milliseconds(const Slot& slot, uint32_t index) const;
+        // One entry's tick; `std::nullopt` when the entry is zero or `MTL::CounterErrorValue`, which no timestamp wrote.
+        std::optional<uint64_t> tick(const Slot& slot, uint32_t index) const;
+        // The pair's ticks; `std::nullopt` when either entry is unwritten or the end precedes the begin.
+        std::optional<core::ScopeTicks> ticks(const Slot& slot, uint32_t index) const;
 
         MTL::Device* m_device = nullptr; // The device owns it.
         uint64_t m_frequency = 0;        // Ticks per second.
         std::array<Slot, kSlots> m_slots;
+        // One time base for each queue type's begin times, used under the scope log's lock.
+        std::array<core::ScopeClock, 3> m_clocks;
         // The first refusal of the device, recorded by the claim that met it and reported by `reportRefusal`. Free of locks:
         // the claim that moves `m_refusal` from `kNone` to `kRecording` alone writes the three fields, then publishes them
         // as `kRecorded`; the report moves it to `kReported` once. Later refusals record nothing.

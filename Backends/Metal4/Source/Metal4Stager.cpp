@@ -51,6 +51,12 @@ namespace rojoRHI::metal4 {
             return Error{ ErrorCategory::DriverFailure, std::format("{} was not created: {}", what, describe(error)) };
         }
 
+        // A `nullptr` from a `new*` call that reports no `NS::Error`: chapter 01 maps it to `OutOfMemory`.
+        Error notAllocated(std::string_view what)
+        {
+            return Error{ ErrorCategory::OutOfMemory, std::format("{} was not created", what) };
+        }
+
         bool releasedWithin(const std::shared_ptr<Completion>& completion, std::chrono::steady_clock::duration slice)
         {
             // The release follows the handler's return closely, so the first checks only yield.
@@ -103,8 +109,10 @@ namespace rojoRHI::metal4 {
     {
         auto completion = std::make_shared<Completion>();
         MTL4::CommitOptions* options = MTL4::CommitOptions::alloc()->init();
-        options->addFeedbackHandler([completion](MTL4::CommitFeedback* feedback) {
-            // Metal's notification thread holds no autorelease pool, and the error's description is autoreleased.
+        options->addFeedbackHandler([completion](MTL4::CommitFeedback* feedback) noexcept {
+            // Metal's notification thread holds no autorelease pool, and the error's description is autoreleased. The
+            // handler is `noexcept` (ADR 0054): an allocation that fails here ends the process rather than unwinding
+            // through Metal's frames.
             const AutoreleasePool handlerPool;
             std::string error = feedback->error() != nullptr ? describe(feedback->error()) : std::string();
             std::lock_guard lock(completion->mutex);
@@ -131,12 +139,12 @@ namespace rojoRHI::metal4 {
         m_allocator = device->newCommandAllocator();
         if (m_allocator == nullptr)
         {
-            return std::unexpected(notCreated("the command allocator of rojorhi.upload"));
+            return std::unexpected(notAllocated("the command allocator of rojorhi.upload"));
         }
         m_commands = device->newCommandBuffer();
         if (m_commands == nullptr)
         {
-            return std::unexpected(notCreated("the command buffer of rojorhi.upload"));
+            return std::unexpected(notAllocated("the command buffer of rojorhi.upload"));
         }
         MTL::ResidencySetDescriptor* setDescriptor = MTL::ResidencySetDescriptor::alloc()->init();
         setDescriptor->setLabel(makeString(kStagingLabel));
@@ -158,7 +166,7 @@ namespace rojoRHI::metal4 {
         if (staging == nullptr)
         {
             return std::unexpected(
-                Error{ ErrorCategory::DriverFailure, std::format("the staging buffer {} of {} bytes was not created", kStagingLabel, bytes.size()) }
+                Error{ ErrorCategory::OutOfMemory, std::format("the staging buffer {} of {} bytes was not created", kStagingLabel, bytes.size()) }
             );
         }
         staging->setLabel(makeString(kStagingLabel));
@@ -228,9 +236,7 @@ namespace rojoRHI::metal4 {
         MTL::Buffer* staging = device.device->newBuffer(size, MTL::ResourceStorageModeShared);
         if (staging == nullptr)
         {
-            return std::unexpected(
-                Error{ ErrorCategory::DriverFailure, std::format("the staging buffer {} of {} bytes was not created", kStagingLabel, size) }
-            );
+            return std::unexpected(Error{ ErrorCategory::OutOfMemory, std::format("the staging buffer {} of {} bytes was not created", kStagingLabel, size) });
         }
         staging->setLabel(makeString(kStagingLabel));
         core::DeviceCounts::add(device.core.counts().nativeCreateCalls);

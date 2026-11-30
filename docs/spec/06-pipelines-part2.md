@@ -1,7 +1,7 @@
 # 06. Pipelines: creation and dynamic state
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part of the pipelines chapter ([pipelines](06-pipelines.md)) defines compute pipelines,
 pipeline creation, the pipeline cache and the dynamic state set on the command list.
@@ -29,8 +29,8 @@ it is not part of the descriptor or of `dispatch`.
 ### `Device::createPipeline`
 
 ```cpp
-Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc);
-Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc);
+Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc) noexcept;
+Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc) noexcept;
 ```
 
 Creates a pipeline synchronously: on return the pipeline is complete and binding it never compiles.
@@ -48,7 +48,7 @@ Destroyed through `Device::destroy`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::Compiler::newRenderPipelineState` or `MTL4::Compiler::newComputePipelineState`, plus `MTL::Device::newDepthStencilState` | `CreatePipelineState`, through `LoadPipeline` and `StorePipeline` on the pipeline library | `vkCreateGraphicsPipelines` or `vkCreateComputePipelines` with the pipeline cache |
+| Call | `MTL4::Compiler::newRenderPipelineState` or `MTL4::Compiler::newComputePipelineState`, plus `MTL::Device::newDepthStencilState` | `CreatePipelineState`, through `LoadPipeline` and `StorePipeline` on the pipeline library | `vkCreateGraphicsPipelines` or `vkCreateComputePipelines` with the pipeline cache, `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout; `Unsupported` for a task stage whose mesh entry reads the draw index ([`rojoRHI::drawId`](05-shader-abi-part3.md#rojorhidrawid)) |
 | Compiles on | out of process; the call waits | the calling thread | driver-defined |
 | Cost | native | native | native |
 
@@ -76,12 +76,12 @@ of this entry and not a rule.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | The blob is a RojoRHI header (blob format, RojoRHI version, device name, OS version), then one `archive <bytes>` section per archive written, each a Metal 4 archive; any mismatch is the warning and a miss. Each archive is written to its own temporary file, checked with `MTL::Device::newBinaryArchive` and loaded with `MTL::Device::newArchive(NS::URL*)`; the compiler reads them at each look-up, so the files stay until the device is destroyed, each held with `flock(LOCK_SH)`, and `createDevice` removes the files a minute old that no process holds, which a crashed process leaves. Each creation probes each with `MTL4::Archive::newRenderPipelineState` or `newComputePipelineState`, a hit when it returns a state, and compiles with `MTL4::CompilerTaskOptions::setLookupArchives`, which serves a hit from the archive | The blob is a RojoRHI header (blob format, RojoRHI version, library byte count), then the bytes of an `ID3D12PipelineLibrary1`; any header mismatch, or `ID3D12Device1::CreatePipelineLibrary` refusing the bytes (another adapter or driver), is the warning and an empty library. The device keeps a copy of the bytes, which the library reads in place, until it is destroyed. Each creation looks its stream up with `ID3D12PipelineLibrary1::LoadPipeline` under a 128-bit hash of its description and DXIL digests, a hit when it returns a state; a miss is created and stored with `StorePipeline`. A runtime that refuses even an empty library leaves the device without one: one warning, and every creation a miss | `vkCreatePipelineCache` with initial data, or `VK_KHR_pipeline_binary` |
-| Cost | cheap: one file written at device creation; a hit took 0.46 ms against 7.6 ms for a miss (one render pipeline, Apple M3 Max, validation layer off) | cheap: one copy of the library bytes, kept while the device lives | native |
+| Cost | cheap: one file written at device creation for each archive in the blob; a hit took 0.46 ms against 7.6 ms for a miss (one render pipeline, Apple M3 Max, validation layer off) | cheap: one copy of the library bytes, kept while the device lives | native |
 
 ### `Device::pipelineCacheData`
 
 ```cpp
-Result<std::vector<std::byte>> Device::pipelineCacheData();
+Result<std::vector<std::byte>> Device::pipelineCacheData() noexcept;
 ```
 
 Returns the current pipeline cache as a blob to save and pass back through
@@ -89,6 +89,14 @@ Returns the current pipeline cache as a blob to save and pass back through
 the device so far. The call is free-threaded and may run concurrently with `createPipeline`;
 pipelines created concurrently may be missing from the blob. Failing to serialize returns an
 error.
+
+`DeviceDesc::pipelineCacheData` ([device](02-device.md), since 1.1.0) says whether the device
+records its pipelines for this call. It is set by default. A device created with it cleared has
+recorded nothing, and the call returns an empty blob. That is not an error, and an empty blob
+passed back through `DeviceDesc::pipelineCache` means no cache, as it always has. Such a device
+still reads `DeviceDesc::pipelineCache` and is served hits from it, so a consumer may ship a saved
+blob and record nothing new. A consumer that never saves the blob clears the field, because
+recording has a cost on each backend, which `DeviceDesc`'s mapping states.
 
 #### Valid usage
 
@@ -99,7 +107,7 @@ error.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | The `MTL4::PipelineDataSetSerializer` (`CaptureBinaries`) set on the compiler descriptor records every pipeline compiled, hits included; `serializeAsArchiveAndFlushToURL` writes it to a temporary file, read back and removed; flushing empties the serializer, so the device keeps every archive it wrote and the blob is the header and all of them, the newest last | The header, then `ID3D12PipelineLibrary::GetSerializedSize` bytes written by `Serialize`, under the cache's lock; `library 0` when the device has no library | `vkGetPipelineCacheData`, or pipeline binaries |
-| Cost | cheap: one file written and read under the cache's lock, held exclusively, so it waits for the compilations in flight and holds back those that start, because Metal's serializer crashes when flushed while a compilation records into it; the blob also carries the backend's own kernels, about 170 KB | cheap: serialized under the cache's lock, which creations hold only around `LoadPipeline` and `StorePipeline` | native |
+| Cost | cheap: one file written and read under the cache's lock, held exclusively, so it waits for the compilations in flight and holds back those that start, because Metal's serializer crashes when flushed while a compilation records into it; the backend's own kernels compile on a compiler without the serializer, so a device that created no pipeline and no upscaler returns the header alone | cheap: serialized under the cache's lock, which creations hold only around `LoadPipeline` and `StorePipeline` | native |
 
 ## Dynamic state
 
@@ -132,7 +140,7 @@ struct Viewport {
     float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f;   // framebuffer pixels, top-left origin
     float minDepth = 0.0f, maxDepth = 1.0f;
 };
-void CommandList::setViewport(const Viewport& viewport);
+void CommandList::setViewport(const Viewport& viewport) noexcept;
 ```
 
 Sets the single viewport. The origin is the top-left corner of the attachments and `y` grows
@@ -155,11 +163,11 @@ version.
 ### `CommandList::setScissor`
 
 ```cpp
-void CommandList::setScissor(const Rect2D& rect);   // framebuffer pixels
+void CommandList::setScissor(const Rect2D& rect) noexcept;   // framebuffer pixels
 ```
 
 Sets the single scissor rectangle; fragments outside it are discarded. `Rect2D` is defined in
-[fundamentals](01-fundamentals.md#rect2d).
+[fundamentals](01-fundamentals-part2.md#rect2d).
 
 #### Valid usage
 
@@ -176,7 +184,7 @@ Sets the single scissor rectangle; fragments outside it are discarded. `Rect2D` 
 ### `CommandList::setStencilReference`
 
 ```cpp
-void CommandList::setStencilReference(uint8_t reference);
+void CommandList::setStencilReference(uint8_t reference) noexcept;
 ```
 
 Sets the stencil reference for both faces, used by stencil compares and by `StencilOp::Replace`.
@@ -196,7 +204,7 @@ Separate front and back references are not part of this version.
 ### `CommandList::setBlendConstants`
 
 ```cpp
-void CommandList::setBlendConstants(float r, float g, float b, float a);
+void CommandList::setBlendConstants(float r, float g, float b, float a) noexcept;
 ```
 
 Sets the color read by `BlendFactor::Constant` and `BlendFactor::OneMinusConstant`.
@@ -218,7 +226,7 @@ Sets the color read by `BlendFactor::Constant` and `BlendFactor::OneMinusConstan
 enum class PrimitiveTopology : uint8_t {
     PointList, LineList, LineStrip, TriangleList, TriangleStrip,
 };
-void CommandList::setPrimitiveTopology(PrimitiveTopology topology);
+void CommandList::setPrimitiveTopology(PrimitiveTopology topology) noexcept;
 ```
 
 Sets the exact topology for the following draws of the bound vertex pipeline. `setPipeline` resets
@@ -241,7 +249,7 @@ it to the list form of the pipeline's `PrimitiveClass` (`PointList`, `LineList` 
 ### `CommandList::setDepthBias`
 
 ```cpp
-void CommandList::setDepthBias(float constant, float slopeScaled, float clamp);
+void CommandList::setDepthBias(float constant, float slopeScaled, float clamp) noexcept;
 ```
 
 Sets the depth bias added to each fragment's depth: `constant` in units of the format's minimum

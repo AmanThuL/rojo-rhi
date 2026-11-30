@@ -14,6 +14,7 @@
 #include "D3D12ListState.h"
 #include "D3D12Textures.h"
 #include "Support/D3D12/D3D12Readback.h"
+#include "Support/D3D12/D3D12Waits.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -226,7 +227,7 @@ namespace {
         list.end();
         const std::array<FenceValue, 1> signal{ FenceValue{ done, value } };
         device.queue(QueueType::Graphics).submit(std::span(&list, 1), {}, signal);
-        REQUIRE(device.wait({ done, value }, UINT64_MAX));
+        REQUIRE(device.wait({ done, value }, test::kCaseWaitNs));
     }
 
     // One batch, submitted and waited for: the debug layer then checks each barrier's layout before against the layout the
@@ -536,8 +537,8 @@ TEST_CASE("ShaderRead of a texture in ShaderWrite is unordered access", "[d3d12]
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::Texture, Layout::ShaderRead) == D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::Texture, Layout::General) == D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::Texture, Layout::DepthStencilRead) == D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
-    // Constant-buffer reads exist only through addresses, so only global and buffer barriers name them.
-    constexpr D3D12_BARRIER_ACCESS kRead = D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER;
+    // No shader read goes through a constant-buffer view, so a global or buffer side names the shader resource alone (#400).
+    constexpr D3D12_BARRIER_ACCESS kRead = D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::Global, Layout::Undefined) == kRead);
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::Buffer, Layout::Undefined) == kRead);
     CHECK(d3d12::accessOf(Access::ShaderRead, AccessTarget::WritableBuffer, Layout::Undefined) == kRead);
@@ -1042,7 +1043,7 @@ TEST_CASE("a Compute list drops the accesses of Stage::All its queue never perfo
         REQUIRE(scratch.globals.size() == 2u);
         REQUIRE(scratch.buffers.size() == 1u);
         CHECK(scratch.globals[0].AccessBefore == D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-        CHECK(scratch.globals[0].AccessAfter == (D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER));
+        CHECK(scratch.globals[0].AccessAfter == D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
         CHECK(scratch.globals[1].SyncBefore == D3D12_BARRIER_SYNC_ALL);
         CHECK(scratch.globals[1].AccessBefore == D3D12_BARRIER_ACCESS_NO_ACCESS);
         CHECK(scratch.globals[1].AccessAfter == D3D12_BARRIER_ACCESS_NO_ACCESS);
@@ -1257,7 +1258,7 @@ TEST_CASE("a barrier side with no access waits in a scope the layer accepts", "[
 
 TEST_CASE("a global barrier names a layout's accesses only where that layout admits both sides", "[d3d12]")
 {
-    constexpr D3D12_BARRIER_ACCESS kShaderRead = D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER;
+    constexpr D3D12_BARRIER_ACCESS kShaderRead = D3D12_BARRIER_ACCESS_SHADER_RESOURCE;
     Device device = makeDevice();
     const MessageCollection messages;
     const Fence done = makeFence(device, "test.done");

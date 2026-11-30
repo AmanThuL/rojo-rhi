@@ -62,7 +62,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void setMessageCallback(MessageCallback callback, void* user)
+    void setMessageCallback(MessageCallback callback, void* user) noexcept
     {
         ROJORHI_VU(!base::insideMessageCallback(), "VU-rojo-core-0008", "setMessageCallback was called from inside a message callback");
         const std::lock_guard<std::mutex> lock(gSinkMutex);

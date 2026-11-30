@@ -2,8 +2,9 @@
 /// @file MeshOracle.slang
 /// @brief Conformance mesh oracle: each task group passes the draw identifier and its group index to one mesh group,
 /// which places one small triangle over a pixel of a 256 by 256 target chosen by both, and the fragment entry writes
-/// the identifier and the group's x. A mesh entry without a task stage does the same from its own group. The task and
-/// mesh entries read the draw's record at `buffer(3)`, so every entry of the file receives it.
+/// the identifier and the group's x, which it decodes from that pixel. A mesh entry without a task stage does the
+/// same from its own group. The task and mesh entries read the draw's record at `buffer(3)`, so every entry of the
+/// file receives it.
 //----------------------------------------------------------------------------------------------------------------------
 
 import RojoRHI;
@@ -25,17 +26,13 @@ struct OracleMeshVertex
     float4 position : SV_Position;
 };
 
-// The identifiers go per primitive: the pinned Slang drops a user semantic from a mesh vertex output in MSL, so a
-// fragment input could not match it, and keeps it on a primitive output.
-struct OraclePrimitive
-{
-    nointerpolation uint2 ids : ORACLEIDS;
-};
-
+// The fragment entry decodes what the position carries. A user-defined per-primitive output read by a fragment stage
+// is not part of the ABI (ADR 0051), and a per-vertex one loses its user semantic in MSL under the pinned Slang
+// (#61). So the triangle's placement is the data: the fragment takes its cell from `floor(SV_Position.xy)`, which
+// `cellOf` decodes uniquely within the bounds above.
 struct OracleFragmentInput
 {
     float4 position : SV_Position;
-    nointerpolation uint2 ids : ORACLEIDS;
 };
 
 // The pixel the triangle of `group` of a draw with `drawId` covers.
@@ -81,8 +78,7 @@ void oracleTaskMain(uint3 group : SV_GroupID)
 void oracleMeshMain(
     in payload OraclePayload payload,
     out vertices OracleMeshVertex vertices[3],
-    out indices uint3 triangles[1],
-    out primitives OraclePrimitive primitives[1])
+    out indices uint3 triangles[1])
 {
     SetMeshOutputCounts(3, 1);
     uint cell = cellOf(payload.drawId, payload.group);
@@ -93,9 +89,6 @@ void oracleMeshMain(
         vertices[corner] = vertex;
     }
     triangles[0] = uint3(0, 1, 2);
-    OraclePrimitive primitive;
-    primitive.ids = uint2(payload.drawId, payload.group.x);
-    primitives[0] = primitive;
 }
 
 [shader("mesh")]
@@ -104,8 +97,7 @@ void oracleMeshMain(
 void oracleMeshOnlyMain(
     uint3 group : SV_GroupID,
     out vertices OracleMeshVertex vertices[3],
-    out indices uint3 triangles[1],
-    out primitives OraclePrimitive primitives[1])
+    out indices uint3 triangles[1])
 {
     SetMeshOutputCounts(3, 1);
     uint drawId = rojoRHI::drawId();
@@ -117,13 +109,14 @@ void oracleMeshOnlyMain(
         vertices[corner] = vertex;
     }
     triangles[0] = uint3(0, 1, 2);
-    OraclePrimitive primitive;
-    primitive.ids = uint2(drawId, group.x);
-    primitives[0] = primitive;
 }
 
 [shader("fragment")]
 float4 meshFragmentMain(OracleFragmentInput input) : SV_Target
 {
-    return float4(float(input.ids.x + 1), float(input.ids.y + 1), 0.0, 1.0);
+    // The pixel's cell, from its centre, which `floor` takes exactly. `cellOf` puts the identifier in its low 12 bits
+    // and the group's x above `kGroupCells`.
+    uint2 pixel = uint2(floor(input.position.xy));
+    uint cell = pixel.x + kTargetEdge * pixel.y;
+    return float4(float(cell % kPlaneCells + 1), float(cell / kGroupCells + 1), 0.0, 1.0);
 }

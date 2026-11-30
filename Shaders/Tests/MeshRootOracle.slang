@@ -37,17 +37,18 @@ struct RootMeshVertex
     float4 position : SV_Position;
 };
 
-// The values go per primitive, as in `MeshOracle.slang`: the pinned Slang drops a user semantic from a mesh vertex
-// output in MSL.
-struct RootPrimitive
-{
-    nointerpolation uint3 ids : ORACLEIDS;
-};
+// The largest task value plus one: the value rides in the triangle's depth as `value / kValueScale`, which is exact
+// in float and stays in [0, 1) below it.
+static const uint kValueScale = 1024;
 
+// The fragment entry decodes what the position carries, as in `MeshOracle.slang`. A user-defined per-primitive output
+// read by a fragment stage is not part of the ABI (ADR 0051), and a per-vertex one loses its user semantic in MSL under
+// the pinned Slang (#61). The identifier and group come from the pixel, `floor(SV_Position.xy)` less the root's
+// `meshShift`; the task's value from the depth, `round(SV_Position.z * kValueScale)`, which holds only while the pass
+// maps clip-space z to [0, 1] unchanged: a full-range viewport and no depth target.
 struct RootFragmentInput
 {
     float4 position : SV_Position;
-    nointerpolation uint3 ids : ORACLEIDS;
 };
 
 // The clip-space position of `corner` of the triangle over pixel `cell`, as in `MeshOracle.slang`.
@@ -91,8 +92,7 @@ void rootTaskMain(uint3 group : SV_GroupID)
 void rootMeshMain(
     in payload RootPayload payload,
     out vertices RootMeshVertex vertices[3],
-    out indices uint3 triangles[1],
-    out primitives RootPrimitive primitives[1])
+    out indices uint3 triangles[1])
 {
     SetMeshOutputCounts(3, 1);
     MeshRoot root = rojoRHI::root<MeshRoot>();
@@ -101,17 +101,21 @@ void rootMeshMain(
     {
         RootMeshVertex vertex;
         vertex.position = cellCorner(cell, corner);
+        vertex.position.z = float(payload.value) / float(kValueScale);
         vertices[corner] = vertex;
     }
     triangles[0] = uint3(0, 1, 2);
-    RootPrimitive primitive;
-    primitive.ids = uint3(payload.drawId, payload.value, payload.group);
-    primitives[0] = primitive;
 }
 
 [shader("fragment")]
 float4 rootFragmentMain(RootFragmentInput input) : SV_Target
 {
     MeshRoot root = rojoRHI::root<MeshRoot>();
-    return float4(float(input.ids.x + 1), float(input.ids.y), float(input.ids.z + 1 + root.fragmentBias), 1.0);
+    // Rounded, never truncated: interpolation may land a constant a rounding error below the whole number.
+    uint2 pixel = uint2(floor(input.position.xy));
+    uint placed = pixel.x + kTargetEdge * pixel.y - root.meshShift;
+    uint drawId = placed % kGroupCells;
+    uint group = placed / kGroupCells;
+    uint value = uint(round(input.position.z * float(kValueScale)));
+    return float4(float(drawId + 1), float(value), float(group + 1 + root.fragmentBias), 1.0);
 }

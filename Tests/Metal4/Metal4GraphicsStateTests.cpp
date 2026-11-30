@@ -43,7 +43,7 @@ namespace {
     }
 
     // The list's table, which the lazy compute encoder binds when it opens, and a pass's render encoder before its first
-    // draw.
+    // draw of a pipeline that uses a reserved buffer. The standard library's entries use none, so their draws bind none.
     constexpr uint64_t kTable = 1;
 
     // The begin timestamp a pass's first render encoder writes right after it opens.
@@ -85,6 +85,18 @@ namespace {
     {
         const std::vector<std::byte> blob = test::standardLibrary();
         return *device.loadShaderLibrary(blob, "test.library");
+    }
+
+    // A mesh pipeline whose mesh entry reads drawId through `buffer(3)`, so its draws take the table at every stage.
+    Pipeline readingMeshPipeline(Device device)
+    {
+        const std::vector<std::byte> blob = test::shaderLibraryFile("MeshOracle");
+        const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.meshOracle");
+        const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
+        return *device.createPipeline(
+            GraphicsPipelineDesc{
+                .mesh = { library, "oracleMeshOnlyMain" }, .fragment = { library, "meshFragmentMain" }, .colors = colors, .label = "test.readingMesh" }
+        );
     }
 
     Pipeline vertexPipeline(
@@ -144,7 +156,7 @@ namespace {
 
 TEST_CASE("state recorded before the first draw waits in the prefix and replays in order at the open", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline a = vertexPipeline(device, library);
     const Pipeline b = vertexPipeline(device, library);
@@ -168,9 +180,10 @@ TEST_CASE("state recorded before the first draw waits in the prefix and replays 
     CHECK(prefixKinds(list) == std::vector{ Kind::Pipeline, Kind::Viewport, Kind::Scissor, Kind::StencilReference, Kind::BlendColor });
     // The root joins no prefix: the draw writes it. The open and the pass's begin timestamp, then each entry in order: the
     // pipeline with its counter-clockwise winding (it has a fragment entry; the rest of its raster state is Metal's default),
-    // the viewport, the scissor, the stencil reference and the blend color; then the table, the table's root and the draw.
+    // the viewport, the scissor, the stencil reference and the blend color; then the table's root and the draw. The
+    // pipeline uses no reserved buffer, so the encoder takes no table.
     list.draw(3);
-    CHECK(callsOf(list) == base + openCalls(list) + kPassBegin + 7 + kTable + 1);
+    CHECK(callsOf(list) == base + openCalls(list) + kPassBegin + 7 + 1);
     CHECK(drawOf(list).prefix.empty());
     const metal4::RenderHeld& held = drawOf(list).held;
     CHECK(held.pipeline == stateOf(list, a));
@@ -200,7 +213,7 @@ TEST_CASE("state recorded before the first draw waits in the prefix and replays 
 
 TEST_CASE("setPipeline sets only the state that differs from the encoder's", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     // C3's pipelines: A culls nothing and tests no depth; B culls back faces and tests depth Greater with writes.
     const Pipeline a = vertexPipeline(device, library, RasterState{ .cull = CullMode::None }, DepthStencilState{}, Format::D32Float);
@@ -251,7 +264,7 @@ TEST_CASE("setPipeline sets only the state that differs from the encoder's", "[m
 
 TEST_CASE("setPipeline reads a pipeline bound again in the recording from the list, and a reused slot's new pipeline from the pool", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline a = vertexPipeline(device, library);
     const Pipeline b = vertexPipeline(device, library, RasterState{ .cull = CullMode::Back });
@@ -332,7 +345,7 @@ TEST_CASE("setPipeline reads a pipeline bound again in the recording from the li
 
 TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder after a split replays the held state", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     // Every raster field differs from Metal's encoder default.
     const Pipeline pipeline = vertexPipeline(
@@ -372,10 +385,10 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
     metal4::splitPass(CommandListImpl::of(list));
     before = callsOf(list);
     // The open, then the held state of the encoder the split ended: the pipeline, the cull mode, the winding, the fill mode,
-    // the depth clip mode, the bias, the viewport, the scissor, the stencil reference and the blend color; then the table
-    // and the draw.
+    // the depth clip mode, the bias, the viewport, the scissor, the stencil reference and the blend color; then the draw,
+    // with no table, since the pipeline uses no reserved buffer.
     list.draw(3);
-    CHECK(callsOf(list) - before == openCalls(list) + 10 + kTable + 1);
+    CHECK(callsOf(list) - before == openCalls(list) + 10 + 1);
     CHECK(countsOf(list).encodersOpened == 2);
     const metal4::RenderHeld& replayed = drawOf(list).held;
     CHECK(replayed.pipeline == held.pipeline);
@@ -395,7 +408,7 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
 
 TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias pipeline restores the recorded values", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline biased = vertexPipeline(device, library, RasterState{ .depthBias = true });
     const Pipeline plain = vertexPipeline(device, library);
@@ -410,9 +423,9 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
     list.setViewport(kViewport);
     list.setScissor(kScissor);
     // The open and the pass's begin timestamp, the pipeline and its winding (its bias, still zero, equals the encoder's), the
-    // bias, the viewport, the scissor, the table and the draw.
+    // bias, the viewport, the scissor and the draw; the pipeline uses no reserved buffer, so no table.
     list.draw(3);
-    CHECK(callsOf(list) - before == openCalls(list) + kPassBegin + 5 + kTable + 1);
+    CHECK(callsOf(list) - before == openCalls(list) + kPassBegin + 5 + 1);
     const metal4::RenderHeld& held = drawOf(list).held;
     CHECK(held.bias == metal4::DepthBias{ 1.0f, 2.0f, 3.0f });
     // The pipeline and a zero bias.
@@ -433,10 +446,9 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
     list.setViewport(kViewport);
     list.setScissor(kScissor);
     before = callsOf(list);
-    // The open and the pass's begin timestamp, the pipeline and its winding, the viewport, the scissor, the table and the
-    // draw.
+    // The open and the pass's begin timestamp, the pipeline and its winding, the viewport, the scissor and the draw.
     list.draw(3);
-    CHECK(callsOf(list) - before == openCalls(list) + kPassBegin + 4 + kTable + 1);
+    CHECK(callsOf(list) - before == openCalls(list) + kPassBegin + 4 + 1);
     CHECK(drawOf(list).bias == metal4::DepthBias{});
     list.endRenderPass();
     finish(device, list);
@@ -445,7 +457,7 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
 
 TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the encoder through the pipeline's replay", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline first = vertexPipeline(device, library, RasterState{ .depthBias = true });
     const Pipeline second = vertexPipeline(device, library, RasterState{ .depthBias = true });
@@ -491,7 +503,7 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
 
 TEST_CASE("a stencil-only pipeline with no fragment entry sets the winding and a depth-only one does not", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const StencilFaceState replace{ .pass = StencilOp::Replace };
     const Pipeline stencil = *device.createPipeline(
@@ -675,7 +687,7 @@ TEST_CASE("a point is drawn front-facing, on the front stencil state, under ever
 
 TEST_CASE("setRoot writes nothing until a draw or a dispatch reads the root, and an unchanged root sends nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline graphics = vertexPipeline(device, library);
     const Pipeline compute = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
@@ -745,7 +757,7 @@ TEST_CASE("setRoot writes nothing until a draw or a dispatch reads the root, and
 
 TEST_CASE("a compute pipeline bound before an unequal fill, or before a scope boundary, is set again on the dispatch path, once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline pipeline = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
     const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
@@ -794,7 +806,7 @@ TEST_CASE("a compute pipeline bound before an unequal fill, or before a scope bo
 
 TEST_CASE("setPipeline with a compute pipeline, then a barrier, emits the barrier on the open encoder before the next dispatch", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline pipeline = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
     device.beginFrame();
@@ -825,12 +837,8 @@ TEST_CASE("setPipeline with a compute pipeline, then a barrier, emits the barrie
 
 TEST_CASE("direct draws read drawId 0 from the device's zero record, which a list's table holds from its creation", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
-    const ShaderLibrary library = standard(device);
-    const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline mesh = *device.createPipeline(
-        GraphicsPipelineDesc{ .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.mesh" }
-    );
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    const Pipeline mesh = readingMeshPipeline(device);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     const MTL::Buffer* zero = DeviceImpl::of(device).zeroRecord;
     REQUIRE(zero != nullptr);
@@ -871,15 +879,16 @@ TEST_CASE("direct draws read drawId 0 from the device's zero record, which a lis
     destroyDevice(device);
 }
 
-TEST_CASE("a render encoder binds the list's table to the object and mesh stages at its first mesh pipeline only", "[metal4]")
+TEST_CASE("a render encoder binds the list's table to the object and mesh stages at its first mesh pipeline that uses it only", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
     const Pipeline plain = vertexPipeline(device, library);
-    const Pipeline mesh = *device.createPipeline(
-        GraphicsPipelineDesc{ .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.mesh" }
+    const Pipeline quiet = *device.createPipeline(
+        GraphicsPipelineDesc{ .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.quietMesh" }
     );
+    const Pipeline mesh = readingMeshPipeline(device);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -892,10 +901,15 @@ TEST_CASE("a render encoder binds the list's table to the object and mesh stages
         list.setScissor(kScissor);
         list.setPipeline(plain);
         list.draw(3);
-        // The encoder opened with the table at the vertex and fragment stages alone.
+        // The encoder opened with no table at the object and mesh stages.
         CHECK_FALSE(drawOf(list).held.meshStages);
         uint64_t before = callsOf(list);
-        // The table at the object and mesh stages, then the pipeline; the two share their winding.
+        // A mesh pipeline that uses no reserved buffer sends only itself; the two share their winding.
+        list.setPipeline(quiet);
+        CHECK(callsOf(list) - before == 1);
+        CHECK_FALSE(drawOf(list).held.meshStages);
+        before = callsOf(list);
+        // The table at the object and mesh stages, then the pipeline.
         list.setPipeline(mesh);
         CHECK(callsOf(list) - before == 2);
         CHECK(drawOf(list).held.meshStages);
@@ -915,7 +929,7 @@ TEST_CASE("a render encoder binds the list's table to the object and mesh stages
 
 TEST_CASE("a zero-count draw opens no encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline pipeline = vertexPipeline(device, library);
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
@@ -949,7 +963,7 @@ TEST_CASE("a zero-count draw opens no encoder", "[metal4]")
 
 TEST_CASE("C8's sequence makes the calls the overhead note registers", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const ShaderLibrary library = standard(device);
     const Pipeline pipeline = vertexPipeline(device, library);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
@@ -980,11 +994,12 @@ TEST_CASE("C8's sequence makes the calls the overhead note registers", "[metal4]
         list.endRenderPass();
         // After the first pass, endEncoding of the previous pass's encoder, which stayed open; pushDebugGroup,
         // writeTimestampIntoHeap; renderCommandEncoder, setLabel; the consumer barrier after the first pass;
-        // setRenderPipelineState, setFrontFacingWinding, setViewport, setScissorRect, setArgumentTable, drawPrimitives;
-        // writeTimestamp on the encoder and popDebugGroup. The winding call, one per encoder, is beyond the registered sequence: the pipeline has a
-        // fragment entry, which may read the front face, and its counter-clockwise winding is not Metal's default.
+        // setRenderPipelineState, setFrontFacingWinding, setViewport, setScissorRect, drawPrimitives; writeTimestamp on the
+        // encoder and popDebugGroup. C8's pipeline uses no reserved buffer, so the encoder takes no table (chapter 07 part 2). The winding call, one per
+        // encoder, is beyond the registered sequence: the pipeline has a fragment entry, which may read the front face, and its counter-clockwise winding is
+        // not Metal's default.
         const uint64_t barrier = repetition > 0 ? 1 : 0;
-        CHECK(callsOf(list) - before == barrier + 2 + openCalls(list) + barrier + 5 + kTable + 2);
+        CHECK(callsOf(list) - before == barrier + 2 + openCalls(list) + barrier + 5 + 2);
         CHECK(countsOf(list).nativeBarriers - barriers == barrier);
     }
     finish(device, list);

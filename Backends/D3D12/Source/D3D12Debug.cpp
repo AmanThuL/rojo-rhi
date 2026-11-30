@@ -156,8 +156,10 @@ namespace rojoRHI::d3d12 {
         }
 
         // Runs on whatever thread the runtime raises the message from. An error or corruption message also goes to
-        // stderr, and then the process aborts.
-        void __stdcall onMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void*)
+        // stderr, and then the process aborts, except the runtime's device-removal errors, which are only forwarded and
+        // left to the backend's own removal report. It is `noexcept`, so no exception unwinds through the runtime's
+        // frames: a failed allocation formatting the text ends the process (ADR 0054).
+        void __stdcall onMessage(D3D12_MESSAGE_CATEGORY category, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID id, LPCSTR description, void*) noexcept
         {
             MessageSeverity mapped = MessageSeverity::Info;
             if (severity == D3D12_MESSAGE_SEVERITY_WARNING)

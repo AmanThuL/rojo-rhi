@@ -154,12 +154,12 @@ namespace rojoRHI {
                 list.state.list->SetGraphicsRoot32BitConstant(1, 0, 0);
                 core::noteNativeCall(list.core);
             }
-            // Every reason but b1 is settled whichever draw this is; an indirect draw leaves b1 to the next direct one.
+            // Every reason but b1 is settled whichever draw this is; an indirect flush leaves b1 to ExecuteIndirect.
             binding.graphicsDirty = dirty & ~reasons;
         }
     } // namespace d3d12
 
-    void CommandList::setPipeline(Pipeline pipeline)
+    void CommandList::setPipeline(Pipeline pipeline) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::bindPipeline(list.core, pipeline);
@@ -218,7 +218,7 @@ namespace rojoRHI {
         }
     }
 
-    void CommandList::setViewport(const Viewport& viewport)
+    void CommandList::setViewport(const Viewport& viewport) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setViewport(list.core, viewport);
@@ -233,7 +233,7 @@ namespace rojoRHI {
         held = native;
     }
 
-    void CommandList::setScissor(const Rect2D& rect)
+    void CommandList::setScissor(const Rect2D& rect) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setScissor(list.core, rect);
@@ -251,7 +251,7 @@ namespace rojoRHI {
         held = native;
     }
 
-    void CommandList::setStencilReference(uint8_t reference)
+    void CommandList::setStencilReference(uint8_t reference) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setStencilReference(list.core);
@@ -274,7 +274,7 @@ namespace rojoRHI {
         held = reference;
     }
 
-    void CommandList::setBlendConstants(float r, float g, float b, float a)
+    void CommandList::setBlendConstants(float r, float g, float b, float a) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setBlendConstants(list.core);
@@ -297,14 +297,14 @@ namespace rojoRHI {
         held = factor;
     }
 
-    void CommandList::setPrimitiveTopology(PrimitiveTopology topology)
+    void CommandList::setPrimitiveTopology(PrimitiveTopology topology) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setPrimitiveTopology(list.core, topology);
         applyTopology(list, topologyOf(topology));
     }
 
-    void CommandList::setDepthBias(float constant, float slopeScaled, float clamp)
+    void CommandList::setDepthBias(float constant, float slopeScaled, float clamp) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setDepthBias(list.core);

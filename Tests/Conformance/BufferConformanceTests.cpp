@@ -18,7 +18,7 @@ using namespace rojoRHI;
 TEST_CASE("an Upload buffer reads its initial data and later CPU writes back through its CPU pointer", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     std::array<std::byte, 64> pattern{};
     for (size_t i = 0; i < pattern.size(); ++i)
     {
@@ -44,7 +44,7 @@ TEST_CASE("an Upload buffer reads its initial data and later CPU writes back thr
 TEST_CASE("a Readback buffer's CPU pointer is one stable pointer for the buffer's life", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 256, .memory = Memory::Readback });
     std::byte* pointer = device.cpuPointer(buffer);
     REQUIRE(pointer != nullptr);

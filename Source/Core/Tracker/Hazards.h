@@ -151,6 +151,9 @@ namespace rojoRHI::core {
     WriteOrder lastWriteOrder(const QueueHazards& state, Scope use, uint64_t fenced = 0);
 
     // Alike for every later use, transition and barrier: writes and reads match in all but position, reaches compared as sets,
-    // and every position is below `floor` of its queue type, so no later use is of the same command.
+    // and every position is below `floor`, so no later use is of the same command.
+    bool mergeable(const QueueHazards& a, const QueueHazards& b, uint64_t floor);
+
+    // `mergeable` on every queue, each below `floor` of its queue type.
     bool mergeable(const UnitHazards& a, const UnitHazards& b, const std::array<uint64_t, 3>& floor);
 } // namespace rojoRHI::core

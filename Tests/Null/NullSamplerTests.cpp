@@ -12,7 +12,7 @@ using namespace rojoRHI;
 
 TEST_CASE("the Null sampler heap holds maxSamplers slots, handed out from zero", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(device.capabilities().maxSamplers == 996);
     CHECK(std::to_underlying(*device.createSampler({})) == 0);
     CHECK(std::to_underlying(*device.createSampler({})) == 1);
@@ -24,7 +24,7 @@ TEST_CASE("the Null sampler heap holds maxSamplers slots, handed out from zero",
 
 TEST_CASE("the Null view heap reserves ranges after the single slots and fills at maxViews", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     CHECK(std::to_underlying(*device.createView(texture, {})) == 0);
     const IndexRange range = *device.reserveViews(10);

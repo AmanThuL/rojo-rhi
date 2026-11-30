@@ -45,7 +45,7 @@ TEST_CASE("beginFrame returns only after the graphics work of the frame framesIn
     test::requireGpu();
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight });
+    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
     // Chapter 10, "Frame pacing": beginFrame waits for the slot's fence from framesInFlight frames earlier, which the graphics
     // queue signals after the frame's graphics submissions, so a caller fence signalled there in frame N has reached N by then.
     const Fence fence = *device.createFence(0, "test.frame");
@@ -71,7 +71,7 @@ TEST_CASE("an object destroyed in frame N retires when frame N + framesInFlight 
     test::requireGpu();
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight });
+    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 64 });
     const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     const Texture host = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
@@ -117,7 +117,7 @@ TEST_CASE("frame data of a frame still in flight keeps its bytes while later fra
     constexpr uint64_t kSmallBytes = 4096;
     constexpr uint64_t kOutputBytes = kLargeBytes + kSmallBytes;
 
-    Device device = *createDevice({ .framesInFlight = framesInFlight });
+    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
     const std::vector<std::byte> blob = test::shaderLibraryFile("PullOracle");
     const ShaderLibrary library = *device.loadShaderLibrary(blob, "PullOracle");
     const Pipeline copy = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "copyMain" }, .label = "test.copy" });

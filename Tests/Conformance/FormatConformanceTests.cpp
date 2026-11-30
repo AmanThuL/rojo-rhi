@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
@@ -20,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <iterator>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,9 +37,14 @@ using namespace rojoRHI;
 // Values a shader reads are compared exactly for float and depth channels. A normalized channel must lie within half a
 // step of the stored code (0.5/255 for 8 bits), which identifies it; an sRGB color channel is re-encoded first and
 // compared the same way. A linearly filtered sRGB color channel, the mean of two decoded codes, is compared in linear
-// space, within one 8-bit step (1/255, kSrgbMeanBound).
+// space, within one 8-bit step (1/255, kSrgbMeanBound). An unsigned-integer format is read with Load, never through a
+// sampler, and every value it stores, reads, renders or clears is compared exactly; its 32-bit channels hold values above
+// 2^24 except in a render target's clear, which VU-rojo-cmd-0075 bounds and the cases reach.
 namespace {
     using Float4 = std::array<float, 4>;
+
+    // What a shader reads or writes and a root carries: four floats' bits, or four unsigned integers.
+    using Texel = std::array<uint32_t, 4>;
 
     constexpr uint32_t kEdge = 4;
 
@@ -49,7 +56,8 @@ namespace {
     // Every format the interface names.
     constexpr std::array kFormats{
         Format::BGRA8Unorm,    Format::RGBA8Unorm, Format::RGBA8Unorm_sRGB, Format::RGBA16Float, Format::RG16Float,  Format::R8Unorm,      Format::BC1Unorm,
-        Format::BC1Unorm_sRGB, Format::D32Float,   Format::R16Float,        Format::R32Float,    Format::D32FloatS8, Format::RGB10A2Unorm,
+        Format::BC1Unorm_sRGB, Format::D32Float,   Format::R16Float,        Format::R32Float,    Format::D32FloatS8, Format::RGB10A2Unorm, Format::R8Uint,
+        Format::R16Uint,       Format::R32Uint,    Format::RG16Uint,        Format::RG32Uint,    Format::RGBA8Uint,  Format::RGBA16Uint,   Format::RGBA32Uint,
     };
 
     struct ReadRoot
@@ -57,7 +65,7 @@ namespace {
         uint32_t view;
         uint32_t sampler;
         uint32_t samples;
-        uint32_t pad;
+        uint32_t layer; // The array layer readLayerSamplesMain reads.
         Addr output;
         std::array<float, 2> at{};
     };
@@ -68,8 +76,8 @@ namespace {
         uint32_t pad0;
         uint32_t pad1;
         uint32_t pad2;
-        Float4 left;
-        Float4 right;
+        Texel left;
+        Texel right;
     };
 
     enum class Encoding
@@ -78,6 +86,7 @@ namespace {
         Srgb,
         Float,
         Depth,
+        Uint,
     };
 
     struct Traits
@@ -85,13 +94,15 @@ namespace {
         std::string_view name;
         Encoding encoding;
         uint32_t channels;
-        std::array<uint32_t, 4> maxCode{};
+        std::array<uint32_t, 4> maxCode{}; // For an unsigned-integer format, the largest value of each channel.
         bool block = false;
     };
 
     Traits traitsOf(Format format)
     {
         constexpr std::array<uint32_t, 4> kEightBits{ 255, 255, 255, 255 };
+        constexpr std::array<uint32_t, 4> kSixteenBits{ 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
+        constexpr std::array<uint32_t, 4> kThirtyTwoBits{ 0xFFFF'FFFF, 0xFFFF'FFFF, 0xFFFF'FFFF, 0xFFFF'FFFF };
         switch (format)
         {
         case Format::BGRA8Unorm: return { "BGRA8Unorm", Encoding::Unorm, 4, kEightBits };
@@ -107,6 +118,14 @@ namespace {
         case Format::R32Float: return { "R32Float", Encoding::Float, 1 };
         case Format::D32FloatS8: return { "D32FloatS8", Encoding::Depth, 1 };
         case Format::RGB10A2Unorm: return { "RGB10A2Unorm", Encoding::Unorm, 4, { 1023, 1023, 1023, 3 } };
+        case Format::R8Uint: return { "R8Uint", Encoding::Uint, 1, kEightBits };
+        case Format::R16Uint: return { "R16Uint", Encoding::Uint, 1, kSixteenBits };
+        case Format::R32Uint: return { "R32Uint", Encoding::Uint, 1, kThirtyTwoBits };
+        case Format::RG16Uint: return { "RG16Uint", Encoding::Uint, 2, kSixteenBits };
+        case Format::RG32Uint: return { "RG32Uint", Encoding::Uint, 2, kThirtyTwoBits };
+        case Format::RGBA8Uint: return { "RGBA8Uint", Encoding::Uint, 4, kEightBits };
+        case Format::RGBA16Uint: return { "RGBA16Uint", Encoding::Uint, 4, kSixteenBits };
+        case Format::RGBA32Uint: return { "RGBA32Uint", Encoding::Uint, 4, kThirtyTwoBits };
         case Format::Undefined: break;
         }
         FAIL_CHECK("no traits for Format::Undefined");
@@ -116,6 +135,59 @@ namespace {
     bool isDepth(Format format)
     {
         return traitsOf(format).encoding == Encoding::Depth;
+    }
+
+    bool isUint(Format format)
+    {
+        return traitsOf(format).encoding == Encoding::Uint;
+    }
+
+    // The FormatOracle entry `stem` serves for the format's class: the `Uint` one for an unsigned-integer format.
+    std::string entryOf(Format format, std::string_view stem)
+    {
+        return std::format("{}{}Main", stem, isUint(format) ? "Uint" : "");
+    }
+
+    // The FormatOracle entry that reads every sample through `rojoRHI::readSample` at the width of the format's channels:
+    // `readSamples1` and `readSamples2` read one and two components, `readSamples` four.
+    std::string samplesEntryOf(Format format)
+    {
+        const uint32_t channels = traitsOf(format).channels;
+        return entryOf(format, channels == 4 ? std::string("readSamples") : std::format("readSamples{}", channels));
+    }
+
+    // The values of an unsigned-integer format, by the width of its channels. Each channel differs between the two sides.
+    // The left side is also the cases' render-target clear, so its 32-bit channels stay within VU-rojo-cmd-0075's bound and
+    // reach it; the right side takes the largest value and others above 2^24, which a storage clear, an upload, a draw or a
+    // shader store writes exactly.
+    Texel leftUintOf(Format format)
+    {
+        switch (traitsOf(format).maxCode[0])
+        {
+        case 0xFF: return { 255, 1, 85, 0 };
+        case 0xFFFF: return { 65'535, 1, 21'845, 0 };
+        default: return { 16'777'216, 1, 16'777'215, 0 };
+        }
+    }
+
+    Texel rightUintOf(Format format)
+    {
+        switch (traitsOf(format).maxCode[0])
+        {
+        case 0xFF: return { 7, 254, 170, 255 };
+        case 0xFFFF: return { 7, 65'534, 43'690, 65'535 };
+        default: return { 0xFFFF'FFFF, 0x89AB'CDEF, 16'777'217, 0x8000'0000 };
+        }
+    }
+
+    Texel bitsOf(const Float4& value)
+    {
+        return std::bit_cast<Texel>(value);
+    }
+
+    Float4 floatsOf(const Texel& value)
+    {
+        return std::bit_cast<Float4>(value);
     }
 
     // As stored: an sRGB color channel before decoding. The first channel is not zero, so a blend that ignored the
@@ -128,6 +200,7 @@ namespace {
         case Encoding::Srgb: return traitsOf(format).block ? Float4{ 0.0f, 0.0f, 0.0f, 1.0f } : Float4{ 1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 1.0f / 3.0f };
         case Encoding::Float: return { 0.25f, -1.5f, 3.0f, 0.5f };
         case Encoding::Depth: return { 0.25f, 0.0f, 0.0f, 0.0f };
+        case Encoding::Uint: FAIL_CHECK("an unsigned-integer format takes leftUintOf"); break;
         }
         return {};
     }
@@ -142,6 +215,7 @@ namespace {
         case Encoding::Srgb: return traitsOf(format).block ? Float4{ 0.0f, 2.0f / 3.0f, 0.0f, 1.0f } : Float4{ 1.0f, 2.0f / 3.0f, 2.0f / 3.0f, 1.0f };
         case Encoding::Float: return { 0.75f, 2.5f, 3.0f, 1.5f };
         case Encoding::Depth: return { 0.75f, 0.0f, 0.0f, 0.0f };
+        case Encoding::Uint: FAIL_CHECK("an unsigned-integer format takes rightUintOf"); break;
         }
         return {};
     }
@@ -190,7 +264,21 @@ namespace {
         return static_cast<uint32_t>(std::lround(static_cast<double>(stored) * maxCode));
     }
 
-    // Not for BC1, which packs blocks.
+    void appendUintTexel(std::vector<std::byte>& bytes, Format format, const Texel& stored)
+    {
+        const Traits traits = traitsOf(format);
+        for (uint32_t channel = 0; channel < traits.channels; ++channel)
+        {
+            switch (traits.maxCode[channel])
+            {
+            case 0xFF: append(bytes, static_cast<uint8_t>(stored[channel])); break;
+            case 0xFFFF: append(bytes, static_cast<uint16_t>(stored[channel])); break;
+            default: append(bytes, stored[channel]); break;
+            }
+        }
+    }
+
+    // Not for BC1, which packs blocks, or an unsigned-integer format, which `appendUintTexel` packs.
     void appendTexel(std::vector<std::byte>& bytes, Format format, const Float4& stored)
     {
         const auto byteOf = [&](size_t channel) { return static_cast<uint8_t>(codeOf(stored[channel], 255)); };
@@ -227,9 +315,45 @@ namespace {
         std::vector<std::byte> bytes;
         for (uint32_t texel = 0; texel < kTexels; ++texel)
         {
-            appendTexel(bytes, format, texel % kEdge < kEdge / 2 ? leftOf(format) : rightOf(format));
+            const bool left = texel % kEdge < kEdge / 2;
+            if (isUint(format))
+            {
+                appendUintTexel(bytes, format, left ? leftUintOf(format) : rightUintOf(format));
+            }
+            else
+            {
+                appendTexel(bytes, format, left ? leftOf(format) : rightOf(format));
+            }
         }
         return bytes;
+    }
+
+    // Every texel holds one side's value: the left one, or the right one when `right`. Not for BC1.
+    std::vector<std::byte> uniformImageOf(Format format, bool right)
+    {
+        std::vector<std::byte> bytes;
+        for (uint32_t texel = 0; texel < kTexels; ++texel)
+        {
+            if (isUint(format))
+            {
+                appendUintTexel(bytes, format, right ? rightUintOf(format) : leftUintOf(format));
+            }
+            else
+            {
+                appendTexel(bytes, format, right ? rightOf(format) : leftOf(format));
+            }
+        }
+        return bytes;
+    }
+
+    // What a shader writes or reads for one side: its unsigned values, or the bits of its visible floats.
+    Texel shaderValueOf(Format format, bool right)
+    {
+        if (isUint(format))
+        {
+            return right ? rightUintOf(format) : leftUintOf(format);
+        }
+        return bitsOf(visibleOf(format, right ? rightOf(format) : leftOf(format)));
     }
 
     uint64_t rowBytesOf(Format format)
@@ -284,6 +408,28 @@ namespace {
             agrees = agrees && std::fabs(read - stored[channel]) <= 0.5 / traits.maxCode[channel];
         }
         return describe(actual, visibleOf(format, stored), agrees);
+    }
+
+    // An unsigned-integer texel agrees channel by channel and exactly; any other compares as `mismatch` does.
+    std::string mismatchTexel(Format format, const Texel& actual, bool right)
+    {
+        if (!isUint(format))
+        {
+            return mismatch(format, floatsOf(actual), right ? rightOf(format) : leftOf(format));
+        }
+        const Texel expected = right ? rightUintOf(format) : leftUintOf(format);
+        bool agrees = true;
+        for (uint32_t channel = 0; channel < traitsOf(format).channels; ++channel)
+        {
+            agrees = agrees && actual[channel] == expected[channel];
+        }
+        if (agrees)
+        {
+            return {};
+        }
+        return std::format(
+            "({}, {}, {}, {}), expected ({}, {}, {}, {})", actual[0], actual[1], actual[2], actual[3], expected[0], expected[1], expected[2], expected[3]
+        );
     }
 
     // 1/255, one 8-bit step, in linear space. Filtering units decode sRGB at a limited precision (an RTX 3080 Ti returns its means
@@ -350,7 +496,7 @@ namespace {
             const std::array targets{ ColorTarget{ .format = format, .blend = blend } };
             Result<Pipeline> pipeline = kit.device.createPipeline(
                 GraphicsPipelineDesc{ .vertex = { drawLibrary, "fullscreenVertexMain" },
-                                      .fragment = { library, "colorFragmentMain" },
+                                      .fragment = { library, entryOf(format, "colorFragment") },
                                       .colors = targets,
                                       .samples = samples,
                                       .label = "test.formatColor" }
@@ -386,7 +532,7 @@ namespace {
             return static_cast<uint32_t>(index);
         }
 
-        std::vector<Float4> read(std::string_view entry, ViewIndex view, ReadRoot root, uint32_t count) const
+        std::vector<Texel> read(std::string_view entry, ViewIndex view, ReadRoot root, uint32_t count) const
         {
             const Pipeline pipeline = compute(entry);
             const std::vector<uint32_t> untouched(size_t{ count } * 4, 0xDEADBEEFu);
@@ -399,8 +545,8 @@ namespace {
             list.dispatch(1, 1, 1);
             kit.run(std::array{ list });
             const std::vector<std::byte> bytes = kit.readBuffer(output);
-            std::vector<Float4> values(count);
-            std::memcpy(values.data(), bytes.data(), values.size() * sizeof(Float4));
+            std::vector<Texel> values(count);
+            std::memcpy(values.data(), bytes.data(), values.size() * sizeof(Texel));
             return values;
         }
 
@@ -419,6 +565,14 @@ namespace {
 
     constexpr Rect2D kWhole{ 0, 0, kEdge, kEdge };
 
+    // A split pass draws from the center of this column on. The fullscreen triangle has no edge inside the target and the
+    // scissor admits whole texels, so the edge that decides coverage is the clip at the viewport's left side, the vertical
+    // line through the column's centers; each sample of one of its texels holds the clear or the drawn value as its
+    // position falls. The case rests on the device's sample pattern placing a sample on each side of that line, which
+    // the standard patterns do but D3D12's quality 0, the vendor's pattern, does not promise: a failure confined to this
+    // column, with every sample on one side, is that assumption failing, not `rojoRHI::readSample`.
+    constexpr uint32_t kSplitColumn = kEdge / 2 - 1;
+
     Texture textureOf(Device device, Format format, TextureUsage usage, uint32_t samples = 1, std::span<const TextureData> initial = {})
     {
         Result<Texture> texture = device.createTexture(
@@ -431,15 +585,39 @@ namespace {
         return *texture;
     }
 
-    void recordColorPass(CommandList list, Format format, Texture target, Pipeline pipeline, const Float4& color, Texture resolve = {})
+    // Clears to the left value through the member the format's class takes, then draws `color` over the right half, or,
+    // when `split`, from the center of kSplitColumn on; `layer` is the attachment's array layer.
+    void recordColorPass(
+        CommandList list, Format format, Texture target, Pipeline pipeline, const Texel& color, Texture resolve = {}, bool split = false, uint32_t layer = 0
+    )
     {
-        const Float4 clear = visibleOf(format, leftOf(format));
-        const std::array colors{ ColorAttachment{
-            .texture = target, .load = LoadOp::Clear, .store = StoreOp::Store, .clear = { clear[0], clear[1], clear[2], clear[3] }, .resolve = resolve } };
+        ColorAttachment attachment{ .texture = target, .layer = layer, .load = LoadOp::Clear, .store = StoreOp::Store, .resolve = resolve };
+        if (isUint(format))
+        {
+            const Texel clear = leftUintOf(format);
+            attachment.clearUint = { clear[0], clear[1], clear[2], clear[3] };
+        }
+        else
+        {
+            const Float4 clear = visibleOf(format, leftOf(format));
+            attachment.clear = { clear[0], clear[1], clear[2], clear[3] };
+        }
+        const std::array colors{ attachment };
         list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kWhole, .label = "test.formatPass" });
         list.setPipeline(pipeline);
-        list.setViewport(viewportAt());
-        list.setScissor(kRightHalf);
+        if (split)
+        {
+            constexpr float kEdgeAt = static_cast<float>(kSplitColumn) + 0.5f;
+            list.setViewport(
+                Viewport{ .x = kEdgeAt, .width = static_cast<float>(kEdge) - kEdgeAt, .height = static_cast<float>(kEdge), .minDepth = 0.0f, .maxDepth = 0.0f }
+            );
+            list.setScissor(Rect2D{ kSplitColumn, 0, kEdge - kSplitColumn, kEdge });
+        }
+        else
+        {
+            list.setViewport(viewportAt());
+            list.setScissor(kRightHalf);
+        }
         list.pushRoot(color);
         list.draw(3);
         list.endRenderPass();
@@ -483,20 +661,63 @@ namespace {
         return *device.createView(texture, TextureViewDesc{ .aspect = isDepth(format) ? TextureAspect::Depth : TextureAspect::Color });
     }
 
-    void checkTexels(Format format, std::span<const Float4> values, uint32_t samples = 1)
+    void checkTexels(Format format, std::span<const Texel> values, uint32_t samples = 1)
     {
-        const Float4 left = leftOf(format);
-        const Float4 right = rightOf(format);
         for (uint32_t texel = 0; texel < kTexels; ++texel)
         {
             for (uint32_t sample = 0; sample < samples; ++sample)
             {
-                const Float4& expected = texel % kEdge < kEdge / 2 ? left : right;
-                const std::string difference = mismatch(format, values[texel * samples + sample], expected);
+                const std::string difference = mismatchTexel(format, values[texel * samples + sample], texel % kEdge >= kEdge / 2);
                 INFO(std::format("texel ({}, {}) sample {}: {}", texel % kEdge, texel / kEdge, sample, difference));
                 CHECK(difference.empty());
             }
         }
+    }
+
+    // As checkTexels after a split pass: every sample of kSplitColumn holds one side's value, and the column's texels
+    // each hold both, so a read that ignores its sample index fails there.
+    void checkSplitTexels(Format format, std::span<const Texel> values, uint32_t samples)
+    {
+        for (uint32_t texel = 0; texel < kTexels; ++texel)
+        {
+            const uint32_t column = texel % kEdge;
+            uint32_t lefts = 0;
+            uint32_t rights = 0;
+            for (uint32_t sample = 0; sample < samples; ++sample)
+            {
+                const Texel& value = values[texel * samples + sample];
+                if (column != kSplitColumn)
+                {
+                    const std::string difference = mismatchTexel(format, value, column >= kEdge / 2);
+                    INFO(std::format("texel ({}, {}) sample {}: {}", column, texel / kEdge, sample, difference));
+                    CHECK(difference.empty());
+                    continue;
+                }
+                const bool left = mismatchTexel(format, value, false).empty();
+                const bool right = mismatchTexel(format, value, true).empty();
+                INFO(std::format("texel ({}, {}) sample {} holds neither side's value", column, texel / kEdge, sample));
+                CHECK((left || right));
+                lefts += left ? 1 : 0;
+                rights += right ? 1 : 0;
+            }
+            if (column == kSplitColumn)
+            {
+                INFO(std::format("texel ({}, {}): {} samples hold the left value, {} the right", column, texel / kEdge, lefts, rights));
+                CHECK(lefts > 0);
+                CHECK(rights > 0);
+            }
+        }
+    }
+
+    // The first `samples` of each texel's kMaxSamples values, as an oracle's per-sample read stores them.
+    std::vector<Texel> samplesOf(std::span<const Texel> values, uint32_t samples)
+    {
+        std::vector<Texel> read;
+        for (uint32_t texel = 0; texel < kTexels; ++texel)
+        {
+            read.insert(read.end(), values.begin() + texel * kMaxSamples, values.begin() + texel * kMaxSamples + samples);
+        }
+        return read;
     }
 
     void checkStored(test::GpuKit& kit, Texture texture, Format format)
@@ -505,20 +726,62 @@ namespace {
         CHECK(actual == imageOf(format));
     }
 
-    void storeTexels(test::GpuKit& kit, Format format, std::string_view entry)
+    void storeTexels(test::GpuKit& kit, Format format, std::string_view stem)
     {
         const Oracle oracle(kit);
-        const Pipeline pipeline = oracle.compute(entry);
+        const Pipeline pipeline = oracle.compute(entryOf(format, stem));
         const Texture texture = textureOf(kit.device, format, TextureUsage::Storage);
         const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
         CommandList list = kit.list(QueueType::Graphics, "test.formatStore");
         test::transition(list, texture, Layout::Undefined, Layout::ShaderWrite);
         list.setPipeline(pipeline);
-        list.pushRoot(WriteRoot{ .view = static_cast<uint32_t>(view), .left = visibleOf(format, leftOf(format)), .right = visibleOf(format, rightOf(format)) });
+        list.pushRoot(WriteRoot{ .view = static_cast<uint32_t>(view), .left = shaderValueOf(format, false), .right = shaderValueOf(format, true) });
         list.dispatch(1, 1, 1);
         test::transition(list, texture, Layout::ShaderWrite, Layout::CopySrc);
         kit.run(std::array{ list });
         checkStored(kit, texture, format);
+    }
+
+    // Chapter 15's classes, as the cases need them: a case iterates only the formats a class lets its capability apply
+    // to, and skips only for what the device does not report.
+    bool readThroughSampler(Format format)
+    {
+        return traitsOf(format).encoding != Encoding::Uint;
+    }
+
+    bool colorAttachmentClass(Format format)
+    {
+        return !traitsOf(format).block && traitsOf(format).encoding != Encoding::Depth;
+    }
+
+    bool storageClass(Format format)
+    {
+        return colorAttachmentClass(format) && traitsOf(format).encoding != Encoding::Srgb;
+    }
+
+    std::vector<Format> formatsWhere(bool (*applies)(Format))
+    {
+        std::vector<Format> formats;
+        std::ranges::copy_if(kFormats, std::back_inserter(formats), applies);
+        return formats;
+    }
+
+    // A filtered case's guard: no format outside the class reports the capability on this device, so a format the class
+    // includes and the filter leaves out fails here instead of vanishing. Checked once, at the first format iterated.
+    void checkClassCovers(Device device, Format format, bool (*applies)(Format), bool FormatCapabilities::* capability, std::string_view name)
+    {
+        if (format != formatsWhere(applies).front())
+        {
+            return;
+        }
+        for (const Format outside : kFormats)
+        {
+            if (!applies(outside))
+            {
+                INFO(std::format("{} reports {} but its class is filtered out", traitsOf(outside).name, name));
+                CHECK_FALSE(device.formatCapabilities(outside).*capability);
+            }
+        }
     }
 
     void requireReported(bool capability, Format format, std::string_view name)
@@ -562,7 +825,8 @@ TEST_CASE("every format with a packed size round-trips its texels through buffer
 TEST_CASE("a sampled format returns each texel through a nearest sampler", "[conformance]")
 {
     test::requireGpu();
-    const Format format = GENERATE(from_range(kFormats));
+    // An unsigned-integer format is read with Load, never through a sampler (chapter 15).
+    const Format format = GENERATE(from_range(formatsWhere(readThroughSampler)));
     CAPTURE(traitsOf(format).name);
     test::GpuKit kit;
     requireReported(kit.device.formatCapabilities(format).sampled, format, "sampled");
@@ -572,19 +836,33 @@ TEST_CASE("a sampled format returns each texel through a nearest sampler", "[con
     checkTexels(format, oracle.read("sampleTexelsMain", view, ReadRoot{ .sampler = oracle.sampler(SamplerFilter::Nearest) }, kTexels));
 }
 
+TEST_CASE("an unsigned-integer format returns each texel through Load of a sampled view", "[conformance]")
+{
+    test::requireGpu();
+    const Format format = GENERATE(from_range(formatsWhere(isUint)));
+    CAPTURE(traitsOf(format).name);
+    test::GpuKit kit;
+    requireReported(kit.device.formatCapabilities(format).sampled, format, "sampled");
+    const Oracle oracle(kit);
+    const Texture texture = filledTexture(kit, oracle, format);
+    const ViewIndex view = sampledView(kit.device, texture, format);
+    checkTexels(format, oracle.read("loadSampledTexelsUintMain", view, ReadRoot{}, kTexels));
+}
+
 TEST_CASE("a linearly filtered format returns the mean of the two texels a sample falls between", "[conformance]")
 {
     test::requireGpu();
-    const Format format = GENERATE(from_range(kFormats));
+    const Format format = GENERATE(from_range(formatsWhere(readThroughSampler)));
     CAPTURE(traitsOf(format).name);
     test::GpuKit kit;
+    checkClassCovers(kit.device, format, readThroughSampler, &FormatCapabilities::filterLinear, "filterLinear");
     requireReported(kit.device.formatCapabilities(format).filterLinear, format, "filterLinear");
     const Oracle oracle(kit);
     const Texture texture = filledTexture(kit, oracle, format);
     const ViewIndex view = sampledView(kit.device, texture, format);
     // The centre of the texture lies halfway between columns 1 and 2 and between rows 1 and 2, which hold the same values.
     const ReadRoot root{ .sampler = oracle.sampler(SamplerFilter::Linear), .at = { 0.5f, 0.5f } };
-    const std::string difference = mismatchMean(format, oracle.read("sampleAtMain", view, root, 1)[0], leftOf(format), rightOf(format));
+    const std::string difference = mismatchMean(format, floatsOf(oracle.read("sampleAtMain", view, root, 1)[0]), leftOf(format), rightOf(format));
     INFO(difference);
     CHECK(difference.empty());
 }
@@ -602,7 +880,7 @@ TEST_CASE("a storage-readable format loads each texel through rwTexture2D", "[co
     CommandList list = kit.list(QueueType::Graphics, "test.formatToStorage");
     test::transition(list, texture, Layout::ShaderRead, Layout::ShaderWrite);
     kit.run(std::array{ list });
-    checkTexels(format, oracle.read("loadTexelsMain", view, ReadRoot{}, kTexels));
+    checkTexels(format, oracle.read(entryOf(format, "loadTexels"), view, ReadRoot{}, kTexels));
 }
 
 TEST_CASE("a storage-readable and -writable format stores each texel through rwTexture2D", "[conformance]")
@@ -614,7 +892,7 @@ TEST_CASE("a storage-readable and -writable format stores each texel through rwT
     const FormatCapabilities capabilities = kit.device.formatCapabilities(format);
     requireReported(capabilities.storageWrite, format, "storageWrite");
     requireReported(capabilities.storageRead, format, "storageRead");
-    storeTexels(kit, format, "storeTexelsMain");
+    storeTexels(kit, format, "storeTexels");
 }
 
 TEST_CASE("a format with storage writes but no storage reads stores each texel through wTexture2D", "[conformance]")
@@ -630,7 +908,7 @@ TEST_CASE("a format with storage writes but no storage reads stores each texel t
         SKIP(std::format("{} is read and written through rwTexture2D", traitsOf(format).name));
     }
     // Chapter 15: a format whose storage writes are not matched by reads is written through the write-only accessors.
-    storeTexels(kit, format, "writeTexelsMain");
+    storeTexels(kit, format, "writeTexels");
 }
 
 TEST_CASE("a color-attachment format keeps the clear color and stores a drawn color", "[conformance]")
@@ -644,10 +922,104 @@ TEST_CASE("a color-attachment format keeps the clear color and stores a drawn co
     const Texture target = textureOf(kit.device, format, TextureUsage::RenderTarget);
     CommandList list = kit.list(QueueType::Graphics, "test.formatColor");
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
-    recordColorPass(list, format, target, oracle.color(format), visibleOf(format, rightOf(format)));
+    recordColorPass(list, format, target, oracle.color(format), shaderValueOf(format, true));
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     checkStored(kit, target, format);
+}
+
+TEST_CASE("an R32Uint target keeps the identity each fragment writes beside its integer clear", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    const Oracle oracle(kit);
+    const std::array targets{ ColorTarget{ .format = Format::R32Uint } };
+    const Pipeline pipeline = *kit.device.createPipeline(
+        GraphicsPipelineDesc{ .vertex = { oracle.drawLibrary, "fullscreenVertexMain" },
+                              .fragment = { oracle.library, "identityFragmentMain" },
+                              .colors = targets,
+                              .label = "test.formatIdentity" }
+    );
+    const Texture target = textureOf(kit.device, Format::R32Uint, TextureUsage::RenderTarget);
+    // Identities above 2^24, which no float holds, and a clear at VU-rojo-cmd-0075's bound.
+    constexpr uint32_t kBase = 0xFFFF'0000u;
+    constexpr uint32_t kNothing = 16'777'216;
+    CommandList list = kit.list(QueueType::Graphics, "test.formatIdentity");
+    test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .store = StoreOp::Store, .clearUint = { kNothing, 0, 0, 0 } } };
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kWhole, .label = "test.formatIdentityPass" });
+    list.setPipeline(pipeline);
+    list.setViewport(viewportAt());
+    list.setScissor(kRightHalf);
+    list.pushRoot(Texel{ kBase, 0, 0, 0 });
+    list.draw(3);
+    list.endRenderPass();
+    test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+    kit.run(std::array{ list });
+    std::vector<std::byte> expected;
+    for (uint32_t texel = 0; texel < kTexels; ++texel)
+    {
+        append(expected, texel % kEdge < kEdge / 2 ? kNothing : kBase + texel);
+    }
+    CHECK(kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, Format::R32Uint) == expected);
+}
+
+TEST_CASE("clearTexture writes a color-attachment format's clear exactly through its load actions", "[conformance]")
+{
+    test::requireGpu();
+    const Format format = GENERATE(from_range(formatsWhere(colorAttachmentClass)));
+    CAPTURE(traitsOf(format).name);
+    test::GpuKit kit;
+    checkClassCovers(kit.device, format, colorAttachmentClass, &FormatCapabilities::colorAttachment, "colorAttachment");
+    requireReported(kit.device.formatCapabilities(format).colorAttachment, format, "colorAttachment");
+    const Texture target = textureOf(kit.device, format, TextureUsage::RenderTarget);
+    // The left value, whose 32-bit unsigned channels reach VU-rojo-cmd-0075's bound of 16,777,216.
+    ClearValue value;
+    if (isUint(format))
+    {
+        const Texel clear = leftUintOf(format);
+        value.colorUint = { clear[0], clear[1], clear[2], clear[3] };
+    }
+    else
+    {
+        const Float4 clear = visibleOf(format, leftOf(format));
+        value.color = { clear[0], clear[1], clear[2], clear[3] };
+    }
+    CommandList list = kit.list(QueueType::Graphics, "test.formatClearTarget");
+    test::transition(list, target, Layout::Undefined, Layout::CopyDst);
+    list.clearTexture(target, {}, value);
+    test::transition(list, target, Layout::CopyDst, Layout::CopySrc);
+    kit.run(std::array{ list });
+    CHECK(kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format) == uniformImageOf(format, false));
+}
+
+TEST_CASE("clearTexture writes a storage-only format's clear exactly through its storage view", "[conformance]")
+{
+    test::requireGpu();
+    const Format format = GENERATE(from_range(formatsWhere(storageClass)));
+    CAPTURE(traitsOf(format).name);
+    test::GpuKit kit;
+    checkClassCovers(kit.device, format, storageClass, &FormatCapabilities::storageWrite, "storageWrite");
+    requireReported(kit.device.formatCapabilities(format).storageWrite, format, "storageWrite");
+    const Texture texture = textureOf(kit.device, format, TextureUsage::Storage);
+    // An unsigned format takes the right value, which a storage clear writes in full: 0xFFFFFFFF in a 32-bit channel.
+    ClearValue value;
+    if (isUint(format))
+    {
+        const Texel clear = rightUintOf(format);
+        value.colorUint = { clear[0], clear[1], clear[2], clear[3] };
+    }
+    else
+    {
+        const Float4 clear = visibleOf(format, rightOf(format));
+        value.color = { clear[0], clear[1], clear[2], clear[3] };
+    }
+    CommandList list = kit.list(QueueType::Graphics, "test.formatClearStorage");
+    test::transition(list, texture, Layout::Undefined, Layout::CopyDst);
+    list.clearTexture(texture, {}, value);
+    test::transition(list, texture, Layout::CopyDst, Layout::CopySrc);
+    kit.run(std::array{ list });
+    CHECK(kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format) == uniformImageOf(format, true));
 }
 
 TEST_CASE("a blendable format adds a drawn color to the cleared destination", "[conformance]")
@@ -664,7 +1036,7 @@ TEST_CASE("a blendable format adds a drawn color to the cleared destination", "[
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
     // The draw adds the right value less the left one, in the space blending works in, to the cleared left value.
     const Float4 added = difference(visibleOf(format, rightOf(format)), visibleOf(format, leftOf(format)));
-    recordColorPass(list, format, target, oracle.color(format, 1, add), added);
+    recordColorPass(list, format, target, oracle.color(format, 1, add), bitsOf(added));
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     checkStored(kit, target, format);
@@ -688,13 +1060,15 @@ TEST_CASE("a resolvable format receives the mean of a multisampled pass's sample
     CommandList list = kit.list(QueueType::Graphics, "test.formatResolve");
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
     test::transition(list, resolve, Layout::Undefined, Layout::ColorAttachment);
-    recordColorPass(list, format, target, oracle.color(format, samples), visibleOf(format, rightOf(format)), resolve);
+    recordColorPass(list, format, target, oracle.color(format, samples), shaderValueOf(format, true), resolve);
     test::transition(list, resolve, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     checkStored(kit, resolve, format);
 }
 
-TEST_CASE("each reported sample count of a format holds the clear and the drawn value in every sample", "[conformance]")
+// The drawn half of a color format begins inside kSplitColumn, so its texels hold both values among their samples and a
+// read that ignores the sample index fails; a depth format's pass covers whole texels.
+TEST_CASE("each reported sample count of a format holds the clear and the drawn value, read sample by sample", "[conformance]")
 {
     test::requireGpu();
     const Format format = GENERATE(from_range(kFormats));
@@ -721,18 +1095,63 @@ TEST_CASE("each reported sample count of a format holds the clear and the drawn 
     {
         target = textureOf(kit.device, format, TextureUsage::Sampled | TextureUsage::RenderTarget, samples);
         test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
-        recordColorPass(list, format, target, oracle.color(format, samples), visibleOf(format, rightOf(format)));
+        recordColorPass(list, format, target, oracle.color(format, samples), shaderValueOf(format, true), {}, true);
         test::transition(list, target, Layout::ColorAttachment, Layout::ShaderRead);
     }
     kit.run(std::array{ list });
     const ViewIndex view = sampledView(kit.device, target, format);
-    const std::vector<Float4> values = oracle.read("readSamplesMain", view, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
-    std::vector<Float4> read;
-    for (uint32_t texel = 0; texel < kTexels; ++texel)
+    // Read through `rojoRHI::readSample` at the format's own width, so the one- and two-channel formats read one- and
+    // two-component elements back.
+    const std::vector<Texel> values = oracle.read(samplesEntryOf(format), view, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
+    const std::vector<Texel> read = samplesOf(values, samples);
+    if (isDepth(format))
     {
-        read.insert(read.end(), values.begin() + texel * kMaxSamples, values.begin() + texel * kMaxSamples + samples);
+        checkTexels(format, read, samples);
     }
-    checkTexels(format, read, samples);
+    else
+    {
+        checkSplitTexels(format, read, samples);
+    }
+}
+
+TEST_CASE("readSample reads the layer and the sample it names from a multisample array", "[conformance]")
+{
+    test::requireGpu();
+    constexpr Format kFormat = Format::RGBA8Unorm;
+    test::GpuKit kit;
+    const FormatCapabilities capabilities = kit.device.formatCapabilities(kFormat);
+    const uint32_t samples = capabilities.sampleCounts & ~1u & (0u - (capabilities.sampleCounts & ~1u));
+    requireReported(samples != 0, kFormat, "a sample count above 1");
+    CAPTURE(samples);
+    const Oracle oracle(kit);
+    const Result<Texture> created = kit.device.createTexture(
+        TextureDesc{ .type = TextureType::Tex2DArray,
+                     .format = kFormat,
+                     .extent = { kEdge, kEdge, 1 },
+                     .layers = 3,
+                     .samples = samples,
+                     .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                     .label = "test.formatLayers" }
+    );
+    REQUIRE(created);
+    const Texture target = *created;
+    CommandList list = kit.list(QueueType::Graphics, "test.formatLayers");
+    test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+    // Layers 0 and 2 hold the right value everywhere, so a read of either fails at column 0, which layer 1 keeps left.
+    const Float4 right = visibleOf(kFormat, rightOf(kFormat));
+    for (const uint32_t layer : { 0u, 2u })
+    {
+        const std::array colors{ ColorAttachment{
+            .texture = target, .layer = layer, .load = LoadOp::Clear, .store = StoreOp::Store, .clear = { right[0], right[1], right[2], right[3] } } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kWhole, .label = "test.formatLayer" });
+        list.endRenderPass();
+    }
+    recordColorPass(list, kFormat, target, oracle.color(kFormat, samples), shaderValueOf(kFormat, true), {}, true, 1);
+    test::transition(list, target, Layout::ColorAttachment, Layout::ShaderRead);
+    kit.run(std::array{ list });
+    const ViewIndex view = *kit.device.createView(target, TextureViewDesc{ .type = TextureType::Tex2DArray });
+    const std::vector<Texel> values = oracle.read("readLayerSamplesMain", view, ReadRoot{ .samples = samples, .layer = 1 }, kTexels * kMaxSamples);
+    checkSplitTexels(kFormat, samplesOf(values, samples), samples);
 }
 
 TEST_CASE("a depth format keeps a cleared and a drawn depth for copies and sampling", "[conformance]")

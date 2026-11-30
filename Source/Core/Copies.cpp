@@ -390,6 +390,10 @@ namespace rojoRHI::core {
             target->label,
             list.type == QueueType::Compute ? "Compute" : "Graphics"
         );
+        if (isUnsignedInteger(target->format))
+        {
+            checkClearUint(target->format, value.colorUint, hasUsage(target->usage, TextureUsage::RenderTarget), "clearTexture");
+        }
         if (!attachment)
         {
             // A clear of a texture with no attachment usage is counted per mip over every list of the frame.

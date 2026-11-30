@@ -27,6 +27,9 @@ namespace rojoRHI::core {
         Submitted
     };
 
+#ifndef NDEBUG
+    // The pass and pipeline state only the Debug-tier checks and the tracker read, so a Release list holds and writes
+    // neither (ADR 0041).
     struct PassState
     {
         std::vector<Format> colors;
@@ -48,6 +51,7 @@ namespace rojoRHI::core {
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil operation is not `Keep`.
     };
+#endif
 
     // The fields that hold no container and no string: `beginList` resets them all with one assignment of
     // `ListFields{}`. A field that owns memory belongs in `CommandListCore`, which clears each of its own by name.
@@ -60,7 +64,9 @@ namespace rojoRHI::core {
         Buffer rootBuffer = {}; // Written in Debug on a validating device only.
         ListState state = ListState::Recording;
         bool passOpen = false;
-        BoundPipeline pipeline;   // Cleared by `beginRenderPass` and `endRenderPass`.
+#ifndef NDEBUG
+        BoundPipeline pipeline; // Cleared by `beginRenderPass` and `endRenderPass`.
+#endif
         size_t passScopeBase = 0; // Open scopes when the open pass began.
         ArenaPage page;           // Null until the first upload.
         // The list's last scope label copied into this frame's arena, shared by a scope of the same text.
@@ -71,16 +77,26 @@ namespace rojoRHI::core {
     };
 
     // A backend's `CommandListImpl` embeds one. Each field declared here owns memory a recycled list keeps, and
-    // `beginList` clears it by name, so a field added here is added there too.
+    // `beginList` clears it by name, so a field added here is added there too; the kept page alone outlives `beginList`.
     struct CommandListCore : ListFields
     {
-        PassState pass;           // Meaningful while `passOpen`.
+#ifndef NDEBUG
+        PassState pass; // Meaningful while `passOpen`.
+#endif
         std::vector<bool> scopes; // Innermost last: true when the scope began inside a render pass.
         std::string label;
         std::vector<ScopeRecord> scopeLog;           // In begin order, for `Device::scopeTimings`.
         std::string scopeCopySource;                 // The text of `scopeCopy`, in ordinary memory, to compare against.
         std::vector<ResourceAccess> pendingAccesses; // Not yet consumed by a draw or dispatch; validating devices only.
         TrackerLog trackerLog;                       // Validating devices only, in Debug.
+        // The standard page this pooled list keeps in its frame slot, by value, and the limit an `Addr` reaches on it.
+        // Every backend pools lists by frame slot, so the list records in that slot each time; its first bump of a
+        // recording adopts the page with no claim (#379).
+        ArenaPage keptPage;
+        std::byte* keptLimit = nullptr;
+#ifndef NDEBUG
+        uint32_t keptSlot = 0;
+#endif
     };
 
     // The tracker names each event's command by this count. Every recording entry the tracker may see calls it right
@@ -104,13 +120,15 @@ namespace rojoRHI::core {
     // A backend calls it first in `Device::acquireCommandList`.
     void checkAcquire(const DeviceCore& core);
 
-    // Resets every field while keeping the capacity of its containers, and counts the list as unsubmitted for
-    // VU-rojo-device-0005. The pending accesses and the tracker log, which only Debug-tier code writes, are cleared in
-    // Debug builds only.
+    // Resets every field while keeping the capacity of its containers. The pending accesses and the tracker log, which only
+    // Debug-tier code writes, are cleared in Debug builds only, where the list is also counted as unsubmitted for
+    // VU-rojo-device-0005.
     void beginList(CommandListCore& list, DeviceCore& core, QueueType type, std::string_view label);
 
+#ifndef NDEBUG
     // Every field to its default, the color formats keeping their capacity.
     void resetPass(PassState& pass);
+#endif
 
     // VU-rojo-cmd-0063: the one check every recording entry but `end` calls first, except `allocateFrameData`, which
     // checks the upload's own rules before it.
@@ -132,7 +150,7 @@ namespace rojoRHI::core {
 
     // Stamps the page's record with the list's frame for VU-rojo-buffer-0020 in Debug, and sets the list's limit to the
     // smaller of the page's size and `Limits::maxAddrOffset`. The claim is the one place Release recording takes a lock
-    // (ADR 0041), so it stays out of line.
+    // (ADR 0041), so it stays out of line. A list with no kept page keeps a standard page it claims.
     void claimArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, ArenaPageSource source, void* context);
 
     // Every arena page's host memory has this alignment, so rounding the cursor up to an alignment up to this one
@@ -145,11 +163,13 @@ namespace rojoRHI::core {
         return static_cast<uint64_t>(list.cursor - list.page.host);
     }
 
-    // The slow path of `bumpArenaPage`, out of line. An upload larger than the limit allows lands at offset zero of a
-    // new page, past that page's limit, so the next upload claims again.
+    // The slow path of `bumpArenaPage`, out of line. A list's first bump of a recording adopts its kept page, if it has
+    // one and the bump fits it, with no arena lock (a Debug build takes the buffer pool's to stamp the page's frame);
+    // stamping there and not at acquisition keeps VU-rojo-buffer-0020 seeing what a claim shows. An upload larger than
+    // the limit allows lands at offset zero of a new page, past that page's limit, so the next upload claims again.
     ArenaAllocation bumpArenaPageSlow(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context);
 
-    // Only claiming takes a lock; the bump into a page with room, at an alignment up to `kArenaPageAlignment`, is
+    // Only claiming takes a lock, and in Debug adopting a kept page; the bump into a page with room, at an alignment up to `kArenaPageAlignment`, is
     // inline and makes no call. It checks nothing: `allocateFrameData` and the scope recorder call it after their own
     // checks.
     inline ArenaAllocation bumpArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context)

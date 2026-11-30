@@ -84,7 +84,7 @@ TEST_CASE("every Stage bit lowers to chapter 09's Metal stages", "[metal4]")
 
 TEST_CASE("the compute encoder runs its copies in a stage the lowering gives it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -103,7 +103,7 @@ TEST_CASE("the compute encoder runs its copies in a stage the lowering gives it"
 
 TEST_CASE("a barrier at the start of a list is emitted by the first encoder at queue level", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -140,7 +140,7 @@ TEST_CASE("a barrier at the start of a list is emitted by the first encoder at q
 
 TEST_CASE("a barrier whose sources the opening barrier covered stays in the open encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -181,7 +181,7 @@ TEST_CASE("a barrier whose sources the opening barrier covered stays in the open
 
 TEST_CASE("an encoder-level barrier with no command after it is carried at end by its encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -206,7 +206,7 @@ TEST_CASE("an encoder-level barrier with no command after it is carried at end b
 
 TEST_CASE("an encoder-level barrier closed by a scope boundary is emitted by the next encoder at queue level", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -236,7 +236,7 @@ TEST_CASE("an encoder-level barrier closed by a scope boundary is emitted by the
 
 TEST_CASE("a barrier after a copy stays in the encoder as a queue-level barrier and a held encoder-level one", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -277,7 +277,7 @@ TEST_CASE("a barrier after a copy stays in the encoder as a queue-level barrier 
 
 TEST_CASE("a pair after a copy that no later copy follows is carried by a trailing encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -299,7 +299,7 @@ TEST_CASE("a pair after a copy that no later copy follows is carried by a traili
 
 TEST_CASE("a pair after copies in a stage the encoder also runs later carries the barrier on the encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -323,7 +323,7 @@ TEST_CASE("a pair after copies in a stage the encoder also runs later carries th
 
 TEST_CASE("a graphics list owes the fragment part of a Copy barrier and emits it at end on a closing encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -370,7 +370,7 @@ TEST_CASE("Compute and Copy lists owe no render stage", "[metal4]")
     CAPTURE(static_cast<int>(type));
     // A Compute list runs the compute encoder's stages; a Copy list runs blits only.
     const MTL::Stages stages = type == QueueType::Compute ? metal4::kComputeStages : MTL::Stages{ MTL::StageBlit };
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -404,7 +404,7 @@ TEST_CASE("Compute and Copy lists owe no render stage", "[metal4]")
 
 TEST_CASE("Stage::All on a graphics list names only the stages of compute and render encoders", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.barrier(std::array{ GlobalBarrier{ .srcStage = Stage::All, .dstStage = Stage::All } });
@@ -417,7 +417,7 @@ TEST_CASE("Stage::All on a graphics list names only the stages of compute and re
 
 TEST_CASE("an encoder that ran no command in a stage its opening barrier held returns that stage to the pending barrier", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -447,7 +447,7 @@ TEST_CASE("an encoder that ran no command in a stage its opening barrier held re
 
 TEST_CASE("an encoder-level barrier waits for a command in its destination stages", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -474,7 +474,7 @@ TEST_CASE("an encoder-level barrier waits for a command in its destination stage
 
 TEST_CASE("a batch with a None source records no native barrier, and an empty batch records nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -507,7 +507,7 @@ TEST_CASE("a batch with a None source records no native barrier, and an empty ba
 
 TEST_CASE("visibility is Device for named accesses and none for an execution-only batch", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 256, .label = "test.buffer" });
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
     const Texture dedicated = *device.createTexture(desc);
@@ -545,7 +545,7 @@ TEST_CASE("visibility is Device for named accesses and none for an execution-onl
 
 TEST_CASE("a discard of a Sparse texture carries alias visibility", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (!device.capabilities().placementSparse)
     {
         destroyDevice(device);
@@ -585,7 +585,7 @@ TEST_CASE("a discard of a Sparse texture carries alias visibility", "[metal4]")
 
 TEST_CASE("a global barrier adds ResourceAlias only while placed memory aliases", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const BufferDesc desc{ .size = 256, .label = "test.placed" };
     const PlacementRequirements requirements = device.placementRequirements(desc);
     const Heap heap = *device.createHeap({ .size = requirements.size * 4, .label = "test.heap" });
@@ -627,7 +627,7 @@ TEST_CASE("a global barrier adds ResourceAlias only while placed memory aliases"
 
 TEST_CASE("a resource placed where a destroyed one was is aliased with no other live resource", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const BufferDesc bufferDesc{ .size = 256, .label = "test.placed" };
     const TextureDesc textureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
     const Heap bufferHeap = *device.createHeap({ .size = device.placementRequirements(bufferDesc).size, .label = "test.buffers" });
@@ -666,7 +666,7 @@ TEST_CASE("a resource placed where a destroyed one was is aliased with no other 
 
 TEST_CASE("a global barrier adds ResourceAlias while a sparse buffer lives", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (!device.capabilities().placementSparse)
     {
         destroyDevice(device);
@@ -695,7 +695,7 @@ TEST_CASE("a global barrier adds ResourceAlias while a sparse buffer lives", "[m
 
 TEST_CASE("a texture barrier from Undefined adds ResourceAlias only for a placed texture whose memory aliases", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
     const PlacementRequirements requirements = device.placementRequirements(desc);
     const Heap heap = *device.createHeap({ .size = requirements.size * 4, .label = "test.heap" });
@@ -751,7 +751,7 @@ TEST_CASE("a texture barrier from Undefined adds ResourceAlias only for a placed
 
 TEST_CASE("an encoder-level barrier keeps the destination stages no command has run in yet for later encoders", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     const Buffer x = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.x" });
@@ -1015,7 +1015,7 @@ TEST_CASE("a barrier after a fill stays on the open compute encoder for the disp
 
 TEST_CASE("an encoder a kept barrier was spent in ends with one producer barrier for the work it ordered", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -1047,7 +1047,7 @@ TEST_CASE("an encoder a kept barrier was spent in ends with one producer barrier
 
 TEST_CASE("an encoder ends with no producer barrier when it kept no barrier or none was spent", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -1099,7 +1099,7 @@ TEST_CASE("an encoder ends with no producer barrier when it kept no barrier or n
 
 TEST_CASE("several kept barriers an encoder spent end it with one producer barrier", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -1124,7 +1124,7 @@ TEST_CASE("several kept barriers an encoder spent end it with one producer barri
 
 TEST_CASE("an encoder omits its producer barrier when the barrier it carries at end names the work too", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -1177,7 +1177,7 @@ TEST_CASE("the barrier an open compute encoder kept as its opening barrier ends 
 
 TEST_CASE("kept barriers spent in different stages with different visibility end with the union as one producer barrier", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     const Buffer x = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.x" });
@@ -1207,7 +1207,7 @@ TEST_CASE("kept barriers spent in different stages with different visibility end
 
 TEST_CASE("a batch that closes the encoder joins the pending barrier first, so a producer barrier it covers is not emitted", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -1362,7 +1362,7 @@ TEST_CASE("a batch with visibility the opening barrier lacks does not stay in th
 
 TEST_CASE("each batch of one global barrier lowers its own record, whether or not it repeats the last", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     const GlobalBarrier executionOnly{ .srcStage = Stage::Copy, .dstStage = Stage::Copy };
@@ -1397,7 +1397,7 @@ TEST_CASE("each batch of one global barrier lowers its own record, whether or no
 
 TEST_CASE("a batch of one global barrier that names IndirectArgs after one that does not marks the list as naming it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.barrier(std::array{ copyToCopy() });

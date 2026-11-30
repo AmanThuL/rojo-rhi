@@ -36,7 +36,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    CommandList Device::acquireCommandList(QueueType type, std::string_view label)
+    CommandList Device::acquireCommandList(QueueType type, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkAcquire(impl.core);
@@ -71,7 +71,7 @@ namespace rojoRHI {
         return CommandListImpl::wrap(&list);
     }
 
-    void CommandList::end()
+    void CommandList::end() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::endList(list.core);
@@ -81,7 +81,7 @@ namespace rojoRHI {
         core::noteNativeCall(list.core);
     }
 
-    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment)
+    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment) noexcept
     {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;
@@ -101,7 +101,7 @@ namespace rojoRHI {
         return d3d12::encodeAddr(last.viewIndex, place.offset);
     }
 
-    void CommandList::setRoot(Addr root)
+    void CommandList::setRoot(Addr root) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setRoot(list.core, root);
@@ -116,7 +116,7 @@ namespace rojoRHI {
         binding.computeRootDirty = true;
     }
 
-    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses)
+    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses) noexcept
     {
         // A record for the validation tracker only: no native call.
         core::declareAccess(CommandListImpl::of(*this).core, accesses);

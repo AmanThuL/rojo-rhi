@@ -142,6 +142,14 @@ namespace rojoRHI::d3d12 {
         case Format::R32Float: return DXGI_FORMAT_R32_FLOAT;
         case Format::D32FloatS8: return DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
         case Format::RGB10A2Unorm: return DXGI_FORMAT_R10G10B10A2_UNORM;
+        case Format::R8Uint: return DXGI_FORMAT_R8_UINT;
+        case Format::R16Uint: return DXGI_FORMAT_R16_UINT;
+        case Format::R32Uint: return DXGI_FORMAT_R32_UINT;
+        case Format::RG16Uint: return DXGI_FORMAT_R16G16_UINT;
+        case Format::RG32Uint: return DXGI_FORMAT_R32G32_UINT;
+        case Format::RGBA8Uint: return DXGI_FORMAT_R8G8B8A8_UINT;
+        case Format::RGBA16Uint: return DXGI_FORMAT_R16G16B16A16_UINT;
+        case Format::RGBA32Uint: return DXGI_FORMAT_R32G32B32A32_UINT;
         }
         return DXGI_FORMAT_UNKNOWN;
     }

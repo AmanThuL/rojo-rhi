@@ -1,7 +1,7 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
@@ -155,7 +155,7 @@ global barrier from the write accesses the source stages perform to the barrier'
 ```cpp
 void CommandList::barrier(std::span<const GlobalBarrier> globals,
                           std::span<const BufferBarrier> buffers = {},
-                          std::span<const TextureBarrier> textures = {});
+                          std::span<const TextureBarrier> textures = {}) noexcept;
 ```
 
 Records one batch of barriers. Every barrier in the batch takes effect at the same point: all
@@ -218,9 +218,9 @@ they lower to `LAYOUT_COMMON` and the generic `LAYOUT_SHADER_RESOURCE`, `LAYOUT_
 `LAYOUT_COPY_SOURCE` and `LAYOUT_COPY_DEST`, which direct and compute queues both accept, so a
 texture created with initial data in `ShaderRead` is read on either queue without a transition. A
 handoff to or from the copy queue is in `General`, which maps to `D3D12_BARRIER_LAYOUT_COMMON`,
-which every D3D12 queue type accepts. On Vulkan, resources are shared concurrently between queue
-families, so no ownership transfer is needed and every layout is valid on every queue that supports
-its use. Buffers need no transition. In every case the acquiring queue waits on a fence the
+which every D3D12 queue type accepts. On Vulkan, every queue is a queue of one family, so no
+ownership transfer is needed and every layout is valid on every queue that supports its use.
+Buffers need no transition. In every case the acquiring queue waits on a fence the
 releasing queue signals after its last use ([queues and frames](10-queues-and-frames.md)). The
 validation tracker follows layouts per queue and checks the handoff.
 

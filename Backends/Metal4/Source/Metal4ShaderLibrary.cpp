@@ -210,6 +210,26 @@ namespace rojoRHI::metal4 {
         }
     }
 
+    uint8_t reservedBuffers(MTL::FunctionReflection* reflection)
+    {
+        if (reflection == nullptr)
+        {
+            return kAllReserved;
+        }
+        // Found by type and index, never by name: the name is the compiler's.
+        uint8_t used = 0;
+        const NS::Array* bindings = reflection->bindings();
+        for (NS::UInteger i = 0; bindings != nullptr && i < bindings->count(); ++i)
+        {
+            const auto* binding = bindings->object<MTL::Binding>(i);
+            if (binding->type() == MTL::BindingTypeBuffer && binding->index() < kReservedBuffers && binding->isUsed())
+            {
+                used |= static_cast<uint8_t>(1u << binding->index());
+            }
+        }
+        return used;
+    }
+
     void LibraryPayload::release()
     {
         if (library != nullptr)

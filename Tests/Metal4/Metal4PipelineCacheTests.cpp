@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Metal4Device.h"
 #include "Support/Backend.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -582,6 +583,12 @@ TEST_CASE("a device that created no pipeline returns a blob a later device accep
     Device first = *createDevice();
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
+    // The backend's kernels compile on a compiler of their own (#447), so the blob is the header alone.
+    const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
+    CHECK(text.starts_with("rojorhi.metal4.pipelinecache\n"));
+    CHECK(std::ranges::count(text, '\n') == 5); // The five header lines.
+    CHECK(text.ends_with('\n'));
+    CHECK(text.find("\narchive ") == std::string_view::npos);
 
     std::vector<std::string> warnings;
     Device second = deviceWarnings(blob, warnings);
@@ -590,6 +597,48 @@ TEST_CASE("a device that created no pipeline returns a blob a later device accep
     CHECK(second.counters().pipelineCacheHits == 0);
     CHECK(second.counters().pipelineCacheMisses == 1);
     destroyDevice(second);
+}
+
+TEST_CASE("a device created with pipelineCacheData cleared returns zero bytes, which a later device takes as no cache", "[metal4]")
+{
+    Device first = *createDevice({ .pipelineCacheData = false });
+    // No serializer at all, not one whose blob is withheld: a serializer would leave a gpuarchiver directory (#447).
+    CHECK(DeviceImpl::of(first).compiler->pipelineDataSetSerializer() == nullptr);
+    createRender(first, loadStandard(first));
+    const std::vector<std::byte> blob = harvest(first);
+    destroyDevice(first);
+    CHECK(blob.empty());
+
+    std::vector<std::string> warnings;
+    Device second = deviceWarnings(blob, warnings);
+    CHECK(warnings.empty());
+    createRender(second, loadStandard(second));
+    CHECK(second.counters().pipelineCacheHits == 0);
+    CHECK(second.counters().pipelineCacheMisses == 1);
+    destroyDevice(second);
+}
+
+TEST_CASE("a device created with pipelineCacheData cleared is served hits from a saved blob and records none", "[metal4]")
+{
+    const std::vector<std::byte> blob = renderBlob();
+    {
+        const std::lock_guard lock(gMessageMutex);
+        gWarnings.clear();
+    }
+    setMessageCallback(collectWarning, nullptr);
+    Result<Device> made = createDevice(DeviceDesc{ .pipelineCache = blob, .pipelineCacheData = false });
+    setMessageCallback(nullptr, nullptr);
+    REQUIRE(made.has_value());
+    Device device = *made;
+    {
+        const std::lock_guard lock(gMessageMutex);
+        CHECK(gWarnings.empty());
+    }
+    createRender(device, loadStandard(device));
+    CHECK(device.counters().pipelineCacheHits == 1);
+    CHECK(device.counters().pipelineCacheMisses == 0);
+    CHECK(harvest(device).empty());
+    destroyDevice(device);
 }
 
 TEST_CASE("two devices alive at once keep their own caches", "[metal4]")

@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -174,7 +174,7 @@ A bit set of memory accesses. Each bit is performed at the stages named after it
 | `None` | execution-only barrier | `ACCESS_NO_ACCESS` | `NONE` |
 | `IndirectArgs` | `Device` visibility | `ACCESS_INDIRECT_ARGUMENT` | `INDIRECT_COMMAND_READ` |
 | `IndexRead` | `Device` visibility | `ACCESS_INDEX_BUFFER` | `INDEX_READ` |
-| `ShaderRead` | `Device` visibility | `ACCESS_SHADER_RESOURCE \| ACCESS_CONSTANT_BUFFER` on global and buffer barriers; on a texture barrier `ACCESS_SHADER_RESOURCE`, or `ACCESS_UNORDERED_ACCESS` for `Storage` view reads when that side's layout is `ShaderWrite` | `SHADER_READ` |
+| `ShaderRead` | `Device` visibility | `ACCESS_SHADER_RESOURCE`; on a texture barrier `ACCESS_UNORDERED_ACCESS` instead, for `Storage` view reads when that side's layout is `ShaderWrite`. It never names `ACCESS_CONSTANT_BUFFER`: no read of the interface goes through a constant-buffer view | `SHADER_READ` |
 | `ShaderWrite` | `Device` visibility | `ACCESS_UNORDERED_ACCESS` | `SHADER_WRITE` |
 | `ColorAttachmentRead`, `ColorAttachmentWrite` | `Device` visibility | `ACCESS_RENDER_TARGET` | `COLOR_ATTACHMENT_READ`, `COLOR_ATTACHMENT_WRITE` |
 | `DepthStencilRead`, `DepthStencilWrite` | `Device` visibility | `ACCESS_DEPTH_STENCIL_READ`, `ACCESS_DEPTH_STENCIL_WRITE` | `DEPTH_STENCIL_ATTACHMENT_READ`, `DEPTH_STENCIL_ATTACHMENT_WRITE` |
@@ -240,12 +240,12 @@ queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list
 |---|---|---|---|
 | `Undefined` | ignored | `D3D12_BARRIER_LAYOUT_UNDEFINED` | `VK_IMAGE_LAYOUT_UNDEFINED` |
 | `General` | ignored | `LAYOUT_COMMON`; on a `Copy` list, whose queue takes no layout barrier, every texture barrier, which keeps `General` on both sides (`VU-rojo-sync-0026`), lowers to a global barrier with its stages and accesses | `GENERAL` |
-| `ShaderRead` | ignored | `LAYOUT_SHADER_RESOURCE`, valid on direct and compute queues | `SHADER_READ_ONLY_OPTIMAL` |
+| `ShaderRead` | ignored | `LAYOUT_SHADER_RESOURCE`, valid on direct and compute queues | `GENERAL` |
 | `ShaderWrite` | ignored | `LAYOUT_UNORDERED_ACCESS`, valid on direct and compute queues | `GENERAL` |
 | `ColorAttachment` | ignored | `LAYOUT_RENDER_TARGET`; a resolve target passes through `LAYOUT_RESOLVE_DEST` by a backend transition | `COLOR_ATTACHMENT_OPTIMAL` |
 | `DepthStencilWrite` | ignored | `LAYOUT_DEPTH_STENCIL_WRITE` | `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` |
-| `DepthStencilRead` | ignored | `LAYOUT_SHADER_RESOURCE`: the layout permits shader reads alone, and `LAYOUT_DEPTH_STENCIL_READ` admits no shader-resource access | `DEPTH_STENCIL_READ_ONLY_OPTIMAL` |
+| `DepthStencilRead` | ignored | `LAYOUT_SHADER_RESOURCE`: the layout permits shader reads alone, and `LAYOUT_DEPTH_STENCIL_READ` admits no shader-resource access | `GENERAL` |
 | `CopySrc` | ignored | `LAYOUT_COPY_SOURCE` | `TRANSFER_SRC_OPTIMAL` |
 | `CopyDst` | ignored | `LAYOUT_COPY_DEST`; a `clearTexture` destination passes through the render-target, depth-stencil-write or unordered-access layout by a backend transition | `TRANSFER_DST_OPTIMAL` |
 | `Present` | ignored | `LAYOUT_PRESENT` | `PRESENT_SRC_KHR` |
-| Cost | native | cheap: a resolve target or a `clearTexture` destination adds a backend transition; every other layout is native | native |
+| Cost | native | cheap: a resolve target or a `clearTexture` destination adds a backend transition; every other layout is native | native: `GENERAL` for every layout a shader reads through lets one descriptor serve a view; free where the device has `unifiedImageLayouts`, unmeasured elsewhere (ADR 0051) |

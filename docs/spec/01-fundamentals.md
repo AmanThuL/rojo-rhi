@@ -1,7 +1,7 @@
 # 01. Fundamentals
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This chapter defines what every other chapter assumes: the shapes of public type, how failure and
 misuse are reported, the threading contract, handles, and the shared value types. Labels, the
@@ -32,13 +32,18 @@ compiles shaders at run time.
 
 ## Failure and misuse
 
-Two kinds of failure exist, and they never mix.
+Two kinds of failure are reported, and they never mix; a third ends the process.
 
 - **Errors** are conditions a correct caller cannot rule out: hardware or driver refusal, an
   unavailable feature, exhausted memory, a shader library built for another ABI version. Only
   creation entries report them, by returning `Result<T>`.
 - **Misuse** is a violated valid-usage rule. It is never reported as an error: when a tier checks
   the rule, it reports the identifier through the message callback and terminates the process.
+
+A host allocation of RojoRHI's own that fails is that third kind: every entry is `noexcept`, so
+the failure ends the process through `std::terminate`, in every build and on every backend, and
+nothing reports it. A caller that wants a message or a dump installs its own terminate handler
+(ADR 0054).
 
 Checks run in three tiers:
 
@@ -63,12 +68,13 @@ entry point; the classes below state what is safe. An entry's semantics name its
 
 | Class | Rule | Entry points |
 |---|---|---|
-| Free-threaded | Any thread, concurrently with any other call except those the other classes exclude; may lock internally. | `createDevice`; every `Device::create*`, `Device::loadShaderLibrary`, `Device::pipelineCacheData`, `Device::destroy`; view and sampler slot calls (`reserveViews`, `writeView`, `reserveSamplers`, `writeSampler`, `release`); `Device::queue`, `Device::acquireCommandList`; queries (`capabilities`, `formatCapabilities`, `tileShape`, `address`, `cpuPointer`, `completedValue`, `counters`); `Device::wait`; `Device::beginCapture`, `Device::endCapture`; `setMessageCallback` |
-| Per command list | One thread at a time per `CommandList`; different lists record in parallel. In Release builds takes no locks, except when a list claims a new frame-arena page: for `uploadFrameData` or `pushRoot`, for the label of a debug scope, and on Metal 4 for the kernel parameters of a counted draw, of a `fillBuffer` and of a `clearTexture` the backend runs as a kernel; a Debug-tier check may take the lock of the pool it reads (ADR 0041). The rule holds with native validation off: while D3D12's debug layer or GPU-based validation, or Metal's validation layer, is active, the layer and RojoRHI's relay of its messages may lock (ADR 0043). | every `CommandList::` member, including `uploadFrameData` |
+| Free-threaded | Any thread, concurrently with any other call except those the other classes exclude; may lock internally. | `createDevice`; every `Device::create*`, `Device::loadShaderLibrary`, `Device::pipelineCacheData`, `Device::destroy`; view and sampler slot calls (`reserveViews`, `writeView`, `reserveSamplers`, `writeSampler`, `release`); `Device::queue`, `Device::acquireCommandList`; queries (`capabilities`, `formatCapabilities`, `tileShape`, `address`, `cpuPointer`, `completedValue`, `counters`, `minInputContent`); `Device::wait`; `Device::beginCapture`, `Device::endCapture`; `setMessageCallback` |
+| Per command list | One thread at a time per `CommandList`; different lists record in parallel. In Release builds takes no locks, except when a list claims a new frame-arena page: for `uploadFrameData` or `pushRoot`, for the label of a debug scope, and on Metal 4 for the kernel parameters of a counted draw, of a `fillBuffer` and of a `clearTexture` the backend runs as a kernel; a Debug-tier check may take the lock of the pool it reads (ADR 0041). The rule holds with native validation off: while D3D12's debug layer or GPU-based validation, or Metal's validation layer, is active, the layer and RojoRHI's relay of its messages may lock (ADR 0043). A DLSS `upscale` also takes a lock of the process across its evaluation, in every build, because NGX's calls are not thread-safe (ADR 0056). | every `CommandList::` member, including `uploadFrameData` |
 | Per queue | One thread at a time per `Queue`; submissions to one queue are serialized by the caller. | `Queue::submit`, `Queue::present`, `Queue::mapTiles` |
 | Per swapchain | One thread at a time per `Swapchain`, ordered with the `Queue::present` that consumes it. | `Swapchain::acquire`, `Swapchain::resize` |
 | Frame | One thread at a time, never concurrent with a call that uses the open frame. | `Device::beginFrame`, `Device::endFrame`, `Device::scopeTimings` |
 | Exclusive | No other call on the device or its objects runs concurrently. | `destroyDevice` |
+| XeSS thread | Narrows the classes above for its calls: while an XeSS upscaler exists in the process, on the thread that created the first of the live XeSS upscalers (`VU-rojo-upscale-0017`, [upscaling](12-upscaling.md)). `Device::destroy` of the upscaler stays free-threaded, and `UpscalerKind::Auto` never selects XeSS (ADR 0056). | `createDevice`; `Device::createUpscaler` and `CommandList::upscale` of an XeSS upscaler; the `Device::beginFrame` or `destroyDevice` that releases one |
 
 A `CommandList` may move between threads between calls; the caller provides the happens-before
 ordering. A frame-class call racing a call that uses the open frame (`Device::acquireCommandList`,
@@ -126,7 +132,7 @@ exists.
 ```cpp
 enum class ErrorCategory : uint8_t {
     Unsupported,        // the hardware, driver or build lacks a required feature
-    OutOfMemory,        // a device or host allocation failed
+    OutOfMemory,        // a native allocation failed, or a table, heap or limit of the device is full
     DriverFailure,      // the driver refused a well-formed request
     ShaderAbiMismatch,  // a shader library carries another ROJORHI_SHADER_ABI_VERSION
 };
@@ -134,7 +140,10 @@ enum class ErrorCategory : uint8_t {
 - `Unsupported`: the device floor is not met, or a requested optional feature (an upscaler kind,
   sparse resources, a format capability) is unavailable. `Capabilities` in
   [the device chapter](02-device.md) predicts it.
-- `OutOfMemory`: device or host memory is exhausted. Retrying after freeing memory may succeed.
+- `OutOfMemory`: the native interface reported device or host memory exhausted, as the mapping
+  below lists, or a fixed-size table, heap or limit of the device is full: a handle table, the view
+  or sampler heap, or a backend's allocation limit. Retrying after freeing memory or objects may
+  succeed. A host allocation of RojoRHI's own never returns it: it ends the process (above).
 - `DriverFailure`: the native API rejected a request RojoRHI considers valid, for example a pipeline
   the driver fails to compile, or a shader library blob that is malformed or not built for the
   active backend (another magic, or no container).
@@ -274,19 +283,3 @@ negative.
 |---|---|---|---|
 | Type | `MTL::Origin` | `D3D12_BOX` `left`, `top`, `front`; `CopyTextureRegion` `DstX`, `DstY`, `DstZ` | `VkOffset3D` |
 | Cost | native | native | native |
-
-### `Rect2D`
-```cpp
-struct Rect2D { uint32_t x = 0, y = 0, width = 0, height = 0; };
-```
-A rectangle in framebuffer pixels with its origin at the top-left: a render area or a scissor
-rectangle ([command recording](07-command-recording.md), [pipelines](06-pipelines.md)).
-
-#### Valid usage
-- None.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Type | `MTL::ScissorRect`; a render area is the `MTL4::RenderPassDescriptor` render-target size plus a scissor | `D3D12_RECT` | `VkRect2D` |
-| Cost | native | native: right and bottom computed from width and height | native |

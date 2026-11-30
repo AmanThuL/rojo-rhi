@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -45,7 +45,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Extent2D`](01-fundamentals.md#extent2d) | 01 | native | native | native | none |
 | [`Extent3D`](01-fundamentals.md#extent3d) | 01 | native | native | native | none |
 | [`Offset3D`](01-fundamentals.md#offset3d) | 01 | native | native | native | none |
-| [`Rect2D`](01-fundamentals.md#rect2d) | 01 | native | native | native | none |
+| [`Rect2D`](01-fundamentals-part2.md#rect2d) | 01 | native | native | native | none |
 | [`Label`](01-fundamentals-part2.md#label) | 01 | native | native | native | none |
 | [`MessageCallback`](01-fundamentals-part2.md#messagecallback) | 01 | native | native | native | none |
 | [`setMessageCallback`](01-fundamentals-part2.md#setmessagecallback) | 01 | native | native | native | none |
@@ -57,7 +57,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Device::capabilities`](02-device.md#devicecapabilities) | 02 | native | native | native | none |
 | [`Device::beginFrame`](02-device.md#devicebeginframe) | 02 | native | native | native | none |
 | [`Device::endFrame`](02-device.md#deviceendframe) | 02 | native | native | native | none |
-| [`Device::destroy`](02-device.md#devicedestroy) | 02 | cheap | cheap | cheap | none |
+| [`Device::destroy`](02-device-part2.md#devicedestroy) | 02 | cheap | cheap | cheap | none |
 | [`Memory`](03-memory-and-buffers.md#memory) | 03 | native | cheap | cheap | none |
 | [`BufferUsage`](03-memory-and-buffers.md#bufferusage) | 03 | native | native | native | `placementSparse` |
 | [`BufferDesc`](03-memory-and-buffers.md#bufferdesc) | 03 | native | native | native | none |
@@ -95,10 +95,18 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`rojoRHI::nonUniform`](05-shader-abi-part2.md#rojorhinonuniform) | 05 | native | native | native | none |
 | [`rojoRHI::load`](05-shader-abi-part2.md#rojorhiload) | 05 | native | costly | native | none |
 | [`rojoRHI::store`](05-shader-abi-part2.md#rojorhistore) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicAdd`](05-shader-abi-part2.md#rojorhiatomicadd) | 05 | native | costly | native | none |
-| [`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture) | 05 | cheap | native | cheap | none |
-| [`rojoRHI::wTexture`](05-shader-abi-part2.md#rojorhiwtexture) | 05 | cheap | native | cheap | none |
-| [`rojoRHI::sampler`](05-shader-abi-part2.md#rojorhisampler) | 05 | cheap | native | cheap | none |
+| [`rojoRHI::atomicAdd`](05-shader-abi-part5.md#rojorhiatomicadd) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicMin`](05-shader-abi-part5.md#rojorhiatomicmin) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicMax`](05-shader-abi-part5.md#rojorhiatomicmax) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicAnd`](05-shader-abi-part5.md#rojorhiatomicand) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicOr`](05-shader-abi-part5.md#rojorhiatomicor) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicExchange`](05-shader-abi-part5.md#rojorhiatomicexchange) | 05 | native | costly | native | none |
+| [`rojoRHI::atomicCompareExchangeWeak`](05-shader-abi-part5.md#rojorhiatomiccompareexchangeweak) | 05 | native | costly | native | none |
+| [`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture) | 05 | cheap | native | native | none |
+| [`rojoRHI::wTexture`](05-shader-abi-part2.md#rojorhiwtexture) | 05 | cheap | native | native | none |
+| [`rojoRHI::readSample`](05-shader-abi-part2.md#rojorhireadsample) | 05 | native | native | native | none |
+| [`rojoRHI::multisampleSize`](05-shader-abi-part2.md#rojorhimultisamplesize) | 05 | native | native | native | none |
+| [`rojoRHI::sampler`](05-shader-abi-part2.md#rojorhisampler) | 05 | cheap | native | native | none |
 | [`rojoRHI::VertexIds`](05-shader-abi-part3.md#rojorhivertexids) | 05 | native | native | native | none |
 | [`rojoRHI::vertexIndex`](05-shader-abi-part3.md#rojorhivertexindex) | 05 | cheap | native | cheap | none |
 | [`rojoRHI::instanceIndex`](05-shader-abi-part3.md#rojorhiinstanceindex) | 05 | cheap | native | cheap | none |
@@ -182,6 +190,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`UpscalerFlags`](12-upscaling.md#upscalerflags) | 12 | native | native | native | none |
 | [`UpscalerDesc`](12-upscaling.md#upscalerdesc) | 12 | native | native | native | none |
 | [`Device::createUpscaler`](12-upscaling.md#devicecreateupscaler) | 12 | native | cheap | cheap | none |
+| [`Device::minInputContent`](12-upscaling.md#devicemininputcontent) | 12 | native | native | native | none |
 | [`UpscaleParams`](12-upscaling.md#upscaleparams) | 12 | native | native | native | none |
 | [`CommandList::upscale`](12-upscaling.md#commandlistupscale) | 12 | cheap | cheap | cheap | none |
 | [`TileShape`](13-sparse.md#tileshape) | 13 | native | native | native | none |
@@ -194,11 +203,11 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Device::counters`](14-diagnostics.md#devicecounters) | 14 | cheap | cheap | cheap | none |
 | [`ScopeTiming`](14-diagnostics.md#scopetiming) | 14 | cheap | native | native | none |
 | [`Device::scopeTimings`](14-diagnostics.md#devicescopetimings) | 14 | native | native | native | none |
-| [`Device::beginCapture`](14-diagnostics.md#devicebegincapture) | 14 | native | native | native | none |
-| [`Device::endCapture`](14-diagnostics.md#deviceendcapture) | 14 | native | native | native | none |
+| [`Device::beginCapture`](14-diagnostics-part2.md#devicebegincapture) | 14 | native | native | native | none |
+| [`Device::endCapture`](14-diagnostics-part2.md#deviceendcapture) | 14 | native | native | native | none |
 | [`Format`](15-formats-and-limits.md#format) | 15 | native | native | native | none |
-| [`FormatCapabilities`](15-formats-and-limits.md#formatcapabilities) | 15 | cheap | native | native | none |
-| [`Device::formatCapabilities`](15-formats-and-limits.md#deviceformatcapabilities) | 15 | cheap | native | native | none |
+| [`FormatCapabilities`](15-formats-and-limits-part3.md#formatcapabilities) | 15 | cheap | native | native | none |
+| [`Device::formatCapabilities`](15-formats-and-limits-part3.md#deviceformatcapabilities) | 15 | cheap | native | native | none |
 | [`Limits`](15-formats-and-limits-part2.md#limits-1) | 15 | cheap | native | native | none |
 
 "Gated by" names the bit a valid-usage rule requires. `BufferUsage` and `TextureDesc` are gated

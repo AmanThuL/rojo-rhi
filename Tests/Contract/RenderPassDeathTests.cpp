@@ -5,12 +5,14 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <string_view>
 
 using namespace rojoRHI;
 using test::PassKit;
@@ -104,6 +106,49 @@ TEST_CASE("VU-rojo-format-0003 a resolve target's format cannot resolve", "[cont
         capabilities.resolve = false;
         core::coreOf(kit.device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
         const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, 4), .resolve = kit.target() } };
+        kit.list.beginRenderPass(test::fullPass(colors));
+    });
+}
+
+TEST_CASE("VU-rojo-format-0003 a resolve target has an unsigned-integer format", "[contract][death]")
+{
+    // Sample counts are reported per device: the attachment takes the smallest multisampled count the format has.
+    uint32_t samples = 0;
+    {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const uint32_t counts = device.formatCapabilities(Format::R32Uint).sampleCounts & ~1u;
+        samples = counts & (0u - counts);
+        destroyDevice(device);
+    }
+    if (samples == 0)
+    {
+        SKIP("the device reports no multisampled count for R32Uint");
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [samples] {
+        PassKit kit;
+        // Chapter 15 never resolves an unsigned-integer format, so no capability is withdrawn here.
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::R32Uint, samples),
+                                                                      .resolve = kit.target(Format::R32Uint) } };
+        kit.list.beginRenderPass(test::fullPass(colors));
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0074 a render pass clears an R8Uint attachment to 256", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0074", [] {
+        PassKit kit;
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{
+            .texture = kit.target(Format::R8Uint), .load = LoadOp::Clear, .clearUint = { 256, 0, 0, 0 } } };
+        kit.list.beginRenderPass(test::fullPass(colors));
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0075 a render pass clears an R32Uint attachment above 16,777,216", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0075", [] {
+        PassKit kit;
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{
+            .texture = kit.target(Format::R32Uint), .load = LoadOp::Clear, .clearUint = { 16'777'217, 0, 0, 0 } } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
 }

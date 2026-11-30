@@ -25,7 +25,7 @@ namespace {
 
     struct Fixture
     {
-        Device device = *createDevice({ .scopeTimings = true });
+        Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
         uint32_t measures = 0;
         Buffer source;
         Buffer target;

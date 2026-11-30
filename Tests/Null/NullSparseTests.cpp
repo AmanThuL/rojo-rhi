@@ -11,7 +11,7 @@ using namespace rojoRHI;
 namespace {
     TileShape shapeOf(TextureType type, Format format, Extent3D extent, uint32_t mips = 1, uint32_t layers = 1)
     {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const Texture texture = *device.createTexture(
             TextureDesc{ .type = type, .format = format, .extent = extent, .mips = mips, .layers = layers, .usage = TextureUsage::Sparse }
         );
@@ -77,7 +77,7 @@ TEST_CASE("a 3D Null texture's tail also counts depth", "[null]")
 
 TEST_CASE("a Null sparse buffer's tile is 64 KiB wide", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse });
     const TileShape shape = device.tileShape(buffer);
     CHECK(shape.width == 65536);

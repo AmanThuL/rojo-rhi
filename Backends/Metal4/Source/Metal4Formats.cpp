@@ -40,6 +40,14 @@ namespace rojoRHI::metal4 {
         case Format::R32Float: return MTL::PixelFormatR32Float;
         case Format::D32FloatS8: return MTL::PixelFormatDepth32Float_Stencil8;
         case Format::RGB10A2Unorm: return MTL::PixelFormatRGB10A2Unorm;
+        case Format::R8Uint: return MTL::PixelFormatR8Uint;
+        case Format::R16Uint: return MTL::PixelFormatR16Uint;
+        case Format::R32Uint: return MTL::PixelFormatR32Uint;
+        case Format::RG16Uint: return MTL::PixelFormatRG16Uint;
+        case Format::RG32Uint: return MTL::PixelFormatRG32Uint;
+        case Format::RGBA8Uint: return MTL::PixelFormatRGBA8Uint;
+        case Format::RGBA16Uint: return MTL::PixelFormatRGBA16Uint;
+        case Format::RGBA32Uint: return MTL::PixelFormatRGBA32Uint;
         }
         return MTL::PixelFormatInvalid;
     }
@@ -61,8 +69,30 @@ namespace rojoRHI::metal4 {
         case MTL::PixelFormatR32Float: return Format::R32Float;
         case MTL::PixelFormatDepth32Float_Stencil8: return Format::D32FloatS8;
         case MTL::PixelFormatRGB10A2Unorm: return Format::RGB10A2Unorm;
+        case MTL::PixelFormatR8Uint: return Format::R8Uint;
+        case MTL::PixelFormatR16Uint: return Format::R16Uint;
+        case MTL::PixelFormatR32Uint: return Format::R32Uint;
+        case MTL::PixelFormatRG16Uint: return Format::RG16Uint;
+        case MTL::PixelFormatRG32Uint: return Format::RG32Uint;
+        case MTL::PixelFormatRGBA8Uint: return Format::RGBA8Uint;
+        case MTL::PixelFormatRGBA16Uint: return Format::RGBA16Uint;
+        case MTL::PixelFormatRGBA32Uint: return Format::RGBA32Uint;
         default: return Format::Undefined;
         }
+    }
+
+    MTL::ClearColor clearColorOf(bool unsignedInteger, LoadOp load, const ClearColor& clear, const ClearColorUint& clearUint)
+    {
+        if (load == LoadOp::Clear && unsignedInteger)
+        {
+            return MTL::ClearColor(clearUint.r, clearUint.g, clearUint.b, clearUint.a);
+        }
+        return MTL::ClearColor(clear.r, clear.g, clear.b, clear.a);
+    }
+
+    MTL::ClearColor clearColorOf(const MTL::Texture* texture, LoadOp load, const ClearColor& clear, const ClearColorUint& clearUint)
+    {
+        return clearColorOf(load == LoadOp::Clear && core::isUnsignedInteger(formatOf(texture->pixelFormat())), load, clear, clearUint);
     }
 
     core::FormatTable metalFormatTable(MTL::Device* device)
@@ -95,6 +125,12 @@ namespace rojoRHI::metal4 {
         entry(table, Format::BGRA8Unorm).storageRead = false;
         entry(table, Format::RGB10A2Unorm).storageRead = false;
         entry(table, Format::RG16Float).storageRead = false;
+        // The unsigned-integer formats: Apple7 and later list Write, Color and MSAA for all eight, and Filter, Blend and
+        // Resolve for none, which the core's ceiling already leaves out. Read-write texture tier 1 lists R32Uint and tier 2
+        // R8Uint, R16Uint, RGBA8Uint, RGBA16Uint and RGBA32Uint, but neither lists RG16Uint or RG32Uint (Metal Feature Set
+        // Tables, 23 October 2026).
+        entry(table, Format::RG16Uint).storageRead = false;
+        entry(table, Format::RG32Uint).storageRead = false;
         // Depth32Float and Depth32Float_Stencil8: the Apple7 and Apple8 columns list MSAA and Resolve, and Apple9 and later add
         // Filter (Metal Feature Set Tables, May 2026, depth and stencil pixel formats).
         const bool depthFilter = device->supportsFamily(MTL::GPUFamilyApple9);

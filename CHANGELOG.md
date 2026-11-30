@@ -1,5 +1,245 @@
 # Changelog
 
+## 1.1.0 (2026-11-30)
+
+- `ROJORHI_VERSION_*` is 1.1.0. `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.0.4: no binding or
+  built-in value changed, so no consumer packages a shader library again for the ABI. A `.d3d12lib`
+  or `.nulllib` packaged by 1.1 carries a `drawid` line that a 1.0.x backend refuses, as the two
+  entries below say. The pins of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK (1.619.6)
+  have not moved. `xmake setup` also fetches the Vulkan headers on Windows and Slang on x86-64
+  Linux, and the DLSS and XeSS SDKs only when their options are on.
+- **Changed**, outside what a minor release promises (ADR 0054): every public entry is `noexcept`,
+  and so are the ImGui adapter's. A host allocation of RojoRHI's own that fails now ends the process
+  through `std::terminate`, on every backend and in every build, instead of leaving an entry as
+  `std::bad_alloc` with the device in a state no caller could repair; install a terminate handler
+  for a message or a dump. `ErrorCategory::OutOfMemory` never reports RojoRHI's own host
+  allocations: it is a native allocation failure, or a full table, heap or limit of the device.
+  Calls, pointers to entries and deduction from them compile as before; a partial specialization, a
+  `std::is_same` or a `static_assert` on an entry's exact type no longer matches, since `noexcept`
+  is part of the type. ADR 0054 records why a minor release may change it.
+- Performance: [`docs/performance.md`](docs/performance.md) carries Metal 4's seventh round and
+  D3D12's fourth against native code. Every budget D3D12's round missed was predicted with its cause
+  before timing and came in within its predicted bound. Metal 4's round missed seven fixed costs per
+  command list that were not predicted. Round 6's own binary, timed in turn with 1.1's on the same
+  machine that day, read the same costs, so they are not a change in 1.1; their cause is the state
+  of the test machine, by a mechanism not yet found. 1.1 is published with them stated (ADR
+  0042), and each is tracked for a future release.
+  - Metal 4, on an Apple M4 Pro under macOS 27.2.1 (26B131), in two sessions: the fixed cost per
+    command list is above its budget in seven of eight workloads, in both sessions. A draw with a
+    root block reads 241.9 and 242.5 ns above native against budgets of 212.6 and 212.1; an indexed
+    draw 231.3 and 271.8 against 212.0 and 210.0; a pipeline switch and draw 304.5 and 292.9 against
+    211.7 and 209.6; a dispatch with a root block 126.1 and 164.4 against 101.5; a dispatch and a
+    global barrier 236.6 and 247.7 against 126.1 and 123.0; a 256-byte buffer copy 123.1 and 123.0
+    against 117.2 and 116.1; and a counted indirect draw 565.8 and 445.1 against 300.2 and 300.6.
+    Round 6 met all seven. On the same boot, round 6's binary read 249, 258, 292, 198, 237, 108 and
+    490 ns on these seven and 1.1's read 227, 262, 312, 146, 227, 92 and 471, where round 6 had
+    judged 82, 81, 82, 20, 91, −53 and 135 on 2026-11-19: RojoRHI's side of a list rose by about 150
+    ns in both binaries, and native code's did not. That comparison reads medians only and judges
+    nothing. A composed frame pays about 719 ns of CPU for the three of these workloads it uses.
+    Every cost per operation meets its budget in both sessions. A render pass, judged at each batch
+    size, meets its budget at 100, 1,000 and 10,000 a list, where round 6 missed at 10,000. A
+    256-byte upload's fixed cost, timed as a batch of 64 lists, reads 24.1 and 25.0 ns against 17.5
+    and 17.4 and passes, since its interval includes zero; round 6 read 83. The composed frame makes
+    146 heap allocations on its recording thread against native's 145, as predicted, for the wait on
+    the queue's carry fence in a compute encoder that dispatches. The composed frame's GPU time is
+    0.48% below native's, and the native calls and the pipelines after warm-up meet their budgets.
+  - D3D12, conformant (T1) on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver 621.14, with its
+    overhead budgets not yet met and other vendors unverified, measured with an Intel Core i9-14900K
+    under Windows 11 build 26300 in two sessions: CPU time misses in five rows, each predicted. The
+    fixed cost per command list of a draw with a root block, 566.2 and 441.6 ns above native against
+    budgets of 416.8 and 419.3 (predicted at most 870), and of an indexed draw, 641.1 and 491.7
+    against 419.3 (at most 870), is the core's list begin and the root constant `drawId` needs. That
+    of a counted indirect draw, 444.4 and 493.0 against 418.3 and 420.8 (at most 860), is the core's
+    list begin. A render pass's fixed cost, 550.9 and 548.0 against 403.7 and 398.7 (at most 900),
+    is the pass's scope and the pass itself. Its cost per pass, 47.36 and 46.89 ns more than native
+    against 35.00 (at most 56), is the scope's bookkeeping, the core's work for a barrier the
+    lowering leaves out and a part that moves with where the executable is loaded; the starting
+    state of a pass, part of this cost in round 3, is gone. A counted indirect draw's cost per draw
+    is not settled: 5.17 ns against 5.00 in one session and 4.39 in the other. Every other cost
+    meets its budget in both sessions, the fixed cost of a dispatch with a root block included,
+    which round 3 left not settled. The composed frame's GPU time is 0.12% above native's, the
+    paired difference +904 ns [418, 1,710], and the allocations, the native calls and the pipelines
+    after warm-up meet their budgets. The two GPU figures 1.0.4 reported outside the composed frame
+    are small in 1.1, with the GPU's clock held for the round: a dispatch and a global barrier reads
+    +1.24% at 100 a list, +0.25% at 1,000, +0.00% at 10,000 and +0.65% at 100,000, where 1.0.4 read
+    5.49% to 5.81%, and 1.1's shader-read barrier no longer names constant-buffer access; a dispatch
+    with a root block at 100,000 a list reads +0.13%, where 1.0.4 read +5.32%. The round does not
+    separate the barrier's change from the clock's hold. Both are reported, not judged.
+
+- New rule: `VU-rojo-queue-0009`. A submission that signals a fence whose last signal was submitted
+  on another queue is ordered after that signal, by a fence wait or by a completion the CPU
+  observed, as `VU-rojo-queue-0005` orders two uses of the same memory, through that fence's own
+  value or a value a later submission on that queue signalled. Another fence the same submission
+  signalled does not count, since a submission's signals are not ordered among themselves (ADR
+  0057). A program that signals one fence from two queues with nothing between the signals had no
+  single result: the fence's value could fall, and Vulkan calls the signal invalid. A Debug build on
+  a device created with `DeviceDesc::validation` now stops on it. ADR 0053 records why a minor
+  release may add this rule.
+
+- Fix, Metal 4: a `nullptr` from a `new*` call now returns `ErrorCategory::OutOfMemory`, as chapter
+  01's table maps it, instead of `DriverFailure`. That covers `createBuffer`'s, `createTexture`'s and
+  `createUpscaler`'s staging buffer for initial contents, `createView`'s view, `createSampler`'s
+  sampler state, `createPipeline`'s depth-stencil state, and, in `createDevice`, the upload queue's
+  command allocator and command buffer, the untested depth-stencil state and the pipeline data set
+  serializer.
+
+- Fix, every backend: a fence destroyed on one thread while another thread's `Device::wait` or
+  `Device::completedValue` runs on it no longer has its native fence released under the call, and a
+  Debug build no longer fails the wait's closing check with `VU-rojo-core-0002`. The call holds the
+  fence until it returns, so the frames that retire the destroy release the native fence only after
+  it, as chapters 01 and 02 already promise. On a validating device, a wait that returns true after
+  the destroy still orders the work it waited for ahead of later submissions on other queues.
+
+- Changed, no declaration: the shader rule writes chapter 05 part 4's `drawid` line into each
+  `.d3d12lib`, from each entry's `PSV0` bindings, and each `.nulllib`, from the SPIR-V that the
+  `.vklib` takes it from. The D3D12 and Null backends read it, and a library without it, as 1.0.x
+  packaged, loads unchanged with every entry taken to read the draw identifier. A 1.0.x backend
+  refuses a library that carries the line, so a consumer repackages with the release it links.
+  D3D12 records the same calls either way: its `b1` slot is set once per root signature.
+
+- Changed, no declaration: Metal 4 takes each vertex, task and mesh entry's use of the draw
+  identifier from the loaded library's reflection, whether the function uses its buffer binding at
+  index 3, and takes an entry of a library without reflection to read it; a `.metal4lib` carries no
+  `drawid` line, so libraries 1.0.x packaged load unchanged. A draw under a pipeline none of whose
+  entries reads it binds no record at `buffer(3)`: a lone indirect draw or a counted one of
+  `maxCount` 1 leaves out the caller's record, and the next direct draw the zero record, one native
+  call each where the table held another record; a counted draw's indirect command buffer binds its
+  commands' records, as before. A reading draw after it binds its own record, as before.
+- Changed, no declaration: a Metal 4 render encoder binds the list's argument table at the vertex
+  and fragment stages only before a draw of a pipeline with an entry, of any stage, that uses one of
+  `buffer(0)` to `buffer(3)` by the library's reflection, and at the object and mesh stages only when
+  such a mesh pipeline is set (chapter 07 part 2). A pipeline that uses none reads nothing through
+  the table, so an encoder whose draws are all of such pipelines saves its bind: one native call,
+  as each of C8's passes does, and two where it draws a mesh pipeline; an encoder that only executes
+  indirect command buffers bound none before. The root and record writes keep their scope.
+
+- Changed, no declaration: a pooled command list keeps one frame-arena page per frame slot, so its
+  first upload of a frame claims no page and takes no lock. A slot holds up to one 1 MiB page more
+  per pooled list that has uploaded: eight lists of which one writes, a different one each frame,
+  hold eight pages where one served. Pages are freed at `destroyDevice`, and `gpuAllocations` and
+  `frameArenaGrowths` count each.
+
+- New, additive: `Device::minInputContent(Upscaler) const`, the last entry of `Device`. It returns the
+  smallest `UpscaleParams::inputContent`, per axis, that the upscaler reconstructs, fixed at
+  creation: on Metal 4 the smallest content MetalFX's range takes, which `upscale` raises a smaller
+  content to, and on D3D12's FSR 1 by 1. A kind's `UpscalerSupport` range covers every mode the kind
+  has; this entry gives one upscaler's.
+
+- New, additive: `ScopeTiming::gpuBeginMilliseconds`, the last member of `ScopeTiming`, is a scope's
+  begin time on its queue's clock, so a scope ends at `gpuBeginMilliseconds + gpuMilliseconds`.
+  Begin times order the scopes of one queue across frames and counter heaps; the time between two is
+  GPU wall time only where the GPU stayed busy, and may read short across an idle gap, as chapter 14
+  states. They compare with nothing on another queue or a CPU clock, and a scope that reports no
+  time reports zero in both fields. Chapter 14 states how a consumer leaves out a scope's wait for
+  earlier work, by serial attribution. Metal 4 and D3D12 count a queue's begin times from a base
+  tick fixed at its first timed frame, and warn once per frame and queue if a begin falls at or
+  below it; Null reports zero.
+
+- New, Debug only: on a device created with `DeviceDesc::validation`, the tracker advises at
+  warning severity where a list over-synchronizes: a buffer barrier, or a texture barrier that keeps
+  its layout, that orders no observed hazard, and a run of three or more independent dispatches
+  split by barriers. Advice is never valid usage: it names no identifier, never aborts and is absent
+  from Release. `Queue::submit` emits it after releasing the tracker's lock, once per list label,
+  finding and device, and stops for new labels past a fixed number; every message begins `tracker
+  advice:`, and the rest of the text may change in any release, as chapter 14 states. It reads
+  declared and observed accesses only, so a partly declared draw or dispatch can draw wrong advice.
+  No public declaration changes.
+
+- New, additive, shader module: `rojoRHI::readSample` reads one sample of a `Texture2DMS` or
+  `Texture2DMSArray`, and `rojoRHI::multisampleSize` returns either's size and sample count, each
+  generic over the element type, as chapter 05 states. They are the portable forms: under the pinned
+  Slang, `Load`, the `sample` subscript and `GetDimensions` on these types do not build for Metal.
+  On Metal the read narrows MSL's four-component `read` to the element's width. No binding or
+  built-in changes, so `ROJORHI_SHADER_ABI_VERSION` stays 3.
+
+- New, additive: `DeviceDesc::pipelineCacheData`, set by default and the last member of
+  `DeviceDesc`, says whether the device records its pipelines for `Device::pipelineCacheData`.
+  Cleared, the call returns an empty blob, which is not an error, while `DeviceDesc::pipelineCache`
+  still serves hits; chapter 06 states it. On Metal 4 the consumer's compiler then has no pipeline
+  data set serializer and leaves no `gpuarchiver-*` directory in the user's cache; on Null the blob
+  is empty; D3D12 accepts the field and still records, until its half lands. A complete positional
+  initializer of `DeviceDesc` written against 1.0 leaves the new member to its default, `true`, and
+  clang reports nothing for it, since the member has a default initializer; ADR 0045 leaves
+  positional initializers outside the promise.
+- Fix, build: the shader rule removes the outputs of an entry or entry file that no longer exists,
+  such as a removed entry's per-entry DXIL, and keeps no output of a compile that fails: each step
+  writes under `Shaders/.partial/` and moves its output into place on success. New failure: two
+  entry files that would write one output name, such as `Foo.slang` with an entry `bar` beside
+  `Foo.bar.slang`, now fail the build before any compile, where one silently overwrote the other.
+- Change, D3D12: `Access::ShaderRead` on a global or buffer barrier lowers to
+  `D3D12_BARRIER_ACCESS_SHADER_RESOURCE` alone and no longer names `ACCESS_CONSTANT_BUFFER`, since no
+  read of the interface goes through a constant-buffer view; chapter 09 states it. On an NVIDIA
+  GeForce RTX 3080 Ti the extra bit cost about 0.083 µs a global barrier on the GPU.
+- Fix, Metal 4: the backend's own kernels no longer leave a `gpuarchiver-*` directory, about
+  0.6 MB, in the user's cache at each `createDevice` where Metal's shader cache misses them. They
+  compile on a second compiler without the pipeline cache's serializer; a serialized compiler that
+  compiles a shader-cache miss leaves one for good. A device whose own pipelines miss the shader
+  cache still leaves one, since the serializer must capture them for `pipelineCacheData`. A device
+  that records pipelines and created no pipeline and no upscaler now returns a blob of the header
+  alone, which a later device accepts as an empty cache.
+- New, additive: eight unsigned-integer formats, appended to `Format` after `RGB10A2Unorm`:
+  `R8Uint`, `R16Uint`, `R32Uint`, `RG16Uint`, `RG32Uint`, `RGBA8Uint`, `RGBA16Uint` and
+  `RGBA32Uint`. Each is sampled (read with `Load` or a subscript, never through a sampler), a
+  storage write, a color attachment and, except `RG16Uint` and `RG32Uint`, a storage read; none is
+  linearly filtered, blended or resolved. A shader reads and writes them through the module's
+  accessors with an unsigned element type, `rojoRHI::texture2D<uint4>(view)`, and the shader ABI is
+  unchanged. Chapter 15 states their class and guaranteed capabilities.
+- New, additive: `ClearColorUint`, as `ColorAttachment::clearUint` and `ClearValue::colorUint`, each
+  the last member of its struct, so an initializer written against 1.0 keeps its meaning. A complete
+  positional initializer of `ClearValue` or `ColorAttachment` written against 1.0 now leaves the new
+  member to its default, which clang's `-Wmissing-field-initializers` (in `-Wextra`) reports; a
+  designated initializer does not, and ADR 0045 leaves positional initializers outside the promise.
+  An unsigned-integer format is cleared through them, exactly, and ignores the float clear. New
+  `VU-rojo-cmd-0074`: each component is at most its channel's largest value; new `VU-rojo-cmd-0075`:
+  a render target's unsigned clear, in a render pass or in `clearTexture`, is at most 16,777,216,
+  which D3D12's float clear holds exactly. A texture with neither `RenderTarget` nor `DepthStencil`
+  usage is cleared to any value. Chapter 07 states them.
+- `VU-rojo-upscale-0003` now also refuses a format added after API version 1.0 as an upscaler's
+  `color`, `depth` or `outputFormat`.
+- Metal 4: the eight formats map to their `MTL::PixelFormat`s, and a storage clear of one runs
+  one of seven new kernel pipelines, made at device creation, that write `uint` texels.
+- D3D12: the eight formats map to their `DXGI_FORMAT_*_UINT` formats and report what the device
+  queries, within the class's ceiling. An unsigned render target is cleared with `clearUint` in a
+  render pass and `colorUint` in `clearTexture`, passed as floats, exact under `VU-rojo-cmd-0075`; an
+  unsigned storage texture with `ClearUnorderedAccessViewUint`. A render pass that differs from the
+  last only in `clearUint` is described again.
+
+- D3D12: the backend creates DLSS (NGX, DLSS SDK v310.9.16) and XeSS (XeSS SDK v3.0.2) upscalers
+  beside FSR, each compiled in only with `--rojorhi_dlss=y` or `--rojorhi_xess=y`, both off by
+  default; `xmake setup` fetches an SDK only when its option is on, and an executable loads
+  `nvngx_dlss.dll` or `libxess.dll` from beside itself. `Capabilities::upscalers` lists DLSS first
+  on NVIDIA, then FSR, and XeSS last, each kind with the input scales its quality modes cover
+  without a gap (upscalers). The upscale conformance cases
+  run on every listed kind. DLSS is listed on one device of the process at a time: a device created
+  while another holds NGX lists none.
+
+- New rule: `VU-rojo-upscale-0017`. While an XeSS upscaler exists in the process, every call that
+  reaches XeSS (`createDevice`, `createUpscaler` and `upscale` of XeSS, and the `beginFrame` or
+  `destroyDevice` that releases one) runs on the thread that created the first of them, as Intel's
+  guide asks; a Debug build stops on another. `UpscalerKind::Auto` never selects XeSS, so a
+  consumer that creates with `Auto` keeps chapter 01's threading classes. A DLSS upscale takes
+  NGX's lock of the process across its evaluation, in every build: the one recording entry that may
+  wait on native work. ADR 0056 records both.
+
+- New: `DeviceDesc::applicationId`, appended last, names the application to vendor SDKs as a GUID;
+  D3D12 passes it to NGX as its project identifier. Empty, every application shares RojoRHI's own,
+  and with it one NGX profile. `VU-rojo-device-0011` checks its form. A positional initializer of
+  `DeviceDesc` compiles as before.
+
+- New rule: `VU-rojo-upscale-0018`. On a DLSS or XeSS upscaler, a non-zero
+  `UpscaleParams::inputContent` is at least `Device::minInputContent` in each axis, which D3D12
+  returns as the smallest render extent of the mode chosen at creation; a Debug build stops on a
+  smaller one, which the backend no longer raises. Neither kind has been in a release.
+
+- Licence: neither SDK is in the repository or a release, and a default build fetches neither.
+  Turning an option on accepts that SDK's licence, and an application shipped with it owes the
+  licence's terms: for DLSS, whether or not it ships the DLL, NVIDIA's attribution with its marks
+  on the splash screen, in the about box and in a game's credits, each use approved by NVIDIA in
+  writing after a sample sent two weeks ahead, and a notice to NVIDIA before a commercial release;
+  for XeSS, Intel's copyright notice and terms, and the notices of `third-party-programs.txt`, with
+  the DLL. `xmake setup` prints the path of each licence it fetches,
+  and upscalers lists the terms.
+
 ## 1.0.4 (2026-11-26)
 
 - `ROJORHI_VERSION_*` is 1.0.4. The public headers and the shader ABI, `ROJORHI_SHADER_ABI_VERSION`

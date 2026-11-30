@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md). Placement is
@@ -57,8 +57,8 @@ enum class TextureUsage : uint32_t {
     DepthStencil = 1u << 3,   // depth-stencil attachment
     Sparse       = 1u << 4,   // reserved: no backing memory until tiles are mapped
 };
-constexpr TextureUsage operator|(TextureUsage, TextureUsage);
-constexpr TextureUsage operator&(TextureUsage, TextureUsage);
+constexpr TextureUsage operator|(TextureUsage, TextureUsage) noexcept;
+constexpr TextureUsage operator&(TextureUsage, TextureUsage) noexcept;
 ```
 Every texture is a copy source and destination without a flag. Tiles of a `Sparse` texture are
 mapped through [sparse resources](13-sparse.md). Sparse support is reported by
@@ -175,7 +175,7 @@ default covers the whole texture; layers of cube types are faces.
 ```cpp
 Result<Texture> Device::createTexture(const TextureDesc& desc,
                                       std::span<const TextureData> initial = {},
-                                      Placement placement = {});
+                                      Placement placement = {}) noexcept;
 ```
 Creates a texture, labels it and adds it to the residency set. A non-null `placement.heap` creates
 it inside that heap (see [`Placement`](03-memory-and-buffers-part2.md#placement)). `initial` holds
@@ -240,9 +240,8 @@ function a shader fetches it with.
   linear counterpart.
 - `VU-rojo-texture-0026` A `Storage` view covers exactly one mip, and its texture has `samples` 1.
 - `VU-rojo-texture-0027` `aspect` is `Color` for a color format. For a depth format, `aspect` is
-  `Depth` with the texture's format `D32Float` or `D32FloatS8`, or `Stencil` with `D32FloatS8`
-  only; `format` is then `Undefined` or the texture's own format, and a `Stencil` view is
-  `Sampled`.
+  `Depth`, or, with the texture's format `D32FloatS8` only, `Stencil`; `format` is then
+  `Undefined` or the texture's own format, and a `Stencil` view is `Sampled`.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
@@ -253,10 +252,10 @@ function a shader fetches it with.
 
 ### `Device::createView`
 ```cpp
-Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc);
+Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc) noexcept;
 ```
 Allocates an RHI-assigned slot in the view heap and writes a view of `texture` into it. The view
-takes effect for work submitted after the call. [`Device::destroy`](02-device.md#devicedestroy)
+takes effect for work submitted after the call. [`Device::destroy`](02-device-part2.md#devicedestroy)
 releases the slot through the deferred path, so a slot is never reused while unretired work may
 read it. A full view heap is an error result.
 #### Valid usage

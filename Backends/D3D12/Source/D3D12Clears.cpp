@@ -106,7 +106,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value)
+    void CommandList::clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::clearTexture(list.core, texture, range, value);
@@ -132,7 +132,14 @@ namespace rojoRHI {
         const uint32_t mipEnd = subresources.IndexOrFirstMipLevel + subresources.NumMipLevels;
         const uint32_t layerEnd = subresources.FirstArraySlice + subresources.NumArraySlices;
         const bool volume = payload.type == TextureType::Tex3D;
-        const FLOAT color[4] = { value.color.r, value.color.g, value.color.b, value.color.a };
+        // An unsigned-integer texture takes colorUint: a render target through floats the runtime converts back, exact by
+        // VU-rojo-cmd-0075, and an unordered-access clear through the integers themselves.
+        const bool unsignedTexture = payload.unsignedInteger;
+        const FLOAT color[4] = { unsignedTexture ? static_cast<FLOAT>(value.colorUint.r) : value.color.r,
+                                 unsignedTexture ? static_cast<FLOAT>(value.colorUint.g) : value.color.g,
+                                 unsignedTexture ? static_cast<FLOAT>(value.colorUint.b) : value.color.b,
+                                 unsignedTexture ? static_cast<FLOAT>(value.colorUint.a) : value.color.a };
+        const UINT colorUint[4] = { value.colorUint.r, value.colorUint.g, value.colorUint.b, value.colorUint.a };
         if (renderTarget || depthStencil)
         {
             D3D12_CLEAR_FLAGS flags = D3D12_CLEAR_FLAG_DEPTH;
@@ -162,7 +169,7 @@ namespace rojoRHI {
         }
         else
         {
-            // ClearUnorderedAccessViewFloat reads its view from the shader-visible heap, which must be set on the list.
+            // ClearUnorderedAccessViewFloat and ...Uint read their view from the shader-visible heap, which must be set on the list.
             if (!state.binding.heapsSet)
             {
                 d3d12::setHeaps(list);
@@ -176,7 +183,14 @@ namespace rojoRHI {
                 core::DeviceCounts::add(impl.core.counts().descriptorWrites);
                 impl.device()->CreateUnorderedAccessView(payload.resource, nullptr, &view, slot.cpuTwin);
                 core::DeviceCounts::add(impl.core.counts().descriptorWrites);
-                state.list->ClearUnorderedAccessViewFloat(slot.gpu, slot.cpuTwin, payload.resource, color, 0, nullptr);
+                if (unsignedTexture)
+                {
+                    state.list->ClearUnorderedAccessViewUint(slot.gpu, slot.cpuTwin, payload.resource, colorUint, 0, nullptr);
+                }
+                else
+                {
+                    state.list->ClearUnorderedAccessViewFloat(slot.gpu, slot.cpuTwin, payload.resource, color, 0, nullptr);
+                }
                 core::noteNativeCall(list.core);
             }
         }

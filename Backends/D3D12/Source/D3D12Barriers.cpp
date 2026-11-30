@@ -370,11 +370,9 @@ namespace rojoRHI {
             }
             if (any(access, Access::ShaderRead))
             {
-                if (target != AccessTarget::Texture)
-                {
-                    lowered |= D3D12_BARRIER_ACCESS_SHADER_RESOURCE | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER;
-                }
-                else if (layout == Layout::ShaderWrite)
+                // No shader read goes through a constant-buffer view: the root block is a root SRV, and an Addr or a
+                // view goes through the descriptor heap. So no read names CONSTANT_BUFFER.
+                if (target == AccessTarget::Texture && layout == Layout::ShaderWrite)
                 {
                     // A texture in ShaderWrite is read through its Storage view.
                     lowered |= D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
@@ -574,7 +572,7 @@ namespace rojoRHI {
         } // namespace
     } // namespace d3d12
 
-    void CommandList::barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures)
+    void CommandList::barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures) noexcept
     {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;

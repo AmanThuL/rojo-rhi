@@ -23,7 +23,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Addr operator+(Addr base, uint64_t offset)
+    Addr operator+(Addr base, uint64_t offset) noexcept
     {
         // A sum past the buffer is VU-rojo-buffer-0009 where the address is used; here only the offset is checked.
         core::checkAddrOffset(offset, metal4::maxAddrOffset());

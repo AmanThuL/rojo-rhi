@@ -305,7 +305,7 @@ TEST_CASE("two queues' work joined into the frame's graphics work completes befo
 {
     test::requireGpu();
     constexpr uint32_t kFrames = 2;
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = kFrames });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = kFrames, .pipelineCacheData = false });
     const std::vector<std::byte> bytes = test::pattern(4096, 5);
     const Buffer upload = *device.createBuffer({ .size = 4096, .memory = Memory::Upload, .label = "test.upload" }, bytes);
     const Buffer fromCopy = *device.createBuffer({ .size = 4096, .memory = Memory::Readback, .label = "test.fromCopy" });

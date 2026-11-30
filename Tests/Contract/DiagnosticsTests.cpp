@@ -148,7 +148,7 @@ TEST_CASE("declareAccess accepts a read of a Storage-only texture after its prod
 
 TEST_CASE("scopeTimings is empty until a frame has retired", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     CHECK(device.scopeTimings().empty());
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -167,7 +167,7 @@ TEST_CASE("scopeTimings is empty until a frame has retired", "[contract]")
 
 TEST_CASE("scopeTimings reports the scopes of the frame beginFrame waited for, parents first", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("outer");
@@ -200,7 +200,7 @@ TEST_CASE("scopeTimings reports the scopes of the frame beginFrame waited for, p
 
 TEST_CASE("scopeTimings is empty again for the next retired frame when it had no scopes", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("scope");
@@ -219,7 +219,7 @@ TEST_CASE("scopeTimings is empty again for the next retired frame when it had no
 
 TEST_CASE("a device that neither times nor marks scopes records nested scopes in two recordings of a pooled list, with no warning", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     // Only the recordings' warnings are collected: whatever creation logs is not this case's.
     g_warnings.clear();
     setMessageCallback(collectWarning, nullptr);
@@ -254,7 +254,7 @@ TEST_CASE("a device that neither times nor marks scopes records nested scopes in
 
 TEST_CASE("every render pass forms a scope labeled with the pass label, defaulted when empty", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     const Texture target =
         *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" });
     device.beginFrame();
@@ -288,7 +288,7 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
 {
     g_warnings.clear();
     setMessageCallback(collectWarning, nullptr);
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     // A cleared target of many tiles: Metal 4 left unwritten a fragment-stage timestamp on an encoder that draws nothing
     // for such a target.
     const Texture target = *device.createTexture(
@@ -333,7 +333,7 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
 
 TEST_CASE("an empty scope label is replaced by the scope default", "[contract]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("");
@@ -372,6 +372,8 @@ TEST_CASE("an upscale forms a scope named params.label, defaulted to rojorhi.ups
     REQUIRE(seen.size() == 1);
     CHECK(seen[0].label == "rojorhi.upscale.unnamed");
     CHECK(seen[0].frame == 2);
+    // The kit's device is destroyed only by finish, and a device left alive keeps NGX's hold for the process.
+    kit.kit.finish();
 }
 
 TEST_CASE("a device created without scopeTimings reports no scope after frames with scopes, passes and upscales", "[contract]")
@@ -394,11 +396,12 @@ TEST_CASE("a device created without scopeTimings reports no scope after frames w
         // From the third iteration on, this beginFrame waited for a frame that recorded scopes, passes and an upscale.
         CHECK(device.scopeTimings().empty());
     }
+    kit.kit.finish();
 }
 
 TEST_CASE("beginCapture with a path either starts a capture or returns an error, and endCapture ends one", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<void> started = device.beginCapture("capture.trace");
     if (started.has_value())
     {
@@ -409,7 +412,7 @@ TEST_CASE("beginCapture with a path either starts a capture or returns an error,
 
 TEST_CASE("a device that reports no capture refuses beginCapture and starts nothing", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     if (device.capabilities().capture)
     {
         destroyDevice(device);

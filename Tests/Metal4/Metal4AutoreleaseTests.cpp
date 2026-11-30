@@ -39,7 +39,7 @@ namespace {
 
     void checkLabelsLeaveNothing(const char* label)
     {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
         const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
         const Texture target = *device.createTexture(
@@ -86,7 +86,7 @@ TEST_CASE("a long label reaches the driver inside a pool of the call's own", "[m
 
 TEST_CASE("ending a command list leaves nothing in the caller's pool", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" });
     const Buffer sparse = *device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse" });
     const Buffer source = *device.createBuffer({ .size = 256, .label = "test.source" });

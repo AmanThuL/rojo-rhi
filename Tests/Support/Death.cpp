@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Death.cpp
-/// @brief Implements the death-test helper with posix_spawn on macOS and CreateProcessW on Windows.
+/// @brief Implements the death-test helper with posix_spawn on macOS and Linux and CreateProcessW on Windows.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Support/Death.h"
@@ -40,8 +40,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
+#elif defined(__linux__)
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+extern char** environ;
 #else
-#error "The death-test helper supports macOS and Windows only; add the child spawn for this platform"
+#error "The death-test helper supports macOS, Linux and Windows only; add the child spawn for this platform"
 #endif
 
 namespace rojoRHI::test {
@@ -267,6 +273,15 @@ namespace rojoRHI::test {
             return result;
 #else
             std::string exe(4096, '\0');
+#if defined(__linux__)
+            const ssize_t length = readlink("/proc/self/exe", exe.data(), exe.size() - 1);
+            if (length <= 0)
+            {
+                result.status = "could not resolve the executable path";
+                return result;
+            }
+            exe.resize(static_cast<std::size_t>(length));
+#else
             std::uint32_t size = static_cast<std::uint32_t>(exe.size());
             if (_NSGetExecutablePath(exe.data(), &size) != 0)
             {
@@ -274,6 +289,7 @@ namespace rojoRHI::test {
                 return result;
             }
             exe.resize(std::char_traits<char>::length(exe.c_str()));
+#endif
 
             std::vector<std::string> parentEnvironment;
             for (char** entry = environ; *entry != nullptr; ++entry)
@@ -424,6 +440,11 @@ namespace rojoRHI::test {
     void expectAbort(std::string_view marker, const std::function<void()>& body)
     {
         runDeathCase(body, [&](const std::string& text) { return text.find(marker) != std::string::npos; });
+    }
+
+    void expectAbortWithout(std::string_view marker, std::string_view forbidden, const std::function<void()>& body)
+    {
+        runDeathCase(body, [&](const std::string& text) { return text.find(marker) != std::string::npos && text.find(forbidden) == std::string::npos; });
     }
 } // namespace rojoRHI::test
 

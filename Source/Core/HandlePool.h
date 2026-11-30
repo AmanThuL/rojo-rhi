@@ -75,6 +75,14 @@ namespace rojoRHI::core {
         Record* record;
     };
 
+    // What `HandlePool::pin` took: the slot and the native payload it keeps, or nothing unless `status` is Ok.
+    struct PinnedSlot
+    {
+        LookupStatus status = LookupStatus::Null;
+        uint32_t index = 0;
+        void* native = nullptr;
+    };
+
     inline Error tableFull(std::string_view type, uint32_t capacity)
     {
         return Error{ ErrorCategory::OutOfMemory, std::format("the {} table of {} objects is full", type, capacity - 1) };
@@ -195,7 +203,9 @@ namespace rojoRHI::core {
         {
             std::lock_guard lock(m_mutex);
             std::erase_if(m_pending, [&](const Pending& entry) {
-                if (entry.frame > upToFrame)
+                // A pinned slot stays pending: its record and payload outlive this retirement, and the first one after
+                // its last `unpin` retires it.
+                if (entry.frame > upToFrame || pinsAt(entry.index) != 0)
                 {
                     return false;
                 }
@@ -269,14 +279,84 @@ namespace rojoRHI::core {
             return LiveSlot<Handle, Record>{ Handle{ pack(index, m_slots[index].generation) }, &m_slots[index].record };
         }
 
+        // Pins a live slot: until the matching `unpin`, `retire` keeps its record and native payload and the slot is not
+        // reused, though a release still advances its generation at once. Pins nest. Only the fence pool pins, for a
+        // host wait or query that another thread's destroy may overtake (#576), so the counts sit beside the slots and
+        // every other pool's stay empty. Anything but Ok pins nothing.
+        PinnedSlot pin(Handle handle)
+        {
+            std::lock_guard lock(m_mutex);
+            const LookupResult<Record> result = find(handle);
+            if (result.status != LookupStatus::Ok)
+            {
+                return PinnedSlot{ result.status, 0, nullptr };
+            }
+            const uint32_t index = indexOf(handle.bits);
+            const auto found = std::find_if(m_pins.begin(), m_pins.end(), [&](const Pin& pin) { return pin.index == index; });
+            if (found == m_pins.end())
+            {
+                m_pins.push_back(Pin{ index, 1 });
+            }
+            else
+            {
+                ++found->count;
+            }
+            return PinnedSlot{ LookupStatus::Ok, index, m_slots[index].record.native };
+        }
+
+        // Ends one `pin` of the slot. A released slot then retires with the next `retire` that reaches its frame.
+        void unpin(uint32_t index)
+        {
+            std::lock_guard lock(m_mutex);
+            const auto found = std::find_if(m_pins.begin(), m_pins.end(), [&](const Pin& pin) { return pin.index == index; });
+            ROJORHI_INTERNAL_ASSERT(found != m_pins.end(), "a slot was unpinned more often than it was pinned");
+            if (--found->count == 0)
+            {
+                m_pins.erase(found);
+            }
+        }
+
+        // The pins the slot holds now.
+        uint32_t pinCount(uint32_t index)
+        {
+            std::lock_guard lock(m_mutex);
+            return pinsAt(index);
+        }
+
+        // `change` runs under the pool's lock on a pinned slot's record, which the pin keeps whether or not the slot was
+        // released since, and must not call the pool.
+        template<typename Change> void updatePinned(uint32_t index, Change&& change)
+        {
+            std::lock_guard lock(m_mutex);
+            ROJORHI_INTERNAL_ASSERT(pinsAt(index) != 0, "a record was updated through a pin that is not held");
+            change(m_slots[index].record);
+        }
+
         // A null handle passes, as a null record, when `allowNull` is set.
-        Record* checked(Handle handle, [[maybe_unused]] bool allowNull)
+        Record* checked(Handle handle, bool allowNull)
         {
             const LookupResult<Record> result = lookup(handle);
-            ROJORHI_VU(result.status != LookupStatus::Null || allowNull, "VU-rojo-core-0001", "a null handle was passed where a live one is required");
-            ROJORHI_VU(result.status != LookupStatus::StaleGeneration, "VU-rojo-core-0002", "handle {:#x} names a destroyed resource", handle.bits);
-            ROJORHI_VU(result.status != LookupStatus::WrongType, "VU-rojo-core-0003", "handle {:#x} has the type tag of another resource type", handle.bits);
+            checkStatus(handle, result.status, allowNull);
             return result.record;
+        }
+
+        // The checked lookup for a free-threaded query: `read` runs under the pool's lock on the live record and must not
+        // call the pool, so a destroy on another thread whose frame retires during the call cannot reset the slot under
+        // the read. A handle that is not live yields `fallback`, which only a Release build reaches.
+        template<typename Value, typename Read> Value checkedRead(Handle handle, Value fallback, Read&& read)
+        {
+            LookupStatus status = LookupStatus::Ok;
+            {
+                std::lock_guard lock(m_mutex);
+                const LookupResult<Record> result = find(handle);
+                status = result.status;
+                if (status == LookupStatus::Ok)
+                {
+                    fallback = read(std::as_const(*result.record));
+                }
+            }
+            checkStatus(handle, status, false);
+            return fallback;
         }
 
         // `change` runs under the pool's lock, only for Ok, and must not call the pool: a record's counters change
@@ -358,6 +438,25 @@ namespace rojoRHI::core {
             bool reusable;
         };
 
+        struct Pin
+        {
+            uint32_t index;
+            uint32_t count;
+        };
+
+        // Under the pool's lock. Linear: a pool holds a pin only for each host wait or query in flight.
+        uint32_t pinsAt(uint32_t index) const
+        {
+            for (const Pin& pin : m_pins)
+            {
+                if (pin.index == index)
+                {
+                    return pin.count;
+                }
+            }
+            return 0;
+        }
+
         // Clears the slot's native payload before its record leaves the pool, so no reader is handed a payload being
         // released.
         void clearNative(uint32_t index, [[maybe_unused]] const Slot& slot)
@@ -374,6 +473,13 @@ namespace rojoRHI::core {
         static uint32_t indexOf(uint64_t bits)
         {
             return static_cast<uint32_t>(bits);
+        }
+
+        static void checkStatus([[maybe_unused]] Handle handle, [[maybe_unused]] LookupStatus status, [[maybe_unused]] bool allowNull)
+        {
+            ROJORHI_VU(status != LookupStatus::Null || allowNull, "VU-rojo-core-0001", "a null handle was passed where a live one is required");
+            ROJORHI_VU(status != LookupStatus::StaleGeneration, "VU-rojo-core-0002", "handle {:#x} names a destroyed resource", handle.bits);
+            ROJORHI_VU(status != LookupStatus::WrongType, "VU-rojo-core-0003", "handle {:#x} has the type tag of another resource type", handle.bits);
         }
 
         LookupResult<Record> find(Handle handle)
@@ -401,6 +507,7 @@ namespace rojoRHI::core {
         std::deque<Slot> m_slots;
         std::vector<uint32_t> m_free;
         std::vector<Pending> m_pending;
+        std::vector<Pin> m_pins;
         NativeTable m_table;
     };
 } // namespace rojoRHI::core

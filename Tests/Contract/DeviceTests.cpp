@@ -32,6 +32,7 @@ namespace {
 
     Device makeDevice(DeviceDesc desc = {})
     {
+        desc.pipelineCacheData = false;
         Result<Device> created = createDevice(desc);
         REQUIRE(created.has_value());
         return *created;
@@ -48,6 +49,18 @@ TEST_CASE("a default DeviceDesc creates a device with three frame slots", "[cont
     Device device = makeDevice();
     CHECK(core::coreOf(device).framesInFlight() == 3);
     destroyDevice(device);
+}
+
+TEST_CASE("DeviceDesc::pipelineCacheData is set by default and the device records pipelines only with it", "[contract]")
+{
+    CHECK(DeviceDesc{}.pipelineCacheData);
+    for (const bool record : { true, false })
+    {
+        CAPTURE(record);
+        Device device = *createDevice({ .pipelineCacheData = record });
+        CHECK(core::coreOf(device).recordsPipelines() == record);
+        destroyDevice(device);
+    }
 }
 
 TEST_CASE("two and three frame slots are both accepted", "[contract]")
@@ -95,7 +108,7 @@ TEST_CASE("a pipeline cache blob is accepted and ignored", "[contract]")
 
 TEST_CASE("validation is unsupported in Release and creates a device in Debug", "[contract]")
 {
-    Result<Device> created = createDevice({ .validation = true });
+    Result<Device> created = createDevice({ .validation = true, .pipelineCacheData = false });
 #ifdef NDEBUG
     REQUIRE_FALSE(created.has_value());
     CHECK(created.error().category == ErrorCategory::Unsupported);
@@ -333,4 +346,14 @@ TEST_CASE("destroying from another thread while frames run releases every handle
     }
     CHECK(pool.liveCount() == 0);
     destroyDevice(device);
+}
+
+TEST_CASE("a device is created with an applicationId GUID in either case", "[contract]")
+{
+    for (const std::string_view id : { std::string_view("8d0f5e2a-4b7c-4c1e-9a3d-2f6b7e1c0a95"), std::string_view("8D0F5E2A-4B7C-4C1E-9A3D-2F6B7E1C0A95") })
+    {
+        Result<Device> device = createDevice({ .pipelineCacheData = false, .applicationId = id });
+        REQUIRE(device.has_value());
+        destroyDevice(*device);
+    }
 }

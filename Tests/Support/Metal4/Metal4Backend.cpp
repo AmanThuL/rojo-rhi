@@ -84,6 +84,12 @@ namespace rojoRHI::test {
         return { bytes, bytes + text.size() };
     }
 
+    // No Metal 4 library of an earlier release is kept yet.
+    std::vector<std::byte> releasedLibraryFile(std::string_view, std::string_view)
+    {
+        return {};
+    }
+
     // Fails the running case through Catch2, so it is called from a test thread.
     std::vector<std::byte> shaderLibraryFile(std::string_view name)
     {
@@ -125,7 +131,7 @@ namespace rojoRHI::test {
         return true;
     }
 
-    bool multisampleReadsSize()
+    bool hostWaitsBlock()
     {
         return true;
     }

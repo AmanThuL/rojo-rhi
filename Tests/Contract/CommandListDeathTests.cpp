@@ -26,7 +26,7 @@ namespace {
 TEST_CASE("VU-rojo-cmd-0001 a list is acquired with no frame open", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.acquireCommandList(QueueType::Graphics, "test.list");
     });
 }
@@ -34,7 +34,7 @@ TEST_CASE("VU-rojo-cmd-0001 a list is acquired with no frame open", "[contract][
 TEST_CASE("VU-rojo-cmd-0001 a list is acquired after the frame ended", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         device.endFrame();
         (void)device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -44,7 +44,7 @@ TEST_CASE("VU-rojo-cmd-0001 a list is acquired after the frame ended", "[contrac
 TEST_CASE("VU-rojo-cmd-0002 a list ends twice", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0002", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -71,7 +71,7 @@ TEST_CASE("VU-rojo-core-0004 a default-constructed CommandList uploads frame dat
 TEST_CASE("VU-rojo-core-0004 a default-constructed CommandList is submitted", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0004", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         submit(device, CommandList{});
     });
@@ -80,8 +80,8 @@ TEST_CASE("VU-rojo-core-0004 a default-constructed CommandList is submitted", "[
 TEST_CASE("VU-rojo-core-0005 a list of another device is submitted", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0005", [] {
-        Device first = *createDevice();
-        Device second = *createDevice();
+        Device first = *createDevice({ .pipelineCacheData = false });
+        Device second = *createDevice({ .pipelineCacheData = false });
         first.beginFrame();
         second.beginFrame();
         CommandList list = first.acquireCommandList(QueueType::Graphics, "test.list");
@@ -93,7 +93,7 @@ TEST_CASE("VU-rojo-core-0005 a list of another device is submitted", "[contract]
 TEST_CASE("VU-rojo-queue-0001 a list that has not ended is submitted", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         submit(device, device.acquireCommandList(QueueType::Graphics, "test.list"));
     });
@@ -102,7 +102,7 @@ TEST_CASE("VU-rojo-queue-0001 a list that has not ended is submitted", "[contrac
 TEST_CASE("VU-rojo-queue-0001 a list is submitted twice", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -114,7 +114,7 @@ TEST_CASE("VU-rojo-queue-0001 a list is submitted twice", "[contract][death]")
 TEST_CASE("VU-rojo-queue-0001 a list is submitted in a later frame", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -128,7 +128,7 @@ TEST_CASE("VU-rojo-queue-0001 a list is submitted in a later frame", "[contract]
 TEST_CASE("VU-rojo-queue-0001 a list is submitted with no frame open", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -141,7 +141,7 @@ TEST_CASE("VU-rojo-queue-0001 a list is submitted with no frame open", "[contrac
 TEST_CASE("VU-rojo-queue-0002 a Graphics list is submitted to the Compute queue", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0002", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -152,7 +152,7 @@ TEST_CASE("VU-rojo-queue-0002 a Graphics list is submitted to the Compute queue"
 TEST_CASE("VU-rojo-device-0005 a frame ends with a list not submitted", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-device-0005", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -163,7 +163,7 @@ TEST_CASE("VU-rojo-device-0005 a frame ends with a list not submitted", "[contra
 TEST_CASE("VU-rojo-buffer-0015 frame data of no bytes is uploaded", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0015", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         (void)list.uploadFrameData({});
@@ -173,7 +173,7 @@ TEST_CASE("VU-rojo-buffer-0015 frame data of no bytes is uploaded", "[contract][
 TEST_CASE("VU-rojo-buffer-0016 frame data is uploaded at a non-power-of-two alignment", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0016", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         (void)list.uploadFrameData(kBytes, 24);
@@ -183,7 +183,7 @@ TEST_CASE("VU-rojo-buffer-0016 frame data is uploaded at a non-power-of-two alig
 TEST_CASE("VU-rojo-buffer-0016 frame data is uploaded at an alignment of zero", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0016", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         (void)list.uploadFrameData(kBytes, 0);
@@ -193,7 +193,7 @@ TEST_CASE("VU-rojo-buffer-0016 frame data is uploaded at an alignment of zero", 
 TEST_CASE("VU-rojo-buffer-0017 frame data is uploaded after the frame ended", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0017", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();
@@ -206,7 +206,7 @@ TEST_CASE("VU-rojo-buffer-0017 frame data is uploaded after the frame ended", "[
 TEST_CASE("VU-rojo-cmd-0063 a submitted list records in the next frame", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0063", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.end();

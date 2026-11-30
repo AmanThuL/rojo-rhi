@@ -257,7 +257,7 @@ TEST_CASE("Compute and Copy lists carry a covered closing batch with a producer 
 {
     const QueueType type = GENERATE(QueueType::Compute, QueueType::Copy);
     CAPTURE(static_cast<int>(type));
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();

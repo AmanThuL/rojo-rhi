@@ -95,10 +95,13 @@ namespace rojoRHI::metal4 {
     // type is the one in force when the draw was recorded.
     struct PrefixIndirect
     {
-        uint64_t drawRecord; // The GPU address of the caller's `DrawIndirectArgs` or `DrawIndexedIndirectArgs` record.
-        uint64_t record;     // The GPU address of the `MTL::Draw*IndirectArguments` record.
+        // The GPU address of the caller's `DrawIndirectArgs` or `DrawIndexedIndirectArgs` record, or 0 when the pipeline
+        // bound at the draw reads no drawId, so the table keeps the record it holds.
+        uint64_t drawRecord;
+        uint64_t record; // The GPU address of the `MTL::Draw*IndirectArguments` record.
         MTL::PrimitiveType primitive;
         MTL::IndexType indexType; // IndexedIndirect only, as are indices and indexLength.
+        bool usesTable;           // The pipeline bound at the draw uses a reserved buffer, so the encoder takes the table.
         uint64_t indices;
         uint64_t indexLength; // In bytes.
         uint64_t root;        // The root recorded before the draw; 0 for none.
@@ -138,7 +141,8 @@ namespace rojoRHI::metal4 {
         uint32_t layer = 0; // A cube face is a layer.
         LoadOp load = LoadOp::Load;
         StoreOp store = StoreOp::Store;
-        MTL::ClearColor clear{ 0.0, 0.0, 0.0, 0.0 }; // Used when `load` is `Clear`.
+        ClearColor clear;         // Used when `load` is `Clear`, for a format that is not an unsigned-integer one.
+        ClearColorUint clearUint; // Used when `load` is `Clear`, for an unsigned-integer format.
         const MTL::Texture* resolve = nullptr;
     };
 
@@ -172,6 +176,9 @@ namespace rojoRHI::metal4 {
         double clearDepth = 0.0;
         uint32_t clearStencil = 0;
         const MTL::Texture* resolve = nullptr;
+        // A color attachment's: `texture` has an unsigned-integer format. Read when the texture changes, so a pass that
+        // repeats its attachment sends no message for it.
+        bool unsignedInteger = false;
     };
 
     // `beginRenderPass` copies the attachments and opens no encoder; the render encoder opens at the first command that

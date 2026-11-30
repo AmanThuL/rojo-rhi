@@ -67,7 +67,7 @@ namespace {
 
 TEST_CASE("the first upload of a frame lands at offset zero of an arena page", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CommandList list = beginFrameWithList(device);
     CHECK(list.uploadFrameData(kBytes).hi == 0);
     endFrameWithList(device, list);
@@ -76,7 +76,7 @@ TEST_CASE("the first upload of a frame lands at offset zero of an arena page", "
 
 TEST_CASE("uploads of one page share the slot word and advance by their alignment", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CommandList list = beginFrameWithList(device);
     const std::array<std::byte, 10> ten = {};
     const Addr first = list.uploadFrameData(ten, 256);
@@ -93,7 +93,7 @@ TEST_CASE("uploads of one page share the slot word and advance by their alignmen
 
 TEST_CASE("uploaded bytes are copied to the page", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CommandList list = beginFrameWithList(device);
     std::array<std::byte, 4> payload = { std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 }, std::byte{ 4 } };
     (void)list.uploadFrameData(kBytes);
@@ -107,7 +107,7 @@ TEST_CASE("uploaded bytes are copied to the page", "[null]")
 
 TEST_CASE("an arena page is a live buffer of the device", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(arenaPageCount(device) == 0);
     CommandList list = beginFrameWithList(device);
     (void)list.uploadFrameData(kBytes);
@@ -118,7 +118,7 @@ TEST_CASE("an arena page is a live buffer of the device", "[null]")
 
 TEST_CASE("a slot's arena rewinds when the slot is reused", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     CommandList first = beginFrameWithList(device);
     const Addr inFrameOne = first.uploadFrameData(kBytes);
     endFrameWithList(device, first);
@@ -139,7 +139,7 @@ TEST_CASE("a slot's arena rewinds when the slot is reused", "[null]")
 
 TEST_CASE("a full page is followed by a new page and a rewound slot keeps both", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     const std::vector<std::byte> large(600 * 1024);
     for (int frame = 0; frame < 6; ++frame)
     {
@@ -156,7 +156,7 @@ TEST_CASE("a full page is followed by a new page and a rewound slot keeps both",
 
 TEST_CASE("an upload above the page size gets a page of its own", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CommandList list = beginFrameWithList(device);
     const std::vector<std::byte> big(3u << 20);
     const Addr large = list.uploadFrameData(big);
@@ -174,7 +174,7 @@ TEST_CASE("destroyDevice with validation does not warn of arena pages", "[null]"
 #else
     gWarnings.clear();
     setMessageCallback(collectWarning, nullptr);
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     CommandList list = beginFrameWithList(device);
     (void)list.uploadFrameData(kBytes);
     endFrameWithList(device, list);

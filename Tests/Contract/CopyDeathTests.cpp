@@ -5,12 +5,14 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <string_view>
 
 using namespace rojoRHI;
 using test::PassKit;
@@ -222,6 +224,22 @@ TEST_CASE("VU-rojo-cmd-0059 clearTexture clears to a depth above one", "[contrac
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0059", [] {
         PassKit kit;
         kit.list.clearTexture(kit.depthTarget(), {}, { .depth = 2.0f });
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0074 clearTexture clears an RGBA16Uint texture's alpha to 65,536", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0074", [] {
+        PassKit kit;
+        kit.list.clearTexture(kit.target(Format::RGBA16Uint), {}, { .colorUint = { 0, 0, 0, 65'536 } });
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0075 clearTexture clears an R32Uint render target above 16,777,216", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0075", [] {
+        PassKit kit;
+        kit.list.clearTexture(kit.target(Format::R32Uint), {}, { .colorUint = { 0xFFFF'FFFFu, 0, 0, 0 } });
     });
 }
 

@@ -120,10 +120,23 @@ namespace rojoRHI {
             {
                 D3D12_CLEAR_VALUE& clear = target.BeginningAccess.Clear.ClearValue;
                 clear.Format = format;
-                clear.Color[0] = color.clear.r;
-                clear.Color[1] = color.clear.g;
-                clear.Color[2] = color.clear.b;
-                clear.Color[3] = color.clear.a;
+                // An unsigned-integer target takes clearUint, which the clear passes as floats the runtime converts back to
+                // integers; VU-rojo-cmd-0075 keeps each at most 2^24, which a float holds exactly. One branch on the payload's
+                // flag, so a float target runs the float clear's four copies alone.
+                if (payload.unsignedInteger)
+                {
+                    clear.Color[0] = static_cast<FLOAT>(color.clearUint.r);
+                    clear.Color[1] = static_cast<FLOAT>(color.clearUint.g);
+                    clear.Color[2] = static_cast<FLOAT>(color.clearUint.b);
+                    clear.Color[3] = static_cast<FLOAT>(color.clearUint.a);
+                }
+                else
+                {
+                    clear.Color[0] = color.clear.r;
+                    clear.Color[1] = color.clear.g;
+                    clear.Color[2] = color.clear.b;
+                    clear.Color[3] = color.clear.a;
+                }
             }
             if (resolve == nullptr)
             {
@@ -172,9 +185,11 @@ namespace rojoRHI {
             }
         }
 
-        bool sameClear(const ClearColor& a, const ClearColor& b)
+        // Both clears are compared, so a pass on an unsigned target that differs only in clearUint is described again.
+        bool sameClear(const ColorAttachment& a, const ColorAttachment& b)
         {
-            return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+            return a.clear.r == b.clear.r && a.clear.g == b.clear.g && a.clear.b == b.clear.b && a.clear.a == b.clear.a && a.clearUint.r == b.clearUint.r &&
+                   a.clearUint.g == b.clearUint.g && a.clearUint.b == b.clearUint.b && a.clearUint.a == b.clearUint.a;
         }
 
         // A NaN clear value never compares equal, so such a pass is described again.
@@ -188,7 +203,7 @@ namespace rojoRHI {
             {
                 const ColorAttachment& a = desc.colors[i];
                 const ColorAttachment& b = pass.colors[i];
-                if (a.texture != b.texture || a.mip != b.mip || a.layer != b.layer || a.load != b.load || a.store != b.store || !sameClear(a.clear, b.clear) ||
+                if (a.texture != b.texture || a.mip != b.mip || a.layer != b.layer || a.load != b.load || a.store != b.store || !sameClear(a, b) ||
                     a.resolve != b.resolve)
                 {
                     return false;
@@ -205,7 +220,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void CommandList::beginRenderPass(const RenderPassDesc& desc)
+    void CommandList::beginRenderPass(const RenderPassDesc& desc) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         // The core checks the pass and records its scope last in the scope log.
@@ -257,7 +272,7 @@ namespace rojoRHI {
         dynamic.depthBias = {};
     }
 
-    void CommandList::endRenderPass()
+    void CommandList::endRenderPass() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::endPass(list.core);

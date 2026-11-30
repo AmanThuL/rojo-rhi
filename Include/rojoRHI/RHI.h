@@ -15,8 +15,8 @@
 
 // Version
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 0
-#define ROJORHI_VERSION_PATCH 4
+#define ROJORHI_VERSION_MINOR 1
+#define ROJORHI_VERSION_PATCH 0
 
 namespace rojoRHI {
     // Fundamentals
@@ -112,10 +112,10 @@ namespace rojoRHI {
     {
       public:
         // Outside a frame; waits until the graphics queue has finished with the images.
-        void resize(Extent2D extent);
+        void resize(Extent2D extent) noexcept;
 
         // Waits for a free image; returns a null texture when none frees within one second.
-        Texture acquire();
+        Texture acquire() noexcept;
 
       private:
         friend class Device;
@@ -133,7 +133,7 @@ namespace rojoRHI {
     using MessageCallback = void (*)(MessageSeverity severity, std::string_view message, void* user);
 
     // Free-threaded. A callback replaced by this call may still be running when it returns.
-    void setMessageCallback(MessageCallback callback, void* user);
+    void setMessageCallback(MessageCallback callback, void* user) noexcept;
 
     // Device
     struct DeviceDesc
@@ -144,7 +144,9 @@ namespace rojoRHI {
         uint32_t framesInFlight = 3;              ///< 2 or 3.
         std::span<const std::byte> pipelineCache; ///< From Device::pipelineCacheData; empty for none.
         std::string_view label;
-        bool debugMarkers = false; ///< Debug groups and labels for scopes, passes and upscales; enableCapture implies it.
+        bool debugMarkers = false;      ///< Debug groups and labels for scopes, passes and upscales; enableCapture implies it.
+        bool pipelineCacheData = true;  ///< Records pipelines for Device::pipelineCacheData; since 1.1.0.
+        std::string_view applicationId; ///< A GUID naming the application to vendor SDKs; empty for RojoRHI's own; since 1.1.0.
     };
 
     // Memory and buffers
@@ -164,12 +166,12 @@ namespace rojoRHI {
         Sparse = 1u << 3,      ///< No memory until tiles are mapped; Memory::Gpu only.
     };
 
-    constexpr BufferUsage operator|(BufferUsage a, BufferUsage b)
+    constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) noexcept
     {
         return static_cast<BufferUsage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
-    constexpr BufferUsage operator&(BufferUsage a, BufferUsage b)
+    constexpr BufferUsage operator&(BufferUsage a, BufferUsage b) noexcept
     {
         return static_cast<BufferUsage>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
@@ -188,7 +190,7 @@ namespace rojoRHI {
         uint32_t hi;
     };
 
-    Addr operator+(Addr base, uint64_t offset);
+    Addr operator+(Addr base, uint64_t offset) noexcept;
 
     struct HeapDesc
     {
@@ -226,6 +228,14 @@ namespace rojoRHI {
         R32Float,
         D32FloatS8,
         RGB10A2Unorm, ///< The HDR10 presentation format.
+        R8Uint,
+        R16Uint,
+        R32Uint,
+        RG16Uint,
+        RG32Uint,
+        RGBA8Uint,
+        RGBA16Uint,
+        RGBA32Uint,
     };
 
     // Compare operations
@@ -263,12 +273,12 @@ namespace rojoRHI {
         Sparse = 1u << 4, ///< No memory until tiles are mapped.
     };
 
-    constexpr TextureUsage operator|(TextureUsage a, TextureUsage b)
+    constexpr TextureUsage operator|(TextureUsage a, TextureUsage b) noexcept
     {
         return static_cast<TextureUsage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
-    constexpr TextureUsage operator&(TextureUsage a, TextureUsage b)
+    constexpr TextureUsage operator&(TextureUsage a, TextureUsage b) noexcept
     {
         return static_cast<TextureUsage>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
@@ -419,12 +429,12 @@ namespace rojoRHI {
         All = 15,
     };
 
-    constexpr ColorWriteMask operator|(ColorWriteMask a, ColorWriteMask b)
+    constexpr ColorWriteMask operator|(ColorWriteMask a, ColorWriteMask b) noexcept
     {
         return static_cast<ColorWriteMask>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
     }
 
-    constexpr ColorWriteMask operator&(ColorWriteMask a, ColorWriteMask b)
+    constexpr ColorWriteMask operator&(ColorWriteMask a, ColorWriteMask b) noexcept
     {
         return static_cast<ColorWriteMask>(static_cast<uint8_t>(a) & static_cast<uint8_t>(b));
     }
@@ -575,6 +585,14 @@ namespace rojoRHI {
         float a = 0.0f;
     };
 
+    struct ClearColorUint
+    {
+        uint32_t r = 0;
+        uint32_t g = 0;
+        uint32_t b = 0;
+        uint32_t a = 0;
+    };
+
     struct ColorAttachment
     {
         Texture texture;
@@ -583,7 +601,8 @@ namespace rojoRHI {
         LoadOp load = LoadOp::Load;
         StoreOp store = StoreOp::Store;
         ClearColor clear;
-        Texture resolve = {}; ///< Single-sample resolve target, or null.
+        Texture resolve = {};     ///< Single-sample resolve target, or null.
+        ClearColorUint clearUint; ///< The clear of an unsigned-integer format.
     };
 
     struct DepthAttachment
@@ -634,6 +653,7 @@ namespace rojoRHI {
         ClearColor color;
         float depth = 0.0f;
         uint8_t stencil = 0;
+        ClearColorUint colorUint; ///< The clear of an unsigned-integer format.
     };
 
     // GPU-driven
@@ -690,17 +710,17 @@ namespace rojoRHI {
         All = (1u << 11) - 1,
     };
 
-    constexpr Stage operator|(Stage a, Stage b)
+    constexpr Stage operator|(Stage a, Stage b) noexcept
     {
         return static_cast<Stage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
-    constexpr Stage operator&(Stage a, Stage b)
+    constexpr Stage operator&(Stage a, Stage b) noexcept
     {
         return static_cast<Stage>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
 
-    constexpr Stage operator~(Stage a)
+    constexpr Stage operator~(Stage a) noexcept
     {
         return static_cast<Stage>(~static_cast<uint32_t>(a));
     }
@@ -721,17 +741,17 @@ namespace rojoRHI {
         Resolve = 1u << 10,
     };
 
-    constexpr Access operator|(Access a, Access b)
+    constexpr Access operator|(Access a, Access b) noexcept
     {
         return static_cast<Access>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
-    constexpr Access operator&(Access a, Access b)
+    constexpr Access operator&(Access a, Access b) noexcept
     {
         return static_cast<Access>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
 
-    constexpr Access operator~(Access a)
+    constexpr Access operator~(Access a) noexcept
     {
         return static_cast<Access>(~static_cast<uint32_t>(a));
     }
@@ -841,12 +861,12 @@ namespace rojoRHI {
         AutoExposure = 1u << 2,  ///< UpscaleParams::exposure is ignored.
     };
 
-    constexpr UpscalerFlags operator|(UpscalerFlags a, UpscalerFlags b)
+    constexpr UpscalerFlags operator|(UpscalerFlags a, UpscalerFlags b) noexcept
     {
         return static_cast<UpscalerFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
-    constexpr UpscalerFlags operator&(UpscalerFlags a, UpscalerFlags b)
+    constexpr UpscalerFlags operator&(UpscalerFlags a, UpscalerFlags b) noexcept
     {
         return static_cast<UpscalerFlags>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
@@ -950,6 +970,7 @@ namespace rojoRHI {
         QueueType queue = QueueType::Graphics;
         uint32_t depth = 0; ///< Zero for an outermost scope.
         double gpuMilliseconds = 0.0;
+        double gpuBeginMilliseconds = 0.0; ///< On the queue's clock; the scope ends at this plus gpuMilliseconds.
     };
 
     // Formats and limits
@@ -1014,55 +1035,60 @@ namespace rojoRHI {
     class CommandList
     {
       public:
-        void end();
+        void end() noexcept;
 
         // The address is valid only within the current frame. Failing to grow the arena is fatal.
-        Addr uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment = 256);
+        Addr uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment = 256) noexcept;
 
-        void beginRenderPass(const RenderPassDesc& desc);
-        void endRenderPass();
-        void beginScope(std::string_view label);
-        void endScope();
-        void setPipeline(Pipeline pipeline);
-        void setViewport(const Viewport& viewport);
-        void setScissor(const Rect2D& rect);
-        void setStencilReference(uint8_t reference);
-        void setBlendConstants(float r, float g, float b, float a);
-        void setPrimitiveTopology(PrimitiveTopology topology);
-        void setDepthBias(float constant, float slopeScaled, float clamp);
-        void setRoot(Addr root);
+        void beginRenderPass(const RenderPassDesc& desc) noexcept;
+        void endRenderPass() noexcept;
+        void beginScope(std::string_view label) noexcept;
+        void endScope() noexcept;
+        void setPipeline(Pipeline pipeline) noexcept;
+        void setViewport(const Viewport& viewport) noexcept;
+        void setScissor(const Rect2D& rect) noexcept;
+        void setStencilReference(uint8_t reference) noexcept;
+        void setBlendConstants(float r, float g, float b, float a) noexcept;
+        void setPrimitiveTopology(PrimitiveTopology topology) noexcept;
+        void setDepthBias(float constant, float slopeScaled, float clamp) noexcept;
+        void setRoot(Addr root) noexcept;
 
-        template<class T> Addr pushRoot(const T& value)
+        template<class T> Addr pushRoot(const T& value) noexcept
         {
             static_assert(std::is_trivially_copyable_v<T>, "a root type is trivially copyable");
             static_assert(std::is_standard_layout_v<T>, "a root type is standard-layout");
             static_assert(sizeof(T) <= 65536, "a root block is at most 65536 bytes");
-            const Addr address = uploadFrameData(std::as_bytes(std::span(&value, 1)), 256);
+            // The object's address, not a consumer's `operator&`, which could throw here; it is what `std::addressof` does,
+            // without the cost of including <memory> in every consumer.
+            const std::byte* const bytes = reinterpret_cast<const std::byte*>(&reinterpret_cast<const char&>(value));
+            const Addr address = uploadFrameData(std::span<const std::byte>(bytes, sizeof(T)), 256);
             setRoot(address);
             return address;
         }
 
-        void draw(uint32_t vertices, uint32_t instances = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0);
+        void draw(uint32_t vertices, uint32_t instances = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0) noexcept;
         void drawIndexed(
             Buffer indices, IndexType type, uint32_t count, uint32_t instances = 1, uint32_t firstIndex = 0, int32_t baseVertex = 0, uint32_t firstInstance = 0
-        );
-        void drawMeshTasks(uint32_t x, uint32_t y, uint32_t z);
-        void dispatch(uint32_t x, uint32_t y, uint32_t z);
-        void drawIndirect(Addr args, uint32_t maxCount, Addr count = {});
-        void drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count = {});
-        void drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count = {});
-        void dispatchIndirect(Addr args);
-        void copyBuffer(Buffer src, uint64_t srcOffset, Buffer dst, uint64_t dstOffset, uint64_t size);
-        void copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst, const TextureRegion& region);
-        void copyTextureToBuffer(Texture src, const TextureRegion& region, Buffer dst, const BufferTextureLayout& layout);
-        void copyTexture(Texture src, const TextureRegion& srcRegion, Texture dst, const TextureRegion& dstRegion);
-        void fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern);
-        void clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value);
-        void barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers = {}, std::span<const TextureBarrier> textures = {});
-        void upscale(Upscaler upscaler, const UpscaleParams& params);
+        ) noexcept;
+        void drawMeshTasks(uint32_t x, uint32_t y, uint32_t z) noexcept;
+        void dispatch(uint32_t x, uint32_t y, uint32_t z) noexcept;
+        void drawIndirect(Addr args, uint32_t maxCount, Addr count = {}) noexcept;
+        void drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count = {}) noexcept;
+        void drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count = {}) noexcept;
+        void dispatchIndirect(Addr args) noexcept;
+        void copyBuffer(Buffer src, uint64_t srcOffset, Buffer dst, uint64_t dstOffset, uint64_t size) noexcept;
+        void copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst, const TextureRegion& region) noexcept;
+        void copyTextureToBuffer(Texture src, const TextureRegion& region, Buffer dst, const BufferTextureLayout& layout) noexcept;
+        void copyTexture(Texture src, const TextureRegion& srcRegion, Texture dst, const TextureRegion& dstRegion) noexcept;
+        void fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern) noexcept;
+        void clearTexture(Texture texture, const SubresourceRange& range, const ClearValue& value) noexcept;
+        void barrier(
+            std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers = {}, std::span<const TextureBarrier> textures = {}
+        ) noexcept;
+        void upscale(Upscaler upscaler, const UpscaleParams& params) noexcept;
 
         // Empty in Release builds: build the consumer and the library with the same NDEBUG setting.
-        void declareAccess(std::span<const ResourceAccess> accesses)
+        void declareAccess(std::span<const ResourceAccess> accesses) noexcept
         {
 #ifndef NDEBUG
             declareAccessChecked(accesses);
@@ -1072,7 +1098,7 @@ namespace rojoRHI {
         }
 
       private:
-        void declareAccessChecked(std::span<const ResourceAccess> accesses);
+        void declareAccessChecked(std::span<const ResourceAccess> accesses) noexcept;
         friend struct CommandListImpl;
         struct CommandListImpl* m_impl = nullptr;
     };
@@ -1080,9 +1106,9 @@ namespace rojoRHI {
     class Queue
     {
       public:
-        void submit(std::span<const CommandList> lists, std::span<const FenceValue> wait = {}, std::span<const FenceValue> signal = {});
-        void present(Swapchain swapchain);
-        void mapTiles(std::span<const TileMapping> mappings);
+        void submit(std::span<const CommandList> lists, std::span<const FenceValue> wait = {}, std::span<const FenceValue> signal = {}) noexcept;
+        void present(Swapchain swapchain) noexcept;
+        void mapTiles(std::span<const TileMapping> mappings) noexcept;
 
       private:
         friend struct QueueImpl;
@@ -1092,71 +1118,73 @@ namespace rojoRHI {
     class Device
     {
       public:
-        const Capabilities& capabilities() const;
-        FormatCapabilities formatCapabilities(Format format) const;
+        const Capabilities& capabilities() const noexcept;
+        FormatCapabilities formatCapabilities(Format format) const noexcept;
 
         // Frame thread class. Waits until the frame slot opened framesInFlight frames earlier retires.
-        void beginFrame();
+        void beginFrame() noexcept;
 
         // Frame thread class.
-        void endFrame();
+        void endFrame() noexcept;
 
-        Result<Buffer> createBuffer(const BufferDesc& desc, std::span<const std::byte> initial = {}, Placement placement = {});
-        Result<Heap> createHeap(const HeapDesc& desc);
-        PlacementRequirements placementRequirements(const BufferDesc& desc);
-        PlacementRequirements placementRequirements(const TextureDesc& desc);
-        Result<Texture> createTexture(const TextureDesc& desc, std::span<const TextureData> initial = {}, Placement placement = {});
-        Result<ViewIndex> createView(Texture texture, const TextureViewDesc& desc);
-        Result<SamplerIndex> createSampler(const SamplerDesc& desc);
-        Result<IndexRange> reserveViews(uint32_t count);
-
-        // A native refusal is fatal.
-        void writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc);
-
-        Result<IndexRange> reserveSamplers(uint32_t count);
+        Result<Buffer> createBuffer(const BufferDesc& desc, std::span<const std::byte> initial = {}, Placement placement = {}) noexcept;
+        Result<Heap> createHeap(const HeapDesc& desc) noexcept;
+        PlacementRequirements placementRequirements(const BufferDesc& desc) noexcept;
+        PlacementRequirements placementRequirements(const TextureDesc& desc) noexcept;
+        Result<Texture> createTexture(const TextureDesc& desc, std::span<const TextureData> initial = {}, Placement placement = {}) noexcept;
+        Result<ViewIndex> createView(Texture texture, const TextureViewDesc& desc) noexcept;
+        Result<SamplerIndex> createSampler(const SamplerDesc& desc) noexcept;
+        Result<IndexRange> reserveViews(uint32_t count) noexcept;
 
         // A native refusal is fatal.
-        void writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc);
+        void writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc) noexcept;
 
-        void release(IndexRange range);
-        Queue queue(QueueType type);
-        CommandList acquireCommandList(QueueType type, std::string_view label);
-        Result<ShaderLibrary> loadShaderLibrary(std::span<const std::byte> blob, std::string_view label);
-        Result<Pipeline> createPipeline(const GraphicsPipelineDesc& desc);
-        Result<Pipeline> createPipeline(const ComputePipelineDesc& desc);
-        Result<std::vector<std::byte>> pipelineCacheData();
-        Result<Fence> createFence(uint64_t initial, std::string_view label);
+        Result<IndexRange> reserveSamplers(uint32_t count) noexcept;
+
+        // A native refusal is fatal.
+        void writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc) noexcept;
+
+        void release(IndexRange range) noexcept;
+        Queue queue(QueueType type) noexcept;
+        CommandList acquireCommandList(QueueType type, std::string_view label) noexcept;
+        Result<ShaderLibrary> loadShaderLibrary(std::span<const std::byte> blob, std::string_view label) noexcept;
+        Result<Pipeline> createPipeline(const GraphicsPipelineDesc& desc) noexcept;
+        Result<Pipeline> createPipeline(const ComputePipelineDesc& desc) noexcept;
+        Result<std::vector<std::byte>> pipelineCacheData() noexcept;
+        Result<Fence> createFence(uint64_t initial, std::string_view label) noexcept;
 
         // May wait for the last present of a destroyed swapchain on the same surface.
-        Result<Swapchain> createSwapchain(const SwapchainDesc& desc);
+        Result<Swapchain> createSwapchain(const SwapchainDesc& desc) noexcept;
 
-        Result<Upscaler> createUpscaler(const UpscalerDesc& desc);
-        uint64_t completedValue(Fence fence);
-        bool wait(FenceValue value, uint64_t timeoutNs);
-        Addr address(Buffer buffer, uint64_t offset = 0);
-        std::byte* cpuPointer(Buffer buffer);
-        TileShape tileShape(Texture texture);
-        TileShape tileShape(Buffer buffer);
+        Result<Upscaler> createUpscaler(const UpscalerDesc& desc) noexcept;
+        uint64_t completedValue(Fence fence) noexcept;
+        bool wait(FenceValue value, uint64_t timeoutNs) noexcept;
+        Addr address(Buffer buffer, uint64_t offset = 0) noexcept;
+        std::byte* cpuPointer(Buffer buffer) noexcept;
+        TileShape tileShape(Texture texture) noexcept;
+        TileShape tileShape(Buffer buffer) noexcept;
 
         // Frame thread class. The next beginFrame invalidates the span. Always empty on a device created without
         // DeviceDesc::scopeTimings.
-        std::span<const ScopeTiming> scopeTimings();
+        std::span<const ScopeTiming> scopeTimings() noexcept;
 
-        Counters counters() const;
-        Result<void> beginCapture(std::string_view path);
-        void endCapture();
+        Counters counters() const noexcept;
+        Result<void> beginCapture(std::string_view path) noexcept;
+        void endCapture() noexcept;
 
         // Deferred: the native object is released when the frame slot open at the call retires.
-        void destroy(Buffer buffer);
-        void destroy(Texture texture);
-        void destroy(Pipeline pipeline);
-        void destroy(ShaderLibrary library);
-        void destroy(Heap heap);
-        void destroy(Fence fence);
-        void destroy(Upscaler upscaler);
-        void destroy(ViewIndex view);
-        void destroy(SamplerIndex sampler);
-        void destroy(Swapchain swapchain);
+        void destroy(Buffer buffer) noexcept;
+        void destroy(Texture texture) noexcept;
+        void destroy(Pipeline pipeline) noexcept;
+        void destroy(ShaderLibrary library) noexcept;
+        void destroy(Heap heap) noexcept;
+        void destroy(Fence fence) noexcept;
+        void destroy(Upscaler upscaler) noexcept;
+        void destroy(ViewIndex view) noexcept;
+        void destroy(SamplerIndex sampler) noexcept;
+        void destroy(Swapchain swapchain) noexcept;
+        // The smallest UpscaleParams::inputContent, per axis, that the upscaler reconstructs; fixed at creation. Since 1.1.0.
+        Extent2D minInputContent(Upscaler upscaler) const noexcept;
 
       private:
         friend struct DeviceImpl;
@@ -1164,8 +1192,8 @@ namespace rojoRHI {
     };
 
     // Returns ErrorCategory::Unsupported when DeviceDesc::validation is set in a Release build.
-    Result<Device> createDevice(const DeviceDesc& desc = {});
+    Result<Device> createDevice(const DeviceDesc& desc = {}) noexcept;
 
     // Thread class exclusive. Waits for all submitted work.
-    void destroyDevice(Device device);
+    void destroyDevice(Device device) noexcept;
 } // namespace rojoRHI

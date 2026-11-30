@@ -6,6 +6,7 @@
 #include "Core/Tracker/References.h"
 
 #include "Base/Assert.h"
+#include "Base/Log.h"
 
 #include <string>
 
@@ -133,7 +134,13 @@ namespace rojoRHI::core {
 #ifndef NDEBUG
         for (const CommandList& list : lists)
         {
-            releaseReferencesChecked(coreOf(list));
+            CommandListCore& core = coreOf(list);
+            for (const std::string& advice : core.trackerLog.advice)
+            {
+                ROJORHI_LOG_WARN("{}", advice);
+            }
+            core.trackerLog.advice.clear();
+            releaseReferencesChecked(core);
         }
 #endif
     }

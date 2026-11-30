@@ -51,7 +51,7 @@ namespace {
 
 TEST_CASE("the scripted sequence changes every counter by its exact Null delta", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     const Counters start = device.counters();
 
     // Creation: a library, a buffer, two textures, a graphics pipeline and a fence.
@@ -178,7 +178,7 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
 
 TEST_CASE("a Null device without scope timings counts no timestamp read after a frame with a scope", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "null.list");
     list.beginScope("null.scope");
@@ -198,7 +198,7 @@ TEST_CASE("a Null device without scope timings counts no timestamp read after a 
 
 TEST_CASE("a Null swapchain counts its creation, each image acquire, each present and its deferred release", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2 });
+    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     const Counters start = device.counters();
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface[0] });
     const Counters created = device.counters();
@@ -226,7 +226,7 @@ TEST_CASE("a Null swapchain counts its creation, each image acquire, each presen
 
 TEST_CASE("a Null tile mapping counts one native queue call", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Counters before = device.counters();
     device.queue(QueueType::Graphics).mapTiles({});
     CHECK(delta(before, device.counters()).nativeSubmitCalls == 1);
@@ -235,7 +235,7 @@ TEST_CASE("a Null tile mapping counts one native queue call", "[null]")
 
 TEST_CASE("a Null buffer with host memory counts its allocation", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Counters before = device.counters();
     const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 64, .memory = Memory::Upload, .label = "counter.upload" });
     CHECK(delta(before, device.counters()).cpuAllocations == 1);
@@ -489,7 +489,7 @@ TEST_CASE("on a device with debug markers a render pass and an upscale each coun
 
 TEST_CASE("a submission counts one native call and one for each wait it carries", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence a = *device.createFence(5, "wait.a");
     const Fence b = *device.createFence(5, "wait.b");
     const std::array<FenceValue, 2> waits{ FenceValue{ a, 1 }, FenceValue{ b, 5 } };

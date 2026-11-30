@@ -47,7 +47,7 @@ namespace {
 
     Fixture::Fixture()
     {
-        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device" });
+        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
         context = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(float(kDisplaySize), float(kDisplaySize));
@@ -109,7 +109,7 @@ namespace {
 
 TEST_CASE("three writing frames use three buffers and the fourth reuses the first", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device" });
+    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
     FrameRing ring(device, "imgui.ring");
     std::array<Buffer, 4> buffers{};
     for (Buffer& buffer : buffers)
@@ -129,7 +129,7 @@ TEST_CASE("three writing frames use three buffers and the fourth reuses the firs
 
 TEST_CASE("a frame that writes nothing does not advance the ring", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device" });
+    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
     FrameRing ring(device, "imgui.ring");
     ring.newFrame();
     const Buffer first = ring.allocate(64, 16).buffer;
@@ -150,7 +150,7 @@ TEST_CASE("a frame that writes nothing does not advance the ring", "[imgui]")
 
 TEST_CASE("a request that does not fit moves to a larger buffer at offset 0", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device" });
+    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
     FrameRing ring(device, "imgui.ring");
     ring.newFrame();
     const FrameRing::Allocation small = ring.allocate(64, 16);

@@ -22,7 +22,7 @@
 #include <cstdint>
 
 namespace rojoRHI {
-    void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern)
+    void CommandList::fillBuffer(Buffer dst, uint64_t offset, uint64_t size, uint32_t pattern) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::fillBuffer(list.core, dst, offset, size);

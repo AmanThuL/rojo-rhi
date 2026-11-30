@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -9,7 +9,7 @@ address: a shader reaches buffer memory only through an
 [`Addr`](#addr) held in a root block or in other shader data, and dereferences it through the
 [shader ABI](05-shader-abi.md). Handles, `Result` and label defaults are defined in
 [fundamentals](01-fundamentals.md); destruction is deferred through
-[`Device::destroy`](02-device.md#devicedestroy). Notation and cost classes follow
+[`Device::destroy`](02-device-part2.md#devicedestroy). Notation and cost classes follow
 [conventions](00-conventions.md). Creation functions are free-threaded; a `CommandList` is recorded
 by one thread at a time.
 
@@ -38,9 +38,15 @@ enum class Memory : uint8_t {
 ```
 Memory classes are named by intent, not by backend heap type. `Upload` on Metal 4 uses the default
 CPU cache mode, not write-combined: the consumer measured 42.6 ns per scattered small write through
-write-combined memory. On D3D12 the `GPU_UPLOAD` heap type needs resizable BAR on discrete GPUs,
-so its presence is reported by [`Device::capabilities`](02-device.md#devicecapabilities) and the
-fallback is the classic upload heap.
+write-combined memory. On D3D12 the `GPU_UPLOAD` heap type needs resizable BAR on discrete GPUs, so
+its presence is reported by [`Device::capabilities`](02-device.md#devicecapabilities) and the
+fallback is the classic upload heap. Writes into the `GPU_UPLOAD` heap run at the bus's write rate,
+measured at about 10.5 GB/s on one discrete GPU against 16 to 46 GB/s into the classic upload heap.
+A root of up to 256 bytes written by `pushRoot` for each draw stayed under that rate in the measured
+workload and cost nothing more. A stream of writes that exceeds it, such as a large upload every
+frame, pays the difference in CPU time, and where the GPU reads what was written it got back more in
+GPU time, because it reads from its own memory. The interface therefore offers no choice between the
+two heaps.
 
 The memory class fixes a buffer's copy roles. A `Gpu` buffer is a copy source and destination. An
 `Upload` buffer is a copy source and shader-readable, never a copy destination, because a D3D12
@@ -57,9 +63,9 @@ destination only. A fill destination is a `Gpu` buffer created with `BufferUsage
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | `Gpu` | `MTL::StorageModePrivate` | `D3D12_HEAP_TYPE_DEFAULT` | `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT` |
-| `Upload` | `MTL::StorageModeShared`, `MTL::CPUCacheModeDefaultCache` | `D3D12_HEAP_TYPE_GPU_UPLOAD` when reported, else `D3D12_HEAP_TYPE_UPLOAD` | `DEVICE_LOCAL \| HOST_VISIBLE \| HOST_COHERENT`, else `HOST_VISIBLE \| HOST_COHERENT` |
-| `Readback` | `MTL::StorageModeShared` | `D3D12_HEAP_TYPE_READBACK` | `HOST_VISIBLE \| HOST_CACHED`, coherent type preferred (availability unverified) |
-| Cost | native: unified memory | cheap: `GPU_UPLOAD` optional, `UPLOAD` fallback | cheap: device-local host-visible type when present, else host-visible |
+| `Upload` | `MTL::StorageModeShared`, `MTL::CPUCacheModeDefaultCache` | `D3D12_HEAP_TYPE_GPU_UPLOAD` when reported, else `D3D12_HEAP_TYPE_UPLOAD` | a `DEVICE_LOCAL \| HOST_VISIBLE \| HOST_COHERENT` type on the largest device-local heap, else `HOST_VISIBLE \| HOST_COHERENT` in system memory; an `Upload` buffer that needs new memory while that heap is over its budget is in system memory; never a non-coherent type |
+| `Readback` | `MTL::StorageModeShared` | `D3D12_HEAP_TYPE_READBACK` | `HOST_VISIBLE \| HOST_COHERENT \| HOST_CACHED`, else `HOST_VISIBLE \| HOST_COHERENT`; never a non-coherent type |
+| Cost | native: unified memory | cheap: `GPU_UPLOAD` where reported, `UPLOAD` otherwise. On an RTX 3080 Ti under resizable BAR with an i9-14900K, CPU writes into `GPU_UPLOAD` ran at about 10.5 GB/s (6.5, 24.2 and 390 ns for 64, 256 and 4,096 bytes) against 16 to 46 GB/s into `UPLOAD` (4.0, 6.5 and 89 ns); a 64-byte root for each draw cost the same in both, and a 1 MiB table uploaded every frame cost about 60 to 70 µs more. Where the GPU read what was written its span was 31 to 81% shorter from `GPU_UPLOAD` | cheap: device-local host-visible type when present, else host-visible |
 
 ### `BufferUsage`
 ```cpp
@@ -70,8 +76,8 @@ enum class BufferUsage : uint32_t {
     ShaderWrite  = 1u << 2,   // written by shaders through an Addr
     Sparse       = 1u << 3,   // reserved: no backing memory until tiles are mapped
 };
-constexpr BufferUsage operator|(BufferUsage, BufferUsage);
-constexpr BufferUsage operator&(BufferUsage, BufferUsage);
+constexpr BufferUsage operator|(BufferUsage, BufferUsage) noexcept;
+constexpr BufferUsage operator&(BufferUsage, BufferUsage) noexcept;
 ```
 Every `Gpu` and `Upload` buffer is shader-readable by address, and copy roles follow the memory
 class ([`Memory`](#memory)), so `BufferUsage` carries only what a backend must know at creation.
@@ -79,6 +85,12 @@ Tiles of a `Sparse` buffer are mapped through [sparse resources](13-sparse.md). 
 reported by [`Device::capabilities`](02-device.md#devicecapabilities): on Metal 4 it is
 `MTL::Device::supportsPlacementSparse()`, guaranteed on Apple8 and every Apple7 Mac but not on
 every Apple7 GPU.
+
+On Vulkan every buffer is created with the index, indirect, storage, transfer and device-address
+usages, whatever its `BufferUsage`, because an address command checks the usage of the buffer behind
+its range (ADR
+0050); the
+flags keep their meaning for the valid-usage checks and the tracker.
 #### Valid usage
 - `VU-rojo-buffer-0003` `ShaderWrite` and `Sparse` are set only on a `Memory::Gpu` buffer.
 - `VU-rojo-buffer-0004` `Index` and `IndirectArgs` are not set on a `Memory::Readback` buffer.
@@ -86,8 +98,8 @@ every Apple7 GPU.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Index`, `IndirectArgs` | no flag | no flag | `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`, `VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT` |
-| `ShaderWrite` | no flag | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS` and one raw UAV | no flag beyond `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT` |
+| `Index`, `IndirectArgs` | no flag | no flag | no flag |
+| `ShaderWrite` | no flag | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS` and one raw UAV | no flag |
 | `Sparse` | placement sparse buffer, `MTL::Device::newBuffer(length, options, placementSparsePageSize)` with `MTL::SparsePageSize64`, at the buffer's own length | reserved resource | `VK_BUFFER_CREATE_SPARSE_BINDING_BIT \| VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT` |
 | Cost | native | native | native |
 
@@ -116,7 +128,7 @@ suballocation through [`Addr`](#addr) offsets over many small ones.
 ```cpp
 Result<Buffer> Device::createBuffer(const BufferDesc& desc,
                                     std::span<const std::byte> initial = {},
-                                    Placement placement = {});
+                                    Placement placement = {}) noexcept;
 ```
 Creates a buffer of `desc.size` bytes in `desc.memory`, labels it and adds it to the residency
 set. `Upload` and `Readback` buffers are persistently mapped. Non-empty `initial` fills the first
@@ -132,15 +144,15 @@ refusal are error results.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Allocation | `MTL::Device::newBuffer(length, options)`; placed: `MTL::Heap::newBuffer(length, options, offset)` | `ID3D12Device10::CreateCommittedResource3`; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateBuffer`, `vkAllocateMemory`, `vkBindBufferMemory` |
+| Allocation | `MTL::Device::newBuffer(length, options)`; placed: `MTL::Heap::newBuffer(length, options, offset)` | `ID3D12Device10::CreateCommittedResource3`; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateBuffer`, then `vkBindBufferMemory2` into a suballocated block or a dedicated `vkAllocateMemory`; `VK_SHARING_MODE_EXCLUSIVE`, since every queue is in one family ([queues and frames](10-queues-and-frames.md)) |
 | Descriptors | none: shaders use `MTL::Buffer::gpuAddress()` | one raw SRV (`CreateShaderResourceView`, `DXGI_FORMAT_R32_TYPELESS`, `D3D12_BUFFER_SRV_FLAG_RAW`) and, for `ShaderWrite`, one raw UAV (`CreateUnorderedAccessView`, `D3D12_BUFFER_UAV_FLAG_RAW`) in the global heap; none for `Readback` | none: shaders use `vkGetBufferDeviceAddress` |
-| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer`, or `memcpy` into `MTL::Buffer::contents()` | staged `CopyBufferRegion`, or `memcpy` into the mapped pointer | staged `vkCmdCopyBuffer2`, or `memcpy` into the mapped pointer |
+| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer`, or `memcpy` into `MTL::Buffer::contents()` | staged `CopyBufferRegion`, or `memcpy` into the mapped pointer | staged `vkCmdCopyMemoryKHR`, or `memcpy` into the mapped pointer |
 | Cost | native | cheap: one or two descriptor writes and heap slots per buffer | native |
 
 ### `Addr`
 ```cpp
 struct alignas(8) Addr { uint32_t lo, hi; };   // backend-defined encoding
-Addr operator+(Addr base, uint64_t offset);     // offset bytes further into the same buffer
+Addr operator+(Addr base, uint64_t offset) noexcept;     // offset bytes further into the same buffer
 ```
 `Addr` is an 8-byte value naming buffer memory; its encoding is backend-defined, and the
 value-initialized `Addr{}` (both words zero) is the null address on every backend. It supports
@@ -186,7 +198,7 @@ precedes the destruction, and no tier diagnoses the shader-side access.
 
 ### `Device::address`
 ```cpp
-Addr Device::address(Buffer buffer, uint64_t offset = 0);
+Addr Device::address(Buffer buffer, uint64_t offset = 0) noexcept;
 ```
 Returns the shader-visible address of byte `offset` of `buffer`. The call is free-threaded, issues
 no native call on any backend and returns the same value every time for the buffer's lifetime.
@@ -201,7 +213,7 @@ no native call on any backend and returns the same value every time for the buff
 
 ### `Device::cpuPointer`
 ```cpp
-std::byte* Device::cpuPointer(Buffer buffer);
+std::byte* Device::cpuPointer(Buffer buffer) noexcept;
 ```
 Returns the CPU pointer to byte 0 of a persistently mapped buffer; it stays valid until the buffer
 is destroyed. The call is free-threaded, and threads may access distinct bytes through the pointer
@@ -222,7 +234,7 @@ accesses through the pointer are invisible to RojoRHI.
 
 ### `CommandList::uploadFrameData`
 ```cpp
-Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment = 256);
+Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment = 256) noexcept;
 ```
 Performs one suballocation of `bytes.size()` bytes at `alignment` from the open frame's arena and
 one copy, and returns the address. The arena grows when exhausted, and each growth is counted (see

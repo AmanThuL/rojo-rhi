@@ -82,6 +82,11 @@ namespace rojoRHI::core {
                 attachment.mip,
                 attachment.layer
             );
+            if (attachment.load == LoadOp::Clear && isUnsignedInteger(texture->format))
+            {
+                // Every color attachment has RenderTarget usage (VU-rojo-cmd-0005).
+                checkClearUint(texture->format, attachment.clearUint, true, "beginRenderPass");
+            }
             summary.note(extentAt(*texture, attachment.mip), texture->samples, false);
             summary.subresources.push_back({ attachment.texture.bits, attachment.mip, attachment.layer });
             summary.colorBytes += formatLayout(texture->format).blockBytes;
@@ -133,6 +138,7 @@ namespace rojoRHI::core {
             return true;
         }
 
+#ifndef NDEBUG
         [[maybe_unused]] std::string_view passMismatch(const PassState& pass, const PipelineRecord& pipeline)
         {
             if (pipeline.colors != pass.colors)
@@ -149,6 +155,7 @@ namespace rojoRHI::core {
             }
             return {};
         }
+#endif
 
         [[maybe_unused]] PrimitiveClass classOf(PrimitiveTopology topology)
         {
@@ -163,10 +170,12 @@ namespace rojoRHI::core {
             return PrimitiveClass::Triangle;
         }
 
+#ifndef NDEBUG
         [[maybe_unused]] bool vertexPipelineBound(const BoundPipeline& pipeline)
         {
             return pipeline.bound && pipeline.kind == PipelineKind::Graphics && (pipeline.stages & stageBit(ShaderStage::Vertex)) != 0;
         }
+#endif
     } // namespace
 
     void beginPass(CommandListCore& list, const RenderPassDesc& desc)
@@ -185,10 +194,10 @@ namespace rojoRHI::core {
             limits.maxColorAttachments
         );
         ROJORHI_VU(!desc.colors.empty() || desc.depth.texture.bits != 0, "VU-rojo-cmd-0011", "the render pass has no attachment");
+#ifndef NDEBUG
         // Filled in place: no check below reads the list's pass state, and a failed check aborts.
         PassState& pass = list.pass;
         resetPass(pass);
-#ifndef NDEBUG
         // The attachments' records feed the Debug-tier checks and the pass state they compare against; reading them takes
         // the texture pool's lock, which Release recording never does (ADR 0041).
         AttachmentSummary summary;
@@ -226,10 +235,10 @@ namespace rojoRHI::core {
             limits.maxColorBytesPerSample
         );
         pass.samples = summary.samples;
-#endif
         pass.area = desc.area;
-        logPass(list, desc);
         list.pipeline = {};
+#endif
+        logPass(list, desc);
         recordScope(list, desc.label, "rojorhi.pass.unnamed", static_cast<uint32_t>(list.scopes.size()));
         list.passScopeBase = list.scopes.size();
         list.passOpen = true;
@@ -247,8 +256,10 @@ namespace rojoRHI::core {
             list.scopes.size() - list.passScopeBase
         );
         list.passOpen = false;
+#ifndef NDEBUG
         resetPass(list.pass);
         list.pipeline = {};
+#endif
         endPassLog(list);
     }
 
@@ -325,7 +336,9 @@ namespace rojoRHI::core {
             viewport.minDepth,
             viewport.maxDepth
         );
+#ifndef NDEBUG
         list.pass.viewportSet = true;
+#endif
     }
 
     void setScissor(CommandListCore& list, [[maybe_unused]] const Rect2D& rect)
@@ -333,7 +346,9 @@ namespace rojoRHI::core {
         checkRecording(list);
         noteCommand(list);
         ROJORHI_VU(list.passOpen, "VU-rojo-pipeline-0018", "setScissor was recorded outside a render pass");
-        [[maybe_unused]] const Rect2D& area = list.pass.area;
+#ifndef NDEBUG
+        const Rect2D& area = list.pass.area;
+#endif
         ROJORHI_VU(
             rect.x >= area.x && rect.y >= area.y && uint64_t{ rect.x } + rect.width <= uint64_t{ area.x } + area.width &&
                 uint64_t{ rect.y } + rect.height <= uint64_t{ area.y } + area.height,
@@ -348,7 +363,9 @@ namespace rojoRHI::core {
             area.x,
             area.y
         );
+#ifndef NDEBUG
         list.pass.scissorSet = true;
+#endif
     }
 
     void setStencilReference(CommandListCore& list)

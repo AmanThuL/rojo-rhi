@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <format>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -484,10 +486,19 @@ namespace rojoRHI::core {
 
     //==================================================================================================================
     // Submissions and clocks
-    void Tracker::replay([[maybe_unused]] const TrackerLock& held, const TrackerLog& log, QueueType queue, std::string_view list)
+    void Tracker::replay(
+        [[maybe_unused]] const TrackerLock& held,
+        [[maybe_unused]] const TrackerLog& log,
+        [[maybe_unused]] QueueType queue,
+        [[maybe_unused]] std::string_view list,
+        [[maybe_unused]] size_t slot
+    )
     {
+        // A Release build never replays, since `replayLists` compiles to nothing there, and its tracker holds no advice.
+#ifndef NDEBUG
         ROJORHI_INTERNAL_ASSERT(held.owns_lock() && held.mutex() == &m_mutex, "a list was replayed without the tracker's lock");
         ROJORHI_INTERNAL_ASSERT(log.commands.size() == log.events.size(), "a tracker event was logged without its command");
+        ROJORHI_INTERNAL_ASSERT(slot < m_advice.lists.size(), "a list was replayed outside its submission's advice");
         // An image presented since the list recorded it is no longer followed. Judging the images first keeps the events that
         // name it from reaching a texture that is gone.
         for ([[maybe_unused]] const Texture image : log.images)
@@ -500,39 +511,147 @@ namespace rojoRHI::core {
                 image.bits
             );
         }
+        ListAdvice& advice = m_advice.lists[slot];
+        advice.label = list;
+        // Work for a label each rule has already advised, or will not, is skipped.
+        const bool judgesBarriers = !m_gate.quiet(AdviceRule::Barrier, list);
+        DispatchRunJudge runs(m_gate.quiet(AdviceRule::Batch, list) ? std::vector<std::vector<DispatchMember>>{} : findDispatchCandidates(log));
         uint64_t& position = m_positions[static_cast<size_t>(queue)];
+        const auto independent = [&](const DispatchMember& member, uint64_t since) {
+            for (size_t index = member.first; index < member.last; ++index)
+            {
+                if (!passesWithout(held, std::get<UseEvent>(log.events[index]), queue, position, since))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // Work that declared no access logs no event; it runs after the command before it, so it takes that one's position.
+        size_t work = 0;
+        const auto opaqueBefore = [&](uint64_t command) {
+            for (; work < log.work.size() && log.work[work].command < command; ++work)
+            {
+                if (!log.work[work].declared)
+                {
+                    adviseOpaque(queue, position);
+                }
+            }
+        };
+        // Barrier calls count from 1 in the list, and each kind's records from 0 in the call.
+        uint32_t call = 0;
+        uint32_t buffers = 0;
+        uint32_t textures = 0;
         for (size_t index = 0; index < log.events.size(); ++index)
         {
             // Each command takes the next position on the queue; the events of one command, and the first event of each list,
             // are told apart by the command ordinal.
             if (index == 0 || log.commands[index] != log.commands[index - 1])
             {
+                opaqueBefore(log.commands[index]);
                 ++position;
+                if (!std::holds_alternative<UseEvent>(log.events[index]))
+                {
+                    ++call;
+                    buffers = 0;
+                    textures = 0;
+                }
+                runs.at(index, position, independent);
             }
+            // Rule 1 reaches a record only when it is of rule 1's kind or a shadow is open; `memory` names the record's memory only
+            // for a record it judges, so other records format nothing.
+            const auto barrier = [&](bool advised, const auto& touchOf, const auto& replayed, bool texture, uint32_t record, const auto& memory) {
+                ++advice.barrierRecords;
+                if (!advised && m_advice.undecided == 0)
+                {
+                    replayed();
+                    return;
+                }
+                const BarrierTouch touch = touchOf();
+                std::optional<std::vector<AdviceShadow>> own = adviseBefore(held, touch, queue, position);
+                if (!judgesBarriers)
+                {
+                    own.reset();
+                }
+                replayed();
+                BarrierSite at{ .call = call, .texture = texture, .index = record };
+                if (own.has_value())
+                {
+                    at.memory = memory(touch);
+                }
+                adviseAfter(held, touch, queue, position, std::move(own), std::move(at), slot);
+            };
             std::visit(
                 [&](const auto& record) {
                     using Record = std::decay_t<decltype(record)>;
                     if constexpr (std::is_same_v<Record, UseEvent>)
                     {
+                        adviseUse(held, record, queue, position);
                         replayUse(held, record, queue, list, position);
+                        if (record.texture.bits != 0)
+                        {
+                            m_advice.see(record.texture, record.range, position);
+                        }
+                        else
+                        {
+                            m_advice.see(record.buffer, record.offset, record.size, position);
+                        }
                     }
                     else if constexpr (std::is_same_v<Record, GlobalBarrier>)
                     {
-                        replayGlobal(record, queue, position);
+                        barrier(
+                            false,
+                            [&] { return touchOf(record); },
+                            [&] { replayGlobal(record, queue, position); },
+                            false,
+                            0,
+                            [](const BarrierTouch&) { return std::string(); }
+                        );
                     }
                     else if constexpr (std::is_same_v<Record, BufferBarrier>)
                     {
-                        replayBuffer(held, record, queue, position);
+                        barrier(
+                            true,
+                            [&] { return touchOf(held, record); },
+                            [&] { replayBuffer(held, record, queue, position); },
+                            false,
+                            buffers++,
+                            [&](const BarrierTouch& touch) {
+                                return std::format("bytes {} to {} of the buffer \"{}\"", touch.begin, touch.end, locate(held, record.buffer)->label);
+                            }
+                        );
+                        m_advice.see(record.buffer, record.offset, record.size, position);
                     }
                     else
                     {
                         static_assert(std::is_same_v<Record, TextureBarrier>, "every kind of tracker event has a replay");
-                        replayTexture(held, record, queue, list, position);
+                        barrier(
+                            record.oldLayout == record.newLayout && record.oldLayout != Layout::Undefined,
+                            [&] { return touchOf(held, record); },
+                            [&] { replayTexture(held, record, queue, list, position); },
+                            true,
+                            textures++,
+                            [&](const BarrierTouch& touch) {
+                                return std::format(
+                                    "mips {} to {} and layers {} to {} of the texture \"{}\"",
+                                    touch.begin,
+                                    touch.end,
+                                    touch.baseLayer,
+                                    touch.layerEnd,
+                                    locate(held, record.texture)->label
+                                );
+                            }
+                        );
+                        m_advice.see(record.texture, record.range, position);
                     }
                 },
                 log.events[index]
             );
         }
+        opaqueBefore(std::numeric_limits<uint64_t>::max());
+        runs.at(log.events.size(), position, independent);
+        advice.runs = runs.runs();
+#endif
     }
 
     void Tracker::wait([[maybe_unused]] const TrackerLock& held, QueueType queue, Fence fence, uint64_t value)
@@ -550,6 +669,8 @@ namespace rojoRHI::core {
             Clock& waited = m_waited[static_cast<size_t>(queue)];
             waited = join(waited, *reached);
         }
+        // The submission's commands and its own position come after every position taken so far on the queue.
+        found->second.noteWait(queue, value, m_positions[static_cast<size_t>(queue)] + 1);
     }
 
     void Tracker::submitted([[maybe_unused]] const TrackerLock& held, QueueType queue)
@@ -650,8 +771,24 @@ namespace rojoRHI::core {
     {
         FenceClocks& clocks = m_fences.try_emplace(fence.bits, initial).first->second;
         clocks.signal(value, runningClock(held, queue));
+        clocks.noteSignalled(queue, m_positions[static_cast<size_t>(queue)], value);
         // Values the CPU has already seen complete order nothing more than the host clock; one stays as their floor.
         clocks.prune(m_host);
+    }
+
+    std::optional<FenceClocks::Signal> Tracker::unorderedSignal([[maybe_unused]] const TrackerLock& held, QueueType queue, Fence fence) const
+    {
+        ROJORHI_INTERNAL_ASSERT(held.owns_lock() && held.mutex() == &m_mutex, "a fence's last signal was read without the tracker's lock");
+        const auto found = m_fences.find(fence.bits);
+        if (found == m_fences.end())
+        {
+            return std::nullopt;
+        }
+        if (found->second.orderedAfterLast(queue, orderedBefore(queue)))
+        {
+            return std::nullopt;
+        }
+        return found->second.lastSignal();
     }
 
     void Tracker::observe([[maybe_unused]] const TrackerLock& held, Fence fence, uint64_t value)
@@ -667,6 +804,7 @@ namespace rojoRHI::core {
         {
             m_host = join(m_host, *reached);
         }
+        found->second.noteObserved(value);
     }
 
     void Tracker::endFrame(const TrackerLock& held, uint64_t frame)
@@ -681,6 +819,9 @@ namespace rojoRHI::core {
             queueName(*open),
             m_submitted[static_cast<size_t>(*open)]
         );
+        // The frame's signal is a graphics queue operation after the frame's submissions on every backend, so it takes its own
+        // position: a CPU that sees the frame retire has seen a later graphics signal than any submission's (VU-rojo-queue-0009).
+        ++m_positions[static_cast<size_t>(QueueType::Graphics)];
         m_frames.insert_or_assign(frame, runningClock(held, QueueType::Graphics));
     }
 
@@ -1696,7 +1837,7 @@ namespace rojoRHI::core {
     void replayListsChecked(
         DeviceCore& core,
         QueueType type,
-        std::span<const CommandList> lists,
+        [[maybe_unused]] std::span<const CommandList> lists,
         std::span<const FenceValue> wait,
         std::span<const FenceValue> signal,
         const TrackerLock& held
@@ -1711,17 +1852,54 @@ namespace rojoRHI::core {
         {
             tracker.wait(held, type, entry.fence, entry.value);
         }
-        for (const CommandList& handle : lists)
+#ifndef NDEBUG
+        tracker.beginAdvice(held, lists.size());
+        for (size_t slot = 0; slot < lists.size(); ++slot)
         {
-            const CommandListCore& list = coreOf(handle);
-            tracker.replay(held, list.trackerLog, type, list.label);
+            const CommandListCore& list = coreOf(lists[slot]);
+            tracker.replay(held, list.trackerLog, type, list.label, slot);
         }
+        // The lists keep their advice until `releaseSubmitted` emits it, after the lock, so the advice path runs no user code
+        // under it.
+        for (AdviceMessage& message : tracker.finishAdvice(held, type))
+        {
+            coreOf(lists[message.slot]).trackerLog.advice.push_back(std::move(message.text));
+        }
+#endif
         tracker.submitted(held, type);
         for (const FenceValue& entry : signal)
         {
             // Under the tracker's lock a submission takes the fences' pool lock, never the other way round.
             uint64_t initial = 0;
+#ifndef NDEBUG
+            const std::optional<FenceClocks::Signal> unordered = tracker.unorderedSignal(held, type, entry.fence);
+            std::string label;
+            core.pool<Fence>().update(entry.fence, [&](FenceRecord& record) {
+                initial = record.initial;
+                if (unordered.has_value())
+                {
+                    label = record.label;
+                }
+            });
+            ROJORHI_VU(
+                !unordered.has_value(),
+                "VU-rojo-queue-0009",
+                "the submission to the {} queue signals {} on the fence \"{}\", whose last signal, value {}, was submitted to the {} queue at "
+                "position {}, but is not ordered after that signal: neither it nor the CPU reached, directly or through other fences, the "
+                "fence's value {} or a value that a later submission to the {} queue signalled; another fence that submission signalled "
+                "does not count, since a submission's signals are not ordered among themselves",
+                queueName(type),
+                entry.value,
+                label,
+                unordered->value,
+                queueName(unordered->queue),
+                unordered->position,
+                unordered->value,
+                queueName(unordered->queue)
+            );
+#else
             core.pool<Fence>().update(entry.fence, [&](FenceRecord& record) { initial = record.initial; });
+#endif
             tracker.signal(held, type, entry.fence, initial, entry.value);
         }
     }

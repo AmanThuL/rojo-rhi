@@ -436,7 +436,7 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc)
+    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // The core checks the surface before anything reads it as a window; the extent comes from the swapchain afterwards.
@@ -458,7 +458,7 @@ namespace rojoRHI {
         return SwapchainImpl::wrap(raw);
     }
 
-    void Device::destroy(Swapchain swapchain)
+    void Device::destroy(Swapchain swapchain) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         SwapchainImpl& target = SwapchainImpl::of(swapchain);
@@ -468,7 +468,7 @@ namespace rojoRHI {
         retireSwapchain(impl, target);
     }
 
-    void Swapchain::resize(Extent2D extent)
+    void Swapchain::resize(Extent2D extent) noexcept
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::resizeSwapchain(impl.core, extent);
@@ -506,7 +506,7 @@ namespace rojoRHI {
         }
     }
 
-    Texture Swapchain::acquire()
+    Texture Swapchain::acquire() noexcept
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::checkAcquireImage(impl.core);
@@ -535,7 +535,7 @@ namespace rojoRHI {
         return core::acquireImage(impl.core, image);
     }
 
-    void Queue::present(Swapchain swapchain)
+    void Queue::present(Swapchain swapchain) noexcept
     {
         QueueImpl& queue = QueueImpl::of(*this);
         SwapchainImpl& target = SwapchainImpl::of(swapchain);

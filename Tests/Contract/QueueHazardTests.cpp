@@ -319,7 +319,7 @@ TEST_CASE("three queues submit while another thread waits on and reads their fen
     SKIP("validation exists only in a Debug build");
 #else
     constexpr uint64_t kRounds = 32;
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     device.beginFrame();
     constexpr std::array<QueueType, 3> kQueues{ QueueType::Graphics, QueueType::Compute, QueueType::Copy };
     std::array<Buffer, 3> sources{};
@@ -530,5 +530,248 @@ TEST_CASE("a buffer is filled on Compute over a placed texture Graphics moved, a
     compute.fillBuffer(buffer, 0, kBytes, 1);
     submitTo(kit.device, compute, QueueType::Compute, moved);
     close(kit);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics after a wait on Compute's value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    device.queue(QueueType::Graphics).submit({}, first, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics after a wait on a second fence signalled after it", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence other = *device.createFence(0, "test.other");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> chained{ FenceValue{ other, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    Queue compute = device.queue(QueueType::Compute);
+    compute.submit({}, {}, first);
+    compute.submit({}, {}, chained);
+    device.queue(QueueType::Graphics).submit({}, chained, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics after the CPU waits on Compute's value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    REQUIRE(device.wait({ fence, 1 }, UINT64_MAX));
+    device.queue(QueueType::Graphics).submit({}, {}, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Copy, then Compute, then Graphics is ordered through a relay of waits", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> one{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> two{ FenceValue{ fence, 2 } };
+    const std::array<FenceValue, 1> three{ FenceValue{ fence, 3 } };
+    device.queue(QueueType::Copy).submit({}, {}, one);
+    device.queue(QueueType::Compute).submit({}, one, two);
+    device.queue(QueueType::Graphics).submit({}, two, three);
+    CHECK(device.wait({ fence, 3 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics after an earlier graphics submission waited", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    Queue graphics = device.queue(QueueType::Graphics);
+    // The wait orders this submission and every later one on the queue.
+    graphics.submit({}, first);
+    graphics.submit({}, {}, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics once completedValue has seen Compute's value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    // completedValue never blocks, so the query repeats until it sees the value or a bounded time passes.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (device.completedValue(fence) < 1 && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::yield();
+    }
+    REQUIRE(device.completedValue(fence) >= 1);
+    device.queue(QueueType::Graphics).submit({}, {}, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a new fence on Graphics carries no signal history of a destroyed fence signalled on Compute", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence old = *device.createFence(0, "test.old");
+    const std::array<FenceValue, 1> signalled{ FenceValue{ old, 1 } };
+    device.queue(QueueType::Compute).submit({}, {}, signalled);
+    REQUIRE(device.wait({ old, 1 }, UINT64_MAX));
+    device.destroy(old);
+    for (uint32_t frame = 0; frame < 4; ++frame)
+    {
+        device.beginFrame();
+        device.endFrame();
+    }
+    // The slot may be reused, but the handle's generation differs, so the new fence's first signal is its first.
+    const Fence fresh = *device.createFence(0, "test.fresh");
+    const std::array<FenceValue, 1> first{ FenceValue{ fresh, 1 } };
+    device.queue(QueueType::Graphics).submit({}, {}, first);
+    CHECK(device.wait({ fresh, 1 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute is signalled on Graphics through a Copy submission that waited on its own value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence relay = *device.createFence(0, "test.relay");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> relayed{ FenceValue{ relay, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    device.queue(QueueType::Copy).submit({}, first, relayed);
+    device.queue(QueueType::Graphics).submit({}, relayed, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled on Compute with a sibling is signalled on Graphics after a later Compute submission's value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence sibling = *device.createFence(0, "test.sibling");
+    const std::array<FenceValue, 2> both{ FenceValue{ sibling, 1 }, FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> later{ FenceValue{ sibling, 2 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    Queue compute = device.queue(QueueType::Compute);
+    compute.submit({}, {}, both);
+    // The later submission's signals follow every signal of the earlier one on the queue.
+    compute.submit({}, {}, later);
+    device.queue(QueueType::Graphics).submit({}, later, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a fence signalled last in a retired frame on Graphics is signalled on Compute with no other graphics work", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.beginFrame();
+    device.queue(QueueType::Graphics).submit({}, {}, first);
+    device.endFrame();
+    // Three frames in flight: the fourth beginFrame retires the first, whose frame signal follows the fence's on Graphics.
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        device.beginFrame();
+        device.endFrame();
+    }
+    device.queue(QueueType::Compute).submit({}, {}, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a wait below the last value of a fence that skipped values is on its own value", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const std::array<FenceValue, 1> two{ FenceValue{ fence, 2 } };
+    const std::array<FenceValue, 1> one{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> three{ FenceValue{ fence, 3 } };
+    // Only the signal of 2 reaches 1, so a wait on 1 follows it, as a wait on 2 would.
+    device.queue(QueueType::Compute).submit({}, {}, two);
+    device.queue(QueueType::Graphics).submit({}, one, three);
+    CHECK(device.wait({ fence, 3 }, UINT64_MAX));
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("a second Copy wait on a fence's own value keeps the first relay's order", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
+    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence relay = *device.createFence(0, "test.relay");
+    const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
+    const std::array<FenceValue, 1> relayed{ FenceValue{ relay, 1 } };
+    const std::array<FenceValue, 1> relayedAgain{ FenceValue{ relay, 2 } };
+    const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
+    device.queue(QueueType::Compute).submit({}, {}, first);
+    Queue copy = device.queue(QueueType::Copy);
+    copy.submit({}, first, relayed);
+    copy.submit({}, first, relayedAgain);
+    // The first relay already follows the fence's value; the second wait does not move that.
+    device.queue(QueueType::Graphics).submit({}, relayed, second);
+    CHECK(device.wait({ fence, 2 }, UINT64_MAX));
+    destroyDevice(device);
 #endif
 }

@@ -73,7 +73,7 @@ TEST_CASE("the render encoder has every stage the lowering assumes", "[metal4]")
     CHECK((metal4::kRenderStages & metal4::kComputeStages) == 0);
     // A clear by load action is copy work in the fragment stage.
     CHECK((metal4::metalStages(Stage::Copy) & metal4::kRenderStages) == MTL::StageFragment);
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -97,7 +97,7 @@ TEST_CASE("the render encoder has every stage the lowering assumes", "[metal4]")
 
 TEST_CASE("a clear of many subresources emits a pending barrier's render part once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 }, 2, 2);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -117,7 +117,7 @@ TEST_CASE("a clear of many subresources emits a pending barrier's render part on
 
 TEST_CASE("a render-target clear opens one render encoder per subresource and closes the compute encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     const Texture array = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 16, 16, 1 }, 3, 4);
@@ -151,7 +151,7 @@ TEST_CASE("a render-target clear opens one render encoder per subresource and cl
 
 TEST_CASE("a Storage-only clear dispatches one kernel per mip on the compute encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const metal4::Kernels& kernels = DeviceImpl::of(device).kernels;
     const Texture array = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::Storage, { 16, 16, 1 }, 3, 2);
     const Texture volume = makeTexture(device, TextureType::Tex3D, Format::R32Float, TextureUsage::Storage, { 8, 8, 4 }, 2);
@@ -179,9 +179,30 @@ TEST_CASE("a Storage-only clear dispatches one kernel per mip on the compute enc
     destroyDevice(device);
 }
 
+TEST_CASE("a Storage-only clear of an unsigned-integer format takes the unsigned kernel of its type", "[metal4]")
+{
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    const metal4::Kernels& kernels = DeviceImpl::of(device).kernels;
+    const Texture plain = makeTexture(device, TextureType::Tex2D, Format::R32Uint, TextureUsage::Storage, { 16, 16, 1 }, 1);
+    const Texture cube = makeTexture(device, TextureType::Cube, Format::RGBA16Uint, TextureUsage::Storage, { 8, 8, 1 }, 1, 6);
+    const Texture floats = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::Storage, { 16, 16, 1 }, 1);
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    list.clearTexture(plain, {}, ClearValue{ .colorUint = { 0xFFFF'FFFFu, 0, 0, 0 } });
+    CHECK(encodersOf(list).kernelPipeline() == kernels.clearUint[static_cast<size_t>(metal4::ClearKernel::Tex2D)]);
+    list.clearTexture(cube, {}, ClearValue{ .colorUint = { 1, 2, 3, 65'535 } });
+    CHECK(encodersOf(list).kernelPipeline() == kernels.clearUint[static_cast<size_t>(metal4::ClearKernel::Cube)]);
+    list.clearTexture(floats, {}, ClearValue{ .color = { 1.0f, 0.0f, 0.0f, 1.0f }, .colorUint = { 9, 9, 9, 9 } });
+    CHECK(encodersOf(list).kernelPipeline() == kernels.clear[static_cast<size_t>(metal4::ClearKernel::Tex2D)]);
+    CHECK(countsOf(list).encodersOpened == 1);
+    list.end();
+    submitAndWait(device, std::array{ list });
+    destroyDevice(device);
+}
+
 TEST_CASE("a clear's render encoder emits the render part of a pending barrier and leaves none at end", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer b = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.b" });
     const Texture target = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 });
     device.beginFrame();
@@ -211,7 +232,7 @@ TEST_CASE("a clear's render encoder emits the render part of a pending barrier a
 
 TEST_CASE("a D32FloatS8 clear runs under the validation layer with depth and stencil attachments", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture depthStencil = makeTexture(device, TextureType::Tex2DArray, Format::D32FloatS8, TextureUsage::DepthStencil, { 16, 16, 1 }, 2, 2);
     const Texture depth = makeTexture(device, TextureType::Cube, Format::D32Float, TextureUsage::DepthStencil, { 8, 8, 1 }, 1, 6);
     const Texture multisample = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 }, 1, 2, 4);
@@ -229,13 +250,17 @@ TEST_CASE("a D32FloatS8 clear runs under the validation layer with depth and ste
     destroyDevice(device);
 }
 
-TEST_CASE("the kernel set holds one clear pipeline per Storage texture type, from at most three functions", "[metal4]")
+TEST_CASE("the kernel set holds a float and an unsigned clear pipeline per Storage texture type, from at most six functions", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const metal4::Kernels& kernels = DeviceImpl::of(device).kernels;
     constexpr std::array<const char*, metal4::kClearKernelCount> kLabels{
         "rojorhi.kernel.clear.1D", "rojorhi.kernel.clear.1DArray", "rojorhi.kernel.clear.2D",        "rojorhi.kernel.clear.2DArray",
         "rojorhi.kernel.clear.3D", "rojorhi.kernel.clear.Cube",    "rojorhi.kernel.clear.CubeArray",
+    };
+    constexpr std::array<const char*, metal4::kClearKernelCount> kUintLabels{
+        "rojorhi.kernel.clearUint.1D", "rojorhi.kernel.clearUint.1DArray", "rojorhi.kernel.clearUint.2D",        "rojorhi.kernel.clearUint.2DArray",
+        "rojorhi.kernel.clearUint.3D", "rojorhi.kernel.clearUint.Cube",    "rojorhi.kernel.clearUint.CubeArray",
     };
     std::set<const MTL::ComputePipelineState*> distinct{ kernels.fill };
     {
@@ -245,10 +270,13 @@ TEST_CASE("the kernel set holds one clear pipeline per Storage texture type, fro
         {
             CAPTURE(i);
             REQUIRE(kernels.clear[i] != nullptr);
+            REQUIRE(kernels.clearUint[i] != nullptr);
             CHECK(metal4::toStdString(kernels.clear[i]->label()) == kLabels[i]);
+            CHECK(metal4::toStdString(kernels.clearUint[i]->label()) == kUintLabels[i]);
             distinct.insert(kernels.clear[i]);
+            distinct.insert(kernels.clearUint[i]);
         }
-        CHECK(distinct.size() == 1 + metal4::kClearKernelCount);
+        CHECK(distinct.size() == 1 + 2 * metal4::kClearKernelCount);
         const NS::Array* names = kernels.library->functionNames();
         size_t clearFunctions = 0;
         for (NS::UInteger i = 0; i < names->count(); ++i)
@@ -258,8 +286,8 @@ TEST_CASE("the kernel set holds one clear pipeline per Storage texture type, fro
                 ++clearFunctions;
             }
         }
-        CHECK(clearFunctions >= 1);
-        CHECK(clearFunctions <= 3);
+        CHECK(clearFunctions >= 2);
+        CHECK(clearFunctions <= 6);
     }
     CHECK(metal4::clearKernelOf(MTL::TextureType1D) == metal4::ClearKernel::Tex1D);
     CHECK(metal4::clearKernelOf(MTL::TextureType1DArray) == metal4::ClearKernel::Tex1DArray);

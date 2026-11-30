@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -94,12 +95,13 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    CommandList Device::acquireCommandList(QueueType type, std::string_view label)
+    CommandList Device::acquireCommandList(QueueType type, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkAcquire(impl.core);
         ListPool& pool = impl.listPools[impl.core.frameNumber() % impl.core.framesInFlight()];
         CommandListImpl* list = nullptr;
+        std::string refused;
         {
             std::lock_guard lock(pool.mutex);
             if (pool.used == pool.lists.size())
@@ -113,15 +115,27 @@ namespace rojoRHI {
                     );
                     !made)
                 {
-                    ROJORHI_LOG_FATAL("acquireCommandList on device \"{}\": {}", impl.core.label(), made.error().message);
-                    std::abort();
+                    refused = std::move(made.error().message);
                 }
-                created->draw.zeroRecord = zeroRecord;
-                created->draw.tableDrawRecord = zeroRecord;
-                core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, 4);
-                pool.lists.push_back(std::move(created));
+                else
+                {
+                    created->draw.zeroRecord = zeroRecord;
+                    created->draw.tableDrawRecord = zeroRecord;
+                    core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, 4);
+                    pool.lists.push_back(std::move(created));
+                }
             }
-            list = pool.lists[pool.used++].get();
+            if (refused.empty())
+            {
+                list = pool.lists[pool.used++].get();
+            }
+        }
+        if (!refused.empty())
+        {
+            // After the pool's lock: the fatal message reaches the application's callback, which may take a lock of its own
+            // that a thread waiting on this pool holds.
+            ROJORHI_LOG_FATAL("acquireCommandList on device \"{}\": {}", impl.core.label(), refused);
+            std::abort();
         }
         core::beginList(list->core, impl.core, type, label);
         metal4::ListState& state = list->state;
@@ -186,7 +200,7 @@ namespace rojoRHI {
         return CommandListImpl::wrap(list);
     }
 
-    void CommandList::end()
+    void CommandList::end() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         // The core's checks run before any native call.
@@ -203,7 +217,7 @@ namespace rojoRHI {
         core::noteNativeCall(list.core);
     }
 
-    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment)
+    Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
         // Only a list with no page, or a full one, takes the arena's lock to claim a page (ADR 0041).
@@ -212,7 +226,7 @@ namespace rojoRHI {
         return Addr{ static_cast<uint32_t>(place.address), static_cast<uint32_t>(place.address >> 32) };
     }
 
-    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses)
+    void CommandList::declareAccessChecked(std::span<const ResourceAccess> accesses) noexcept
     {
         // A record for the validation tracker only: no native call.
         core::declareAccess(CommandListImpl::of(*this).core, accesses);

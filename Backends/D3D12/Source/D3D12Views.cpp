@@ -284,7 +284,7 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc)
+    Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const core::TextureRecord& record = core::checkView(impl.core, texture, desc);
@@ -301,7 +301,7 @@ namespace rojoRHI {
         return index;
     }
 
-    void Device::writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc)
+    void Device::writeView(IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const core::TextureRecord& record = core::checkViewWrite(impl.core, range, index, texture, desc);
@@ -316,17 +316,17 @@ namespace rojoRHI {
         writeTextureView(impl, range.base + index, resource, record, desc);
     }
 
-    void Device::destroy(ViewIndex view)
+    void Device::destroy(ViewIndex view) noexcept
     {
         core::destroyView(DeviceImpl::of(*this).core, view);
     }
 
-    Result<IndexRange> Device::reserveViews(uint32_t count)
+    Result<IndexRange> Device::reserveViews(uint32_t count) noexcept
     {
         return core::reserveViews(DeviceImpl::of(*this).core, count);
     }
 
-    Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc)
+    Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkSampler(impl.core, desc);
@@ -341,7 +341,7 @@ namespace rojoRHI {
         return index;
     }
 
-    void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc)
+    void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkSamplerWrite(impl.core, range, index, desc);
@@ -354,17 +354,17 @@ namespace rojoRHI {
         impl.device()->CreateSampler(&sampler, impl.descriptors.samplerCpu(range.base + index));
     }
 
-    void Device::destroy(SamplerIndex sampler)
+    void Device::destroy(SamplerIndex sampler) noexcept
     {
         core::destroySampler(DeviceImpl::of(*this).core, sampler);
     }
 
-    Result<IndexRange> Device::reserveSamplers(uint32_t count)
+    Result<IndexRange> Device::reserveSamplers(uint32_t count) noexcept
     {
         return core::reserveSamplers(DeviceImpl::of(*this).core, count);
     }
 
-    void Device::release(IndexRange range)
+    void Device::release(IndexRange range) noexcept
     {
         core::releaseRange(DeviceImpl::of(*this).core, range);
     }

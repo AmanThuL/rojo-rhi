@@ -123,6 +123,48 @@ TEST_CASE("values the host clock covers collapse into a floor that orders what t
     CHECK(fence.reached(1) == core::Clock{ 4, 0, 0 });
 }
 
+TEST_CASE("a fence keeps the queue and position of its last signal through pruning", "[core]")
+{
+    core::FenceClocks fence(0);
+    CHECK_FALSE(fence.lastSignal().has_value());
+    fence.signal(1, core::Clock{ 1, 0, 0 });
+    fence.noteSignalled(QueueType::Graphics, 1, 1);
+    fence.signal(2, core::Clock{ 1, 4, 0 });
+    fence.noteSignalled(QueueType::Compute, 4, 2);
+    fence.prune(core::Clock{ 9, 9, 9 });
+    REQUIRE(fence.lastSignal().has_value());
+    CHECK(fence.lastSignal()->queue == QueueType::Compute);
+    CHECK(fence.lastSignal()->position == 4);
+    CHECK(fence.lastSignal()->value == 2);
+}
+
+TEST_CASE("a signal is ordered after the last only through the fence's own value or a later submission on its queue", "[core]")
+{
+    // Compute's submission at position 3 signalled the fence's value 1 and a sibling fence together.
+    core::FenceClocks fence(0);
+    fence.signal(1, core::Clock{ 0, 3, 0 });
+    fence.noteSignalled(QueueType::Compute, 3, 1);
+    // A sibling's value carries the same position, which orders nothing for this fence.
+    CHECK_FALSE(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 3, 0 }));
+    // A value a later Compute submission signalled does.
+    CHECK(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 4, 0 }));
+    // A signal from Compute itself is in queue order.
+    CHECK(fence.orderedAfterLast(QueueType::Compute, core::Clock{}));
+    // A Copy submission at position 7 waits on the fence's own value: Graphics is ordered once its clock covers that.
+    fence.noteWait(QueueType::Copy, 1, 7);
+    CHECK_FALSE(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 3, 6 }));
+    CHECK(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 3, 7 }));
+    // A wait on Graphics itself, or the CPU's observation, orders every later graphics submission.
+    fence.noteWait(QueueType::Graphics, 1, 2);
+    CHECK(fence.orderedAfterLast(QueueType::Graphics, core::Clock{}));
+    fence.noteSignalled(QueueType::Compute, 5, 2);
+    CHECK_FALSE(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 5, 0 }));
+    fence.noteWait(QueueType::Graphics, 1, 9);
+    CHECK_FALSE(fence.orderedAfterLast(QueueType::Graphics, core::Clock{ 0, 5, 0 }));
+    fence.noteObserved(2);
+    CHECK(fence.orderedAfterLast(QueueType::Graphics, core::Clock{}));
+}
+
 TEST_CASE("pruning keeps a value whose stored meet the host clock does not cover", "[core]")
 {
     // The meet of value 1 takes in value 2's clock, so it rises along the list and pruning stops at the first uncovered one.

@@ -137,7 +137,7 @@ TEST_CASE("a partial unmap leaves the other tiles mapped", "[core]")
 
 TEST_CASE("a texture record with a measured tile shape reports it unchanged", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = measuredTexture(device);
     CHECK(sameShape(core::tileShape(core::coreOf(device), texture), kMeasuredShape));
     // A heap of exactly the measured tail holds it.
@@ -151,7 +151,7 @@ TEST_CASE("a texture record with a measured tile shape reports it unchanged", "[
 TEST_CASE("VU-rojo-sparse-0008 a measured tail of two tiles does not fit the last tile of a heap", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0008", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const Texture texture = measuredTexture(device);
         const Heap heap = *device.createHeap({ .size = kMeasuredShape.mipTailBytes, .memory = Memory::Gpu });
         device.queue(QueueType::Graphics).mapTiles(std::array{ measuredTail(texture, heap, kMeasuredShape.bytes) });

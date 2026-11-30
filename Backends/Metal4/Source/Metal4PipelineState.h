@@ -24,6 +24,10 @@ namespace rojoRHI::metal4 {
     {
         core::PipelineKind kind = core::PipelineKind::Graphics;
         bool mesh = false;
+        // As `core::PipelineRecord::readsDrawId`: a draw under a pipeline that reads none writes no record to the table.
+        bool readsDrawId = true;
+        // An entry uses one of `buffer(0)` to `buffer(3)`: a draw under a pipeline that uses none binds no table.
+        bool usesTable = true;
         MTL::RenderPipelineState* render = nullptr;          // +1; null for compute.
         MTL::ComputePipelineState* compute = nullptr;        // +1; null for graphics.
         MTL::DepthStencilState* depthStencil = nullptr;      // Shared through the device cache, not owned; null when nothing is tested.

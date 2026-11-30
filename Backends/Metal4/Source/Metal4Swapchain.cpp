@@ -120,7 +120,8 @@ namespace rojoRHI {
         }
 
         // The count changes under the mutex, so a waiter cannot miss the notification.
-        void lowerPending(metal4::PresentLatency& latency)
+        // Called from Metal's presented handler, so `noexcept` (ADR 0054).
+        void lowerPending(metal4::PresentLatency& latency) noexcept
         {
             {
                 std::lock_guard lock(latency.mutex);
@@ -158,7 +159,7 @@ namespace rojoRHI {
             // The handler shares the counter, so it may run after the swapchain is freed.
             std::shared_ptr<PresentLatency> latency = swapchain.native.latency;
             latency->count.fetch_add(1, std::memory_order_relaxed);
-            drawable->addPresentedHandler(MTL::DrawablePresentedHandlerFunction([latency](MTL::Drawable*) { lowerPending(*latency); }));
+            drawable->addPresentedHandler(MTL::DrawablePresentedHandlerFunction([latency](MTL::Drawable*) noexcept { lowerPending(*latency); }));
             drawable->present();
             core::DeviceCounts::add(device.core.counts().nativeHostCalls);
             drawable->release();
@@ -178,7 +179,7 @@ namespace rojoRHI {
         return swapchain;
     }
 
-    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc)
+    Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // The core checks the surface before anything reads it as a layer; the extent comes from the layer afterwards.
@@ -220,7 +221,7 @@ namespace rojoRHI {
         return SwapchainImpl::wrap(raw);
     }
 
-    void Swapchain::resize(Extent2D extent)
+    void Swapchain::resize(Extent2D extent) noexcept
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::resizeSwapchain(impl.core, extent);
@@ -238,7 +239,7 @@ namespace rojoRHI {
         impl.native.layer->setDrawableSize(CGSize{ static_cast<CGFloat>(extent.width), static_cast<CGFloat>(extent.height) });
     }
 
-    Texture Swapchain::acquire()
+    Texture Swapchain::acquire() noexcept
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::checkAcquireImage(impl.core);
@@ -270,7 +271,7 @@ namespace rojoRHI {
         return image;
     }
 
-    void Device::destroy(Swapchain swapchain)
+    void Device::destroy(Swapchain swapchain) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         SwapchainImpl& target = SwapchainImpl::of(swapchain);

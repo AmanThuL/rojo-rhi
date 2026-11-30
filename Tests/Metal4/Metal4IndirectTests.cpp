@@ -106,11 +106,13 @@ namespace {
         return uint64_t{ address.lo } | uint64_t{ address.hi } << 32;
     }
 
+    // The oracle's vertex entry reads drawId, so each draw under it binds the record it reads (chapter 05 part 4).
     Pipeline vertexPipeline(Device device, ShaderLibrary library)
     {
         const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
         return *device.createPipeline(
-            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+            GraphicsPipelineDesc{
+                .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.pipeline" }
         );
     }
 
@@ -131,7 +133,7 @@ namespace {
     {
         explicit Fixture(Device created) : device(created)
         {
-            const std::vector<std::byte> blob = test::standardLibrary();
+            const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
             library = *device.loadShaderLibrary(blob, "test.library");
             pipeline = vertexPipeline(device, library);
             other = vertexPipeline(device, library);
@@ -498,7 +500,7 @@ TEST_CASE("a lone record with no count after a direct draw does not split the pa
 
 TEST_CASE("a list acquired again keeps the record its last recording left bound until its first direct draw", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     // What the pass's first direct draw costs on a new list, whose table holds the zero record, and on one acquired again.
@@ -631,7 +633,7 @@ TEST_CASE("a counted draw after a scope opened in the pass splits it and the res
 
 TEST_CASE("ICBs are made once per list and reused when its slot comes round; a larger maxCount replaces one", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     std::vector<const MTL::IndirectCommandBuffer*> first;
@@ -687,7 +689,7 @@ TEST_CASE("ICBs are made once per list and reused when its slot comes round; a l
 
 TEST_CASE("a list's indirect command buffers join the device's residency set at submission, and a replaced one leaves it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     metal4::Residency& residency = DeviceImpl::of(device).residency;

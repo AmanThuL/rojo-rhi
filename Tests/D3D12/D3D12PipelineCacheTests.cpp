@@ -238,14 +238,14 @@ namespace {
         return std::move(*data);
     }
 
-    Device deviceWith(std::span<const std::byte> blob, std::vector<MessageSeverity>& messages)
+    Device deviceWith(std::span<const std::byte> blob, std::vector<MessageSeverity>& messages, bool recordsPipelines = true)
     {
         {
             const std::lock_guard lock(gMessageMutex);
             gMessages.clear();
         }
         setMessageCallback(collectMessage, nullptr);
-        Result<Device> device = createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCache = blob });
+        Result<Device> device = createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCache = blob, .pipelineCacheData = recordsPipelines });
         setMessageCallback(nullptr, nullptr);
         INFO((device ? std::string() : device.error().message));
         REQUIRE(device.has_value());
@@ -433,7 +433,7 @@ TEST_CASE("meshOutputTopology reads the mesh output topology from PSV0 and is Un
     CHECK(d3d12::meshOutputTopology(magic) == d3d12::MeshTopology::Unknown);
 }
 
-TEST_CASE("the packaged mesh entry declares triangles and its amplification entry no mesh output", "[d3d12]")
+TEST_CASE("the packaged mesh entries declare triangles and the amplification entry no mesh output", "[d3d12]")
 {
     REQUIRE(kD3D12LibrariesBuilt);
     const std::vector<std::byte> blob = test::shaderLibraryFile("AbiMesh");
@@ -443,7 +443,7 @@ TEST_CASE("the packaged mesh entry declares triangles and its amplification entr
     for (const d3d12::LibraryEntry& entry : header->entries)
     {
         INFO(entry.name);
-        if (entry.name == "meshMain")
+        if (entry.name == "meshMain" || entry.name == "meshPortableMain")
         {
             CHECK(d3d12::meshOutputTopology(entry.dxil) == d3d12::MeshTopology::Triangle);
             ++checked;
@@ -454,7 +454,7 @@ TEST_CASE("the packaged mesh entry declares triangles and its amplification entr
             ++checked;
         }
     }
-    CHECK(checked == 2);
+    CHECK(checked == 3);
 }
 
 TEST_CASE("a second device loaded from pipelineCacheData hits every pipeline the first created", "[d3d12]")
@@ -496,6 +496,43 @@ TEST_CASE("a second device loaded from pipelineCacheData hits every pipeline the
     const Counters counters = second.counters();
     CHECK(counters.pipelinesCreated == 3);
     CHECK(counters.pipelineCacheMisses == 0);
+    destroyDevice(second);
+}
+
+TEST_CASE("a device with pipelineCacheData cleared hits a loaded library and stores nothing it compiles", "[d3d12]")
+{
+    REQUIRE(kD3D12LibrariesBuilt);
+    std::vector<MessageSeverity> messages;
+    Device first = deviceWith({}, messages);
+    const ShaderLibrary library = loadStandard(first);
+    createRender(first, library);
+    createCompute(first, library);
+    const std::vector<std::byte> blob = harvest(first);
+    destroyDevice(first);
+    // A runtime without pipeline libraries (DXGI_ERROR_UNSUPPORTED) exports `library 0`, and then nothing is a hit.
+    if (headerOf(blob).first[3] == "library 0")
+    {
+        SKIP("the runtime supports no pipeline library, so a loaded library has nothing to serve");
+    }
+
+    Device second = deviceWith(blob, messages, false);
+    CHECK(messages.empty());
+    const ShaderLibrary again = loadStandard(second);
+    const auto hitOf = [&second](auto create) {
+        const uint64_t before = second.counters().pipelineCacheHits;
+        create();
+        return second.counters().pipelineCacheHits - before;
+    };
+    // The library made from the blob still serves its pipelines (chapter 02).
+    CHECK(hitOf([&] { createRender(second, again); }) == 1);
+    CHECK(hitOf([&] { createCompute(second, again); }) == 1);
+    // A pipeline the device compiles is not stored, so a second creation of it compiles again.
+    CHECK(hitOf([&] { createMesh(second); }) == 0);
+    CHECK(hitOf([&] { createMesh(second); }) == 0);
+    CHECK(second.counters().pipelineCacheMisses == 2);
+    const Result<std::vector<std::byte>> data = second.pipelineCacheData();
+    REQUIRE(data.has_value());
+    CHECK(data->empty());
     destroyDevice(second);
 }
 

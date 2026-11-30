@@ -72,8 +72,13 @@
 //                  HLSL    the root constant `b1`
 //                  SPIR-V  offset 0 of record `DrawIndex`, from the record base and stride in the push data;
 //                          the push data is {root Addr, record Addr, record stride}
-//   multisample    `texture2DMS` and `texture2DMSArray` compile everywhere, but the pinned Slang lowers their
-//                  Metal `Load` and `GetDimensions` to MSL the Metal compiler rejects, so Metal cannot read them
+//   readSample,    Metal   `read(uint2, uint)` and `read(uint2, uint, uint)` on the `texture2d_ms` types, narrowed
+//   multisampleSize        to T's width by `$z`; `get_width()`, `get_height()`, `get_num_samples()` and
+//                          `get_array_size()`, written as `__intrinsic_asm` because the pinned Slang lowers `Load`
+//                          with a signed coordinate and `GetDimensions` with a level argument, both of which the
+//                          Metal compiler rejects
+//                  HLSL    `Load(int2, int)` and `Load(int3, int)`; `GetDimensions` with its sample-count output
+//                  SPIR-V  `OpImageFetch` with the `Sample` operand; `OpImageQuerySize` and `OpImageQuerySamples`
 //   target macro   the build passes exactly one of ROJORHI_TARGET_METAL, ROJORHI_TARGET_SPIRV and
 //                  ROJORHI_TARGET_HLSL (HLSL also for DXIL); the `#error`s above fail a compile with none or
 //                  several. Each target's declarations are under its own `#if`, so no target sees another's
@@ -274,6 +279,63 @@ namespace rojoRHI
     public Texture2DMSArray<T> texture2DMSArray<T : ITexelElement = float4>(uint view)
     {
         return viewAt<Texture2DMSArray<T>>(view);
+    }
+
+    // Sample `sample` of the texel at `coord`. Metal reads through the texture's own `read`, which takes unsigned
+    // arguments and returns four components; `$z` appends the swizzle that narrows them to T's width.
+    [ForceInline]
+    public T readSample<T : ITexelElement>(Texture2DMS<T> texture, uint2 coord, uint sample)
+    {
+        __target_switch
+        {
+        case metal:
+            __intrinsic_asm "$0.read($1, $2)$z";
+        default:
+            return texture.Load(int2(coord), int(sample));
+        }
+    }
+
+    // Sample `sample` of the texel at `coord` in layer `layer`.
+    [ForceInline]
+    public T readSample<T : ITexelElement>(Texture2DMSArray<T> texture, uint2 coord, uint layer, uint sample)
+    {
+        __target_switch
+        {
+        case metal:
+            __intrinsic_asm "$0.read($1, $2, $3)$z";
+        default:
+            return texture.Load(int3(int2(coord), int(layer)), int(sample));
+        }
+    }
+
+    // Width, height and sample count. Metal calls the multisample getters, which take no level.
+    [ForceInline]
+    public uint3 multisampleSize<T : ITexelElement>(Texture2DMS<T> texture)
+    {
+        __target_switch
+        {
+        case metal:
+            __intrinsic_asm "uint3($0.get_width(), $0.get_height(), $0.get_num_samples())";
+        default:
+            uint width, height, samples;
+            texture.GetDimensions(width, height, samples);
+            return uint3(width, height, samples);
+        }
+    }
+
+    // Width, height, layer count and sample count, in the order of HLSL's `GetDimensions`.
+    [ForceInline]
+    public uint4 multisampleSize<T : ITexelElement>(Texture2DMSArray<T> texture)
+    {
+        __target_switch
+        {
+        case metal:
+            __intrinsic_asm "uint4($0.get_width(), $0.get_height(), $0.get_array_size(), $0.get_num_samples())";
+        default:
+            uint width, height, layers, samples;
+            texture.GetDimensions(width, height, layers, samples);
+            return uint4(width, height, layers, samples);
+        }
     }
 
     public Texture3D<T> texture3D<T : ITexelElement = float4>(uint view)

@@ -329,6 +329,31 @@ TEST_CASE("frame data addresses name the arena page's raw view", "[d3d12]")
     destroyDevice(*created);
 }
 
+// The benchmark harness sees R only through the interface, so it ties N's frame data to R's through this capability; this
+// case ties the capability to the page itself (#457).
+TEST_CASE("a frame-arena page is in the GPU upload heap exactly when upload memory is device-local", "[d3d12]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    DeviceImpl& impl = DeviceImpl::of(*created);
+    created->beginFrame();
+    CommandList list = created->acquireCommandList(QueueType::Graphics, "test.list");
+    const std::vector<std::byte> bytes = pattern(16, 13);
+    const Addr address = list.uploadFrameData(bytes);
+    const d3d12::BufferPayload* page = impl.directory.find(address.lo);
+    REQUIRE(page != nullptr);
+    D3D12_HEAP_PROPERTIES properties{};
+    D3D12_HEAP_FLAGS flags = D3D12_HEAP_FLAG_NONE;
+    REQUIRE(SUCCEEDED(page->resource->GetHeapProperties(&properties, &flags)));
+    const D3D12_HEAP_TYPE expected = created->capabilities().uploadInDeviceMemory ? D3D12_HEAP_TYPE_GPU_UPLOAD : D3D12_HEAP_TYPE_UPLOAD;
+    CHECK(properties.Type == expected);
+    list.end();
+    const std::array<CommandList, 1> lists = { list };
+    created->queue(QueueType::Graphics).submit(lists);
+    created->endFrame();
+    destroyDevice(*created);
+}
+
 TEST_CASE("a buffer creation counts its raw views as descriptor writes", "[d3d12]")
 {
     Result<Device> created = createDevice();

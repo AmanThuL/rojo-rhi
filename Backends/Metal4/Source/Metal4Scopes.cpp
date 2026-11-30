@@ -19,7 +19,7 @@
 #include <string_view>
 
 namespace rojoRHI {
-    void CommandList::beginScope(std::string_view label)
+    void CommandList::beginScope(std::string_view label) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::beginScope(list.core, label);
@@ -65,7 +65,7 @@ namespace rojoRHI {
         metal4::writeBetweenEncoders(list, pair);
     }
 
-    void CommandList::endScope()
+    void CommandList::endScope() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::endScope(list.core);

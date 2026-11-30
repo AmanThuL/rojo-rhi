@@ -36,7 +36,7 @@ namespace {
 TEST_CASE("VU-rojo-sparse-0001 the tile shape of a texture without Sparse usage is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.tileShape(plainTexture(device));
     });
 }
@@ -44,7 +44,7 @@ TEST_CASE("VU-rojo-sparse-0001 the tile shape of a texture without Sparse usage 
 TEST_CASE("VU-rojo-sparse-0001 the tile shape of a buffer without Sparse usage is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0001", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.tileShape(*device.createBuffer(BufferDesc{ .size = 65536, .memory = Memory::Gpu }));
     });
 }
@@ -52,7 +52,7 @@ TEST_CASE("VU-rojo-sparse-0001 the tile shape of a buffer without Sparse usage i
 TEST_CASE("VU-rojo-present-0012 the tile shape of a swapchain image is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
         device.beginFrame();
         (void)device.tileShape(swapchain.acquire());

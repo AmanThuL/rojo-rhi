@@ -24,6 +24,9 @@ namespace rojoRHI::test {
     // that no valid-usage rule raises, such as one a native layer's error message causes. Release builds skip the case.
     void expectAbort(std::string_view marker, const std::function<void()>& body);
 
+    // As `expectAbort`, and `forbidden` appears nowhere in the captured text.
+    void expectAbortWithout(std::string_view marker, std::string_view forbidden, const std::function<void()>& body);
+
     // No variable is a parent, exactly "1" is a child and any other value is invalid, because a child spawned from such a
     // parent could not tell itself apart.
     enum class DeathRole
@@ -85,3 +88,5 @@ namespace rojoRHI::test {
 #define ROJORHI_EXPECT_DEATH(id, ...) ::rojoRHI::test::expectDeath(id, __VA_ARGS__)
 
 #define ROJORHI_EXPECT_ABORT(marker, ...) ::rojoRHI::test::expectAbort(marker, __VA_ARGS__)
+
+#define ROJORHI_EXPECT_ABORT_WITHOUT(marker, forbidden, ...) ::rojoRHI::test::expectAbortWithout(marker, forbidden, __VA_ARGS__)

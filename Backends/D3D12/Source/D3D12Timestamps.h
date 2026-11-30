@@ -6,12 +6,14 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Core/ScopeClock.h"
 #include "Core/ScopeRecord.h"
 #include "D3D12Common.h"
 
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -41,6 +43,8 @@ namespace rojoRHI::d3d12 {
 
       private:
         std::array<double, 3> m_frequency = {}; // Indexed by `QueueType`; 0 for a queue that writes none.
+        // One time base for each queue type's begin times, used under the scope log's lock.
+        std::array<core::ScopeClock, 3> m_clocks;
         uint64_t m_warnedFrame = 0;
     };
 
@@ -109,9 +113,11 @@ namespace rojoRHI::d3d12 {
         // read the last recording's ticks, so the heaps are free to release from here on.
         void reset();
 
-        // Zero when the end precedes the begin or the frequency is zero. Reads the heaps of the recording that claimed
+        // The pair's ticks; `std::nullopt` when the end precedes the begin. Reads the heaps of the recording that claimed
         // `pair`, which the next recording of the list may release.
-        double milliseconds(uint32_t pair, double frequency) const;
+        std::optional<core::ScopeTicks> ticks(uint32_t pair) const;
+        // The pair's begin tick alone, for the queue's base; `std::nullopt` only when the heap is out of range.
+        std::optional<uint64_t> begin(uint32_t pair) const;
     };
 
     // One `ResolveQueryData` per query heap the recording used, counted as one native call each; nothing without timed

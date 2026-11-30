@@ -185,10 +185,11 @@ namespace rojoRHI {
                 params.output = base + kRecordOffset;
                 kernel = indexed ? impl.kernels.writeIndexed : impl.kernels.writeDraw;
                 command.kind = indexed ? metal4::PrefixKind::IndexedIndirect : metal4::PrefixKind::DrawIndirect;
-                command.indirect = metal4::PrefixIndirect{ .drawRecord = counted.records,
+                command.indirect = metal4::PrefixIndirect{ .drawRecord = draw.pipeline->readsDrawId ? counted.records : 0,
                                                            .record = base + kRecordOffset,
                                                            .primitive = draw.topology,
                                                            .indexType = counted.indexType,
+                                                           .usesTable = draw.pipeline->usesTable,
                                                            .indices = params.indices,
                                                            .indexLength = indexed ? indices->length : 0,
                                                            .root = draw.root };
@@ -264,10 +265,16 @@ namespace rojoRHI {
         void drawLoneMesh(CommandListImpl& list, uint64_t record)
         {
             MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
-            list.encoders.bindTable(list.core, list.state);
-            metal4::applyRoot(list, list.draw.root);
-            metal4::applyDrawRecord(list, record);
             const metal4::PipelineState& pipeline = *list.draw.pipeline;
+            if (pipeline.usesTable)
+            {
+                list.encoders.bindTable(list.core, list.state);
+            }
+            metal4::applyRoot(list, list.draw.root);
+            if (pipeline.readsDrawId)
+            {
+                metal4::applyDrawRecord(list, record);
+            }
             {
                 // The validation layer autoreleases in a draw it checks.
                 const metal4::CommandPool pool(list.state.commandPools);
@@ -285,9 +292,15 @@ namespace rojoRHI {
         void drawLone(CommandListImpl& list, uint64_t record, const metal4::BufferPayload* indices, MTL::IndexType type)
         {
             MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
-            list.encoders.bindTable(list.core, list.state);
+            if (list.draw.pipeline->usesTable)
+            {
+                list.encoders.bindTable(list.core, list.state);
+            }
             metal4::applyRoot(list, list.draw.root);
-            metal4::applyDrawRecord(list, record);
+            if (list.draw.pipeline->readsDrawId)
+            {
+                metal4::applyDrawRecord(list, record);
+            }
             {
                 // The validation layer autoreleases in a draw it checks.
                 const metal4::CommandPool pool(list.state.commandPools);
@@ -313,7 +326,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndirect(list.core, args, maxCount, count);
@@ -334,7 +347,7 @@ namespace rojoRHI {
         );
     }
 
-    void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndexedIndirect(list.core, indices, args, maxCount, count);
@@ -355,7 +368,7 @@ namespace rojoRHI {
         );
     }
 
-    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawMeshTasksIndirect(list.core, args, maxCount, count);

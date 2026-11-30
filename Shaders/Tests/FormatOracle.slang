@@ -1,8 +1,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file FormatOracle.slang
 /// @brief Conformance format oracle: kernels that sample, load, store and read the samples of a 4 by 4 texture of
-/// any format through the module's accessors and store what they read as `float4` values, and a fragment entry that
-/// writes the color the root holds. The vertex stage comes from `DrawOracle.slang`, whose entries touch no reserved
+/// any format through the module's accessors and store what they read as `float4` values, or as `uint4` values through
+/// the `Uint` entries for an unsigned-integer format, and fragment entries that write the color the root holds. The vertex stage comes from `DrawOracle.slang`, whose entries touch no reserved
 /// binding: a vertex entry in this file would be given the root's buffer, which Metal warns about in a vertex
 /// function that returns a value.
 //----------------------------------------------------------------------------------------------------------------------
@@ -20,7 +20,7 @@ struct ReadRoot
     uint view;
     uint sampler;
     uint samples;
-    uint pad;
+    uint layer; // The array layer readLayerSamplesMain reads.
     rojoRHI::Addr output;
     float2 at;
 };
@@ -38,6 +38,22 @@ struct WriteRoot
 struct ColorRoot
 {
     float4 color;
+};
+
+// The layout of `WriteRoot`, with the values of an unsigned-integer format.
+struct WriteUintRoot
+{
+    uint view;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    uint4 left;
+    uint4 right;
+};
+
+struct ColorUintRoot
+{
+    uint4 color;
 };
 
 // Texel `id` of a 4 by 4 texture, as the index of its `float4` in the output.
@@ -90,18 +106,66 @@ void writeTexelsMain(uint3 id : SV_DispatchThreadID)
     rojoRHI::wTexture2D(root.view).Store(id.xy, id.x < kEdge / 2 ? root.left : root.right);
 }
 
-// Sample `sample` of texel `coord`. The pinned Slang lowers a multisample `Load` on Metal with signed coordinates,
-// which MSL rejects, so Metal reads through the texture's own `read`. It is `[ForceInline]` because a helper that
-// takes a texture parameter loses the NonUniform decoration in SPIR-V with the pinned Slang.
-[ForceInline]
-float4 readSample(Texture2DMS<float4> view, uint2 coord, uint sample)
+// An unsigned-integer format is read by `Load`, never through a sampler (chapter 15); the sampled view is read here.
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void loadSampledTexelsUintMain(uint3 id : SV_DispatchThreadID)
 {
-    __target_switch
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    uint4 value = rojoRHI::texture2D<uint4>(root.view)[id.xy];
+    rojoRHI::store<uint4>(root.output, texelIndex(id.xy), value);
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void loadTexelsUintMain(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    uint4 value = rojoRHI::rwTexture2D<uint4>(root.view)[id.xy];
+    rojoRHI::store<uint4>(root.output, texelIndex(id.xy), value);
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void storeTexelsUintMain(uint3 id : SV_DispatchThreadID)
+{
+    WriteUintRoot root = rojoRHI::root<WriteUintRoot>();
+    rojoRHI::rwTexture2D<uint4>(root.view)[id.xy] = id.x < kEdge / 2 ? root.left : root.right;
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void writeTexelsUintMain(uint3 id : SV_DispatchThreadID)
+{
+    WriteUintRoot root = rojoRHI::root<WriteUintRoot>();
+    rojoRHI::wTexture2D<uint4>(root.view).Store(id.xy, id.x < kEdge / 2 ? root.left : root.right);
+}
+
+// Every sample of each texel, read through `rojoRHI::readSample` at the element width of the format's channels: the
+// `1` and `2` entries read one and two components and store them widened with zeros, which no case compares.
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readSamples1Main(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMS<float> view = rojoRHI::texture2DMS<float>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
     {
-    case metal:
-        __intrinsic_asm "$0.read($1, $2)";
-    default:
-        return view.Load(int2(coord), int(sample));
+        float value = rojoRHI::readSample(view, id.xy, sample);
+        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 0, 0));
+    }
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readSamples2Main(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMS<float2> view = rojoRHI::texture2DMS<float2>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
+    {
+        float2 value = rojoRHI::readSample(view, id.xy, sample);
+        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 0));
     }
 }
 
@@ -110,11 +174,64 @@ float4 readSample(Texture2DMS<float4> view, uint2 coord, uint sample)
 void readSamplesMain(uint3 id : SV_DispatchThreadID)
 {
     ReadRoot root = rojoRHI::root<ReadRoot>();
-    Texture2DMS<float4> view = rojoRHI::texture2DMS(root.view);
+    Texture2DMS<float4> view = rojoRHI::texture2DMS<float4>(root.view);
     for (uint sample = 0; sample < root.samples; ++sample)
     {
-        float4 value = readSample(view, id.xy, sample);
+        float4 value = rojoRHI::readSample(view, id.xy, sample);
         rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, value);
+    }
+}
+
+// Every sample of each texel of layer `root.layer`, through the array overload of `rojoRHI::readSample`.
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readLayerSamplesMain(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMSArray<float4> view = rojoRHI::texture2DMSArray<float4>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
+    {
+        float4 value = rojoRHI::readSample(view, id.xy, root.layer, sample);
+        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, value);
+    }
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readSamples1UintMain(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMS<uint> view = rojoRHI::texture2DMS<uint>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
+    {
+        uint value = rojoRHI::readSample(view, id.xy, sample);
+        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 0, 0));
+    }
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readSamples2UintMain(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMS<uint2> view = rojoRHI::texture2DMS<uint2>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
+    {
+        uint2 value = rojoRHI::readSample(view, id.xy, sample);
+        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 0));
+    }
+}
+
+[shader("compute")]
+[numthreads(4, 4, 1)]
+void readSamplesUintMain(uint3 id : SV_DispatchThreadID)
+{
+    ReadRoot root = rojoRHI::root<ReadRoot>();
+    Texture2DMS<uint4> view = rojoRHI::texture2DMS<uint4>(root.view);
+    for (uint sample = 0; sample < root.samples; ++sample)
+    {
+        uint4 value = rojoRHI::readSample(view, id.xy, sample);
+        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, value);
     }
 }
 
@@ -122,4 +239,18 @@ void readSamplesMain(uint3 id : SV_DispatchThreadID)
 float4 colorFragmentMain() : SV_Target
 {
     return rojoRHI::root<ColorRoot>().color;
+}
+
+[shader("fragment")]
+uint4 colorFragmentUintMain() : SV_Target
+{
+    return rojoRHI::root<ColorUintRoot>().color;
+}
+
+// An identity per pixel, as a visibility target holds one: the root's first value plus the pixel's index.
+[shader("fragment")]
+uint4 identityFragmentMain(float4 position : SV_Position) : SV_Target
+{
+    uint2 pixel = uint2(position.xy);
+    return uint4(rojoRHI::root<ColorUintRoot>().color.x + texelIndex(pixel), 0, 0, 0);
 }

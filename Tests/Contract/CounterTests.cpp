@@ -254,7 +254,8 @@ TEST_CASE("a device created with enableCapture sends a scope's two marker calls,
 {
     // enableCapture implies debug markers (ADR 0034), which the core decides for every backend. The case loads or arms a
     // capturer, PIX's on D3D12, whose messages every later device of the process reports, so it runs in the capture entry.
-    const auto calls = [](const DeviceDesc& desc) {
+    const auto calls = [](DeviceDesc desc) {
+        desc.pipelineCacheData = false;
         Device device = *createDevice(desc);
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "counted.list");

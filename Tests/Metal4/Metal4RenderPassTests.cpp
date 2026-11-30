@@ -144,7 +144,7 @@ namespace {
 
 TEST_CASE("beginRenderPass closes the compute encoder, pushes the pass's debug group and opens no encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
@@ -174,7 +174,7 @@ TEST_CASE("beginRenderPass closes the compute encoder, pushes the pass's debug g
 
 TEST_CASE("a pass with no command opens its render encoder at endRenderPass", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -201,7 +201,7 @@ TEST_CASE("a pass with no command opens its render encoder at endRenderPass", "[
 
 TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve attachments set theirs at the end", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     // An empty pass's encoder records its factory, label when encoders carry one and the pass's two timestamps, then the
@@ -282,7 +282,7 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
 
 TEST_CASE("the render encoder is labelled after the pass, or after the innermost scope open inside it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -312,7 +312,7 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
 
 TEST_CASE("a scope inside a pass opens the render encoder and its debug group goes on the encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -345,7 +345,7 @@ TEST_CASE("a scope inside a pass opens the render encoder and its debug group go
 
 TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pass groups", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -391,7 +391,7 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
 
 TEST_CASE("a barrier pending before the pass is emitted by the render encoder for the render stages", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -427,7 +427,7 @@ TEST_CASE("a barrier pending before the pass is emitted by the render encoder fo
 
 TEST_CASE("a second pass reuses the list's descriptor and clears attachments the first had", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     CHECK(drawOf(list).descriptor == nullptr);
@@ -551,7 +551,7 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
 
 TEST_CASE("the descriptor takes each pass's attachment values though it is set only where they change", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Texture first = makeTexture(device, Format::RGBA8Unorm);
     const Texture second = makeTexture(device, Format::RGBA8Unorm);
     const Texture depth = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil);
@@ -650,9 +650,44 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
     destroyDevice(device);
 }
 
+TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pass that changes only clearUint", "[metal4]")
+{
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    const Texture target = makeTexture(device, Format::R32Uint);
+    const Texture floatTarget = makeTexture(device, Format::RGBA8Unorm);
+    // The float clears are equal, so only the member an unsigned format takes tells the passes apart.
+    constexpr ClearColor kSame{ 0.5f, 0.5f, 0.5f, 0.5f };
+    const std::array bound{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 16'777'216, 1, 2, 3 } } };
+    const std::array seven{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 7, 1, 2, 3 } } };
+    const std::array floats{ ColorAttachment{ .texture = floatTarget, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 9, 9, 9, 9 } } };
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    list.beginRenderPass(passOf(bound));
+    list.endRenderPass();
+    CHECK(colorOf(list, 0)->clearColor().red == 16'777'216.0);
+    CHECK(colorOf(list, 0)->clearColor().alpha == 3.0);
+    list.beginRenderPass(passOf(seven));
+    list.endRenderPass();
+    CHECK(colorOf(list, 0)->clearColor().red == 7.0);
+    // A float format takes `clear` and ignores `clearUint`.
+    list.beginRenderPass(passOf(floats));
+    list.endRenderPass();
+    CHECK(colorOf(list, 0)->clearColor().red == 0.5);
+    // Back on the unsigned target, the held state reads its format again.
+    list.beginRenderPass(passOf(seven));
+    list.endRenderPass();
+    CHECK(colorOf(list, 0)->clearColor().red == 7.0);
+    list.end();
+    const Fence fence = *device.createFence(0, "test.done");
+    device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
+    CHECK(device.wait({ fence, 1 }, UINT64_MAX));
+    device.endFrame();
+    destroyDevice(device);
+}
+
 TEST_CASE("end empties the list's descriptor so it keeps no texture alive in the pool", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const std::array colors{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),

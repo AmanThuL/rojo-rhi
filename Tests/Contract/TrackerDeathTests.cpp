@@ -41,7 +41,7 @@ TEST_CASE("VU-rojo-sync-0013 a texture barrier starts from a layout the texture 
 TEST_CASE("VU-rojo-present-0014 the first barrier on an acquired image starts from a layout other than Undefined", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0014", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true });
+        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
         device.beginFrame();
         const Texture image = swapchain.acquire();
@@ -194,7 +194,7 @@ TEST_CASE("VU-rojo-sync-0004 a declared read is made to a texture in CopyDst", "
 TEST_CASE("VU-rojo-present-0018 an image is presented in a layout other than Present", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0018", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true });
+        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
         device.beginFrame();
         const Texture image = swapchain.acquire();

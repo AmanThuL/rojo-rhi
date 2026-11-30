@@ -66,15 +66,20 @@ namespace rojoRHI::metal4 {
         {
             std::string_view function;
             std::string_view label;
+            std::string_view uintFunction; // The same type's function over `uint` textures, for the unsigned-integer formats.
+            std::string_view uintLabel;
         };
 
-        // Indexed by `ClearKernel`. The 1D and 2D functions take the type as a function constant; the 3D function
-        // serves one type and takes none.
+        // Indexed by `ClearKernel`. The 1D and 2D functions take the type as a function constant; the 3D functions serve
+        // one type and take none.
         constexpr std::array<ClearPipeline, kClearKernelCount> kClearPipelines{
-            ClearPipeline{ "rojorhi_clear_1d", "rojorhi.kernel.clear.1D" },        ClearPipeline{ "rojorhi_clear_1d", "rojorhi.kernel.clear.1DArray" },
-            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.2D" },        ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.2DArray" },
-            ClearPipeline{ "rojorhi_clear_3d", "rojorhi.kernel.clear.3D" },        ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.Cube" },
-            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.CubeArray" },
+            ClearPipeline{ "rojorhi_clear_1d", "rojorhi.kernel.clear.1D", "rojorhi_clear_1d_uint", "rojorhi.kernel.clearUint.1D" },
+            ClearPipeline{ "rojorhi_clear_1d", "rojorhi.kernel.clear.1DArray", "rojorhi_clear_1d_uint", "rojorhi.kernel.clearUint.1DArray" },
+            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.2D", "rojorhi_clear_2d_uint", "rojorhi.kernel.clearUint.2D" },
+            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.2DArray", "rojorhi_clear_2d_uint", "rojorhi.kernel.clearUint.2DArray" },
+            ClearPipeline{ "rojorhi_clear_3d", "rojorhi.kernel.clear.3D", "rojorhi_clear_3d_uint", "rojorhi.kernel.clearUint.3D" },
+            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.Cube", "rojorhi_clear_2d_uint", "rojorhi.kernel.clearUint.Cube" },
+            ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.CubeArray", "rojorhi_clear_2d_uint", "rojorhi.kernel.clearUint.CubeArray" },
         };
 
         struct DrawPipeline
@@ -106,6 +111,7 @@ namespace rojoRHI::metal4 {
                 Error{ ErrorCategory::DriverFailure, std::format("the kernel pipeline rojorhi.kernel.fill was not created: {}", describe(error)) }
             );
         }
+        // Fourteen pipelines, made here and never while recording (ADR 0041): seven write `float` texels and seven `uint`.
         for (size_t i = 0; i < kClearKernelCount; ++i)
         {
             const ClearPipeline& made = kClearPipelines[i];
@@ -118,14 +124,16 @@ namespace rojoRHI::metal4 {
                 constants->setConstantValue(&type, MTL::DataTypeUInt, NS::UInteger{ 0 });
             }
             clear[i] = newKernelPipeline(compiler, library, made.function, constants, made.label, &error);
+            clearUint[i] = clear[i] != nullptr ? newKernelPipeline(compiler, library, made.uintFunction, constants, made.uintLabel, &error) : nullptr;
             if (constants != nullptr)
             {
                 constants->release();
             }
-            if (clear[i] == nullptr)
+            if (clear[i] == nullptr || clearUint[i] == nullptr)
             {
+                const std::string_view label = clear[i] == nullptr ? made.label : made.uintLabel;
                 return std::unexpected(
-                    Error{ ErrorCategory::DriverFailure, std::format("the kernel pipeline {} was not created: {}", made.label, describe(error)) }
+                    Error{ ErrorCategory::DriverFailure, std::format("the kernel pipeline {} was not created: {}", label, describe(error)) }
                 );
             }
         }
@@ -161,12 +169,15 @@ namespace rojoRHI::metal4 {
                 *pipeline = nullptr;
             }
         }
-        for (MTL::ComputePipelineState*& pipeline : clear)
+        for (std::array<MTL::ComputePipelineState*, kClearKernelCount>* pipelines : { &clear, &clearUint })
         {
-            if (pipeline != nullptr)
+            for (MTL::ComputePipelineState*& pipeline : *pipelines)
             {
-                pipeline->release();
-                pipeline = nullptr;
+                if (pipeline != nullptr)
+                {
+                    pipeline->release();
+                    pipeline = nullptr;
+                }
             }
         }
         if (fill != nullptr)

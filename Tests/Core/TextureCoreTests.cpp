@@ -23,7 +23,7 @@ namespace {
 
 TEST_CASE("a texture's record keeps its description, label and initial byte count", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::array<std::byte, 64> bytes = {};
     const TextureData data{ bytes, 16, 0 };
     const Texture texture = *device.createTexture(
@@ -47,7 +47,7 @@ TEST_CASE("a texture's record keeps its description, label and initial byte coun
 
 TEST_CASE("a texture without a label is recorded as rojorhi.texture.unnamed, and a placed one as placed", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const TextureDesc desc{ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled };
     CHECK(recordOf(device, *device.createTexture(desc)).label == "rojorhi.texture.unnamed");
     const Heap heap = *device.createHeap({ .size = 1 << 20 });
@@ -57,7 +57,7 @@ TEST_CASE("a texture without a label is recorded as rojorhi.texture.unnamed, and
 
 TEST_CASE("a placed texture counts against its heap until it is destroyed", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 1 << 20 });
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }, {}, { heap, 0 });
     CHECK(core::coreOf(device).pool<Heap>().lookup(heap).record->placedResources == 1);
@@ -68,7 +68,7 @@ TEST_CASE("a placed texture counts against its heap until it is destroyed", "[co
 
 TEST_CASE("a texture counts its live views and stops counting a destroyed one at once", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     const ViewIndex first = *device.createView(texture, {});
     const ViewIndex second = *device.createView(texture, {});
@@ -82,7 +82,7 @@ TEST_CASE("a texture counts its live views and stops counting a destroyed one at
 
 TEST_CASE("a format with storage writes alone takes Storage usage and a Storage view", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     // RG16Float on the Metal 4 floor: written through the write-only accessors, never read through a Storage view.
     core::coreOf(device).setFormatCapabilities(
         Format::RG16Float, FormatCapabilities{ .sampled = true, .filterLinear = true, .storageWrite = true, .colorAttachment = true }
@@ -94,7 +94,7 @@ TEST_CASE("a format with storage writes alone takes Storage usage and a Storage 
 
 TEST_CASE("a full view heap is an out-of-memory error result and a retired slot frees room", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().maxViews = 2;
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     const ViewIndex first = *device.createView(texture, {});
@@ -118,7 +118,7 @@ TEST_CASE("a full view heap is an out-of-memory error result and a retired slot 
 
 TEST_CASE("a retired view slot is reused", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     device.beginFrame();
     const ViewIndex first = *device.createView(texture, {});
@@ -159,4 +159,39 @@ TEST_CASE("sRGB counterparts pair up and other formats have none", "[core]")
     CHECK(core::isDepthFormat(Format::D32FloatS8));
     CHECK_FALSE(core::isDepthFormat(Format::R32Float));
     CHECK(core::isBlockCompressed(Format::BC1Unorm_sRGB));
+}
+
+TEST_CASE("each unsigned-integer format names its channels and their largest value, and no other format has any", "[core]")
+{
+    struct Row
+    {
+        Format format;
+        uint32_t count;
+        uint32_t max;
+        uint32_t bytes;
+    };
+    const std::array<Row, 8> rows{ {
+        { Format::R8Uint, 1, 0xFFu, 1 },
+        { Format::R16Uint, 1, 0xFFFFu, 2 },
+        { Format::R32Uint, 1, 0xFFFF'FFFFu, 4 },
+        { Format::RG16Uint, 2, 0xFFFFu, 4 },
+        { Format::RG32Uint, 2, 0xFFFF'FFFFu, 8 },
+        { Format::RGBA8Uint, 4, 0xFFu, 4 },
+        { Format::RGBA16Uint, 4, 0xFFFFu, 8 },
+        { Format::RGBA32Uint, 4, 0xFFFF'FFFFu, 16 },
+    } };
+    for (const Row& row : rows)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        CHECK(core::isUnsignedInteger(row.format));
+        CHECK(core::uintChannels(row.format).count == row.count);
+        CHECK(core::uintChannels(row.format).max == row.max);
+        CHECK(core::formatLayout(row.format).blockBytes == row.bytes);
+    }
+    for (uint32_t value = 0; value < core::kVersion10FormatCount; ++value)
+    {
+        CAPTURE(value);
+        CHECK_FALSE(core::isUnsignedInteger(static_cast<Format>(value)));
+        CHECK(core::uintChannels(static_cast<Format>(value)).count == 0);
+    }
 }

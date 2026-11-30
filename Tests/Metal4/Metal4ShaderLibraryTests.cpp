@@ -92,7 +92,7 @@ namespace {
 TEST_CASE("every conformance shader library loads with the entries, stages and sizes of its header", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);
@@ -121,11 +121,16 @@ TEST_CASE("every conformance shader library loads with the entries, stages and s
         }
         if (name == "AbiMesh")
         {
-            REQUIRE(record.entries.size() == 2);
+            REQUIRE(record.entries.size() == 4);
             CHECK(record.entries[0].name == "taskMain");
             CHECK(payload->sizes[0] == std::array<uint32_t, 3>{ 1, 1, 1 });
             CHECK(record.entries[1].name == "meshMain");
             CHECK(payload->sizes[1] == std::array<uint32_t, 3>{ 3, 1, 1 });
+            CHECK(record.entries[2].name == "meshPortableMain");
+            CHECK(payload->sizes[2] == std::array<uint32_t, 3>{ 3, 1, 1 });
+            CHECK(record.entries[3].name == "fragmentMain");
+            CHECK(record.entries[3].stage == core::ShaderStage::Fragment);
+            CHECK(payload->sizes[3] == std::array<uint32_t, 3>{ 0, 0, 0 });
         }
         device.destroy(*library);
     }
@@ -135,7 +140,7 @@ TEST_CASE("every conformance shader library loads with the entries, stages and s
 TEST_CASE("a library stamped with another ABI version is ShaderAbiMismatch, even with a malformed entry after the stamp", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> payload = computePayload();
     checkRefused(
         device,
@@ -162,7 +167,7 @@ TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the ba
     // base instance, so it is refused rather than run.
     REQUIRE(kMetalLibrariesBuilt);
     REQUIRE(core::kShaderAbiVersion == 3);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> payload = computePayload();
     checkRefused(device, blobOf(header("2", kCompute, std::to_string(payload.size())), payload), ErrorCategory::ShaderAbiMismatch, "ABI version 2");
     destroyDevice(device);
@@ -171,7 +176,7 @@ TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the ba
 TEST_CASE("a bare metallib and another backend's blob are DriverFailure, not built for Metal 4", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     checkRefused(device, computePayload(), ErrorCategory::DriverFailure, "not built for the Metal 4 backend");
     checkRefused(device, bytesOf("rojorhi.null.shaderlibrary\nabi 1\nentry main compute\n"), ErrorCategory::DriverFailure, "not built for the Metal 4 backend");
     destroyDevice(device);
@@ -180,7 +185,7 @@ TEST_CASE("a bare metallib and another backend's blob are DriverFailure, not bui
 TEST_CASE("a header that breaks a reading rule is DriverFailure naming its line", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> payload = computePayload();
     const std::string size = std::to_string(payload.size());
 
@@ -211,7 +216,7 @@ TEST_CASE("a header that breaks a reading rule is DriverFailure naming its line"
 TEST_CASE("an empty or foreign metallib passes the header and is refused by Metal", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     checkRefused(device, bytesOf(header(goodAbi(), kCompute, "0")), ErrorCategory::DriverFailure, "Metal refused");
     const std::vector<std::byte> junk = bytesOf("not a metallib at all");
     checkRefused(device, blobOf(header(goodAbi(), kCompute, std::to_string(junk.size())), junk), ErrorCategory::DriverFailure, "Metal refused");
@@ -221,7 +226,7 @@ TEST_CASE("an empty or foreign metallib passes the header and is refused by Meta
 TEST_CASE("an entry the metallib does not hold, or holds as another stage, is DriverFailure naming it", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> payload = computePayload();
     const std::string size = std::to_string(payload.size());
     checkRefused(
@@ -242,7 +247,7 @@ TEST_CASE("an entry the metallib does not hold, or holds as another stage, is Dr
 TEST_CASE("a failed load creates nothing to destroy", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = DeviceImpl::of(device).core;
     const size_t before = core.pool<ShaderLibrary>().liveCount();
     const std::vector<std::byte> payload = computePayload();
@@ -255,7 +260,7 @@ TEST_CASE("a failed load creates nothing to destroy", "[metal4]")
 TEST_CASE("a destroyed library is released when its frame retires", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     core::DeviceCore& core = DeviceImpl::of(device).core;
     const size_t before = core.pool<ShaderLibrary>().liveCount();
     const std::vector<std::byte> payload = computePayload();
@@ -280,7 +285,7 @@ TEST_CASE("a destroyed library is released when its frame retires", "[metal4]")
 TEST_CASE("four threads load libraries at once", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({});
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> payload = computePayload();
     const std::vector<std::byte> blob = blobOf(header(goodAbi(), kCompute, std::to_string(payload.size())), payload);
     std::array<std::vector<ShaderLibrary>, 4> loaded;

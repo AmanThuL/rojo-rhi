@@ -9,15 +9,17 @@
 #include "Base/Log.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <utility>
 
 namespace rojoRHI::core {
     FrameArena::FrameArena(uint32_t slots) : m_slots(slots)
     {
     }
 
-    ArenaPage FrameArena::claim(uint32_t slot, uint64_t minSize, uint64_t maxPageBytes, ArenaPageSource source, void* context)
+    ArenaPage FrameArena::claim(uint32_t slot, uint64_t minSize, uint64_t maxPageBytes, ArenaPageSource source, void* context, bool keep)
     {
         std::lock_guard lock(m_mutex);
         ROJORHI_INTERNAL_ASSERT(slot < m_slots.size(), "a frame slot outside the device's slots was used");
@@ -30,6 +32,7 @@ namespace rojoRHI::core {
             if (!entry.claimed && entry.page.size >= minSize)
             {
                 entry.claimed = true;
+                entry.kept = keep && entry.page.size == kFrameArenaPageBytes;
                 while (owner.firstUnclaimed < entries.size() && entries[owner.firstUnclaimed].claimed)
                 {
                     ++owner.firstUnclaimed;
@@ -54,7 +57,7 @@ namespace rojoRHI::core {
             std::abort();
         }
         m_growths.fetch_add(1, std::memory_order_relaxed);
-        entries.push_back(Entry{ *created, true });
+        entries.push_back(Entry{ *created, true, keep && created->size == kFrameArenaPageBytes });
         if (owner.firstUnclaimed == entries.size() - 1)
         {
             owner.firstUnclaimed = entries.size();
@@ -67,11 +70,28 @@ namespace rojoRHI::core {
         std::lock_guard lock(m_mutex);
         ROJORHI_INTERNAL_ASSERT(slot < m_slots.size(), "a frame slot outside the device's slots was rewound");
         Slot& owner = m_slots[slot];
-        for (Entry& entry : owner.entries)
+        // Kept entries need not be a prefix: a list that grew past its kept page leaves an unkept one before the next
+        // list's kept page. Moving them to the front, in their order, keeps the cursor's promise exact, at the cost of a
+        // rewind only. One pass of swaps, in place and linear: `std::stable_partition` may allocate, and `beginFrame` makes
+        // no allocation (ADR 0014). The unkept pages may change order, which no claim depends on.
+        std::vector<Entry>& entries = owner.entries;
+        size_t kept = 0;
+        for (size_t index = 0; index < entries.size(); ++index)
         {
-            entry.claimed = false;
+            if (entries[index].kept)
+            {
+                if (index != kept)
+                {
+                    std::swap(entries[kept], entries[index]);
+                }
+                ++kept;
+            }
         }
-        owner.firstUnclaimed = 0;
+        for (size_t index = kept; index < entries.size(); ++index)
+        {
+            entries[index].claimed = false;
+        }
+        owner.firstUnclaimed = kept;
     }
 
     std::vector<Buffer> FrameArena::takePages()

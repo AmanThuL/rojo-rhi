@@ -11,7 +11,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace rojoRHI::core {
@@ -29,6 +31,14 @@ namespace rojoRHI::core {
 
     // The backend then parses the blob into the record's entries.
     ShaderLibraryRecord prepareShaderLibrary(std::span<const std::byte> blob, std::string_view label);
+
+    // Chapter 05 part 4's `drawid` line, every backend's: `names` is what follows the word `drawid`, empty for the line
+    // alone, else each name after one space.
+    // Sets each entry's `readsDrawId`, true for a vertex, task or mesh entry the line names and false for every other
+    // entry, or returns why the line is malformed and leaves the entries as they were: a name that repeats, is no entry
+    // of the library, or is a fragment or compute entry. Where the line may stand, once, after the last entry line and
+    // before the payload, is the backend's to check.
+    std::optional<std::string> applyDrawIdLine(std::string_view names, std::span<ShaderEntryRecord> entries);
 
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc);
 

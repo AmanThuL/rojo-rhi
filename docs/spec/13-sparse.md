@@ -1,7 +1,7 @@
 # 13. Sparse resources
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 A sparse resource reserves address space without backing memory. `BufferUsage::Sparse`
 ([memory and buffers](03-memory-and-buffers.md)) and `TextureUsage::Sparse`
@@ -63,8 +63,8 @@ packed into one tail per layer and mapped as a unit.
 
 ### `Device::tileShape`
 ```cpp
-TileShape Device::tileShape(Texture texture);
-TileShape Device::tileShape(Buffer buffer);
+TileShape Device::tileShape(Texture texture) noexcept;
+TileShape Device::tileShape(Buffer buffer) noexcept;
 ```
 Returns the tile shape of a sparse texture or buffer. The shape is fixed at creation, so the call
 records no GPU work and is free-threaded.
@@ -132,7 +132,7 @@ buffer range maps onto consecutive heap bytes from `heapOffset`.
 
 ### `Queue::mapTiles`
 ```cpp
-void Queue::mapTiles(std::span<const TileMapping> mappings);
+void Queue::mapTiles(std::span<const TileMapping> mappings) noexcept;
 ```
 Applies `mappings` in order, as a queue operation: after all work submitted earlier to this queue
 and before any work submitted to it later. Work on other queues is ordered against the mapping by

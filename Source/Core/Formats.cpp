@@ -7,6 +7,7 @@
 
 #include "Base/Assert.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 
 namespace rojoRHI::core {
@@ -17,6 +18,7 @@ namespace rojoRHI::core {
             None,
             Color,
             ColorNoStorage,
+            Uint, // Read by `Load`, never filtered, blended or resolved.
             BlockCompressed,
             Depth,
         };
@@ -31,6 +33,14 @@ namespace rojoRHI::core {
             case Format::BC1Unorm_sRGB: return FormatClass::BlockCompressed;
             case Format::D32Float:
             case Format::D32FloatS8: return FormatClass::Depth;
+            case Format::R8Uint:
+            case Format::R16Uint:
+            case Format::R32Uint:
+            case Format::RG16Uint:
+            case Format::RG32Uint:
+            case Format::RGBA8Uint:
+            case Format::RGBA16Uint:
+            case Format::RGBA32Uint: return FormatClass::Uint;
             default: return FormatClass::Color;
             }
         }
@@ -45,7 +55,7 @@ namespace rojoRHI::core {
             return caps;
         }
         caps.sampled = true;
-        caps.filterLinear = true;
+        caps.filterLinear = formatClass != FormatClass::Uint;
         caps.sparse = true;
         if (formatClass == FormatClass::BlockCompressed)
         {
@@ -58,9 +68,9 @@ namespace rojoRHI::core {
             return caps;
         }
         caps.colorAttachment = true;
-        caps.blend = true;
-        caps.resolve = true;
-        if (formatClass == FormatClass::Color)
+        caps.blend = formatClass != FormatClass::Uint;
+        caps.resolve = formatClass != FormatClass::Uint;
+        if (formatClass == FormatClass::Color || formatClass == FormatClass::Uint)
         {
             caps.storageRead = true;
             caps.storageWrite = true;
@@ -83,9 +93,14 @@ namespace rojoRHI::core {
         switch (format)
         {
         case Format::Undefined: return {};
-        case Format::R8Unorm: return { 1, 1, 1 };
-        case Format::R16Float: return { 1, 1, 2 };
-        case Format::RGBA16Float: return { 1, 1, 8 };
+        case Format::R8Unorm:
+        case Format::R8Uint: return { 1, 1, 1 };
+        case Format::R16Float:
+        case Format::R16Uint: return { 1, 1, 2 };
+        case Format::RGBA16Float:
+        case Format::RG32Uint:
+        case Format::RGBA16Uint: return { 1, 1, 8 };
+        case Format::RGBA32Uint: return { 1, 1, 16 };
         case Format::D32FloatS8: return {}; // No packed texel size: a copy layout never assumes one (chapter 15).
         case Format::BC1Unorm:
         case Format::BC1Unorm_sRGB: return { 4, 4, 8 };
@@ -95,7 +110,10 @@ namespace rojoRHI::core {
         case Format::RG16Float:
         case Format::D32Float:
         case Format::R32Float:
-        case Format::RGB10A2Unorm: return { 1, 1, 4 };
+        case Format::RGB10A2Unorm:
+        case Format::R32Uint:
+        case Format::RG16Uint:
+        case Format::RGBA8Uint: return { 1, 1, 4 };
         }
         return {};
     }
@@ -108,6 +126,60 @@ namespace rojoRHI::core {
     bool isDepthFormat(Format format)
     {
         return classOf(format) == FormatClass::Depth;
+    }
+
+    bool isUnsignedInteger(Format format)
+    {
+        return classOf(format) == FormatClass::Uint;
+    }
+
+    UintChannels uintChannels(Format format)
+    {
+        constexpr uint32_t k8 = 0xFFu;
+        constexpr uint32_t k16 = 0xFFFFu;
+        constexpr uint32_t k32 = 0xFFFF'FFFFu;
+        switch (format)
+        {
+        case Format::R8Uint: return { 1, k8 };
+        case Format::R16Uint: return { 1, k16 };
+        case Format::R32Uint: return { 1, k32 };
+        case Format::RG16Uint: return { 2, k16 };
+        case Format::RG32Uint: return { 2, k32 };
+        case Format::RGBA8Uint: return { 4, k8 };
+        case Format::RGBA16Uint: return { 4, k16 };
+        case Format::RGBA32Uint: return { 4, k32 };
+        default: return {};
+        }
+    }
+
+    void checkClearUint(
+        [[maybe_unused]] Format format, [[maybe_unused]] const ClearColorUint& value, [[maybe_unused]] bool renderTarget, [[maybe_unused]] const char* entry
+    )
+    {
+        const UintChannels channels = uintChannels(format);
+        [[maybe_unused]] const std::array<uint32_t, 4> components{ value.r, value.g, value.b, value.a };
+        // Components of channels the format lacks are ignored (chapter 07).
+        for (uint32_t channel = 0; channel < channels.count; ++channel)
+        {
+            ROJORHI_VU(
+                components[channel] <= channels.max,
+                "VU-rojo-cmd-0074",
+                "{}: the unsigned clear component {} is {}, above {}, the largest value its channel holds",
+                entry,
+                channel,
+                components[channel],
+                channels.max
+            );
+            ROJORHI_VU(
+                !renderTarget || components[channel] <= kMaxRenderTargetClearUint,
+                "VU-rojo-cmd-0075",
+                "{}: the unsigned clear component {} of a render target is {}, above {}",
+                entry,
+                channel,
+                components[channel],
+                kMaxRenderTargetClearUint
+            );
+        }
     }
 
     bool samplesSupported(uint32_t samples, const FormatCapabilities& capabilities)

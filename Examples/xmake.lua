@@ -7,7 +7,7 @@ option("rojorhi_examples")
     set_description("Build the examples under Examples/ (metal4 or d3d12; fetches GLFW)")
 option_end()
 
-if not has_config("rojorhi_examples") or is_config("rojorhi_backend", "null") then
+if not has_config("rojorhi_examples") or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12")) then
     return
 end
 

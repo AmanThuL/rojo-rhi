@@ -8,7 +8,7 @@
 namespace rojoRHI::test {
     SparseKit::SparseKit()
     {
-        device = *createDevice();
+        device = *createDevice({ .pipelineCacheData = false });
         queue = device.queue(QueueType::Graphics);
         // A tile is 64 KiB on every backend that takes this path; the heap and buffer are sized in tiles through the shape.
         buffer =

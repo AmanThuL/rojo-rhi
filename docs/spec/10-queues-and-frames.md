@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -47,7 +47,7 @@ fence the writing submission signals is observed at its value through `Device::c
 ### `Device::queue`
 
 ```cpp
-Queue Device::queue(QueueType type);
+Queue Device::queue(QueueType type) noexcept;
 ```
 
 Returns the device's queue of `type`. The same queue is returned on every call; the device owns it
@@ -59,9 +59,9 @@ and it is never destroyed separately.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Graphics` | an `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_DIRECT` | queue of a family with `VK_QUEUE_GRAPHICS_BIT` |
-| `Compute` | a second `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COMPUTE` | queue of a compute family without graphics, else of the graphics family |
-| `Copy` | a third `MTL4::CommandQueue`; copies record on its compute encoder | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COPY` | queue of a transfer-only family, else of a compute or graphics family |
+| `Graphics` | an `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_DIRECT` | index 0 of the first family with `VK_QUEUE_GRAPHICS_BIT` and `VK_QUEUE_COMPUTE_BIT`, the graphics family; every RojoRHI queue is a queue of it; the family's indices go to graphics, compute, copy and then the backend's upload queue, in that order, while it has them |
+| `Compute` | a second `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COMPUTE` | a queue of the graphics family: its own index where the family has one free, else the graphics `VkQueue` |
+| `Copy` | a third `MTL4::CommandQueue`; copies record on its compute encoder | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COPY` | a queue of the graphics family: its own index where the family has one free, else the graphics `VkQueue` |
 | Cost | native | native | native |
 
 ### `FenceValue`
@@ -88,7 +88,7 @@ A point on a fence's timeline, used as a wait or a signal by `Queue::submit` and
 ### `Device::createFence`
 
 ```cpp
-Result<Fence> Device::createFence(uint64_t initial, std::string_view label);
+Result<Fence> Device::createFence(uint64_t initial, std::string_view label) noexcept;
 ```
 
 Creates a timeline fence whose completed value starts at `initial`. An empty `label` receives the
@@ -109,11 +109,13 @@ refuses the fence or memory is exhausted.
 
 ```cpp
 void Queue::submit(std::span<const CommandList> lists, std::span<const FenceValue> wait = {},
-                   std::span<const FenceValue> signal = {});
+                   std::span<const FenceValue> signal = {}) noexcept;
 ```
 
 Submits `lists` for execution in span order. No list starts before every fence in `wait` has
-reached its value; every fence in `signal` is set to its value once every list has completed. A
+reached its value; every fence in `signal` is set to its value once every list has completed, in
+no stated order among them. No
+backend orders the signals of one fence from two queues: the caller does (`VU-rojo-queue-0009`). A
 submission with no lists only waits and signals. It is valid with no frame open. On Metal 4 the
 backend commits the device's residency set first when it has changed
 ([memory and buffers](03-memory-and-buffers.md)).
@@ -140,6 +142,14 @@ same frame by a fence wait, as `VU-rojo-device-0006` of
   same queue, and completion the CPU observed through a fence, count as orderings by a fence. Uses
   of the same heap bytes by two placed resources are uses of the same memory. Checked by the
   validation tracker.
+- `VU-rojo-queue-0009` A submission that signals a fence whose last signal was submitted on another
+  queue is ordered after that signal. It is ordered as `VU-rojo-queue-0005` orders two uses, with
+  one difference: the value it waits on, or the CPU has observed, is that fence's own value from
+  the earlier submission, or a value that a later submission on the earlier submission's queue
+  signalled. Another fence that the earlier submission itself signalled does not count: a
+  submission's signals are not ordered among themselves. Checked by the validation tracker
+  (ADR 0053,
+  ADR 0057).
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -152,7 +162,7 @@ same frame by a fence wait, as `VU-rojo-device-0006` of
 ### `Device::completedValue`
 
 ```cpp
-uint64_t Device::completedValue(Fence fence);
+uint64_t Device::completedValue(Fence fence) noexcept;
 ```
 
 Returns the greatest value `fence` has reached. It never blocks.
@@ -169,7 +179,7 @@ Returns the greatest value `fence` has reached. It never blocks.
 ### `Device::wait`
 
 ```cpp
-bool Device::wait(FenceValue value, uint64_t timeoutNs);
+bool Device::wait(FenceValue value, uint64_t timeoutNs) noexcept;
 ```
 
 Blocks the calling thread until `value.fence` reaches `value.value` or `timeoutNs` nanoseconds

@@ -1,14 +1,15 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
-layout rules shared by C++ and Slang. It continues in [part 2](05-shader-abi-part2.md), which
-defines the `Addr` accessors and heap-index fetches, [part 3](05-shader-abi-part3.md), which defines
-the built-ins, and [part 4](05-shader-abi-part4.md), on precise floating point. Notation, cost
-classes and valid-usage identifiers follow [conventions](00-conventions.md). The decisions behind
-this chapter are ADR 0011, and ADR
+layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
+accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
+[4](05-shader-abi-part4.md) (packaged libraries, precise floating point) and
+[5](05-shader-abi-part5.md) (the atomics). Notation, cost classes and valid-usage identifiers follow
+[conventions](00-conventions.md). The decisions behind this chapter are ADR
+0011, and ADR
 0018 for the root's D3D12 form and the
 reserved bindings. The D3D12 lowerings are verified on WARP and on one GPU
 (evidence).
@@ -85,19 +86,26 @@ undefined results on the GPU.
 ## Reserved bindings
 
 The module owns every binding a shader has; a consumer shader declares none, and the shader rule
-compiles it for exactly one target at a time (ADR 0018). Changing any row bumps
-`ROJORHI_SHADER_ABI_VERSION`.
+compiles it for exactly one target at a time (ADR 0018). Changing a row bumps
+`ROJORHI_SHADER_ABI_VERSION` once a backend loads that target's libraries; the Vulkan rows changed
+before any Vulkan library was packaged, so the version did not move
+(ADR 0051).
 
 | Use | Metal 4 argument table | D3D12 | Vulkan |
 |---|---|---|---|
-| Root | `buffer(0)` | root SRV `t0`, by GPU virtual address | push block: root `Addr` |
-| View ID table | `buffer(1)` | `ResourceDescriptorHeap` | resource heap, Slang `__slang_resource_heap` |
-| Sampler ID table | `buffer(2)` | `SamplerDescriptorHeap` | sampler heap, Slang `__slang_resource_heap` |
-| Draw record | `buffer(3)` | root constant `b1` | push block: record `Addr` and stride |
+| Root | `buffer(0)` | root SRV `t0`, by GPU virtual address | push data: root `Addr` |
+| View ID table | `buffer(1)` | `ResourceDescriptorHeap` | the resource heap, one image descriptor a slot |
+| Sampler ID table | `buffer(2)` | `SamplerDescriptorHeap` | the sampler heap |
+| Draw record | `buffer(3)` | root constant `b1` | push data: record `Addr` and stride |
 
-The Vulkan push block is `{root Addr, record Addr, recordStride}`: `root` at offset 0, `record` at
-offset 8 and `recordStride` (a `uint`) at offset 16, 24 bytes in std430. On Vulkan, samplers sit at
-set 1 binding 0 and images at set 1 binding 2, the layout Slang chose.
+The Vulkan push data is `{root Addr, record Addr, recordStride}`: `root` at offset 0, `record` at
+offset 8 and `recordStride` (a `uint`) at offset 16, 20 bytes under the scalar layout the rule
+compiles with, set with `vkCmdPushDataEXT`. The rule compiles SPIR-V with
+`-capability spvDescriptorHeapEXT`, each descriptor type at its own stride, and a pipeline is
+created with `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout, so Vulkan has no
+descriptor set and no binding number. A `ViewIndex` indexes the resource heap by the image
+descriptor's size and a `SamplerIndex` the sampler heap by the sampler descriptor's size; no buffer
+has a descriptor.
 
 ## Layout rules
 
@@ -145,30 +153,9 @@ SPIR-V and HLSL, so the Vulkan and D3D12 mappings are checked mechanically rathe
 adds a metallib when the Metal toolchain exists and DXIL when a DXC loads, and prints which of the
 two it enabled. Hosted Windows CI compiles DXIL. RojoRHI never compiles shaders at run time.
 
-On Metal the rule packages each metallib into a RojoRHI shader library, `<name>.metal4lib`. Its
-text header, one LF-ended line each, holds the magic `rojorhi.metal4.shaderlibrary`,
-`abi <N>` with the value of `ROJORHI_SHADER_ABI_VERSION`, one `entry <name> <stage> <x> <y> <z>`
-line per entry point and `metallib <bytes>`; exactly that many metallib bytes follow, to the end of
-the file. The threadgroup size is the entry's `[numthreads]` as the compiler resolved it (`0 0 0`
-for vertex and fragment); the rule carries it because no size reaches a metallib. An entry point
-named `main` fails the build, because MSL renames it. The metallib targets macOS 26 (ADR 0010).
-`Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks the stamp.
-
-A reader takes the header lines up to the `metallib` line and never reads the payload as text. It
-checks in order: the magic, else `ErrorCategory::DriverFailure` (a bare metallib, which starts with
-`MTLB`, lands here); `abi <number>`, else `DriverFailure`; the ABI value, where another value is
-`ErrorCategory::ShaderAbiMismatch`, before any entry line; then the rest, where a malformed line is
-`DriverFailure` naming the line, and so is a header with no entry line or no `metallib` line.
-Malformed means an entry line without exactly six fields; a stage word outside `vertex fragment
-task mesh compute`; a name that is not `[A-Za-z_][A-Za-z0-9_]*` or repeats; a number that is not
-canonical unsigned decimal; a size of 0 for compute, task or mesh, or nonzero for vertex or
-fragment; a byte count other than the bytes that remain (the payload has no trailing newline).
-
-On D3D12 the rule writes `<name>.d3d12lib` in the same form: the magic
-`rojorhi.d3d12.shaderlibrary`, a seventh field on each entry line holding that entry's DXIL byte
-count, and `dxil <total>` in place of the `metallib` line, then each entry's signed DXIL container
-in entry order. A reader also checks that the counts sum to `<total>`, that exactly `<total>` bytes
-remain and that each entry's slice starts with `DXBC`; the writer refuses an unsigned container.
+The rule packages each compiled library with a stamp of the ABI version and its entry points;
+[part 4](05-shader-abi-part4.md#packaged-shader-libraries) defines the containers and what
+`Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks in them.
 
 A vertex entry point that returns non-void and reaches the root or a table draws the Metal
 compiler's warning "writable resources in non-void vertex function". The pinned Slang lowers every
@@ -187,7 +174,7 @@ Metal 4 and Slang state.
 ### `CommandList::setRoot`
 
 ```cpp
-void CommandList::setRoot(Addr root);
+void CommandList::setRoot(Addr root) noexcept;
 ```
 
 Binds `root` as the root block of every later draw and dispatch recorded on this command list,
@@ -216,12 +203,12 @@ without re-uploading it.
 ### `CommandList::pushRoot`
 
 ```cpp
-template <class T> Addr CommandList::pushRoot(const T& value);
+template <class T> Addr CommandList::pushRoot(const T& value) noexcept;
 ```
 
 Copies `value` into the open frame's arena at 256-byte alignment, binds the copy exactly as
 `setRoot` does, and returns its address. It is equivalent to
-`Addr a = uploadFrameData(std::as_bytes(std::span(&value, 1)), 256); setRoot(a); return a;`: one
+`Addr a = uploadFrameData(std::as_bytes(std::span(std::addressof(value), 1)), 256); setRoot(a); return a;`: one
 suballocation, one copy and one bind, with the valid usage of `CommandList::uploadFrameData` (see
 [memory and buffers](03-memory-and-buffers.md)). The returned address is valid only within the
 current frame and may be bound again with `setRoot` without another copy.
@@ -295,6 +282,6 @@ the active backend, instead of running a stale shader. The value is independent 
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Stamp | the `abi` line of the RojoRHI shader library the rule writes around the metallib | the `abi` line of the RojoRHI shader library the rule writes around each entry's DXIL | none: SPIR-V is a compile-time check |
-| Check | one integer compare in `loadShaderLibrary` | one integer compare in `loadShaderLibrary` | the shader rule's SPIR-V compile |
+| Stamp | the `abi` line of the RojoRHI shader library the rule writes around the metallib | the `abi` line of the RojoRHI shader library the rule writes around each entry's DXIL | the `abi` line of the RojoRHI shader library the rule writes around each entry's SPIR-V |
+| Check | one integer compare in `loadShaderLibrary` | one integer compare in `loadShaderLibrary` | one integer compare in `loadShaderLibrary` |
 | Cost | native | native | native |

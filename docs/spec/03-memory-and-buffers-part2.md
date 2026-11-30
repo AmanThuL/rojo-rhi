@@ -1,7 +1,7 @@
 # 03. Memory and buffers (part 2)
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part specifies placement heaps; memory classes, buffers, addresses, per-frame data and
 residency are in [part 1](03-memory-and-buffers.md). Placement serves transient aliasing, whose
@@ -31,7 +31,7 @@ A backend may round `size` up to its allocation granularity; the usable size is 
 
 ### `Device::createHeap`
 ```cpp
-Result<Heap> Device::createHeap(const HeapDesc& desc);
+Result<Heap> Device::createHeap(const HeapDesc& desc) noexcept;
 ```
 Creates a placement heap, labels it and adds it to the residency set. Out of memory is an error
 result.
@@ -49,8 +49,8 @@ struct PlacementRequirements {
     uint64_t size = 0;        // bytes the resource occupies in a heap
     uint64_t alignment = 0;   // power of two the heap offset is a multiple of
 };
-PlacementRequirements Device::placementRequirements(const BufferDesc& desc);
-PlacementRequirements Device::placementRequirements(const TextureDesc& desc);
+PlacementRequirements Device::placementRequirements(const BufferDesc& desc) noexcept;
+PlacementRequirements Device::placementRequirements(const TextureDesc& desc) noexcept;
 ```
 Returns the bytes a buffer or texture described by `desc` occupies inside a heap and the alignment
 its offset must satisfy. The answer is the backend's for that exact descriptor, so a caller packing
@@ -77,7 +77,7 @@ Passed to [`Device::createBuffer`](03-memory-and-buffers.md#devicecreatebuffer) 
 [`Device::createTexture`](04-textures-and-heaps.md#devicecreatetexture). For the rules below,
 `req` is [`Device::placementRequirements`](#deviceplacementrequirements) of the descriptor being
 created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` of
-[`Device::destroy`](02-device.md#devicedestroy) requires.
+[`Device::destroy`](02-device-part2.md#devicedestroy) requires.
 #### Valid usage
 - `VU-rojo-heap-0003` When `heap` is not null, `offset` plus `req.size` is at most the heap's size.
 - `VU-rojo-heap-0004` When `heap` is not null, `offset` is a multiple of `req.alignment`.

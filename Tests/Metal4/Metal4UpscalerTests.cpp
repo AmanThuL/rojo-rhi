@@ -94,7 +94,7 @@ namespace {
 
 TEST_CASE("the device lists MetalFX when MetalFX supports it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const std::span<const UpscalerSupport> upscalers = device.capabilities().upscalers;
     if (MTLFX::TemporalScalerDescriptor::supportsMetal4FX(DeviceImpl::of(device).device))
     {
@@ -110,7 +110,7 @@ TEST_CASE("the device lists MetalFX when MetalFX supports it", "[metal4]")
 
 TEST_CASE("MetalFX reports the device's content scale range as input over output", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);
@@ -126,7 +126,7 @@ TEST_CASE("MetalFX reports the device's content scale range as input over output
 
 TEST_CASE("Auto creates a MetalFX upscaler", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -167,7 +167,7 @@ TEST_CASE("Auto creates a MetalFX upscaler", "[metal4]")
 
 TEST_CASE("ReversedDepth sets the scaler's depthReversed", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -182,7 +182,7 @@ TEST_CASE("createUpscaler runs on several threads at once", "[metal4]")
 {
     // MetalFX fills a process-wide table of Metal's at a scaler's creation without a lock of its own; two creations at once
     // corrupt it, so the backend creates scalers one at a time. A first creation in a fresh process races widest.
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -215,7 +215,7 @@ TEST_CASE("createUpscaler runs on several threads at once", "[metal4]")
 
 TEST_CASE("an extent ratio beyond the device's scale range is Unsupported and allocates nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -233,7 +233,7 @@ TEST_CASE("an extent ratio beyond the device's scale range is Unsupported and al
 
 TEST_CASE("a kind Metal cannot create is Unsupported and allocates nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint64_t live = DeviceImpl::of(device).core.pool<Upscaler>().liveCount();
     for (const UpscalerKind kind : { UpscalerKind::DLSS, UpscalerKind::FSR, UpscalerKind::XeSS })
     {
@@ -484,7 +484,7 @@ TEST_CASE("a null reactive binds the cleared mask, a given one binds itself", "[
 
 TEST_CASE("a destroyed upscaler releases its objects when its frame slot retires", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2 });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);

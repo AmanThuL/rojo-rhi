@@ -19,7 +19,7 @@ namespace {
 
 TEST_CASE("a heap's record keeps its label, size and memory class", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 8192, .memory = Memory::Upload, .label = "test.heap" });
     const auto found = core::coreOf(device).pool<Heap>().lookup(heap);
     REQUIRE(found.record != nullptr);
@@ -31,7 +31,7 @@ TEST_CASE("a heap's record keeps its label, size and memory class", "[core]")
 
 TEST_CASE("a heap without a label is recorded as rojorhi.heap.unnamed", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 64 });
     CHECK(core::coreOf(device).pool<Heap>().lookup(heap).record->label == "rojorhi.heap.unnamed");
     destroyDevice(device);
@@ -39,7 +39,7 @@ TEST_CASE("a heap without a label is recorded as rojorhi.heap.unnamed", "[core]"
 
 TEST_CASE("a heap counts the live buffers placed in it", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 4096 });
     CHECK(placedIn(device, heap) == 0);
     const Buffer first = *device.createBuffer({ .size = 64 }, {}, { heap, 0 });
@@ -54,7 +54,7 @@ TEST_CASE("a heap counts the live buffers placed in it", "[core]")
 
 TEST_CASE("a dedicated buffer is counted by no heap", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 4096 });
     const Buffer buffer = *device.createBuffer({ .size = 64 });
     CHECK(placedIn(device, heap) == 0);
@@ -64,7 +64,7 @@ TEST_CASE("a dedicated buffer is counted by no heap", "[core]")
 
 TEST_CASE("a placed buffer's record names its heap", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Heap heap = *device.createHeap({ .size = 4096 });
     const Buffer buffer = *device.createBuffer({ .size = 64 }, {}, { heap, 0 });
     CHECK(core::coreOf(device).pool<Buffer>().lookup(buffer).record->heap == heap);

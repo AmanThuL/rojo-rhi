@@ -20,7 +20,7 @@ namespace {
 
 TEST_CASE("a Null swapchain's images have the same extent whatever the surface", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain a = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0] });
     Swapchain b = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[1] });
     device.beginFrame();
@@ -37,7 +37,7 @@ TEST_CASE("a Null swapchain's images have the same extent whatever the surface",
 
 TEST_CASE("a Null swapchain presents without waiting for a display", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0], .imageCount = 2, .maxLatency = 1 });
     for (int frame = 0; frame < 5; ++frame)
     {
@@ -52,7 +52,7 @@ TEST_CASE("a Null swapchain presents without waiting for a display", "[null]")
 TEST_CASE("a Release build creates a swapchain on a null surface", "[null]")
 {
 #ifdef NDEBUG
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(device.createSwapchain(SwapchainDesc{}).has_value());
     destroyDevice(device);
 #else

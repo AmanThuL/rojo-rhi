@@ -43,7 +43,7 @@ namespace {
 
     struct Fixture
     {
-        Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+        Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
         uint32_t measures = 0;
         ShaderLibrary library;
         Pipeline pipeline;
@@ -288,9 +288,9 @@ TEST_CASE("C8: a pass from barrier to endRenderPass costs the registered native 
     );
     // The registered 13: the pass's debug group pushed and popped on the command buffer and its two timestamps on the
     // encoder, the encoder's open, label, table and consumer barrier, the pipeline, viewport, scissor, the draw and
-    // endEncoding. The pipeline's winding adds one call per encoder, so the pin is 14. N's 12 leaves out the argument table,
-    // so the budget is N's 12 plus c (7), 19, a margin of 5.
-    CHECK(per.calls == 13 + label);
+    // endEncoding. C8's pipeline uses no reserved buffer, so R binds no table, as N's 12 binds none (chapter 07 part 2),
+    // and the pipeline's winding adds one call per encoder: the pin is 13. The budget is N's 12 plus c (7), 19, a margin of 6.
+    CHECK(per.calls == 12 + label);
     CHECK(per.calls <= 12 + 7);
     CHECK(per.encoders == 1);
     CHECK(per.barriers == 1);
@@ -370,10 +370,10 @@ TEST_CASE("C10 at maxCount 1 with a null count is one native indirect draw per d
         nothing
     );
     INFO("the per-pass total with one draw: calls " << pass.calls << ", barriers " << pass.barriers << ", encoders " << pass.encoders);
-    // A direct draw's pass: the pass's debug group and its two timestamps, the render encoder's open, label, table and
-    // consumer barrier, the pipeline with its winding, the viewport, the scissor and endEncoding. The table keeps the record
-    // from one pass to the next.
-    CHECK(pass.calls == slope.calls + 12 + label);
+    // A direct draw's pass: the pass's debug group and its two timestamps, the render encoder's open, label and consumer
+    // barrier, the pipeline with its winding, the viewport, the scissor and endEncoding. The pipeline uses no reserved
+    // buffer, so the encoder takes no table, and the table keeps the record from one pass to the next.
+    CHECK(pass.calls == slope.calls + 11 + label);
     CHECK(pass.barriers == 1);
     CHECK(pass.encoders == 1);
 }

@@ -1,12 +1,28 @@
 # 01. Fundamentals, part 2
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
-This part continues [fundamentals](01-fundamentals.md) with labels, the message callback and the
-version macros. Notation and cost classes follow [conventions](00-conventions.md).
+This part continues [fundamentals](01-fundamentals.md) with the rectangle type, labels, the message
+callback and the version macros. Notation and cost classes follow [conventions](00-conventions.md).
 
 ## Entries
+
+### `Rect2D`
+```cpp
+struct Rect2D { uint32_t x = 0, y = 0, width = 0, height = 0; };
+```
+A rectangle in framebuffer pixels with its origin at the top-left: a render area or a scissor
+rectangle ([command recording](07-command-recording.md), [pipelines](06-pipelines.md)).
+
+#### Valid usage
+- None.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Type | `MTL::ScissorRect`; a render area is the `MTL4::RenderPassDescriptor` render-target size plus a scissor | `D3D12_RECT` | `VkRect2D` |
+| Cost | native | native: right and bottom computed from width and height | native |
 
 ### `Label`
 ```cpp
@@ -65,7 +81,7 @@ frames and is undefined behaviour. It may run on any thread, so it must be threa
 
 ### `setMessageCallback`
 ```cpp
-void setMessageCallback(MessageCallback callback, void* user);
+void setMessageCallback(MessageCallback callback, void* user) noexcept;
 ```
 Installs the process-wide message sink. `nullptr` restores the default, which writes each message
 to stderr. The new callback receives every message emitted after the call returns. A message the

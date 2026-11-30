@@ -21,8 +21,9 @@
 namespace rojoRHI {
     namespace {
         // Exactly `maxCount` records when `count` is null, else the uint32 at `count`, at most `maxCount`, as
-        // ExecuteIndirect does. The signature writes each record's drawId to b1, so the next direct draw writes 0
-        // again.
+        // ExecuteIndirect does. The signature writes each record's drawId to b1, and afterwards the runtime sets that
+        // root constant to 0 ("State leakage", DirectX-Specs IndirectDrawing, ae2cc81d), the value a direct draw needs,
+        // so the slot is set and the next direct draw writes nothing there.
         void execute(CommandListImpl& list, ID3D12CommandSignature* signature, Addr args, uint32_t maxCount, Addr count)
         {
             // A buffer's payload is published before its handle is returned, so the directory finds it with acquire loads,
@@ -46,11 +47,11 @@ namespace rojoRHI {
             const uint64_t countOffset = counted == nullptr ? 0u : count.hi;
             list.state.list->ExecuteIndirect(signature, maxCount, records->resource, args.hi, countResource, countOffset);
             core::noteNativeCall(list.core);
-            list.state.binding.graphicsDirty |= d3d12::kDrawIdDirty;
+            list.state.binding.graphicsDirty &= ~d3d12::kDrawIdDirty;
         }
     } // namespace
 
-    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndirect(list.core, args, maxCount, count);
@@ -63,7 +64,7 @@ namespace rojoRHI {
         execute(list, d3d12::deviceOf(list).roots.draw(), args, maxCount, count);
     }
 
-    void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndexedIndirect(list.core, indices, args, maxCount, count);
@@ -77,7 +78,7 @@ namespace rojoRHI {
         execute(list, d3d12::deviceOf(list).roots.drawIndexed(), args, maxCount, count);
     }
 
-    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count)
+    void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawMeshTasksIndirect(list.core, args, maxCount, count);

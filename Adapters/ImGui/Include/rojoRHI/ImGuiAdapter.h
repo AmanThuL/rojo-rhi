@@ -43,7 +43,7 @@ namespace rojoRHI::imgui {
     /// shader library, pipelines, sampler or fence returns its `Error`, destroys what was created and leaves the context
     /// untouched. Calling it twice, without a current context, or with a renderer backend already set is an `IM_ASSERT`. Not
     /// thread-safe: the adapter's state is one per process.
-    Result<void> init(const InitDesc& desc);
+    Result<void> init(const InitDesc& desc) noexcept;
 
     /// Destroys everything `init` and the frames created, and clears what `init` set in the ImGui context.
     ///
@@ -53,7 +53,7 @@ namespace rojoRHI::imgui {
     /// Each ImGui texture the adapter created gets `ImTextureID_Invalid` and `ImTextureStatus_Destroyed`, except that ImGui
     /// turns one that keeps its pixels and was not scheduled for destruction, such as the font atlas, back to
     /// `ImTextureStatus_WantCreate`, so a later `init` recreates it. Calling it before `init` is an `IM_ASSERT`.
-    void shutdown();
+    void shutdown() noexcept;
 
     /// Starts an ImGui frame on the renderer side.
     ///
@@ -64,7 +64,7 @@ namespace rojoRHI::imgui {
     /// the window's images. The size is `Platform_GetWindowSize` times `Platform_GetWindowFramebufferScale`, rounded, read
     /// now because the viewport's `Size` and `FramebufferScale` lag the OS until `ImGui::NewFrame`; the viewport's values
     /// stand in for a callback the platform does not install. Calling it before `init` is an `IM_ASSERT`.
-    void newFrame();
+    void newFrame() noexcept;
 
     /// Creates, updates and destroys the textures `drawData->Textures` asks for (`ImGuiBackendFlags_RendererHasTextures`).
     ///
@@ -74,7 +74,7 @@ namespace rojoRHI::imgui {
     /// is honoured once the texture has gone unused for a frame. Failing to create a texture or to grow the frame buffer is
     /// fatal: a message on stderr, then `std::abort()`. A texture format other than `ImTextureFormat_RGBA32` is an
     /// `IM_ASSERT`.
-    void prepare(CommandList& list, ImDrawData* drawData);
+    void prepare(CommandList& list, ImDrawData* drawData) noexcept;
 
     /// Records `drawData` into the render pass the host opened on `list`, whose single color attachment has the
     /// `InitDesc::colorFormat` format.
@@ -83,7 +83,7 @@ namespace rojoRHI::imgui {
     /// whole display; each command gets its own scissor and root and one `drawIndexed`. Vertices and indices are copied into
     /// the frame buffer, valid for the frame. The pipeline, viewport, topology and scissor are left changed. Records nothing
     /// when the display size is not positive or there is no vertex. Failing to grow the frame buffer is fatal.
-    void render(CommandList& list, ImDrawData* drawData);
+    void render(CommandList& list, ImDrawData* drawData) noexcept;
 
     /// Acquires and draws every platform window into its own swapchain (`BGRA8Unorm`, `ColorSpace::SRGB`).
     ///
@@ -100,11 +100,11 @@ namespace rojoRHI::imgui {
     /// fence from a submission with no lists on the graphics queue, waits for it (fatal after 5 s), then calls
     /// `SurfaceCallbacks::destroy`, so the surface outlives every frame that drew into it. ImGui closes windows in
     /// `ImGui::UpdatePlatformWindows`, so the host calls it after `Device::endFrame`, outside any frame.
-    void renderPlatformWindows(CommandList& list);
+    void renderPlatformWindows(CommandList& list) noexcept;
 
     /// Presents on `queue`, the graphics queue, every platform window `renderPlatformWindows` drew. Call after submitting the
     /// list it recorded into, after the host's own present and before `Device::endFrame`.
-    void presentPlatformWindows(Queue queue);
+    void presentPlatformWindows(Queue queue) noexcept;
 
     /// Returns the `ImTextureID` naming the host view `view`, for `ImGui::Image` and the draw list's image calls.
     ///
@@ -112,8 +112,8 @@ namespace rojoRHI::imgui {
     /// keeps the view's texture in `Layout::ShaderRead` while any draw data names it, and does not destroy the view while a
     /// list not yet submitted references it (`Device::destroy` defers past submitted work). Usable at any time, before
     /// `init` too.
-    ImTextureID textureId(ViewIndex view);
+    ImTextureID textureId(ViewIndex view) noexcept;
 
     /// Inverts `textureId`, for its identifiers and for those this adapter gave its ImGui textures.
-    ViewIndex viewIndex(ImTextureID id);
+    ViewIndex viewIndex(ImTextureID id) noexcept;
 } // namespace rojoRHI::imgui

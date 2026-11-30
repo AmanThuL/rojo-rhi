@@ -159,7 +159,7 @@ TEST_CASE("deferred adds pushed on several threads while others commit are in th
 
 TEST_CASE("a frame-arena page is resident after any queue's submission, though a list of another queue claimed it", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     DeviceImpl& impl = DeviceImpl::of(device);
     // An upload larger than a standard page gets a page of its own, so each pass claims a new one.
     const std::vector<std::byte> bytes((2u << 20) + 5);

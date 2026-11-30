@@ -22,7 +22,7 @@ namespace {
 
     Device makeDevice(uint32_t framesInFlight = 2)
     {
-        Result<Device> created = createDevice(DeviceDesc{ .framesInFlight = framesInFlight });
+        Result<Device> created = createDevice(DeviceDesc{ .framesInFlight = framesInFlight, .pipelineCacheData = false });
         REQUIRE(created.has_value());
         return *created;
     }

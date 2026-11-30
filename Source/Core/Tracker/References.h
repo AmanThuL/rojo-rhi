@@ -45,7 +45,8 @@ namespace rojoRHI::core {
     }
 
     // A backend calls it last in `Queue::submit`, after the tracker's lock is released: each count lives under its object's
-    // pool lock, and a submission takes no pool lock but the fences' under the tracker's.
+    // pool lock, and a submission takes no pool lock but the fences' under the tracker's. It emits the lists' tracker advice
+    // first, at Warning severity, so the message callback never runs under the tracker's lock.
     inline void releaseSubmitted([[maybe_unused]] std::span<const CommandList> lists)
     {
 #ifndef NDEBUG

@@ -138,6 +138,10 @@ namespace rojoRHI::core {
     void consumeAccessesChecked([[maybe_unused]] CommandListCore& list, [[maybe_unused]] bool dispatch, [[maybe_unused]] bool work)
     {
 #ifndef NDEBUG
+        if (work && list.device->validation())
+        {
+            list.trackerLog.work.push_back(WorkRecord{ .command = list.trackerLog.command, .dispatch = dispatch, .declared = !list.pendingAccesses.empty() });
+        }
         for (const ResourceAccess& access : list.pendingAccesses)
         {
             const bool runs = dispatch ? access.stage == Stage::ComputeShader : (static_cast<uint32_t>(access.stage) & kGraphicsStages) != 0;

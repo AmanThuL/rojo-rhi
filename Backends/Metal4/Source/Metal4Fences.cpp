@@ -111,7 +111,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    Result<Fence> Device::createFence(uint64_t initial, std::string_view label)
+    Result<Fence> Device::createFence(uint64_t initial, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::FenceRecord record = core::prepareFence(initial, label);
@@ -133,25 +133,31 @@ namespace rojoRHI {
         return fence;
     }
 
-    uint64_t Device::completedValue(Fence fence)
+    uint64_t Device::completedValue(Fence fence) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // The handle rules fire before the payload is read.
-        (void)impl.core.pool<Fence>().checked(fence, false);
-        const auto* event = static_cast<const MTL::SharedEvent*>(impl.core.pool<Fence>().native(fence));
-        core::completeFence(impl.core, FenceValue{ fence, event->signaledValue() });
-        return core::completedValue(impl.core, fence);
+        // The handle rules fire before the payload is read; the pin keeps the event through a destroy on another thread
+        // (#576).
+        const core::FencePin pin = core::admitQuery(impl.core, fence);
+        if (!pin)
+        {
+            return 0;
+        }
+        const auto* event = static_cast<const MTL::SharedEvent*>(pin.native());
+        return core::closeQuery(impl.core, pin, fence, event->signaledValue());
     }
 
-    bool Device::wait(FenceValue value, uint64_t timeoutNs)
+    bool Device::wait(FenceValue value, uint64_t timeoutNs) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // VU-rojo-queue-0008; a value the core already saw reached needs no native wait.
-        if (core::checkWait(impl.core, value, timeoutNs))
+        // VU-rojo-queue-0008; a value the core already saw reached needs no native wait. The pin keeps the event through
+        // a destroy on another thread, and the wait closes through it, never through the handle (#576).
+        core::AdmittedWait admitted = core::admitWait(impl.core, value, timeoutNs);
+        if (admitted.reached || !admitted.pin)
         {
-            return true;
+            return admitted.reached;
         }
-        auto* event = static_cast<MTL::SharedEvent*>(impl.core.pool<Fence>().native(value.fence));
+        auto* event = static_cast<MTL::SharedEvent*>(admitted.pin.native());
         core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
         bool reached = true;
         if (timeoutNs == 0)
@@ -171,12 +177,12 @@ namespace rojoRHI {
         {
             return false;
         }
-        core::completeFence(impl.core, value);
         // Publishes the reached value to the validation tracker.
-        return core::checkWait(impl.core, value, timeoutNs);
+        core::closeWait(impl.core, admitted.pin, value);
+        return true;
     }
 
-    void Device::destroy(Fence fence)
+    void Device::destroy(Fence fence) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // The handle rules fire before the payload is read.

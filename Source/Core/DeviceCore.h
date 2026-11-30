@@ -156,12 +156,20 @@ namespace rojoRHI::core {
         // `beginFrame` rewinds a slot's pages when it reuses the slot.
         FrameArena& arena();
 
-        // `endFrame` requires every list acquired in the open frame to be submitted (VU-rojo-device-0005).
+#ifndef NDEBUG
+        // `endFrame` requires every list acquired in the open frame to be submitted (VU-rojo-device-0005). Only that check reads
+        // the count, so a Release build keeps none and makes neither write to it (ADR 0041).
         // Free-threaded.
         void noteListAcquired();
 
         // Free-threaded.
         void noteListSubmitted();
+
+        // The tracker keeps a destroyed fence's signal history until the frame open at the destroy retires and no host
+        // wait or query holds the fence, so one that ends after the destroy still publishes what it observed. On a device
+        // created with validation only. Free-threaded.
+        void forgetFenceAtRetire(Fence fence);
+#endif
 
         uint32_t framesInFlight() const;
 
@@ -173,6 +181,10 @@ namespace rojoRHI::core {
         // Set by `DeviceDesc::debugMarkers` or `enableCapture` (ADR 0034). Without it a backend sends no debug group,
         // event or label to the driver; the core still records every scope and its label.
         bool marksScopes() const;
+
+        // Set by `DeviceDesc::pipelineCacheData`. Without it a backend records no pipeline for
+        // `Device::pipelineCacheData`, which returns an empty blob; `DeviceDesc::pipelineCache` still serves hits.
+        bool recordsPipelines() const;
 
         // Filled only on a device created with validation, in a Debug build.
         Tracker& tracker();
@@ -205,7 +217,20 @@ namespace rojoRHI::core {
         RetireHooks m_hooks;
         Capabilities m_capabilities;
         FormatTable m_formats;
+#ifndef NDEBUG
         std::atomic<uint64_t> m_unsubmittedLists = 0;
+
+        struct ForgottenFence
+        {
+            Fence fence;
+            uint64_t frame;
+        };
+
+        void forgetRetiredFences(uint64_t retired);
+
+        std::mutex m_forgottenMutex;
+        std::vector<ForgottenFence> m_forgottenFences;
+#endif
         std::mutex m_swapchainMutex;
         std::vector<SwapchainCore*> m_swapchains;
         bool (*m_surfaceCheck)(const void* surface) = nullptr;
@@ -219,6 +244,7 @@ namespace rojoRHI::core {
         bool m_validation;
         bool m_timesScopes;
         bool m_marksScopes;
+        bool m_recordsPipelines;
         std::string m_label;
         ScopeLog m_scopes;
         FrameArena m_arena;

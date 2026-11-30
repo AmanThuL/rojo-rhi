@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file D3D12Upscaler.cpp
-/// @brief Implements the FidelityFX runtime's loading, the FSR capability, upscaler creation, the upscale and the retire hook.
+/// @brief Implements the FidelityFX runtime's loading, the upscaler list, upscaler creation, the upscale and the retire hook.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "D3D12Upscaler.h"
@@ -18,26 +18,32 @@
 #include "Core/Upscalers.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
+#include "D3D12Dlss.h"
 #include "D3D12Formats.h"
 #include "D3D12ListState.h"
 #include "D3D12Scopes.h"
+#include "D3D12Stager.h"
 #include "D3D12Textures.h"
+#include "D3D12Xess.h"
 
 #include <api/include/dx12/ffx_api_dx12.h>
 #include <api/include/ffx_api.h>
 #include <api/include/ffx_api_types.h>
 #include <upscalers/include/ffx_upscale.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace rojoRHI {
     namespace {
@@ -47,6 +53,10 @@ namespace rojoRHI {
         constexpr std::string_view kMissingRuntime =
             "; FSR needs the FidelityFX runtime, amd_fidelityfx_loader_dx12.dll beside the executable, and none loaded";
 
+        // The PCI vendor identifier of the adapters whose own upscaler, DLSS, `Auto` prefers.
+        constexpr UINT kNvidia = 0x10DE;
+
+        // The return code of a FidelityFX call that succeeded, as the type the calls return.
         constexpr ffxReturnCode_t kOk = FFX_API_RETURN_OK;
 
         // The smallest input extent, in texels per axis, an FSR upscaler is created for. FidelityFX makes internal surfaces at
@@ -230,6 +240,107 @@ namespace rojoRHI {
                 std::abort();
             }
         }
+
+        // Records the FSR dispatch of `params` for `context` on `list`, with no lock (ADR 0020). Logs and aborts, in every
+        // build, when FidelityFX refuses.
+        void recordFsr(CommandListImpl& list, ffxContext context, const UpscaleParams& params)
+        {
+            const DeviceImpl& impl = d3d12::deviceOf(list);
+            ROJORHI_INTERNAL_ASSERT(impl.fsr.fidelityFx.has_value(), "an FSR upscale was recorded on a D3D12 device with no FidelityFX runtime");
+            // The payloads are fixed from creation to retirement, so each is read with one load and no lock (ADR 0020).
+            const core::HandlePool<Texture, core::TextureRecord>& textures = list.core.device->pool<Texture>();
+            const auto& color = *static_cast<const d3d12::TexturePayload*>(textures.native(params.color));
+            const auto& output = *static_cast<const d3d12::TexturePayload*>(textures.native(params.output));
+            ffxDispatchDescUpscale desc = {};
+            desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+            desc.commandList = static_cast<ID3D12GraphicsCommandList*>(list.state.list.get());
+            // The caller's barriers left the inputs in Layout::ShaderRead and the output in Layout::ShaderWrite (chapter 12), so
+            // FidelityFX's own legacy barriers start from, and return to, the states those layouts map to.
+            desc.color = describeInput(textures, params.color);
+            desc.depth = describeInput(textures, params.depth);
+            desc.motionVectors = describeInput(textures, params.motion);
+            desc.exposure = describeInput(textures, params.exposure);
+            desc.reactive = describeInput(textures, params.reactive);
+            desc.output = describe(output, static_cast<uint32_t>(FFX_API_RESOURCE_USAGE_UAV), kOutputState, TextureUsage::Storage);
+            desc.jitterOffset = { params.jitterX, params.jitterY };
+            desc.motionVectorScale = { params.motionScaleX, params.motionScaleY };
+            // The inputs have the upscaler's input extent and the output its output extent; the content is anchored at the origin.
+            const bool wholeInput = params.inputContent.width == 0 && params.inputContent.height == 0;
+            const Extent2D content = wholeInput ? Extent2D{ color.width, color.height } : params.inputContent;
+            desc.renderSize = { content.width, content.height };
+            desc.upscaleSize = { output.width, output.height };
+            desc.enableSharpening = params.sharpness > 0.0f;
+            desc.sharpness = params.sharpness;
+            desc.frameTimeDelta = kFrameTimeMs;
+            desc.preExposure = params.preExposure;
+            desc.reset = params.reset;
+            desc.cameraNear = kCameraNear;
+            desc.cameraFar = kCameraFar;
+            desc.cameraFovAngleVertical = kCameraFovRadians;
+            desc.viewSpaceToMetersFactor = kMetresPerViewUnit;
+            desc.flags = 0;
+            const ffxReturnCode_t code = impl.fsr.fidelityFx->dispatch(&context, &desc.header);
+            core::noteNativeCall(list.core);
+            if (code != kOk)
+            {
+                ROJORHI_LOG_FATAL("ffxDispatch refused the upscale \"{}\" with {} ({})", list.core.scopeLog.back().label, returnCodeName(code), code);
+                std::abort();
+            }
+        }
+
+        // Returns what a refusal of `kind` adds when the kind's runtime did not load on `impl`, so the caller learns why; empty
+        // when the runtime loaded or the kind has none on D3D12.
+        std::string missingRuntime(const DeviceImpl& impl, UpscalerKind kind)
+        {
+            switch (kind)
+            {
+            case UpscalerKind::FSR: return impl.fsr.fidelityFx.has_value() ? std::string() : std::string(kMissingRuntime);
+            case UpscalerKind::DLSS:
+                if (!d3d12::kDlssCompiledIn)
+                {
+                    return "; DLSS is not compiled into this build, whose third-party directory held no DLSS SDK";
+                }
+                return impl.dlss.available ? std::string()
+                                           : std::string("; DLSS needs an NVIDIA adapter whose driver offers it and nvngx_dlss.dll beside the executable");
+            case UpscalerKind::XeSS:
+                if (!d3d12::kXessCompiledIn)
+                {
+                    return "; XeSS is not compiled into this build, whose third-party directory held no XeSS SDK";
+                }
+                return impl.xess.available ? std::string() : std::string("; XeSS needs libxess.dll beside the executable and an adapter it accepts");
+            case UpscalerKind::Auto:
+            case UpscalerKind::MetalFX: break;
+            }
+            return {};
+        }
+
+        // Destroys the vendor context `payload` holds, under its runtime's mutex, and releases the backend-owned inputs, each
+        // counting one `nativeCreateCalls`.
+        void destroyPayload(DeviceImpl& impl, d3d12::UpscalerPayload& payload, std::string_view label)
+        {
+            switch (payload.kind)
+            {
+            case UpscalerKind::FSR:
+                if (payload.fsr != nullptr)
+                {
+                    destroyContext(impl.fsr, payload.fsr, label);
+                    payload.fsr = nullptr;
+                }
+                break;
+            case UpscalerKind::DLSS: d3d12::destroyDlss(payload, label); break;
+            case UpscalerKind::XeSS: d3d12::destroyXess(impl, payload, label); break;
+            case UpscalerKind::Auto:
+            case UpscalerKind::MetalFX: ROJORHI_INTERNAL_ASSERT(false, "a D3D12 upscaler payload holds a kind the backend never creates"); break;
+            }
+            for (d3d12::Com<ID3D12Resource>* input : { &payload.exposure, &payload.mask })
+            {
+                if (*input)
+                {
+                    input->reset();
+                    core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+                }
+            }
+        }
     } // namespace
 
     namespace d3d12 {
@@ -298,16 +409,103 @@ namespace rojoRHI {
             return count > 0;
         }
 
-        std::span<const UpscalerSupport> listedUpscalers(const std::optional<FidelityFx>& fidelityFx, ID3D12Device12& device)
+        ScaleRange contiguousScales(std::span<const ScaleRange> ranges)
         {
-            // FidelityFX's documented quality modes run from native AA (1.0x) to ultra performance (3.0x); the range is not
-            // read from the runtime.
-            static constexpr std::array<UpscalerSupport, 1> kFsr = { { { UpscalerKind::FSR, 1.0f / 3.0f, 1.0f } } };
-            if (fidelityFx.has_value() && fsrAvailable(*fidelityFx, device))
+            ScaleRange covered{ 0.0f, 0.0f };
+            for (const ScaleRange& range : ranges)
             {
-                return kFsr;
+                covered.max = std::max(covered.max, range.max);
             }
-            return {};
+            covered.min = covered.max;
+            // Extend downwards while some mode's interval reaches the covered one; each pass takes at least one mode in.
+            for (bool grew = true; grew;)
+            {
+                grew = false;
+                for (const ScaleRange& range : ranges)
+                {
+                    if (range.max >= covered.min && range.min < covered.min)
+                    {
+                        covered.min = range.min;
+                        grew = true;
+                    }
+                }
+            }
+            return covered;
+        }
+
+        Result<Com<ID3D12Resource>> createUpscaleInput(
+            DeviceImpl& impl, DXGI_FORMAT format, uint32_t width, uint32_t height, std::span<const std::byte> texel, std::string_view label
+        )
+        {
+            D3D12_RESOURCE_DESC1 native = {};
+            native.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            native.Width = width;
+            native.Height = height;
+            native.DepthOrArraySize = 1;
+            native.MipLevels = 1;
+            native.Format = format;
+            native.SampleDesc.Count = 1;
+            native.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            D3D12_HEAP_PROPERTIES heap = {};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            Com<ID3D12Resource> resource;
+            if (const HRESULT created = impl.device()->CreateCommittedResource3(
+                    &heap, D3D12_HEAP_FLAG_NONE, &native, D3D12_BARRIER_LAYOUT_COPY_DEST, nullptr, nullptr, 0, nullptr, IID_PPV_ARGS(resource.put())
+                );
+                FAILED(created))
+            {
+                return std::unexpected(failure(impl, created, std::format("ID3D12Device10::CreateCommittedResource3 for \"{}\"", label)));
+            }
+            setName(resource.get(), label);
+            // A texture of the backend's own, outside the texture pool, so it counts its creation and allocation here.
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            core::DeviceCounts::add(impl.core.counts().gpuAllocations);
+            std::vector<std::byte> texels;
+            texels.reserve(size_t{ width } * height * texel.size());
+            for (size_t i = 0; i < size_t{ width } * height; ++i)
+            {
+                texels.insert(texels.end(), texel.begin(), texel.end());
+            }
+            const std::array<SubresourceData, 1> data{ SubresourceData{ .bytes = texels, .bytesPerRow = uint64_t{ width } * texel.size() } };
+            if (Result<void> uploaded = impl.stager.uploadTexture(impl, resource.get(), data); !uploaded)
+            {
+                return std::unexpected(std::move(uploaded.error()));
+            }
+            return resource;
+        }
+
+        std::span<const UpscalerSupport> listUpscalers(DeviceImpl& impl)
+        {
+            DXGI_ADAPTER_DESC1 adapter = {};
+            const UINT vendor = SUCCEEDED(impl.loaded.adapter->GetDesc1(&adapter)) ? adapter.VendorId : 0;
+            // FidelityFX's documented quality modes run from native AA (1.0x) to ultra performance (3.0x); the range is not
+            // read from the runtime. DLSS and XeSS report theirs at load.
+            const bool fsr = impl.fsr.fidelityFx.has_value() && fsrAvailable(*impl.fsr.fidelityFx, *impl.device());
+            const UpscalerSupport kFsr{ UpscalerKind::FSR, 1.0f / 3.0f, 1.0f };
+            const UpscalerSupport kDlss{ UpscalerKind::DLSS, impl.dlss.minInputScale, impl.dlss.maxInputScale };
+            const UpscalerSupport kXess{ UpscalerKind::XeSS, impl.xess.minInputScale, impl.xess.maxInputScale };
+            UpscalerList& list = impl.upscalerList;
+            list.count = 0;
+            const auto add = [&](bool available, const UpscalerSupport& support) {
+                if (available)
+                {
+                    list.entries[list.count++] = support;
+                }
+            };
+            // NVIDIA's own kind comes first; XeSS, which narrows the caller's threading (VU-rojo-upscale-0017), always comes
+            // after FSR, so the first entry is the kind `Auto` creates.
+            if (vendor == kNvidia)
+            {
+                add(impl.dlss.available, kDlss);
+                add(fsr, kFsr);
+            }
+            else
+            {
+                add(fsr, kFsr);
+                add(impl.dlss.available, kDlss);
+            }
+            add(impl.xess.available, kXess);
+            return std::span<const UpscalerSupport>(list.entries.data(), list.count);
         }
 
         void retireUpscaler(void* context, core::UpscalerRecord& record)
@@ -317,113 +515,121 @@ namespace rojoRHI {
                 return;
             }
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
-            destroyContext(impl.fsr, record.native, record.label);
+            std::unique_ptr<UpscalerPayload> payload(static_cast<UpscalerPayload*>(record.native));
             record.native = nullptr;
+            destroyPayload(impl, *payload, record.label);
         }
     } // namespace d3d12
 
-    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params)
+    void CommandList::upscale(Upscaler upscaler, const UpscaleParams& params) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         // The core checks the upscale and records its scope last in the scope log.
         core::upscale(list.core, upscaler, params);
-        const DeviceImpl& impl = d3d12::deviceOf(list);
-        ROJORHI_INTERNAL_ASSERT(impl.fsr.fidelityFx.has_value(), "an upscale was recorded on a D3D12 device with no FidelityFX runtime");
-        // The context and the payloads are fixed from creation to retirement, so each is read with acquire loads and no lock (ADR 0041).
-        ffxContext context = list.core.device->pool<Upscaler>().native(upscaler);
-        const core::HandlePool<Texture, core::TextureRecord>& textures = list.core.device->pool<Texture>();
-        const auto& color = *static_cast<const d3d12::TexturePayload*>(textures.native(params.color));
-        const auto& output = *static_cast<const d3d12::TexturePayload*>(textures.native(params.output));
-        ffxDispatchDescUpscale desc = {};
-        desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
-        desc.commandList = static_cast<ID3D12GraphicsCommandList*>(list.state.list.get());
-        // The caller's barriers left the inputs in Layout::ShaderRead and the output in Layout::ShaderWrite (chapter 12), so
-        // FidelityFX's own legacy barriers start from, and return to, the states those layouts map to.
-        desc.color = describeInput(textures, params.color);
-        desc.depth = describeInput(textures, params.depth);
-        desc.motionVectors = describeInput(textures, params.motion);
-        desc.exposure = describeInput(textures, params.exposure);
-        desc.reactive = describeInput(textures, params.reactive);
-        desc.output = describe(output, static_cast<uint32_t>(FFX_API_RESOURCE_USAGE_UAV), kOutputState, TextureUsage::Storage);
-        desc.jitterOffset = { params.jitterX, params.jitterY };
-        desc.motionVectorScale = { params.motionScaleX, params.motionScaleY };
-        // The inputs have the upscaler's input extent and the output its output extent; the content is anchored at the origin.
-        const bool wholeInput = params.inputContent.width == 0 && params.inputContent.height == 0;
-        const Extent2D content = wholeInput ? Extent2D{ color.width, color.height } : params.inputContent;
-        desc.renderSize = { content.width, content.height };
-        desc.upscaleSize = { output.width, output.height };
-        desc.enableSharpening = params.sharpness > 0.0f;
-        desc.sharpness = params.sharpness;
-        desc.frameTimeDelta = kFrameTimeMs;
-        desc.preExposure = params.preExposure;
-        desc.reset = params.reset;
-        desc.cameraNear = kCameraNear;
-        desc.cameraFar = kCameraFar;
-        desc.cameraFovAngleVertical = kCameraFovRadians;
-        desc.viewSpaceToMetersFactor = kMetresPerViewUnit;
-        desc.flags = 0;
-        // The upscale's scope (its PIX event when the device marks scopes, its timestamp pair when timed) brackets
-        // FidelityFX's work alone.
+        // The payload is fixed from creation to retirement, so it is read with an acquire load and no lock (ADR 0041).
+        auto& payload = *static_cast<d3d12::UpscalerPayload*>(list.core.device->pool<Upscaler>().native(upscaler));
+        // The upscale's scope, a PIX event and a timestamp pair when timed, brackets the vendor's work alone.
         d3d12::beginNativeScope(list, params.label);
-        const ffxReturnCode_t code = impl.fsr.fidelityFx->dispatch(&context, &desc.header);
-        core::noteNativeCall(list.core);
-        if (code != kOk)
+        switch (payload.kind)
         {
-            ROJORHI_LOG_FATAL("ffxDispatch refused the upscale \"{}\" with {} ({})", list.core.scopeLog.back().label, returnCodeName(code), code);
-            std::abort();
+        case UpscalerKind::FSR: recordFsr(list, payload.fsr, params); break;
+        case UpscalerKind::DLSS: d3d12::recordDlss(list, payload, params); break;
+        case UpscalerKind::XeSS: d3d12::recordXess(list, payload, params); break;
+        case UpscalerKind::Auto:
+        case UpscalerKind::MetalFX: ROJORHI_INTERNAL_ASSERT(false, "a D3D12 upscaler payload holds a kind the backend never creates"); break;
         }
         d3d12::endNativeScope(list);
-        // FidelityFX set its own heaps, root signature and pipeline on the list.
+        // The vendor set its own heaps, root signature and pipeline on the list.
         d3d12::resumeAfterVendorWork(list);
     }
 
-    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc)
+    Result<Upscaler> Device::createUpscaler(const UpscalerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // The descriptor is checked and the kind resolved first; a kind the device does not list never reaches FidelityFX.
+        // The descriptor is checked and the kind resolved first; a kind the device does not list never reaches its runtime.
         Result<core::UpscalerRecord> prepared = core::prepareUpscaler(impl.core, desc);
         if (!prepared)
         {
             Error error = std::move(prepared.error());
-            const bool asksForFsr = desc.kind == UpscalerKind::Auto || desc.kind == UpscalerKind::FSR;
-            if (asksForFsr && error.category == ErrorCategory::Unsupported && !impl.fsr.fidelityFx.has_value())
+            if (error.category == ErrorCategory::Unsupported)
             {
-                error.message += kMissingRuntime;
+                if (desc.kind == UpscalerKind::Auto)
+                {
+                    error.message += missingRuntime(impl, UpscalerKind::FSR);
+                }
+                else
+                {
+                    error.message += missingRuntime(impl, desc.kind);
+                }
             }
             return std::unexpected(std::move(error));
         }
         core::UpscalerRecord record = std::move(*prepared);
-        // The device lists FSR alone, and only when the runtime loaded and offers a provider.
-        ROJORHI_INTERNAL_ASSERT(
-            record.kind == UpscalerKind::FSR && impl.fsr.fidelityFx.has_value(), "the D3D12 device listed an upscaler kind it has no runtime for"
-        );
-        if (record.input.width < kMinInput || record.input.height < kMinInput)
+        auto payload = std::make_unique<d3d12::UpscalerPayload>();
+        payload->kind = record.kind;
+        switch (record.kind)
         {
-            return std::unexpected(
-                Error{ ErrorCategory::Unsupported,
-                       std::format(
-                           "FSR upscaler \"{}\" has an input of {}x{}; FidelityFX makes surfaces at half the input extent, so an "
-                           "input under {} texels in an axis is refused",
-                           record.label,
-                           record.input.width,
-                           record.input.height,
-                           kMinInput
-                       ) }
-            );
+        case UpscalerKind::FSR: {
+            ROJORHI_INTERNAL_ASSERT(impl.fsr.fidelityFx.has_value(), "the D3D12 device listed FSR with no FidelityFX runtime");
+            if (record.input.width < kMinInput || record.input.height < kMinInput)
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::Unsupported,
+                           std::format(
+                               "FSR upscaler \"{}\" has an input of {}x{}; FidelityFX makes surfaces at half the input extent, so an "
+                               "input under {} texels in an axis is refused",
+                               record.label,
+                               record.input.width,
+                               record.input.height,
+                               kMinInput
+                           ) }
+                );
+            }
+            Result<ffxContext> context = createContext(impl, record);
+            if (!context)
+            {
+                return std::unexpected(std::move(context.error()));
+            }
+            payload->fsr = *context;
+            break;
         }
-        Result<ffxContext> context = createContext(impl, record);
-        if (!context)
-        {
-            return std::unexpected(std::move(context.error()));
+        case UpscalerKind::DLSS:
+            if (Result<void> created = d3d12::createDlss(impl, record, *payload); !created)
+            {
+                destroyPayload(impl, *payload, record.label);
+                return std::unexpected(std::move(created.error()));
+            }
+            break;
+        case UpscalerKind::XeSS:
+            if (Result<void> created = d3d12::createXess(impl, record, *payload); !created)
+            {
+                destroyPayload(impl, *payload, record.label);
+                return std::unexpected(std::move(created.error()));
+            }
+            break;
+        case UpscalerKind::Auto:
+        case UpscalerKind::MetalFX: ROJORHI_INTERNAL_ASSERT(false, "the D3D12 device listed an upscaler kind it has no runtime for"); break;
         }
-        record.native = *context;
+        core::DeviceCounts::add(impl.core.counts().cpuAllocations);
+        record.native = payload.get();
+        // FSR takes any content, down to one texel in each axis; DLSS and XeSS take their chosen mode's smallest render
+        // extent, read at creation, so the value costs no SDK call (chapter 12, VU-rojo-upscale-0018).
+        record.minInputContent = record.kind == UpscalerKind::FSR ? Extent2D{ 1, 1 } : payload->minContent;
         const std::string label = record.label;
+        const UpscalerKind kind = record.kind;
         const Upscaler upscaler = impl.core.pool<Upscaler>().allocate(std::move(record));
         if (upscaler.bits == 0)
         {
-            destroyContext(impl.fsr, *context, label);
+            destroyPayload(impl, *payload, label);
             return std::unexpected(core::tableFull("upscaler", impl.core.pool<Upscaler>().capacity()));
         }
+        core::noteUpscalerCreated(kind);
+        (void)payload.release();
         return upscaler;
+    }
+
+    Extent2D Device::minInputContent(Upscaler upscaler) const noexcept
+    {
+        return core::minInputContent(DeviceImpl::of(*this).core, upscaler);
     }
 } // namespace rojoRHI

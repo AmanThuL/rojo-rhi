@@ -14,7 +14,7 @@ using namespace rojoRHI;
 
 TEST_CASE("a paced frame with fence submissions counts the Metal 4 native calls", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     Queue queue = device.queue(QueueType::Graphics);
     // Fill the frame slots, then commit the residency set the tables and creations dirtied.
     for (int frame = 0; frame < 2; ++frame)

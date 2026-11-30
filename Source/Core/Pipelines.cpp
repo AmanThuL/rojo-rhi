@@ -10,6 +10,8 @@
 #include "Core/Label.h"
 
 #include <algorithm>
+#include <format>
+#include <vector>
 
 namespace rojoRHI::core {
     namespace {
@@ -30,6 +32,23 @@ namespace rojoRHI::core {
                 entry.name
             );
             return stageBit(stage);
+        }
+
+        // Looked up at creation in every build, so a pipeline of an entry no library holds, which only Debug checks,
+        // is taken to read.
+        bool entryReadsDrawId(DeviceCore& core, const ShaderEntry& entry, ShaderStage stage)
+        {
+            if (entry.library.bits == 0)
+            {
+                return false;
+            }
+            const ShaderLibraryRecord* library = core.pool<ShaderLibrary>().checked(entry.library, false);
+            if (library == nullptr)
+            {
+                return true;
+            }
+            const auto found = std::ranges::find_if(library->entries, [&](const ShaderEntryRecord& e) { return e.stage == stage && e.name == entry.name; });
+            return found == library->entries.end() || found->readsDrawId;
         }
 
         void checkColors([[maybe_unused]] const DeviceCore& core, [[maybe_unused]] std::span<const ColorTarget> colors, [[maybe_unused]] uint32_t samples)
@@ -100,6 +119,48 @@ namespace rojoRHI::core {
         return record;
     }
 
+    std::optional<std::string> applyDrawIdLine(std::string_view names, std::span<ShaderEntryRecord> entries)
+    {
+        std::vector<bool> named(entries.size(), false);
+        if (!names.empty() && !names.starts_with(' '))
+        {
+            return "is not `drawid` followed by names, each after one space";
+        }
+        // Each name follows one space, so a space at the end, or two in a row, gives an empty name.
+        for (bool more = !names.empty(); more;)
+        {
+            names.remove_prefix(1);
+            const size_t space = names.find(' ');
+            const std::string_view name = names.substr(0, space);
+            more = space != std::string_view::npos;
+            names = more ? names.substr(space) : std::string_view{};
+            if (name.empty())
+            {
+                return "has an empty name";
+            }
+            const auto found = std::ranges::find_if(entries, [&](const ShaderEntryRecord& e) { return e.name == name; });
+            if (found == entries.end())
+            {
+                return std::format("names \"{}\", which is no entry of the library", name);
+            }
+            if (found->stage == ShaderStage::Fragment || found->stage == ShaderStage::Compute)
+            {
+                return std::format("names the {} entry \"{}\", which cannot read the draw identifier", stageName(found->stage), name);
+            }
+            const size_t index = static_cast<size_t>(found - entries.begin());
+            if (named[index])
+            {
+                return std::format("names \"{}\" twice", name);
+            }
+            named[index] = true;
+        }
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            entries[i].readsDrawId = named[i];
+        }
+        return std::nullopt;
+    }
+
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc)
     {
         const ScopedNanoseconds timer(core.counts().pipelineCompileNanoseconds);
@@ -116,6 +177,9 @@ namespace rojoRHI::core {
         record.stages |= checkEntry(core, desc.task, ShaderStage::Task);
         record.stages |= checkEntry(core, desc.mesh, ShaderStage::Mesh);
         record.stages |= checkEntry(core, desc.fragment, ShaderStage::Fragment);
+        // A task and mesh pipeline reads when either entry is named.
+        record.readsDrawId = entryReadsDrawId(core, desc.vertex, ShaderStage::Vertex) || entryReadsDrawId(core, desc.task, ShaderStage::Task) ||
+                             entryReadsDrawId(core, desc.mesh, ShaderStage::Mesh);
         ROJORHI_VU(
             !desc.raster.conservative || core.capabilities().conservativeRaster,
             "VU-rojo-pipeline-0006",

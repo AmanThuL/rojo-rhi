@@ -30,7 +30,7 @@ namespace rojoRHI {
         return queue;
     }
 
-    void Queue::submit(std::span<const CommandList> lists, std::span<const FenceValue> wait, std::span<const FenceValue> signal)
+    void Queue::submit(std::span<const CommandList> lists, std::span<const FenceValue> wait, std::span<const FenceValue> signal) noexcept
     {
         const QueueImpl& queue = QueueImpl::of(*this);
         core::DeviceCore& core = queue.device->core;
@@ -50,7 +50,7 @@ namespace rojoRHI {
         core::releaseSubmitted(lists);
     }
 
-    void Queue::present(Swapchain swapchain)
+    void Queue::present(Swapchain swapchain) noexcept
     {
         const QueueImpl& queue = QueueImpl::of(*this);
         core::presentImage(queue.device->core, queue.type, SwapchainImpl::of(swapchain).core);
@@ -58,7 +58,7 @@ namespace rojoRHI {
         core::DeviceCounts::add(queue.device->core.counts().nativeSubmitCalls);
     }
 
-    void Queue::mapTiles(std::span<const TileMapping> mappings)
+    void Queue::mapTiles(std::span<const TileMapping> mappings) noexcept
     {
         const QueueImpl& queue = QueueImpl::of(*this);
         core::mapTiles(queue.device->core, queue.type, mappings);

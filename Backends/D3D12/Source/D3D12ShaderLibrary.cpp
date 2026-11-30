@@ -194,6 +194,7 @@ namespace rojoRHI::d3d12 {
         header.abi = static_cast<uint32_t>(*abi);
         std::vector<uint64_t> bytes;
         std::vector<size_t> lines;
+        size_t drawIdLine = 0;
         for (;;)
         {
             const std::optional<std::string_view> line = nextLine(reader);
@@ -239,6 +240,37 @@ namespace rojoRHI::d3d12 {
                     offset += static_cast<size_t>(bytes[i]);
                 }
                 return header;
+            }
+            if (*line == "drawid" || line->starts_with("drawid "))
+            {
+                if (drawIdLine != 0)
+                {
+                    return malformed(reader.line, std::format("is a second `drawid` line, after line {}", drawIdLine));
+                }
+                if (header.entries.empty())
+                {
+                    return malformed(reader.line, "is a `drawid` line before any `entry` line");
+                }
+                std::vector<core::ShaderEntryRecord> records;
+                records.reserve(header.entries.size());
+                for (const LibraryEntry& e : header.entries)
+                {
+                    records.push_back({ e.name, e.stage });
+                }
+                if (const std::optional<std::string> why = core::applyDrawIdLine(line->substr(6), records))
+                {
+                    return malformed(reader.line, std::format("the `drawid` line {}", *why));
+                }
+                for (size_t i = 0; i < records.size(); ++i)
+                {
+                    header.entries[i].readsDrawId = records[i].readsDrawId;
+                }
+                drawIdLine = reader.line;
+                continue;
+            }
+            if (drawIdLine != 0)
+            {
+                return malformed(reader.line, std::format("follows the `drawid` line of line {}, where only the `dxil` line may stand", drawIdLine));
             }
             std::expected<EntryLine, std::string> entry = readEntry(*line);
             if (!entry)

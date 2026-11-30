@@ -34,7 +34,8 @@ namespace rojoRHI {
 
         // A mesh pipeline's object and mesh entries read the reserved bindings through the list's table, which the
         // encoder binds to those stages at its first mesh pipeline: a bound stage costs every draw that follows a table
-        // write, so an encoder that draws no mesh binds only the vertex and fragment stages.
+        // write, so an encoder that draws no mesh binds only the vertex and fragment stages, and a mesh pipeline that uses
+        // no reserved buffer binds none.
         void setRenderState(CommandListImpl& list, MTL4::RenderCommandEncoder* encoder, const metal4::PipelineState* pipeline)
         {
             metal4::RenderHeld& held = list.draw.held;
@@ -43,7 +44,7 @@ namespace rojoRHI {
                 held.pipeline = pipeline;
                 return;
             }
-            if (pipeline->mesh && !held.meshStages)
+            if (pipeline->mesh && pipeline->usesTable && !held.meshStages)
             {
                 encoder->setArgumentTable(list.state.table, MTL::RenderStageObject | MTL::RenderStageMesh);
                 core::noteNativeCall(list.core);
@@ -331,7 +332,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    void CommandList::setPipeline(Pipeline pipeline)
+    void CommandList::setPipeline(Pipeline pipeline) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::bindPipeline(list.core, pipeline);
@@ -363,7 +364,7 @@ namespace rojoRHI {
         draw.record(command);
     }
 
-    void CommandList::setViewport(const Viewport& viewport)
+    void CommandList::setViewport(const Viewport& viewport) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setViewport(list.core, viewport);
@@ -378,7 +379,7 @@ namespace rojoRHI {
         list.draw.record(command);
     }
 
-    void CommandList::setScissor(const Rect2D& rect)
+    void CommandList::setScissor(const Rect2D& rect) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setScissor(list.core, rect);
@@ -393,7 +394,7 @@ namespace rojoRHI {
         list.draw.record(command);
     }
 
-    void CommandList::setStencilReference(uint8_t reference)
+    void CommandList::setStencilReference(uint8_t reference) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setStencilReference(list.core);
@@ -407,7 +408,7 @@ namespace rojoRHI {
         list.draw.record(command);
     }
 
-    void CommandList::setBlendConstants(float r, float g, float b, float a)
+    void CommandList::setBlendConstants(float r, float g, float b, float a) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setBlendConstants(list.core);
@@ -422,7 +423,7 @@ namespace rojoRHI {
         list.draw.record(command);
     }
 
-    void CommandList::setPrimitiveTopology(PrimitiveTopology topology)
+    void CommandList::setPrimitiveTopology(PrimitiveTopology topology) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setPrimitiveTopology(list.core, topology);
@@ -430,7 +431,7 @@ namespace rojoRHI {
         list.draw.topology = metal4::primitiveType(topology);
     }
 
-    void CommandList::setDepthBias(float constant, float slopeScaled, float clamp)
+    void CommandList::setDepthBias(float constant, float slopeScaled, float clamp) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setDepthBias(list.core);

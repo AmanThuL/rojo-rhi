@@ -305,17 +305,20 @@ TEST_CASE("an indirect draw after setRoot costs the root SRV and one ExecuteIndi
     const d3d12::Binding& binding = stateOf(list).binding;
     beginPass(list, target, pipeline);
     (void)list.pushRoot(UnreadRoot{});
-    // SetGraphicsRootShaderResourceView and ExecuteIndirect: the command signature writes b1 from each record.
+    // The root signature was set, so b1 holds no value yet.
+    CHECK(binding.dirty(d3d12::kDrawIdDirty));
+    // SetGraphicsRootShaderResourceView and ExecuteIndirect: the command signature writes b1 from each record, and the
+    // runtime sets it to 0 afterwards, so nothing is owed there.
     uint64_t before = recordCalls(list);
     list.drawIndirect(device.address(args), 1);
     CHECK(recordCalls(list) - before == 2u);
     CHECK_FALSE(binding.dirty(d3d12::kGraphicsRootDirty));
-    CHECK(binding.dirty(d3d12::kDrawIdDirty));
+    CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
     // ExecuteIndirect alone.
     before = recordCalls(list);
     list.drawIndirect(device.address(args), 1);
     CHECK(recordCalls(list) - before == 1u);
-    CHECK(binding.dirty(d3d12::kDrawIdDirty));
+    CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
     list.endRenderPass();
     run(device, list, done);
     CHECK(messages.count() == 0u);
@@ -325,7 +328,7 @@ TEST_CASE("an indirect draw after setRoot costs the root SRV and one ExecuteIndi
     destroyDevice(device);
 }
 
-TEST_CASE("a direct draw after an indirect draw writes b1 once; a second direct draw writes nothing more", "[d3d12]")
+TEST_CASE("a direct draw after an indirect draw writes no b1 and reads drawId 0", "[d3d12]")
 {
     REQUIRE(kD3D12LibrariesBuilt);
     Device device = makeDevice();
@@ -347,29 +350,31 @@ TEST_CASE("a direct draw after an indirect draw writes b1 once; a second direct 
     const d3d12::Binding& binding = stateOf(list).binding;
     beginPass(list, target, pipeline);
     (void)list.pushRoot(VertexRoot{ device.address(indirectOutput), 0, kVertices });
-    // The root and ExecuteIndirect; afterwards b1 holds the record's drawId.
+    // The root and ExecuteIndirect; afterwards the runtime has set b1 to 0.
     uint64_t before = recordCalls(list);
     list.drawIndirect(device.address(args), 1);
     CHECK(recordCalls(list) - before == 2u);
-    CHECK(binding.dirty(d3d12::kDrawIdDirty));
+    CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
     // The root and ExecuteIndirect again, for the record that draws nothing.
     (void)list.pushRoot(VertexRoot{ device.address(directOutput), 0, kVertices });
     before = recordCalls(list);
     list.drawIndirect(device.address(args, sizeof(DrawIndirectArgs)), 1);
     CHECK(recordCalls(list) - before == 2u);
-    // b1 back to 0 and DrawInstanced, with no root: the signature changes b1 only, so the root survives ExecuteIndirect.
+    // DrawInstanced alone, with no root and no b1: the signature changes b1 only, so the root survives ExecuteIndirect,
+    // and the runtime has set b1 to 0.
     before = recordCalls(list);
     list.draw(kVertices);
-    CHECK(recordCalls(list) - before == 2u);
+    CHECK(recordCalls(list) - before == 1u);
     CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
-    // DrawInstanced alone: the list holds 0 in b1.
+    // DrawInstanced alone again.
     before = recordCalls(list);
     list.draw(kVertices);
     CHECK(recordCalls(list) - before == 1u);
     list.endRenderPass();
     run(device, list, done);
     CHECK(readCells(device, indirectOutput, kVertices) == triangleCells(kDrawId));
-    // Both direct draws store into the cells of the root bound before the second ExecuteIndirect, each with drawId 0.
+    // Both direct draws store into the cells of the root bound before the second ExecuteIndirect, each with drawId 0, which
+    // no write of this list put in b1 after the indirect draws: the runtime's reset is what they read.
     CHECK(readCells(device, directOutput, kVertices) == triangleCells(0));
     CHECK(messages.count() == 0u);
     device.destroy(target);
@@ -380,7 +385,56 @@ TEST_CASE("a direct draw after an indirect draw writes b1 once; a second direct 
     destroyDevice(device);
 }
 
-TEST_CASE("drawMeshTasksIndirect is one ExecuteIndirect, and the next direct mesh draw writes b1 once", "[d3d12]")
+TEST_CASE("a counted indirect draw whose GPU count is 0 leaves b1 set to 0 for the next direct draw", "[d3d12]")
+{
+    REQUIRE(kD3D12LibrariesBuilt);
+    Device device = makeDevice();
+    const MessageCollection messages;
+    const Pipeline pipeline = abiVertexPipeline(device);
+    const Texture target = makeTarget(device);
+    constexpr uint32_t kVertices = 3;
+    const Buffer output = outputBuffer(device, kVertices);
+    // A record the count leaves unrun: had it run, it would have drawn drawId 42.
+    const std::array records{ DrawIndirectArgs{ .drawId = 42, .vertexCount = kVertices, .instanceCount = 1 } };
+    const Buffer args = argsBuffer(device, std::span<const DrawIndirectArgs>(records));
+    const std::array<uint32_t, 1> counts{ 0 };
+    const Buffer counted = argsBuffer(device, std::span<const uint32_t>(counts));
+    const Fence done = makeFence(device, "test.done");
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.countZero");
+    const d3d12::Binding& binding = stateOf(list).binding;
+    beginPass(list, target, pipeline);
+    (void)list.pushRoot(VertexRoot{ device.address(output), 0, kVertices });
+    // The root signature was just set, so this list has put no value in b1.
+    CHECK(binding.dirty(d3d12::kDrawIdDirty));
+    // A sentinel in b1 (root parameter 1), written past the backend, which no draw of this list can write: only the
+    // runtime's reset can turn it into the 0 the direct draw stores.
+    constexpr uint32_t kSentinel = 99;
+    stateOf(list).list->SetGraphicsRoot32BitConstant(1, kSentinel, 0);
+    // The root and ExecuteIndirect, which runs no record: the runtime's reset of b1 to 0 follows the call, whatever the
+    // count, so the slot is set.
+    uint64_t before = recordCalls(list);
+    list.drawIndirect(device.address(args), 1, device.address(counted));
+    CHECK(recordCalls(list) - before == 2u);
+    CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
+    // DrawInstanced alone, which reads drawId 0 from b1.
+    before = recordCalls(list);
+    list.draw(kVertices);
+    CHECK(recordCalls(list) - before == 1u);
+    list.endRenderPass();
+    run(device, list, done);
+    // Not kSentinel: the runtime set b1 to 0 after an ExecuteIndirect that ran no record.
+    CHECK(readCells(device, output, kVertices) == triangleCells(0));
+    CHECK(messages.count() == 0u);
+    device.destroy(target);
+    device.destroy(output);
+    device.destroy(args);
+    device.destroy(counted);
+    device.destroy(done);
+    destroyDevice(device);
+}
+
+TEST_CASE("drawMeshTasksIndirect is one ExecuteIndirect, and the next direct mesh draw writes no b1", "[d3d12]")
 {
     REQUIRE(kD3D12LibrariesBuilt);
     Device device = makeDevice();
@@ -404,11 +458,11 @@ TEST_CASE("drawMeshTasksIndirect is one ExecuteIndirect, and the next direct mes
     before = recordCalls(list);
     list.drawMeshTasksIndirect(device.address(args), 1);
     CHECK(recordCalls(list) - before == 1u);
-    CHECK(binding.dirty(d3d12::kDrawIdDirty));
-    // b1 and DispatchMesh, then DispatchMesh alone.
+    CHECK_FALSE(binding.dirty(d3d12::kDrawIdDirty));
+    // DispatchMesh alone, twice: the runtime set b1 to 0 after ExecuteIndirect.
     before = recordCalls(list);
     list.drawMeshTasks(1, 1, 1);
-    CHECK(recordCalls(list) - before == 2u);
+    CHECK(recordCalls(list) - before == 1u);
     before = recordCalls(list);
     list.drawMeshTasks(1, 1, 1);
     CHECK(recordCalls(list) - before == 1u);
@@ -450,10 +504,10 @@ TEST_CASE("drawIndexedIndirect sets the index buffer only when it differs", "[d3
     before = recordCalls(list);
     list.drawIndexedIndirect(indices, IndexType::UInt16, device.address(args), 1);
     CHECK(recordCalls(list) - before == 1u);
-    // A direct draw shares the view: b1 and DrawIndexedInstanced.
+    // A direct draw shares the view, and the runtime set b1 to 0 after ExecuteIndirect: DrawIndexedInstanced alone.
     before = recordCalls(list);
     list.drawIndexed(indices, IndexType::UInt16, 3);
-    CHECK(recordCalls(list) - before == 2u);
+    CHECK(recordCalls(list) - before == 1u);
     // Another type of the same buffer, then another buffer: IASetIndexBuffer and ExecuteIndirect each.
     before = recordCalls(list);
     list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(args), 1);

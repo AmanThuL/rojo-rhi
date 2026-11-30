@@ -42,7 +42,7 @@ namespace {
 
 TEST_CASE("loadShaderLibrary returns a library that destroy accepts", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     CHECK(library.bits != 0);
     device.destroy(library);
@@ -51,7 +51,7 @@ TEST_CASE("loadShaderLibrary returns a library that destroy accepts", "[contract
 
 TEST_CASE("loadShaderLibrary returns an error for a blob not built for the backend", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> blob = test::foreignLibrary();
     CHECK_FALSE(device.loadShaderLibrary(blob, "test.library").has_value());
     destroyDevice(device);
@@ -59,7 +59,7 @@ TEST_CASE("loadShaderLibrary returns an error for a blob not built for the backe
 
 TEST_CASE("loadShaderLibrary returns ShaderAbiMismatch for a library stamped with another ABI version", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> blob = test::libraryStampedWith(core::kShaderAbiVersion + 1);
     const Result<ShaderLibrary> library = device.loadShaderLibrary(blob, "test.library");
     REQUIRE_FALSE(library.has_value());
@@ -69,7 +69,7 @@ TEST_CASE("loadShaderLibrary returns ShaderAbiMismatch for a library stamped wit
 
 TEST_CASE("a failed loadShaderLibrary creates nothing to destroy", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> blob = test::libraryStampedWith(core::kShaderAbiVersion + 1);
     const size_t before = core::coreOf(device).pool<ShaderLibrary>().liveCount();
     CHECK_FALSE(device.loadShaderLibrary(blob, "test.library").has_value());
@@ -79,7 +79,7 @@ TEST_CASE("a failed loadShaderLibrary creates nothing to destroy", "[contract]")
 
 TEST_CASE("createPipeline creates a vertex pipeline with a fragment stage", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
     const Result<Pipeline> pipeline = device.createPipeline(
@@ -92,7 +92,7 @@ TEST_CASE("createPipeline creates a vertex pipeline with a fragment stage", "[co
 
 TEST_CASE("createPipeline creates a depth-only pipeline", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" }, .depthFormat = Format::D32Float };
     desc.depthStencil.depthTest = true;
@@ -103,7 +103,7 @@ TEST_CASE("createPipeline creates a depth-only pipeline", "[contract]")
 
 TEST_CASE("createPipeline creates a mesh pipeline with and without a task stage", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     CHECK(device.createPipeline(GraphicsPipelineDesc{ .mesh = { library, "msMain" } }).has_value());
     CHECK(device.createPipeline(GraphicsPipelineDesc{ .task = { library, "tsMain" }, .mesh = { library, "msMain" }, .fragment = { library, "fsMain" } })
@@ -113,7 +113,7 @@ TEST_CASE("createPipeline creates a mesh pipeline with and without a task stage"
 
 TEST_CASE("createPipeline creates a multisampled pipeline with depth and stencil", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     const std::array<ColorTarget, 2> colors{ ColorTarget{ .format = Format::RGBA16Float }, ColorTarget{ .format = Format::R8Unorm } };
     GraphicsPipelineDesc desc{
@@ -128,7 +128,7 @@ TEST_CASE("createPipeline creates a multisampled pipeline with depth and stencil
 
 TEST_CASE("createPipeline creates a compute pipeline", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
     REQUIRE(pipeline.has_value());
@@ -138,7 +138,7 @@ TEST_CASE("createPipeline creates a compute pipeline", "[contract]")
 
 TEST_CASE("createPipeline creates a compute pipeline from a rule-built library whose entry imports a shared module", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::vector<std::byte> blob = test::shaderLibraryFile("SharedImport");
     const Result<ShaderLibrary> library = device.loadShaderLibrary(blob, "test.shared");
     REQUIRE(library.has_value());
@@ -151,7 +151,7 @@ TEST_CASE("createPipeline creates a compute pipeline from a rule-built library w
 
 TEST_CASE("an embedded shader library loads and creates a compute pipeline", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<ShaderLibrary> library = device.loadShaderLibrary(rojoRHI::embedded::kStandardLibrary, "test.embedded");
     REQUIRE(library.has_value());
     const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { *library, "csMain" }, .label = "test.embedded" });
@@ -163,7 +163,7 @@ TEST_CASE("an embedded shader library loads and creates a compute pipeline", "[c
 
 TEST_CASE("a pipeline is created from a name that need not outlive the call", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary library = loadStandard(device);
     std::string name = "csMain";
     const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, name } });
@@ -179,6 +179,25 @@ TEST_CASE("pipelineCacheData returns a blob a later device accepts", "[contract]
     REQUIRE(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }).has_value());
     const Result<std::vector<std::byte>> data = device.pipelineCacheData();
     REQUIRE(data.has_value());
+    destroyDevice(device);
+
+    gMessages.clear();
+    setMessageCallback(collectMessage, nullptr);
+    Result<Device> second = createDevice(DeviceDesc{ .pipelineCache = *data });
+    setMessageCallback(nullptr, nullptr);
+    REQUIRE(second.has_value());
+    CHECK(gMessages.empty());
+    destroyDevice(*second);
+}
+
+TEST_CASE("a device created with pipelineCacheData cleared returns an empty blob a later device accepts", "[contract]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const ShaderLibrary library = loadStandard(device);
+    REQUIRE(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }).has_value());
+    const Result<std::vector<std::byte>> data = device.pipelineCacheData();
+    REQUIRE(data.has_value());
+    CHECK(data->empty());
     destroyDevice(device);
 
     gMessages.clear();

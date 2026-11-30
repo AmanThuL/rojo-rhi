@@ -16,7 +16,7 @@ using namespace rojoRHI;
 TEST_CASE("a value signalled by a submission with no lists completes on the GPU and Device::wait sees it", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "test.fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 3 } };
     device.queue(QueueType::Graphics).submit({}, {}, signal);
@@ -28,7 +28,7 @@ TEST_CASE("a value signalled by a submission with no lists completes on the GPU 
 TEST_CASE("two queues waiting on each other's fence values both reach their last values on the GPU", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence f = *device.createFence(0, "test.f");
     const Fence g = *device.createFence(0, "test.g");
     // A wait names only values already submitted for signal (VU-rojo-queue-0007), so the first value goes first and the
@@ -49,7 +49,7 @@ TEST_CASE("two queues waiting on each other's fence values both reach their last
 TEST_CASE("a chain of waits and signals through the three queues reaches its last value on the GPU", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "test.chain");
     const std::array<QueueType, 3> queues{ QueueType::Copy, QueueType::Compute, QueueType::Graphics };
     // Each step waits for the value the step before it signals, on a different queue from that step's.

@@ -46,7 +46,7 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
     // whether or not one comes between the acquire and the present.
     const bool submit = GENERATE(false, true);
     CAPTURE(imageCount, maxLatency, framesInFlight, submit);
-    Device device = *createDevice({ .framesInFlight = framesInFlight });
+    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = imageCount, .maxLatency = maxLatency });
     presentFrames(device, swapchain, 3 * framesInFlight, submit);
     device.destroy(swapchain);
@@ -56,7 +56,7 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
 TEST_CASE("a swapchain resized between frames goes on acquiring and presenting", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1) });
     presentFrames(device, swapchain, 6, true);
     swapchain.resize({ 128, 96 });
@@ -71,7 +71,7 @@ TEST_CASE("a swapchain resized between frames goes on acquiring and presenting",
 TEST_CASE("two swapchains acquire and present in the same frames", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     Swapchain first = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2) });
     Swapchain second = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(3), .imageCount = 2, .maxLatency = 1 });
@@ -104,7 +104,7 @@ TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents
 #else
     constexpr bool kValidation = true;
 #endif
-    Device device = *createDevice({ .validation = kValidation, .framesInFlight = 2 });
+    Device device = *createDevice({ .validation = kValidation, .framesInFlight = 2, .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     // The test surfaces start at 256 by 256, the extent a new swapchain takes (chapter 11).
     constexpr uint32_t kExtent = 256;

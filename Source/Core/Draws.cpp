@@ -27,6 +27,7 @@ namespace rojoRHI::core {
             return (usage & flag) != BufferUsage::None;
         }
 
+#ifndef NDEBUG
         [[maybe_unused]] std::string drawProblem(const CommandListCore& list, ShaderStage stage, bool needsViewport)
         {
             if (!list.passOpen)
@@ -64,6 +65,7 @@ namespace rojoRHI::core {
             }
             return {};
         }
+#endif
 
         [[maybe_unused]] std::string indirectProblem(const ResolvedAddr& at, uint64_t bytes)
         {

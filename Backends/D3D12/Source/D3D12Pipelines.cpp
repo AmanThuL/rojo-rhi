@@ -163,7 +163,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label)
+    Result<ShaderLibrary> Device::loadShaderLibrary(std::span<const std::byte> blob, std::string_view label) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::ShaderLibraryRecord record = core::prepareShaderLibrary(blob, label);
@@ -175,7 +175,7 @@ namespace rojoRHI {
         auto payload = std::make_unique<d3d12::LibraryPayload>();
         for (const d3d12::LibraryEntry& entry : header->entries)
         {
-            record.entries.push_back({ entry.name, entry.stage });
+            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId });
             payload->ranges.emplace_back(payload->dxil.size(), entry.dxil.size());
             payload->dxil.insert(payload->dxil.end(), entry.dxil.begin(), entry.dxil.end());
         }
@@ -189,7 +189,7 @@ namespace rojoRHI {
         return library;
     }
 
-    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::PipelineRecord record = core::prepareGraphicsPipeline(impl.core, desc);
@@ -229,7 +229,7 @@ namespace rojoRHI {
         return publish(impl, std::move(record), d3d12::graphicsStream(impl.roots.global(), desc, *shaders), key, std::move(state));
     }
 
-    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc)
+    Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::PipelineRecord record = core::prepareComputePipeline(impl.core, desc);
@@ -244,9 +244,14 @@ namespace rojoRHI {
         return publish(impl, std::move(record), d3d12::computeStream(impl.roots.global(), *compute), key, std::move(state));
     }
 
-    Result<std::vector<std::byte>> Device::pipelineCacheData()
+    Result<std::vector<std::byte>> Device::pipelineCacheData() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
+        // A device created with `DeviceDesc::pipelineCacheData` cleared records nothing (chapter 06).
+        if (!impl.core.recordsPipelines())
+        {
+            return std::vector<std::byte>{};
+        }
         return impl.pipelineCache.data(impl);
     }
 } // namespace rojoRHI

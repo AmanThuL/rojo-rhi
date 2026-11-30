@@ -69,7 +69,7 @@ namespace {
 
 TEST_CASE("a Gpu buffer's initial data is in its memory when createBuffer returns", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     // Shorter than the buffer and not a multiple of four: only these bytes are copied.
     const std::vector<std::byte> bytes = pattern(37, 11);
     const Buffer buffer = *device.createBuffer({ .size = 64 }, bytes);
@@ -81,7 +81,7 @@ TEST_CASE("a Gpu buffer's initial data is in its memory when createBuffer return
 
 TEST_CASE("a placed Gpu buffer's initial data is in its memory when createBuffer returns", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const BufferDesc desc{ .size = 4096 };
     const PlacementRequirements requirements = device.placementRequirements(desc);
     const Heap heap = *device.createHeap({ .size = requirements.size * 2 });
@@ -95,7 +95,7 @@ TEST_CASE("a placed Gpu buffer's initial data is in its memory when createBuffer
 
 TEST_CASE("Gpu memory is Private and Upload memory is Shared with the default CPU cache mode", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const metal4::AutoreleasePool pool;
     MTL::Buffer* gpu = nativeOf(device, *device.createBuffer({ .size = 64 }));
     MTL::Buffer* upload = nativeOf(device, *device.createBuffer({ .size = 64, .memory = Memory::Upload }));
@@ -124,7 +124,7 @@ TEST_CASE("Gpu memory is Private and Upload memory is Shared with the default CP
 
 TEST_CASE("Device::address is the buffer's GPU address plus the offset, split into lo and hi", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 256, .memory = Memory::Upload });
     const uint64_t base = nativeOf(device, buffer)->gpuAddress();
     REQUIRE(base != 0);
@@ -140,7 +140,7 @@ TEST_CASE("Device::address is the buffer's GPU address plus the offset, split in
 
 TEST_CASE("a buffer's payload holds the GPU address and length Metal reports, which Device::address adds to", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = DeviceImpl::of(device).core;
     const Heap heap = *device.createHeap({ .size = 1u << 20, .memory = Memory::Gpu, .label = "test.heap" });
     const std::array buffers{ *device.createBuffer({ .size = 64 }),
@@ -169,7 +169,7 @@ TEST_CASE("an address decodes to its buffer and offset, and an address outside e
 #ifdef NDEBUG
     SKIP("only Debug builds decode addresses, so only they keep the address map");
 #endif
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     const Buffer first = *device.createBuffer({ .size = 256 });
     const Buffer second = *device.createBuffer({ .size = 4096, .memory = Memory::Upload });
@@ -193,7 +193,7 @@ TEST_CASE("a destroyed buffer's address decodes to its slot until the frame it w
 #ifdef NDEBUG
     SKIP("only Debug builds decode addresses, so only they keep the address map");
 #endif
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     const Buffer buffer = *device.createBuffer({ .size = 256 });
     const Addr addr = device.address(buffer, 8);
@@ -211,7 +211,7 @@ TEST_CASE("an address inside aliased placed buffers decodes to one that is not d
 #ifdef NDEBUG
     SKIP("only Debug builds decode addresses, so only they keep the address map");
 #endif
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     core::DeviceCore& core = core::coreOf(device);
     const BufferDesc large{ .size = 1 << 20 };
     const BufferDesc small{ .size = 256 };
@@ -240,7 +240,7 @@ TEST_CASE("an address inside aliased placed buffers decodes to one that is not d
 
 TEST_CASE("a dedicated buffer is resident until its frame retires; a placed one never joins, its heap does", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     DeviceImpl& impl = DeviceImpl::of(device);
     const Buffer dedicated = *device.createBuffer({ .size = 256 });
     MTL::Buffer* native = nativeOf(device, dedicated);
@@ -265,7 +265,7 @@ TEST_CASE("a dedicated buffer is resident until its frame retires; a placed one 
 
 TEST_CASE("placement requirements are the device's size and alignment for the placed options", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = DeviceImpl::of(device).device;
     for (const Memory memory : { Memory::Gpu, Memory::Upload, Memory::Readback })
     {
@@ -283,7 +283,7 @@ TEST_CASE("placement requirements are the device's size and alignment for the pl
 
 TEST_CASE("a staged creation counts one staging buffer and one submission", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::array<std::byte, 16> bytes{};
     const Counters start = device.counters();
     (void)*device.createBuffer({ .size = 64 });
@@ -302,7 +302,7 @@ TEST_CASE("a staged creation counts one staging buffer and one submission", "[me
 
 TEST_CASE("operator+ adds 64-bit offsets across the lo word", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Addr base = device.address(*device.createBuffer({ .size = 64 }));
     for (const uint64_t offset : { 0ull, 1ull, 0xFFFF'FFFFull, (1ull << 32) + 3 })
     {
@@ -322,7 +322,7 @@ TEST_CASE("devices that stage initial data are created and destroyed a hundred t
     const std::array<std::byte, 64> bytes{};
     for (int round = 0; round < 100; ++round)
     {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         CHECK(device.createBuffer({ .size = 256 }, bytes).has_value());
         destroyDevice(device);
     }

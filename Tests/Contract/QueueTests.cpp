@@ -4,17 +4,23 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
+#include "Support/FencePins.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 using namespace rojoRHI;
 
 namespace {
     Device makeDevice()
     {
-        Result<Device> created = createDevice();
+        Result<Device> created = createDevice({ .pipelineCacheData = false });
         REQUIRE(created.has_value());
         return *created;
     }
@@ -172,4 +178,61 @@ TEST_CASE("a destroyed fence's handle is released like any resource", "[contract
     device.beginFrame();
     device.endFrame();
     destroyDevice(device);
+}
+
+// Chapter 01 lets a free-threaded destroy run beside a free-threaded wait, and chapter 02 defers the release: the wait
+// holds the fence's native payload, so the frames that retire the destroy release nothing under it (#576).
+TEST_CASE("a fence destroyed while another thread waits on it releases nothing under the wait", "[contract]")
+{
+#ifdef NDEBUG
+    const std::vector<bool> validations{ false };
+#else
+    const std::vector<bool> validations{ false, true };
+#endif
+    for (const bool validation : validations)
+    {
+        INFO("validation " << validation);
+        Device device = *createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false });
+        const Fence fence = makeFence(device, 0);
+        std::atomic<bool> done{ false };
+        bool reached = true;
+        // No submission signals value 1, and a finite wait may name it (VU-rojo-queue-0008 is for an unlimited one). The
+        // timeout outlasts the frames below, so where the wait blocks it still holds the fence when they retire it.
+        std::thread waiter([&] {
+            reached = device.wait({ fence, 1 }, 1'000'000'000);
+            done.store(true, std::memory_order_release);
+        });
+        // The destroy comes once the wait is past its handle check: a destroy before it would make the wait a use of a
+        // destroyed fence. Null's wait never blocks, so there it may end first.
+        bool pinned = false;
+        while (!done.load(std::memory_order_acquire))
+        {
+            if (test::fencePinCount(device, fence) == 1)
+            {
+                pinned = true;
+                break;
+            }
+            std::this_thread::yield();
+        }
+        device.destroy(fence);
+        for (uint32_t frame = 0; frame < 3; ++frame)
+        {
+            device.beginFrame();
+            device.queue(QueueType::Graphics).submit({});
+            device.endFrame();
+        }
+        // The frame open at the destroy has retired; a wait still running holds the fence's payload through it.
+        const bool heldThroughRetire = !done.load(std::memory_order_acquire) && test::fencePinCount(device, fence) == 1;
+        waiter.join();
+        CHECK_FALSE(reached);
+        if (test::hostWaitsBlock())
+        {
+            CHECK(pinned);
+            CHECK(heldThroughRetire);
+        }
+        CHECK(test::fencePinCount(device, fence) == 0);
+        device.beginFrame();
+        device.endFrame();
+        destroyDevice(device);
+    }
 }

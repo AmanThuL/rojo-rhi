@@ -70,7 +70,7 @@ namespace {
 
 TEST_CASE("a queue with a sink reports one GPU span per commit, each starting before it ends", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports graphics;
@@ -101,7 +101,7 @@ TEST_CASE("a queue with a sink reports one GPU span per commit, each starting be
 
 TEST_CASE("a sink on one queue reports nothing of another queue's commits", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports compute;
@@ -123,7 +123,7 @@ TEST_CASE("a sink on one queue reports nothing of another queue's commits", "[me
 
 TEST_CASE("a queue whose sink was removed reports nothing more", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports graphics;
@@ -141,7 +141,7 @@ TEST_CASE("a queue whose sink was removed reports nothing more", "[metal4]")
 
 TEST_CASE("a sink set again counts its serials from one", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports first;
@@ -165,7 +165,7 @@ TEST_CASE("a sink set again counts its serials from one", "[metal4]")
 
 TEST_CASE("a submission with no lists commits nothing, so the next commit reports serial one and alone", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports graphics;
@@ -190,7 +190,7 @@ TEST_CASE("a submission with no lists commits nothing, so the next commit report
 
 TEST_CASE("detaching after a commit delivers that commit's report at most once and reports no later commit", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     Reports graphics;
@@ -218,7 +218,7 @@ TEST_CASE("detaching after a commit delivers that commit's report at most once a
 
 TEST_CASE("a sink leaves the device counters as they are for the same work", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
     device.beginFrame();
@@ -245,7 +245,7 @@ TEST_CASE("a sink leaves the device counters as they are for the same work", "[m
 
 TEST_CASE("a sink on a caller queue leaves stager uploads untimed", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Reports graphics;
     metal4::setCommitTiming(device.queue(QueueType::Graphics), collect, &graphics);
     const std::vector<std::byte> bytes(256, std::byte{ 7 });

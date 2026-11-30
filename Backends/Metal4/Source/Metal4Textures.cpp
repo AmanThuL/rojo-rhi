@@ -81,7 +81,7 @@ namespace rojoRHI {
         }
     } // namespace metal4
 
-    PlacementRequirements Device::placementRequirements(const TextureDesc& desc)
+    PlacementRequirements Device::placementRequirements(const TextureDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkTextureRequirementsQuery(impl.core, desc);
@@ -89,7 +89,7 @@ namespace rojoRHI {
         return placedRequirements(impl.device, desc);
     }
 
-    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement)
+    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const bool placed = placement.heap.bits != 0;
@@ -154,7 +154,7 @@ namespace rojoRHI {
         return handle;
     }
 
-    void Device::destroy(Texture texture)
+    void Device::destroy(Texture texture) noexcept
     {
         core::destroyTexture(DeviceImpl::of(*this).core, texture);
     }

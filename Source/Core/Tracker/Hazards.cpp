@@ -57,24 +57,6 @@ namespace rojoRHI::core {
             return a.scope == b.scope && a.transition == b.transition && a.afterWrite == b.afterWrite && sameReaches(a.reaches, b.reaches, fresh);
         }
 
-        bool mergeable(const QueueHazards& a, const QueueHazards& b, uint64_t floor)
-        {
-            const auto older = [floor](const TrackedUse& use) { return use.position < floor; };
-            const auto contains = [floor](const std::vector<TrackedUse>& reads, const TrackedUse& read) {
-                return std::ranges::any_of(reads, [&](const TrackedUse& other) { return alike(other, read, floor); });
-            };
-            if (a.write.has_value() != b.write.has_value() || a.reads.size() != b.reads.size())
-            {
-                return false;
-            }
-            if (a.write.has_value() && !(older(*a.write) && older(*b.write) && alike(*a.write, *b.write, floor)))
-            {
-                return false;
-            }
-            return std::ranges::all_of(a.reads, older) && std::ranges::all_of(b.reads, older) &&
-                   std::ranges::all_of(a.reads, [&](const TrackedUse& read) { return contains(b.reads, read); });
-        }
-
         Scope merged(Scope a, Scope b)
         {
             return Scope{ .stage = a.stage | b.stage, .access = a.access | b.access };
@@ -299,6 +281,24 @@ namespace rojoRHI::core {
         const bool reached =
             std::ranges::any_of(state.write->reaches, [&](const Reach& reach) { return destinationCovers(reach.destination, use, isWrite(*state.write)); });
         return reached ? WriteOrder::Unordered : WriteOrder::Missing;
+    }
+
+    bool mergeable(const QueueHazards& a, const QueueHazards& b, uint64_t floor)
+    {
+        const auto older = [floor](const TrackedUse& use) { return use.position < floor; };
+        const auto contains = [floor](const std::vector<TrackedUse>& reads, const TrackedUse& read) {
+            return std::ranges::any_of(reads, [&](const TrackedUse& other) { return alike(other, read, floor); });
+        };
+        if (a.write.has_value() != b.write.has_value() || a.reads.size() != b.reads.size())
+        {
+            return false;
+        }
+        if (a.write.has_value() && !(older(*a.write) && older(*b.write) && alike(*a.write, *b.write, floor)))
+        {
+            return false;
+        }
+        return std::ranges::all_of(a.reads, older) && std::ranges::all_of(b.reads, older) &&
+               std::ranges::all_of(a.reads, [&](const TrackedUse& read) { return contains(b.reads, read); });
     }
 
     bool mergeable(const UnitHazards& a, const UnitHazards& b, const std::array<uint64_t, 3>& floor)

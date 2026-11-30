@@ -57,7 +57,7 @@ namespace {
 
 TEST_CASE("a list records into its own command buffer, labelled with the list's label", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     const std::array<CommandList, 2> lists{ device.acquireCommandList(QueueType::Graphics, "test.a"),
                                             device.acquireCommandList(QueueType::Graphics, "test.b") };
@@ -85,7 +85,7 @@ TEST_CASE("a list records into its own command buffer, labelled with the list's 
 
 TEST_CASE("a new list creates its allocator, command buffer and tables once and a reused list creates none", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     for (uint32_t frame = 0; frame < 2 * slots; ++frame)
     {
@@ -105,7 +105,7 @@ TEST_CASE("a new list creates its allocator, command buffer and tables once and 
 
 TEST_CASE("acquire and end count beginCommandBuffer, setLabel and endCommandBuffer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     device.beginFrame();
     const CommandList list = device.acquireCommandList(QueueType::Copy, "test.list");
     CHECK(core::coreOf(list).counts.nativeRecordCalls == 2);
@@ -122,7 +122,7 @@ TEST_CASE("acquire and end count beginCommandBuffer, setLabel and endCommandBuff
 
 TEST_CASE("submit commits the lists' command buffers and their signal completes on the GPU", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "test.fence");
     device.beginFrame();
     std::array<CommandList, 3> lists{};
@@ -147,7 +147,7 @@ TEST_CASE("submit commits the lists' command buffers and their signal completes 
 
 TEST_CASE("a reused slot resets the allocator of every list it took", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     for (uint32_t frame = 0; frame < slots; ++frame)
     {
@@ -179,7 +179,7 @@ TEST_CASE("a reused slot resets the allocator of every list it took", "[metal4]"
 
 TEST_CASE("a list keeps the encoders it ended until its slot is reused and frees none while it records", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     device.beginFrame();
@@ -207,7 +207,7 @@ TEST_CASE("a list keeps the encoders it ended until its slot is reused and frees
 
 TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     const metal4::ListState& state = stateOf(list);
@@ -241,7 +241,7 @@ TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[met
 
 TEST_CASE("a scope label that is not valid UTF-8 names its debug group with the default label", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const metal4::ListState& state = stateOf(list);
@@ -259,7 +259,7 @@ TEST_CASE("a scope label that is not valid UTF-8 names its debug group with the 
 TEST_CASE("declareAccess makes no native call", "[metal4]")
 {
     // Without validation the core keeps no declaration, so the list ends with none pending.
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const Buffer buffer = *device.createBuffer({ .size = 64, .usage = BufferUsage::ShaderWrite });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -272,7 +272,7 @@ TEST_CASE("declareAccess makes no native call", "[metal4]")
 
 TEST_CASE("four threads record lists of one frame at once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
     const Fence fence = *device.createFence(0, "test.fence");
     device.beginFrame();
     std::array<CommandList, 4> lists{};
@@ -313,7 +313,7 @@ TEST_CASE("four threads record lists of one frame at once", "[metal4]")
 
 TEST_CASE("destroyDevice releases every list after the queues drain", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     // Every slot holds lists, the last frame's still on the GPU when the device is destroyed.
     for (uint32_t frame = 0; frame < slots + 1; ++frame)
@@ -330,7 +330,7 @@ TEST_CASE("destroyDevice releases every list after the queues drain", "[metal4]"
 
 TEST_CASE("a list acquired again with the same label sends its command buffer no label, and a new label is set", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true });
+    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
     // With two frame slots, frames 1, 3 and 5 take the first list of one slot's pool, frames 2 and 4 that of the other.
     struct Recorded
     {
@@ -388,6 +388,7 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
     DeviceDesc desc;
     desc.debugMarkers = markers;
     desc.enableCapture = capture;
+    desc.pipelineCacheData = false;
     Device device = *createDevice(desc);
     const DeviceImpl& impl = DeviceImpl::of(device);
     // enableCapture implies debug markers (ADR 0034); the validation layer no longer labels encoders.
@@ -424,7 +425,7 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
 
 TEST_CASE("a device created with enableCapture pushes debug groups, as one with debugMarkers does", "[metal4]")
 {
-    Device device = *createDevice({ .enableCapture = true });
+    Device device = *createDevice({ .enableCapture = true, .pipelineCacheData = false });
     // enableCapture implies debug markers (ADR 0034).
     CHECK(DeviceImpl::of(device).markers);
     device.beginFrame();
@@ -443,7 +444,7 @@ TEST_CASE("a device created with enableCapture pushes debug groups, as one with 
 
 TEST_CASE("without debug markers or scope timings a scope sends Metal nothing and leaves the open encoder open", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CHECK_FALSE(DeviceImpl::of(device).markers);
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
     const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
@@ -471,7 +472,7 @@ TEST_CASE("without debug markers or scope timings a scope sends Metal nothing an
 TEST_CASE("a render pass on a device without debug markers sends three calls fewer: its group and its encoder's label", "[metal4]")
 {
     const auto calls = [](bool markers) {
-        Device device = *createDevice({ .debugMarkers = markers });
+        Device device = *createDevice({ .debugMarkers = markers, .pipelineCacheData = false });
         const Texture target = *device.createTexture(
             TextureDesc{
                 .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }

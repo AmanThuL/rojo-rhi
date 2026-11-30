@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file D3D12UpscalerTests.cpp
-/// @brief Tests the D3D12 FSR upscaler: the runtime's loading, its scale range, creation, refusals, retirement, and the list state an upscale restores.
+/// @brief Tests the D3D12 upscalers: FSR's runtime, scale range, creation and refusals, Auto's order, and the list state every kind's upscale restores.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
@@ -9,9 +9,11 @@
 #include "Core/HandlePool.h"
 #include "D3D12Addr.h"
 #include "D3D12Device.h"
+#include "D3D12Dlss.h"
 #include "D3D12ListState.h"
 #include "D3D12Textures.h"
 #include "D3D12Upscaler.h"
+#include "D3D12Xess.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
 #include "Support/D3D12/D3D12Readback.h"
@@ -291,13 +293,15 @@ namespace {
         return *texture;
     }
 
-    // Records the clears and barriers that leave the inputs in `ShaderRead` and the output in `ShaderWrite`.
-    UpscaleParams prepareUpscale(Device device, CommandList list, Upscaler& upscaler)
+    // Creates an upscaler of `upscalerOf(kind)` on `device`, and its inputs and output, and records on `list` the clears and
+    // barriers that leave the inputs in `ShaderRead` and the output in `ShaderWrite`. Returns the upscale's arguments.
+    UpscaleParams prepareUpscale(Device device, CommandList list, Upscaler& upscaler, UpscalerKind kind)
     {
-        const Result<Upscaler> created = device.createUpscaler(upscalerOf(UpscalerKind::Auto));
+        const UpscalerDesc desc = upscalerOf(kind);
+        const Result<Upscaler> created = device.createUpscaler(desc);
+        INFO((created ? std::string() : created.error().message));
         REQUIRE(created.has_value());
         upscaler = *created;
-        const UpscalerDesc desc = upscalerOf(UpscalerKind::Auto);
         constexpr TextureUsage kInput = TextureUsage::Sampled | TextureUsage::RenderTarget;
         const ClearValue color{ .color = { 0.25f, 0.5f, 0.75f, 1.0f } };
         UpscaleParams params;
@@ -430,6 +434,36 @@ namespace {
         }
         CHECK(wrongTexels == 0u);
     }
+
+    // Returns the backend payload of `upscaler` on `impl`, which must be live.
+    const d3d12::UpscalerPayload& payloadOf(DeviceImpl& impl, Upscaler upscaler)
+    {
+        const core::LookupResult<core::UpscalerRecord> found = impl.core.pool<Upscaler>().lookup(upscaler);
+        REQUIRE(found.record != nullptr);
+        REQUIRE(found.record->native != nullptr);
+        return *static_cast<const d3d12::UpscalerPayload*>(found.record->native);
+    }
+
+    // Returns the entry of `kind` in `listed`, or null when the device does not list it.
+    const UpscalerSupport* findKind(std::span<const UpscalerSupport> listed, UpscalerKind kind)
+    {
+        const auto found = std::ranges::find(listed, kind, &UpscalerSupport::kind);
+        return found == listed.end() ? nullptr : &*found;
+    }
+
+    // Returns the kinds a device of this build lists, read from a device made and destroyed for it.
+    std::vector<UpscalerKind> listedKinds()
+    {
+        Result<Device> created = createDevice();
+        REQUIRE(created.has_value());
+        std::vector<UpscalerKind> kinds;
+        for (const UpscalerSupport& support : created->capabilities().upscalers)
+        {
+            kinds.push_back(support.kind);
+        }
+        destroyDevice(*created);
+        return kinds;
+    }
 } // namespace
 
 TEST_CASE("loadFidelityFx finds nothing in an empty directory", "[d3d12]")
@@ -452,12 +486,46 @@ TEST_CASE("upscalers lists FSR when the runtime sits beside the executable", "[d
     const ULONG before = references(impl.device());
     CHECK(d3d12::fsrAvailable(*impl.fsr.fidelityFx, *impl.device()));
     CHECK(references(impl.device()) == before);
-    const std::span<const UpscalerSupport> upscalers = created->capabilities().upscalers;
-    REQUIRE(upscalers.size() == 1u);
-    CHECK(upscalers.front().kind == UpscalerKind::FSR);
+    const UpscalerSupport* fsr = findKind(created->capabilities().upscalers, UpscalerKind::FSR);
+    REQUIRE(fsr != nullptr);
     // FidelityFX's documented quality modes, native AA (1.0x) to ultra performance (3.0x).
-    CHECK(upscalers.front().minInputScale == 1.0f / 3.0f);
-    CHECK(upscalers.front().maxInputScale == 1.0f);
+    CHECK(fsr->minInputScale == 1.0f / 3.0f);
+    CHECK(fsr->maxInputScale == 1.0f);
+    destroyDevice(*created);
+}
+
+TEST_CASE("Auto creates the first kind the device lists, its vendor's own before FSR", "[d3d12]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    DeviceImpl& impl = DeviceImpl::of(*created);
+    const std::span<const UpscalerSupport> listed = created->capabilities().upscalers;
+    REQUIRE_FALSE(listed.empty());
+    DXGI_ADAPTER_DESC1 adapter = {};
+    REQUIRE(SUCCEEDED(impl.loaded.adapter->GetDesc1(&adapter)));
+    CAPTURE(adapter.VendorId);
+    for (const UpscalerSupport& support : listed)
+    {
+        UNSCOPED_INFO("listed kind " << static_cast<int>(support.kind) << ", input scale " << support.minInputScale << " to " << support.maxInputScale);
+    }
+    // NVIDIA's own kind, DLSS, comes first; every other vendor's first is FSR, and XeSS, which Auto never selects, comes last.
+    if (adapter.VendorId == 0x10DE && impl.dlss.available)
+    {
+        CHECK(listed.front().kind == UpscalerKind::DLSS);
+    }
+    else if (listed.front().kind != UpscalerKind::XeSS)
+    {
+        CHECK(listed.front().kind == UpscalerKind::FSR);
+    }
+    if (impl.xess.available)
+    {
+        CHECK(listed.back().kind == UpscalerKind::XeSS);
+    }
+    const Result<Upscaler> upscaler = created->createUpscaler(upscalerOf(UpscalerKind::Auto));
+    INFO((upscaler ? std::string() : upscaler.error().message));
+    REQUIRE(upscaler.has_value());
+    CHECK(payloadOf(impl, *upscaler).kind == listed.front().kind);
+    created->destroy(*upscaler);
     destroyDevice(*created);
 }
 
@@ -468,15 +536,13 @@ TEST_CASE("the FSR input scale range the device lists is the one an FSR context 
         REQUIRE(created.has_value());
         Device device = *created;
         DeviceImpl& impl = DeviceImpl::of(device);
-        const std::span<const UpscalerSupport> upscalers = device.capabilities().upscalers;
-        REQUIRE(upscalers.size() == 1u);
+        const UpscalerSupport* fsr = findKind(device.capabilities().upscalers, UpscalerKind::FSR);
+        REQUIRE(fsr != nullptr);
         REQUIRE(impl.fsr.fidelityFx.has_value());
         device.beginFrame();
         const Result<Upscaler> upscaler = device.createUpscaler(upscalerOf(UpscalerKind::FSR));
         REQUIRE(upscaler.has_value());
-        const core::LookupResult<core::UpscalerRecord> found = impl.core.pool<Upscaler>().lookup(*upscaler);
-        REQUIRE(found.record != nullptr);
-        ffxContext context = found.record->native;
+        ffxContext context = payloadOf(impl, *upscaler).fsr;
         // The per-dimension upscale ratio of each quality mode, native AA to ultra performance, read from the live context.
         float smallest = 0.0f;
         float largest = 0.0f;
@@ -495,35 +561,37 @@ TEST_CASE("the FSR input scale range the device lists is the one an FSR context 
             largest = std::max(largest, ratio);
         }
         // An input scale is the input extent over the output's, the inverse of the ratio.
-        CHECK(upscalers.front().minInputScale == 1.0f / largest);
-        CHECK(upscalers.front().maxInputScale == 1.0f / smallest);
+        CHECK(fsr->minInputScale == 1.0f / largest);
+        CHECK(fsr->maxInputScale == 1.0f / smallest);
         device.destroy(*upscaler);
         device.endFrame();
         destroyDevice(device);
     });
 }
 
-TEST_CASE("createUpscaler with Auto creates an FSR context and destroy retires it", "[d3d12]")
+TEST_CASE("createUpscaler with FSR creates an FSR context and destroy retires it", "[d3d12]")
 {
     // The device's creation queries the runtime and its destruction frees it, so both run under the watchdog too.
-    within(kFidelityFxLimit, "createUpscaler with Auto creates an FSR context and destroy retires it", [] {
+    within(kFidelityFxLimit, "createUpscaler with FSR creates an FSR context and destroy retires it", [] {
         Result<Device> created = createDevice(DeviceDesc{ .framesInFlight = 2 });
         REQUIRE(created.has_value());
         Device device = *created;
         DeviceImpl& impl = DeviceImpl::of(device);
-        REQUIRE(device.capabilities().upscalers.size() == 1u);
+        REQUIRE(findKind(device.capabilities().upscalers, UpscalerKind::FSR) != nullptr);
         ID3D12Device12* native = impl.device();
         const ULONG baseline = references(native);
         device.beginFrame();
         const Counters before = device.counters();
-        const Result<Upscaler> upscaler = device.createUpscaler(upscalerOf(UpscalerKind::Auto));
+        const Result<Upscaler> upscaler = device.createUpscaler(upscalerOf(UpscalerKind::FSR));
         REQUIRE(upscaler.has_value());
-        // The pool counts the record, which stands for the context.
+        // The pool counts the record, which stands for the context, and the payload is one allocation.
         CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls + 1);
-        const core::LookupResult<core::UpscalerRecord> found = impl.core.pool<Upscaler>().lookup(*upscaler);
-        REQUIRE(found.record != nullptr);
-        CHECK(found.record->kind == UpscalerKind::FSR);
-        CHECK(found.record->native != nullptr);
+        CHECK(device.counters().cpuAllocations == before.cpuAllocations + 1);
+        const d3d12::UpscalerPayload& payload = payloadOf(impl, *upscaler);
+        CHECK(payload.kind == UpscalerKind::FSR);
+        CHECK(payload.fsr != nullptr);
+        CHECK_FALSE(payload.exposure);
+        CHECK_FALSE(payload.mask);
         // The context's objects are children of the device, each holding a reference to it.
         CHECK(references(native) > baseline);
         device.destroy(*upscaler);
@@ -548,23 +616,19 @@ TEST_CASE("createUpscaler with Auto creates an FSR context and destroy retires i
     });
 }
 
-TEST_CASE("createUpscaler refuses DLSS, XeSS and MetalFX with Unsupported", "[d3d12]")
+TEST_CASE("createUpscaler refuses MetalFX with Unsupported", "[d3d12]")
 {
     Result<Device> created = createDevice();
     REQUIRE(created.has_value());
-    for (const auto& [kind, name] :
-         { std::pair{ UpscalerKind::DLSS, "DLSS" }, std::pair{ UpscalerKind::XeSS, "XeSS" }, std::pair{ UpscalerKind::MetalFX, "MetalFX" } })
-    {
-        const Result<Upscaler> upscaler = created->createUpscaler(upscalerOf(kind));
-        REQUIRE_FALSE(upscaler.has_value());
-        CHECK(upscaler.error().category == ErrorCategory::Unsupported);
-        CHECK(upscaler.error().message.find(name) != std::string::npos);
-    }
+    const Result<Upscaler> upscaler = created->createUpscaler(upscalerOf(UpscalerKind::MetalFX));
+    REQUIRE_FALSE(upscaler.has_value());
+    CHECK(upscaler.error().category == ErrorCategory::Unsupported);
+    CHECK(upscaler.error().message.find("MetalFX") != std::string::npos);
     CHECK(DeviceImpl::of(*created).core.pool<Upscaler>().liveCount() == 0u);
     destroyDevice(*created);
 }
 
-TEST_CASE("createUpscaler refuses an input under two texels in an axis with Unsupported", "[d3d12]")
+TEST_CASE("createUpscaler refuses an FSR input under two texels in an axis with Unsupported", "[d3d12]")
 {
     // FidelityFX would make a zero-sized surface for such an input, an error the debug layer reports and the backend aborts on,
     // so the refusal comes before the runtime is called.
@@ -572,7 +636,8 @@ TEST_CASE("createUpscaler refuses an input under two texels in an axis with Unsu
     REQUIRE(created.has_value());
     for (const Extent2D input : { Extent2D{ 1, 1 }, Extent2D{ 1, 64 }, Extent2D{ 64, 1 } })
     {
-        const Result<Upscaler> upscaler = created->createUpscaler(UpscalerDesc{ .input = input, .output = { 64, 64 }, .label = "test.small" });
+        const Result<Upscaler> upscaler =
+            created->createUpscaler(UpscalerDesc{ .kind = UpscalerKind::FSR, .input = input, .output = { 64, 64 }, .label = "test.small" });
         REQUIRE_FALSE(upscaler.has_value());
         CHECK(upscaler.error().category == ErrorCategory::Unsupported);
         CHECK(upscaler.error().message.find("test.small") != std::string::npos);
@@ -581,29 +646,42 @@ TEST_CASE("createUpscaler refuses an input under two texels in an axis with Unsu
     destroyDevice(*created);
 }
 
-TEST_CASE("a device whose runtime is absent refuses Auto with Unsupported", "[d3d12]")
+TEST_CASE("a device whose runtimes are absent refuses Auto and every kind with Unsupported", "[d3d12]")
 {
     Result<Device> created = createDevice();
     REQUIRE(created.has_value());
     DeviceImpl& impl = DeviceImpl::of(*created);
-    // The device is made into one built where no runtime sits beside the executable: the seam loads nothing from an empty
+    // The device is made into one built where no runtime sits beside the executable: the seams load nothing from an empty
     // directory, and the capability report lists what that leaves.
     const std::filesystem::path empty = makeEmptyDirectory();
     std::optional<d3d12::FidelityFx> loaded = std::exchange(impl.fsr.fidelityFx, d3d12::loadFidelityFx(empty.wstring()));
+    d3d12::DlssRuntime dlss = std::exchange(impl.dlss, d3d12::loadDlss(impl, empty.wstring(), {}));
+    d3d12::XessRuntime xess = std::exchange(impl.xess, d3d12::loadXess(*impl.device(), empty.wstring()));
     std::filesystem::remove_all(empty);
     REQUIRE_FALSE(impl.fsr.fidelityFx.has_value());
+    REQUIRE_FALSE(impl.dlss.initialized);
+    REQUIRE_FALSE(impl.xess.entries.has_value());
     Capabilities& capabilities = impl.core.capabilities();
-    const std::span<const UpscalerSupport> listed = std::exchange(capabilities.upscalers, d3d12::listedUpscalers(impl.fsr.fidelityFx, *impl.device()));
+    const d3d12::UpscalerList list = impl.upscalerList;
+    const std::span<const UpscalerSupport> listed = std::exchange(capabilities.upscalers, d3d12::listUpscalers(impl));
     CHECK(created->capabilities().upscalers.empty());
-    for (const UpscalerKind kind : { UpscalerKind::Auto, UpscalerKind::FSR })
+    for (const auto& [kind, file] : { std::pair{ UpscalerKind::Auto, "amd_fidelityfx_loader_dx12.dll" },
+                                      std::pair{ UpscalerKind::FSR, "amd_fidelityfx_loader_dx12.dll" },
+                                      std::pair{ UpscalerKind::DLSS, d3d12::kDlssCompiledIn ? "nvngx_dlss.dll" : "not compiled into this build" },
+                                      std::pair{ UpscalerKind::XeSS, d3d12::kXessCompiledIn ? "libxess.dll" : "not compiled into this build" } })
     {
+        CAPTURE(static_cast<int>(kind));
         const Result<Upscaler> upscaler = created->createUpscaler(upscalerOf(kind));
         REQUIRE_FALSE(upscaler.has_value());
         CHECK(upscaler.error().category == ErrorCategory::Unsupported);
-        CHECK(upscaler.error().message.find("amd_fidelityfx_loader_dx12.dll") != std::string::npos);
+        INFO(upscaler.error().message);
+        CHECK(upscaler.error().message.find(file) != std::string::npos);
     }
     CHECK(impl.core.pool<Upscaler>().liveCount() == 0u);
     impl.fsr.fidelityFx = std::move(loaded);
+    impl.dlss = dlss;
+    impl.xess = std::move(xess);
+    impl.upscalerList = list;
     capabilities.upscalers = listed;
     destroyDevice(*created);
 }
@@ -652,36 +730,40 @@ TEST_CASE("an upscale sets the heaps again and marks the root signatures, roots,
         SKIP(never);
     }
     REQUIRE(kD3D12LibrariesBuilt);
-    within(kFidelityFxLimit, "an upscale sets the heaps again and marks the root signatures, roots, b1, pipeline and topology dirty", [] {
-        const MessageCollection messages;
-        Scene scene = makeScene();
-        Upscaler upscaler;
-        const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler);
-        bindCompute(scene);
-        // A pass that draws leaves the graphics side bound too: its pipeline in the slot, the root, b1 and the topology.
-        (void)recordAfter(scene);
-        const d3d12::ListState& state = stateOf(scene.list);
-        const d3d12::Binding& binding = state.binding;
-        REQUIRE_FALSE(binding.dirty(d3d12::kGraphicsRootDirty));
-        REQUIRE_FALSE(binding.dirty(d3d12::kDrawIdDirty));
-        REQUIRE(binding.graphicsPipeline != nullptr);
-        REQUIRE(state.dynamic.topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        scene.list.upscale(upscaler, params);
-        CHECK(binding.graphicsSignatureOwed);
-        CHECK(binding.computeRoot == d3d12::ComputeRoot::Foreign);
-        CHECK(binding.dirty(d3d12::kGraphicsRootDirty));
-        CHECK(binding.computeRootDirty);
-        CHECK(binding.dirty(d3d12::kDrawIdDirty));
-        CHECK(binding.computePipeline == nullptr);
-        CHECK(binding.graphicsPipeline == nullptr);
-        CHECK(state.dynamic.topology == D3D_PRIMITIVE_TOPOLOGY_UNDEFINED);
-        // The upscale's scope is the last the list recorded and holds its label.
-        CHECK(core::coreOf(scene.list).scopeLog.back().label == "test.upscale");
-        run(scene);
-        CHECK(messages.count() == 0u);
-        scene.device.destroy(upscaler);
-        destroyDevice(scene.device);
-    });
+    for (const UpscalerKind kind : listedKinds())
+    {
+        CAPTURE(static_cast<int>(kind));
+        within(kFidelityFxLimit, "an upscale sets the heaps again and marks the root signatures, roots, b1, pipeline and topology dirty", [kind] {
+            const MessageCollection messages;
+            Scene scene = makeScene();
+            Upscaler upscaler;
+            const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler, kind);
+            bindCompute(scene);
+            // A pass that draws leaves the graphics side bound too: its pipeline in the slot, the root, b1 and the topology.
+            (void)recordAfter(scene);
+            const d3d12::ListState& state = stateOf(scene.list);
+            const d3d12::Binding& binding = state.binding;
+            REQUIRE_FALSE(binding.dirty(d3d12::kGraphicsRootDirty));
+            REQUIRE_FALSE(binding.dirty(d3d12::kDrawIdDirty));
+            REQUIRE(binding.graphicsPipeline != nullptr);
+            REQUIRE(state.dynamic.topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            scene.list.upscale(upscaler, params);
+            CHECK(binding.graphicsSignatureOwed);
+            CHECK(binding.computeRoot == d3d12::ComputeRoot::Foreign);
+            CHECK(binding.dirty(d3d12::kGraphicsRootDirty));
+            CHECK(binding.computeRootDirty);
+            CHECK(binding.dirty(d3d12::kDrawIdDirty));
+            CHECK(binding.computePipeline == nullptr);
+            CHECK(binding.graphicsPipeline == nullptr);
+            CHECK(state.dynamic.topology == D3D_PRIMITIVE_TOPOLOGY_UNDEFINED);
+            // The upscale's scope is the last the list recorded and holds its label.
+            CHECK(core::coreOf(scene.list).scopeLog.back().label == "test.upscale");
+            run(scene);
+            CHECK(messages.count() == 0u);
+            scene.device.destroy(upscaler);
+            destroyDevice(scene.device);
+        });
+    }
 }
 
 TEST_CASE("a dispatch and a draw after an upscale rebind their state and write the expected values", "[d3d12]")
@@ -691,22 +773,26 @@ TEST_CASE("a dispatch and a draw after an upscale rebind their state and write t
         SKIP(never);
     }
     REQUIRE(kD3D12LibrariesBuilt);
-    within(kFidelityFxLimit, "a dispatch and a draw after an upscale rebind their state and write the expected values", [] {
-        const MessageCollection messages;
-        Scene scene = makeScene();
-        Upscaler upscaler;
-        const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler);
-        // The compute side holds the oracle and the root block that names the cells before the upscale, and nothing binds
-        // them again after it; the cells hold kUntouched again, so only the dispatch after the upscale can write the grid.
-        bindCompute(scene);
-        scene.list.upscale(upscaler, params);
-        (void)recordAfter(scene);
-        run(scene);
-        checkWritten(scene);
-        CHECK(messages.count() == 0u);
-        scene.device.destroy(upscaler);
-        destroyDevice(scene.device);
-    });
+    for (const UpscalerKind kind : listedKinds())
+    {
+        CAPTURE(static_cast<int>(kind));
+        within(kFidelityFxLimit, "a dispatch and a draw after an upscale rebind their state and write the expected values", [kind] {
+            const MessageCollection messages;
+            Scene scene = makeScene();
+            Upscaler upscaler;
+            const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler, kind);
+            // The compute side holds the oracle and the root block that names the cells before the upscale, and nothing binds
+            // them again after it; the cells hold kUntouched again, so only the dispatch after the upscale can write the grid.
+            bindCompute(scene);
+            scene.list.upscale(upscaler, params);
+            (void)recordAfter(scene);
+            run(scene);
+            checkWritten(scene);
+            CHECK(messages.count() == 0u);
+            scene.device.destroy(upscaler);
+            destroyDevice(scene.device);
+        });
+    }
 }
 
 TEST_CASE("an upscale counts one native call and the next dispatch, bind and draw count their restore", "[d3d12]")
@@ -716,33 +802,38 @@ TEST_CASE("an upscale counts one native call and the next dispatch, bind and dra
         SKIP(never);
     }
     REQUIRE(kD3D12LibrariesBuilt);
-    within(kFidelityFxLimit, "an upscale counts one native call and the next dispatch, bind and draw count their restore", [] {
-        const MessageCollection messages;
-        Scene scene = makeScene();
-        Upscaler upscaler;
-        const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler);
-        bindCompute(scene);
-        // An empty scope costs what the upscale's own scope costs: an event pair with debugMarkers or enableCapture,
-        // and a timestamp pair when the list is timed.
-        uint64_t before = recordCalls(scene.list);
-        scene.list.beginScope("test.scope");
-        scene.list.endScope();
-        const uint64_t scope = recordCalls(scene.list) - before;
-        before = recordCalls(scene.list);
-        scene.list.upscale(upscaler, params);
-        // The scope, ffxDispatch and SetDescriptorHeaps.
-        CHECK(recordCalls(scene.list) - before == scope + 2);
-        const RestoreCalls calls = recordAfter(scene);
-        // SetComputeRootSignature, SetPipelineState, SetComputeRootShaderResourceView and Dispatch.
-        CHECK(calls.dispatch == 4u);
-        // SetGraphicsRootSignature, the first graphics bind after the upscale, SetPipelineState and
-        // IASetPrimitiveTopology.
-        CHECK(calls.setPipeline == 3u);
-        // SetGraphicsRootShaderResourceView, SetGraphicsRoot32BitConstant and DrawInstanced.
-        CHECK(calls.draw == 3u);
-        run(scene);
-        CHECK(messages.count() == 0u);
-        scene.device.destroy(upscaler);
-        destroyDevice(scene.device);
-    });
+    for (const UpscalerKind kind : listedKinds())
+    {
+        CAPTURE(static_cast<int>(kind));
+        within(kFidelityFxLimit, "an upscale counts one native call and the next dispatch, bind and draw count their restore", [kind] {
+            const MessageCollection messages;
+            Scene scene = makeScene();
+            Upscaler upscaler;
+            const UpscaleParams params = prepareUpscale(scene.device, scene.list, upscaler, kind);
+            bindCompute(scene);
+            // An empty scope costs what the upscale's own scope costs: an event pair with debugMarkers or enableCapture,
+            // and a timestamp pair when the list is timed.
+            uint64_t before = recordCalls(scene.list);
+            scene.list.beginScope("test.scope");
+            scene.list.endScope();
+            const uint64_t scope = recordCalls(scene.list) - before;
+            before = recordCalls(scene.list);
+            scene.list.upscale(upscaler, params);
+            // The scope, the vendor's dispatch, evaluation or execution, and SetDescriptorHeaps; the default pre-exposure and
+            // motion scale set nothing on an XeSS context.
+            CHECK(recordCalls(scene.list) - before == scope + 2);
+            const RestoreCalls calls = recordAfter(scene);
+            // SetComputeRootSignature, SetPipelineState, SetComputeRootShaderResourceView and Dispatch.
+            CHECK(calls.dispatch == 4u);
+            // SetGraphicsRootSignature, the first graphics bind after the upscale, SetPipelineState and
+            // IASetPrimitiveTopology.
+            CHECK(calls.setPipeline == 3u);
+            // SetGraphicsRootShaderResourceView, SetGraphicsRoot32BitConstant and DrawInstanced.
+            CHECK(calls.draw == 3u);
+            run(scene);
+            CHECK(messages.count() == 0u);
+            scene.device.destroy(upscaler);
+            destroyDevice(scene.device);
+        });
+    }
 }

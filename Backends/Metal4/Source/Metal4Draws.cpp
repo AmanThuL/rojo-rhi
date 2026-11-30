@@ -24,16 +24,21 @@
 namespace rojoRHI {
     namespace {
         // A direct draw's drawId is 0, and its shaders read the root recorded last. One compare when the table already holds
-        // the zero record, one when it holds the root, and one test when the encoder holds the table.
+        // the zero record, one when it holds the root, and one test when the encoder holds the table. A pipeline that reads
+        // no drawId leaves the table's record, which a later reading draw replaces, and one that uses no reserved buffer
+        // binds no table.
         void bindZeroRecord(CommandListImpl& list)
         {
-            list.encoders.bindTable(list.core, list.state);
             const metal4::DrawState& draw = list.draw;
+            if (draw.pipeline->usesTable)
+            {
+                list.encoders.bindTable(list.core, list.state);
+            }
             if (draw.root != draw.tableRoot)
             {
                 metal4::applyRoot(list, draw.root);
             }
-            if (draw.tableDrawRecord != draw.zeroRecord) [[unlikely]]
+            if (draw.tableDrawRecord != draw.zeroRecord && draw.pipeline->readsDrawId) [[unlikely]]
             {
                 metal4::applyDrawRecord(list, draw.zeroRecord);
             }
@@ -84,7 +89,7 @@ namespace rojoRHI {
         }
     } // namespace
 
-    void CommandList::setRoot(Addr root)
+    void CommandList::setRoot(Addr root) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::setRoot(list.core, root);
@@ -95,7 +100,7 @@ namespace rojoRHI {
         list.draw.root = address;
     }
 
-    void CommandList::draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, [[maybe_unused]] uint32_t firstInstance)
+    void CommandList::draw(uint32_t vertices, uint32_t instances, uint32_t firstVertex, [[maybe_unused]] uint32_t firstInstance) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::draw(list.core, vertices, instances);
@@ -123,7 +128,7 @@ namespace rojoRHI {
 
     void CommandList::drawIndexed(
         Buffer indices, IndexType type, uint32_t count, uint32_t instances, uint32_t firstIndex, int32_t baseVertex, [[maybe_unused]] uint32_t firstInstance
-    )
+    ) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawIndexed(list.core, indices, type, count, instances, firstIndex);
@@ -153,7 +158,7 @@ namespace rojoRHI {
         list.encoders.markRan(MTL::StageVertex | MTL::StageFragment);
     }
 
-    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z)
+    void CommandList::drawMeshTasks(uint32_t x, uint32_t y, uint32_t z) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::drawMeshTasks(list.core, x, y, z);

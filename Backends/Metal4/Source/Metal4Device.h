@@ -26,6 +26,7 @@
 #include "CommitTiming.h"
 
 #include <Metal/Metal.hpp>
+#include <os/lock.h>
 
 #include <array>
 #include <atomic>
@@ -113,12 +114,40 @@ namespace rojoRHI {
             MTL::SharedEvent* event = nullptr;
             std::array<uint64_t, 3> progress = {};
         };
+
+        // Darwin's `os_unfair_lock`, lockable through `std::lock_guard`. Its rules: the thread that locks it unlocks it,
+        // it is never locked twice by one thread (the system traps a recursive lock), and it does not move while in use,
+        // so it can be neither copied nor moved. A waiter sleeps in the kernel; the system may use the owner it records to
+        // ease a priority inversion, which no caller relies on.
+        class UnfairLock
+        {
+          public:
+            UnfairLock() = default;
+            UnfairLock(const UnfairLock&) = delete;
+            UnfairLock& operator=(const UnfairLock&) = delete;
+
+            void lock()
+            {
+                os_unfair_lock_lock(&m_lock);
+            }
+
+            void unlock()
+            {
+                os_unfair_lock_unlock(&m_lock);
+            }
+
+          private:
+            os_unfair_lock m_lock = OS_UNFAIR_LOCK_INIT;
+        };
     } // namespace metal4
 
     // Those taken since the slot was reused come first; the rest wait to be reused.
     struct ListPool
     {
-        std::mutex mutex; // Acquisition is free-threaded.
+        // Acquisition is free-threaded. Every holder takes it through `std::lock_guard` and calls nothing of RojoRHI's that
+        // takes it again (an application's `std::new_handler` that acquires a list on the same thread would), and the pool
+        // lives in `DeviceImpl` for the device's lifetime, so the unfair lock's rules hold (#379).
+        metal4::UnfairLock mutex;
         std::vector<std::unique_ptr<CommandListImpl>> lists;
         size_t used = 0;
     };
@@ -148,8 +177,13 @@ namespace rojoRHI {
         // still names each list.
         bool markers = false;
         metal4::PipelineCache pipelineCache;
-        MTL4::Compiler* compiler = nullptr;
-        metal4::Kernels kernels; // Made with `compiler`.
+        MTL4::Compiler* compiler = nullptr; // The consumer's pipelines and MetalFX scalers, with the cache's serializer.
+        // The backend's kernels, with no serializer: the cache covers the consumer's pipelines (chapter 06), and a
+        // compiler with a `CaptureBinaries` serializer leaves a `gpuarchiver-*` directory in the user cache once it
+        // compiles a pipeline Metal's shader cache misses (#447). Kept for the device's life, so a kernel made after
+        // creation uses it too.
+        MTL4::Compiler* kernelCompiler = nullptr;
+        metal4::Kernels kernels; // Made with `kernelCompiler`.
         metal4::DepthStencilCache depthStencils;
         metal4::Residency residency; // Every queue keeps it attached.
         // Its upload queue also keeps `residency` attached.

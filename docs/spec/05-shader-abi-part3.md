@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part defines the vertex-stage input struct and the built-ins that give the draw's vertex,
 instance and draw identifiers one definition on every target. The model, the layout rules and the
@@ -117,6 +117,26 @@ that needs it receives it as a flat interpolant from the stage before.
 Requirements: the call is made from a vertex, task or mesh entry point, and a vertex entry point
 passes its unmodified `VertexIds` parameter.
 
+**Deprecated: the call in a mesh stage of a pipeline that has a task stage.** Vulkan forbids such a
+mesh entry to read the draw index (VUID-VkGraphicsPipelineCreateInfo-pStages-09631, Vulkan 1.4.368).
+The call keeps its meaning there on Metal 4 and D3D12 through 1.x; on Vulkan
+`Device::createPipeline` returns `ErrorCategory::Unsupported` for the pipeline, naming the portable
+form: the task entry calls `drawId()` and passes the value in its payload. A mesh stage with no task
+stage is unaffected (ADR 0051).
+
+A mesh stage passes user data to a fragment stage per vertex: in scalar or vector members, declared
+on a struct that no fragment entry of the same file takes as its input, each under a user semantic
+that ends in no digit. `USERID` is portable where `TEXCOORD0` is not. In MSL, Slang writes no user
+semantic on the mesh side for a member of struct type, nor for any member of a struct that a
+fragment entry compiled with the mesh entry also takes, and the pinned Slang, 2026.14.1, writes a
+semantic that ends in a digit differently on the two sides. Metal 4 refuses the pipeline in each
+case. The shader rule warns of each on every host, naming the entry, the member and the fix, and
+does not fail the build: a minor release keeps a shader compiling
+(ADR 0045). A per-primitive output is not part of
+the ABI, since Vulkan needs a decoration on the fragment input, and no spelling tried makes that
+Slang emit it
+(ADR 0052).
+
 #### Valid usage
 
 - None.
@@ -125,5 +145,5 @@ passes its unmodified `VertexIds` parameter.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there (ADR 0028) | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or an indirect draw | the backend binds the records' base address and stride, and the shader loads offset 0 of record `DrawIndex`; a direct draw binds a zero record, and `DrawIndex` is 0 |
+| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there (ADR 0028) | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or a graphics root-signature set; after an indirect draw it holds 0, which the runtime leaves there after `ExecuteIndirect` whatever the count | the backend sets the records' base address and stride as push data, and the shader loads offset 0 of record `DrawIndex`; a direct draw sets a zero record, and `DrawIndex` is 0; a mesh entry under a task stage may not read `DrawIndex` |
 | Cost | cheap: one load | native: unverified | cheap: one load |

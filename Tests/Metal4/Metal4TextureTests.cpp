@@ -170,7 +170,7 @@ namespace {
 
 TEST_CASE("a texture's initial data is in every mip and layer when createTexture returns", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const TextureDesc desc{
         .type = TextureType::Tex2DArray, .format = Format::RGBA8Unorm, .extent = { 16, 8, 1 }, .mips = 3, .layers = 2, .usage = TextureUsage::Sampled
     };
@@ -201,7 +201,7 @@ TEST_CASE("a texture's initial data is in every mip and layer when createTexture
 
 TEST_CASE("initial data of the minimum size, its last row and slice unpadded, arrives in full", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const TextureDesc arrayDesc{
         .type = TextureType::Tex2DArray, .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .mips = 2, .layers = 2, .usage = TextureUsage::Sampled
     };
@@ -236,7 +236,7 @@ TEST_CASE("initial data of the minimum size, its last row and slice unpadded, ar
 
 TEST_CASE("a cube texture's faces and a volume's slices receive their initial data", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const TextureDesc cubeDesc{
         .type = TextureType::CubeArray, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .layers = 12, .usage = TextureUsage::Sampled
     };
@@ -273,7 +273,7 @@ TEST_CASE("a cube texture's faces and a volume's slices receive their initial da
 
 TEST_CASE("a BC1 texture's blocks arrive when the device supports BC", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     if (!device.formatCapabilities(Format::BC1Unorm).sampled)
     {
         destroyDevice(device);
@@ -298,7 +298,7 @@ TEST_CASE("a BC1 texture's blocks arrive when the device supports BC", "[metal4]
 
 TEST_CASE("a placed texture's initial data arrives and the texture stays out of the residency set", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     DeviceImpl& impl = DeviceImpl::of(device);
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .mips = 2, .usage = TextureUsage::Sampled };
     const PlacementRequirements requirements = device.placementRequirements(desc);
@@ -331,7 +331,7 @@ TEST_CASE("a placed texture's initial data arrives and the texture stays out of 
 
 TEST_CASE("a dedicated texture leaves the residency set when its frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     DeviceImpl& impl = DeviceImpl::of(device);
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     MTL::Texture* native = nativeOf(device, texture);
@@ -399,7 +399,7 @@ TEST_CASE("a texture's descriptor maps its type, extent, layers, samples and usa
 
 TEST_CASE("a view of the whole texture stores the texture's own resource ID", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled });
     const ViewIndex view = *device.createView(texture, {});
     const uint64_t id = nativeOf(device, texture)->gpuResourceID()._impl;
@@ -414,7 +414,7 @@ TEST_CASE("a view of the whole texture stores the texture's own resource ID", "[
 
 TEST_CASE("a view of one mip stores a new view's resource ID", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     spyOnRetirement(device);
     const Texture texture = *device.createTexture({ .format = Format::RGBA16Float, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled });
     MTL::Texture* parent = nativeOf(device, texture);
@@ -448,7 +448,7 @@ TEST_CASE("a view of one mip stores a new view's resource ID", "[metal4]")
 
 TEST_CASE("a stencil view of D32FloatS8 is an X32_Stencil8 view", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     spyOnRetirement(device);
     const Texture texture =
         *device.createTexture({ .format = Format::D32FloatS8, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::DepthStencil });
@@ -471,7 +471,7 @@ TEST_CASE("a stencil view of D32FloatS8 is an X32_Stencil8 view", "[metal4]")
 
 TEST_CASE("an sRGB texture has a linear view in its family", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     spyOnRetirement(device);
     const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm_sRGB, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled });
     MTL::Texture* parent = nativeOf(device, texture);
@@ -489,7 +489,7 @@ TEST_CASE("an sRGB texture has a linear view in its family", "[metal4]")
 
 TEST_CASE("a linear texture has an sRGB view in its family and no format-view usage", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     spyOnRetirement(device);
     const Texture texture =
         *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::RenderTarget });
@@ -507,7 +507,7 @@ TEST_CASE("a linear texture has an sRGB view in its family and no format-view us
 
 TEST_CASE("writeView replaces a slot's view and its old view is released when the frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     spyOnRetirement(device);
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled };
     const Texture first = *device.createTexture(desc);
@@ -537,7 +537,7 @@ TEST_CASE("writeView replaces a slot's view and its old view is released when th
 
 TEST_CASE("a sampler stores its resource ID in the sampler table and honours compare and anisotropy", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     spyOnRetirement(device);
     const SamplerDesc desc{
         .filter = SamplerFilter::Linear,
@@ -591,7 +591,7 @@ TEST_CASE("a sampler stores its resource ID in the sampler table and honours com
 
 TEST_CASE("placement requirements of a texture are the device's size and alignment for the placed descriptor", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = DeviceImpl::of(device).device;
     const metal4::AutoreleasePool pool;
     for (const TextureDesc& desc : {
@@ -613,7 +613,7 @@ TEST_CASE("placement requirements of a texture are the device's size and alignme
 
 TEST_CASE("a staged texture counts one staging buffer and one submission, and empty initial data stages nothing", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .mips = 2, .usage = TextureUsage::Sampled };
     std::vector<Subresource> subresources;
     for (uint32_t mip = 0; mip < desc.mips; ++mip)

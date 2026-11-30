@@ -12,11 +12,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace rojoRHI::core {
     namespace {
         // A copy taken under the pool's lock, so a free-threaded reader never sees a record a submission is changing.
-        FenceRecord snapshot(DeviceCore& core, Fence fence)
+        [[maybe_unused]] FenceRecord snapshot(DeviceCore& core, Fence fence)
         {
             [[maybe_unused]] FenceRecord* found = core.pool<Fence>().checked(fence, false);
             ROJORHI_INTERNAL_ASSERT(found != nullptr, "a checked lookup that does not allow null returned null");
@@ -113,23 +114,80 @@ namespace rojoRHI::core {
         }
     }
 
-    void completeFence(DeviceCore& core, FenceValue value)
+    void destroyFence(DeviceCore& core, Fence fence)
     {
-        core.pool<Fence>().update(value.fence, [&](FenceRecord& record) { record.completed = std::max(record.completed, value.value); });
+        core.destroy(fence);
+#ifndef NDEBUG
+        core.forgetFenceAtRetire(fence);
+#endif
     }
 
-    uint64_t completedValue(DeviceCore& core, Fence fence)
+    FencePin::FencePin(DeviceCore& core, uint32_t index, void* native) : m_core(&core), m_index(index), m_native(native)
     {
-        DeviceCounts::add(core.counts().nativeHostCalls);
-        const uint64_t completed = snapshot(core, fence).completed;
-        // The pool's lock is released: the tracker's lock is never taken under it.
-        observeFence(core, fence, completed);
-        return completed;
     }
 
-    bool checkWait(DeviceCore& core, FenceValue value, [[maybe_unused]] uint64_t timeoutNs)
+    FencePin::FencePin(FencePin&& other) noexcept
+        : m_core(std::exchange(other.m_core, nullptr)), m_index(std::exchange(other.m_index, 0)), m_native(std::exchange(other.m_native, nullptr))
     {
-        const FenceRecord record = snapshot(core, value.fence);
+    }
+
+    FencePin& FencePin::operator=(FencePin&& other) noexcept
+    {
+        if (this != &other)
+        {
+            reset();
+            m_core = std::exchange(other.m_core, nullptr);
+            m_index = std::exchange(other.m_index, 0);
+            m_native = std::exchange(other.m_native, nullptr);
+        }
+        return *this;
+    }
+
+    FencePin::~FencePin()
+    {
+        reset();
+    }
+
+    void FencePin::reset()
+    {
+        if (m_core != nullptr)
+        {
+            m_core->pool<Fence>().unpin(m_index);
+            m_core = nullptr;
+            m_native = nullptr;
+        }
+    }
+
+    namespace {
+        // The handle rules and the pin in one step under the pool's lock, so no destroy slips between them.
+        FencePin pinFence(DeviceCore& core, Fence fence)
+        {
+            const PinnedSlot pinned = core.pool<Fence>().pin(fence);
+            ROJORHI_VU(pinned.status != LookupStatus::Null, "VU-rojo-core-0001", "a null handle was passed where a live one is required");
+            ROJORHI_VU(pinned.status != LookupStatus::StaleGeneration, "VU-rojo-core-0002", "handle {:#x} names a destroyed resource", fence.bits);
+            ROJORHI_VU(pinned.status != LookupStatus::WrongType, "VU-rojo-core-0003", "handle {:#x} has the type tag of another resource type", fence.bits);
+            if (pinned.status != LookupStatus::Ok)
+            {
+                return FencePin{};
+            }
+            return FencePin{ core, pinned.index, pinned.native };
+        }
+
+        void raiseThroughPin(DeviceCore& core, const FencePin& pin, uint64_t value)
+        {
+            core.pool<Fence>().updatePinned(pin.index(), [&](FenceRecord& record) { record.completed = std::max(record.completed, value); });
+        }
+    } // namespace
+
+    AdmittedWait admitWait(DeviceCore& core, FenceValue value, [[maybe_unused]] uint64_t timeoutNs)
+    {
+        FencePin pin = pinFence(core, value.fence);
+        if (!pin)
+        {
+            return AdmittedWait{};
+        }
+        FenceRecord record;
+        core.pool<Fence>().updatePinned(pin.index(), [&](const FenceRecord& pinned) { record = pinned; });
         ROJORHI_VU(
             timeoutNs != UINT64_MAX || reachable(record, value.value),
             "VU-rojo-queue-0008",
@@ -139,18 +197,39 @@ namespace rojoRHI::core {
             record.initial,
             record.submitted
         );
-        const bool reached = record.completed >= value.value;
-        if (reached)
+        if (record.completed >= value.value)
         {
-            // The pool's lock is released: the tracker's lock is never taken under it.
+            // The pool's lock is released: the tracker's lock is never taken under it. The pin is held through the
+            // observation and dropped on return, so `forgetRetiredFences` cannot forget the fence before it observes.
             observeFence(core, value.fence, value.value);
+            return AdmittedWait{ true, FencePin{} };
         }
-        return reached;
+        return AdmittedWait{ false, std::move(pin) };
     }
 
-    void destroyFence(DeviceCore& core, Fence fence)
+    void closeWait(DeviceCore& core, const FencePin& pin, FenceValue value)
     {
-        core.destroy(fence);
-        forgetFence(core, fence);
+        raiseThroughPin(core, pin, value.value);
+        // The pool's lock is released: the tracker's lock is never taken under it. A destroyed fence is unknown to the
+        // tracker, which then ignores the value.
+        observeFence(core, value.fence, value.value);
+    }
+
+    FencePin admitQuery(DeviceCore& core, Fence fence)
+    {
+        // The handle rules fire before the payload is read.
+        return pinFence(core, fence);
+    }
+
+    uint64_t closeQuery(DeviceCore& core, const FencePin& pin, Fence fence, uint64_t completed)
+    {
+        DeviceCounts::add(core.counts().nativeHostCalls);
+        uint64_t raised = completed;
+        core.pool<Fence>().updatePinned(pin.index(), [&](FenceRecord& record) {
+            record.completed = std::max(record.completed, completed);
+            raised = record.completed;
+        });
+        observeFence(core, fence, raised);
+        return raised;
     }
 } // namespace rojoRHI::core

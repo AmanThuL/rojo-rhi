@@ -6,6 +6,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Core/Tracker/Advice.h"
 #include "Core/Tracker/Aliasing.h"
 #include "Core/Tracker/ByteSegments.h"
 #include "Core/Tracker/Clocks.h"
@@ -84,8 +85,20 @@ namespace rojoRHI::core {
         // and VU-rojo-sync-0024.
         WriteOrder lastWriteOrder(const TrackerLock& held, QueueType queue, Buffer buffer, uint64_t offset, uint64_t size, Scope use);
 
-        // Replays in recording order and terminates at the first violation.
-        void replay(const TrackerLock& held, const TrackerLog& log, QueueType queue, std::string_view list);
+#ifndef NDEBUG
+        // Starts a submission of `lists` lists: `replay` collects their advice and `finishAdvice` returns it. Advice, its state
+        // and the functions that keep it exist in a Debug build only.
+        void beginAdvice(const TrackerLock& held, size_t lists);
+#endif
+
+        // Replays in recording order and terminates at the first violation. `slot` is the list's index in its submission.
+        void replay(const TrackerLock& held, const TrackerLog& log, QueueType queue, std::string_view list, size_t slot);
+
+#ifndef NDEBUG
+        // Judges what the submission left undecided as not redundant, and returns the advice its lists earned, each message
+        // admitted once per list label, per rule and per device. The caller emits it after releasing the lock.
+        std::vector<AdviceMessage> finishAdvice(const TrackerLock& held, QueueType queue);
+#endif
 
         // Every subresource must be in `Present` as the graphics queue sees it (VU-rojo-present-0018).
         void checkPresent(const TrackerLock& held, Texture image);
@@ -102,8 +115,13 @@ namespace rojoRHI::core {
         // unmapped ones cleared (VU-rojo-sparse-0014).
         void mapTiles(const TrackerLock& held, QueueType queue, std::span<const TileChange> changes);
 
-        // The value records the queue's running clock.
+        // The value records the queue's running clock, and the submission becomes the fence's last signal.
         void signal(const TrackerLock& held, QueueType queue, Fence fence, uint64_t initial, uint64_t value);
+
+        // VU-rojo-queue-0009: the fence's last signal, when it was submitted on another queue and the submission on `queue`,
+        // its waits joined, is not ordered after it through the fence's own value or a later submission on that queue;
+        // nothing otherwise.
+        std::optional<FenceClocks::Signal> unorderedSignal(const TrackerLock& held, QueueType queue, Fence fence) const;
 
         // From `Device::wait` or `Device::completedValue`: the host clock joins what the value orders.
         void observe(const TrackerLock& held, Fence fence, uint64_t value);
@@ -291,6 +309,74 @@ namespace rojoRHI::core {
         // keeps the layout sets no layout event.
         void replayTexture(const TrackerLock& held, const TextureBarrier& barrier, QueueType queue, std::string_view list, uint64_t position);
 
+#ifndef NDEBUG
+        // A barrier record rule 1 reaches: its memory, its scopes, and whether it is of rule 1's kind (`advised`).
+        struct BarrierTouch
+        {
+            bool global = false;
+            bool texture = false;
+            uint64_t bits = 0;
+            uint64_t begin = 0; // Bytes, or a texture's mips.
+            uint64_t end = 0;
+            uint32_t baseLayer = 0;
+            uint32_t layerEnd = 0;
+            Scope source;
+            Scope destination;
+            bool transition = false;
+            bool discard = false;
+            bool advised = false;
+        };
+
+        static BarrierTouch touchOf(const GlobalBarrier& barrier);
+
+        BarrierTouch touchOf(const TrackerLock& held, const BufferBarrier& barrier);
+
+        BarrierTouch touchOf(const TrackerLock& held, const TextureBarrier& barrier);
+
+        // Draw or dispatch work that declared no access: every undecided record is left silent, and so is any later one whose
+        // memory's last observed use on the queue is no later than `position`.
+        void adviseOpaque(QueueType queue, uint64_t position);
+
+        // Before the use's replay: each shadow it reaches is settled when alike the real state, needed when it fails a check,
+        // and otherwise takes the use.
+        void adviseUse(const TrackerLock& held, const UseEvent& use, QueueType queue, uint64_t position);
+
+        // Before the record's replay: the shadows it reaches take it. A record of rule 1's kind returns its own units' state
+        // before it, unless it cannot be judged.
+        std::optional<std::vector<AdviceShadow>> adviseBefore(const TrackerLock& held, const BarrierTouch& touch, QueueType queue, uint64_t position);
+
+        // After the record's replay: a shadow it reaches that became alike the real state settles, displaced when the record is
+        // of rule 1's kind; then the record's own shadows are kept, and settle at once when it changed nothing.
+        void adviseAfter(
+            const TrackerLock& held,
+            const BarrierTouch& touch,
+            QueueType queue,
+            uint64_t position,
+            std::optional<std::vector<AdviceShadow>> own,
+            BarrierSite site,
+            size_t slot
+        );
+
+        // The open shadows over the bytes or the subresource, split at the bounds so each lies inside them.
+        std::vector<uint32_t> bufferShadows(uint64_t bits, uint64_t begin, uint64_t end);
+
+        std::vector<uint32_t> textureShadows(uint64_t bits, uint32_t subresource);
+
+        std::vector<uint32_t> touchedShadows(const BarrierTouch& touch, uint32_t layers);
+
+        // Rule 2: the use, at `position`, passes the hazard checks with every reach at or after `since` taken away, on memory the
+        // tracker can judge: a dedicated, not sparse resource it follows, which no other queue used, and no layout or write
+        // since `since`.
+        bool passesWithout(const TrackerLock& held, const UseEvent& use, QueueType queue, uint64_t position, uint64_t since);
+
+        // Alike for every later use: the real state of each segment or the subresource on `queue` and the shadow match below `floor`.
+        bool alikeReal(const TrackerLock& held, const AdviceShadow& shadow, QueueType queue, uint64_t floor);
+
+        void settle(uint32_t shadow, bool displaced);
+
+        void decide(uint32_t candidate);
+#endif
+
         std::mutex m_mutex;
         std::unordered_map<uint64_t, TextureState> m_textures;
         std::unordered_map<uint64_t, BufferState> m_buffers;
@@ -307,6 +393,13 @@ namespace rojoRHI::core {
         // A submission above it is the frame's.
         std::array<uint64_t, 3> m_frameStart = {};
         std::array<uint64_t, 3> m_submitted = {};
+#ifndef NDEBUG
+        // Per queue, the position of the last draw or dispatch that declared no access.
+        std::array<std::optional<uint64_t>, 3> m_lastOpaque = {};
+        SubmissionAdvice m_advice;
+        std::vector<uint32_t> m_pending; // Candidates of the submission, some perhaps decided since.
+        AdviceGate m_gate;
+#endif
     };
 
     // The Debug bodies of the inline hooks below, which compile to nothing in Release.

@@ -270,17 +270,17 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    TileShape Device::tileShape(Texture texture)
+    TileShape Device::tileShape(Texture texture) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, texture);
     }
 
-    TileShape Device::tileShape(Buffer buffer)
+    TileShape Device::tileShape(Buffer buffer) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, buffer);
     }
 
-    void Queue::mapTiles(std::span<const TileMapping> mappings)
+    void Queue::mapTiles(std::span<const TileMapping> mappings) noexcept
     {
         QueueImpl& queue = QueueImpl::of(*this);
         core::DeviceCore& core = queue.device->core;

@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <vector>
 
 using namespace rojoRHI;
@@ -128,6 +130,39 @@ TEST_CASE("a pass with Clear and Store writes the clear color to each color form
     test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(format.texel, 16 * 8));
+}
+
+TEST_CASE("two passes on one unsigned-integer target that differ only in clearUint each write their own clear", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    const TextureDesc desc{ .format = Format::R32Uint, .extent = { 16, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" };
+    const Texture texture = *kit.device.createTexture(desc);
+    constexpr uint32_t kPitch = 256;
+    const Buffer first = kit.buffer(uint64_t{ kPitch } * desc.extent.height, Memory::Readback);
+    // The float clears are equal, so only the member an unsigned format takes tells the passes apart.
+    constexpr ClearColor kSame{ 1.0f, 1.0f, 1.0f, 1.0f };
+    CommandList list = kit.list(QueueType::Graphics, "test.pass");
+    test::transition(list, texture, Layout::Undefined, Layout::ColorAttachment);
+    const std::array colorsA{ ColorAttachment{ .texture = texture, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 7, 0, 0, 0 } } };
+    list.beginRenderPass(passOf(colorsA, desc.extent));
+    list.endRenderPass();
+    test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
+    list.copyTextureToBuffer(texture, TextureRegion{ .extent = desc.extent }, first, BufferTextureLayout{ .rowPitch = kPitch });
+    test::transition(list, texture, Layout::CopySrc, Layout::ColorAttachment);
+    const std::array colorsB{ ColorAttachment{ .texture = texture, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 16'777'216, 0, 0, 0 } } };
+    list.beginRenderPass(passOf(colorsB, desc.extent));
+    list.endRenderPass();
+    test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
+    kit.run(std::array{ list });
+    const std::vector<std::byte> padded = kit.read(first);
+    std::vector<std::byte> firstRows;
+    for (uint32_t row = 0; row < desc.extent.height; ++row)
+    {
+        firstRows.insert(firstRows.end(), padded.begin() + row * kPitch, padded.begin() + row * kPitch + desc.extent.width * 4);
+    }
+    CHECK(firstRows == repeated(bytesOf(std::array<uint32_t, 1>{ 7 }), 16 * 8));
+    CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(bytesOf(std::array<uint32_t, 1>{ 16'777'216 }), 16 * 8));
 }
 
 TEST_CASE("a pass with Load and Store keeps the attachment's contents", "[conformance]")

@@ -53,7 +53,8 @@ namespace rojoRHI::test {
         void readyToDraw(bool mesh = false);
 
         // Each of the compute and copy queues signals a fence value from a submission with no lists, which a graphics
-        // submission with no lists then waits on, as VU-rojo-device-0006 requires of a frame.
+        // submission with no lists then waits on, as VU-rojo-device-0006 requires of a frame. Each signal waits on the value
+        // before it, which another queue signalled (VU-rojo-queue-0009).
         void joinQueues();
 
         // A validating kit's queues are joined before the frame ends and the device is destroyed.

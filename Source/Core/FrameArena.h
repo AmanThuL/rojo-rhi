@@ -31,7 +31,8 @@ namespace rojoRHI::core {
     // A slot owns pages that a command list claims whole, so a list bumps a cursor in its page with no lock. Only
     // claiming takes the arena's lock, and creating a page, a growth event, takes the buffer pool's lock inside it
     // (ADR 0041). Lists of one frame claim concurrently. Pages keep their memory and become claimable again when the
-    // slot is reused.
+    // slot is reused, except a kept page: a pooled list keeps one standard page in its frame slot, holds it by value and
+    // reuses it with no claim, so a rewind leaves it claimed (#379).
     class FrameArena
     {
       public:
@@ -39,16 +40,19 @@ namespace rojoRHI::core {
 
         // The new page has `max(kFrameArenaPageBytes, minSize)` bytes, or `minSize` when the former exceeds
         // `maxPageBytes`. A request above `maxPageBytes`, or a page `source` cannot create, is fatal in every build:
-        // the reference makes failing to grow fatal.
-        ArenaPage claim(uint32_t slot, uint64_t minSize, uint64_t maxPageBytes, ArenaPageSource source, void* context);
+        // the reference makes failing to grow fatal. With `keep`, a page of exactly `kFrameArenaPageBytes` stays claimed
+        // across every later rewind; a larger page is never kept.
+        ArenaPage claim(uint32_t slot, uint64_t minSize, uint64_t maxPageBytes, ArenaPageSource source, void* context, bool keep = false);
 
-        // The pages stay allocated for the next frame that uses the slot.
+        // The pages stay allocated for the next frame that uses the slot. The kept ones stay claimed and move, in their
+        // order, ahead of the rest, so the cursor starts past them. Their lists hold them by value, never by index.
         void rewind(uint32_t slot);
 
         // Forgets every page, so the device can destroy their buffers.
         std::vector<Buffer> takePages();
 
-        // In creation order per slot.
+        // Per slot, in creation order until a rewind moves the slot's kept pages, in their order, to the front, which may
+        // reorder the rest.
         std::vector<Buffer> pageBuffers() const;
 
         // Takes no lock.
@@ -59,6 +63,7 @@ namespace rojoRHI::core {
         {
             ArenaPage page;
             bool claimed = false;
+            bool kept = false; // A list holds it across rewinds; always claimed.
         };
 
         // Every entry before `firstUnclaimed` is claimed, so a claim starts its search there: the j-th claim of a frame

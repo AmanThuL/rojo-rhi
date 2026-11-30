@@ -59,11 +59,12 @@ namespace rojoRHI::d3d12 {
     // while a pipeline that reads nothing is bound, so its draws test no bit.
     inline constexpr uint32_t kStencilReferenceDirty = 1u << 2;
     inline constexpr uint32_t kBlendFactorDirty = 1u << 3; // As `kStencilReferenceDirty`, for the starting blend factor.
-    // The draw-record constant b1 holds no value since the root signature was set, or an indirect draw left it: the runtime
-    // resets it to 0 after ExecuteIndirect, so that write is redundant but kept. Only a direct draw writes 0 there.
+    // The draw-record constant b1 holds no value since the root signature was set: every slot of the root signature must
+    // be set before a draw ("Using a Root Signature"), so the next direct draw writes 0 there whatever its pipeline reads.
+    // An indirect draw settles it too: the runtime sets b1 to 0 after ExecuteIndirect.
     inline constexpr uint32_t kDrawIdDirty = 1u << 4;
     inline constexpr uint32_t kDirectDrawDirty = kGraphicsPipelineDirty | kGraphicsRootDirty | kStencilReferenceDirty | kBlendFactorDirty | kDrawIdDirty;
-    // An indirect draw's command signature writes b1 itself, so it leaves that bit set for the next direct draw.
+    // An indirect draw's command signature writes b1 itself, so its flush leaves b1 to ExecuteIndirect.
     inline constexpr uint32_t kIndirectDrawDirty = kDirectDrawDirty & ~kDrawIdDirty;
 
     // Kept lazily: `setRoot` stores the address and marks both sides dirty, and the next draw or dispatch binds it on
@@ -220,8 +221,12 @@ namespace rojoRHI::d3d12 {
         // Takes the pool's mutex, so it serves the retire hooks, never recording.
         CommandListImpl& at(uint32_t slot, QueueType type, uint32_t ordinal);
 
+        // Every list the pools have made, taking each pool's mutex in turn; for the harness's parity recorder
+        // (NativeHandles.h), never while a list is recorded.
+        std::vector<const CommandListImpl*> all() const;
+
       private:
-        std::array<std::array<ListPool, 3>, 3> m_slots; // Indexed by frame slot, then by `QueueType`.
+        mutable std::array<std::array<ListPool, 3>, 3> m_slots; // Indexed by frame slot, then by `QueueType`.
     };
 
     // Read from the list's core without a lock.

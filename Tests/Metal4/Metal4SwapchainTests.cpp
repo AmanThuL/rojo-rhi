@@ -131,7 +131,7 @@ namespace {
 
 TEST_CASE("each color space with every image count and present mode configures the layer", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(256, 256);
     // An EDR space comes before SRGB, so SRGB is seen to turn EDR off again.
     const std::array<SpaceCase, 3> spaces{
@@ -170,7 +170,7 @@ TEST_CASE("each color space with every image count and present mode configures t
 
 TEST_CASE("a swapchain takes its extent from the layer's drawable size", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CA::MetalLayer* sized = newLayer(320, 180);
     CA::MetalLayer* empty = newLayer(0, 0);
     const Counters before = device.counters();
@@ -192,7 +192,7 @@ TEST_CASE("a swapchain takes its extent from the layer's drawable size", "[metal
 
 TEST_CASE("resize sets the layer's drawable size after waiting for the last ended frame", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
     // Before the first frame no work can name the images, so there is nothing to wait for.
@@ -217,7 +217,7 @@ TEST_CASE("resize sets the layer's drawable size after waiting for the last ende
 
 TEST_CASE("a swapchain's residency set is attached by the next graphics submission", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
     metal4::Presentation& presentation = DeviceImpl::of(device).presentation;
@@ -242,7 +242,7 @@ TEST_CASE("a swapchain's residency set is attached by the next graphics submissi
 
 TEST_CASE("two swapchains on two layers attach two residency sets", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     metal4::Presentation& presentation = DeviceImpl::of(device).presentation;
     CA::MetalLayer* first = newLayer(256, 256);
@@ -264,7 +264,7 @@ TEST_CASE("two swapchains on two layers attach two residency sets", "[metal4]")
 
 TEST_CASE("a new swapchain on a layer whose old swapchain has not retired keeps the set attached", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     metal4::Presentation& presentation = DeviceImpl::of(device).presentation;
     CA::MetalLayer* layer = newLayer(256, 256);
@@ -294,7 +294,7 @@ TEST_CASE("a new swapchain on a layer whose old swapchain has not retired keeps 
 
 TEST_CASE("a destroyed swapchain retires framesInFlight frames later", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(256, 256);
     const Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
     device.beginFrame();
@@ -314,7 +314,7 @@ TEST_CASE("a destroyed swapchain retires framesInFlight frames later", "[metal4]
 
 TEST_CASE("destroyDevice frees a live swapchain and one not yet retired", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     CA::MetalLayer* live = newLayer(256, 256);
     CA::MetalLayer* retiring = newLayer(256, 256);
     (void)*device.createSwapchain(SwapchainDesc{ .nativeSurface = live });
@@ -329,7 +329,7 @@ TEST_CASE("destroyDevice frees a live swapchain and one not yet retired", "[meta
 
 TEST_CASE("an acquired image carries the drawable's texture at the swapchain's extent and format", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(320, 180);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
     device.beginFrame();
@@ -355,7 +355,7 @@ TEST_CASE("an acquired image carries the drawable's texture at the swapchain's e
 
 TEST_CASE("the next graphics submission after an acquire waits for the drawable, and present signals and presents it", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
     CA::MetalLayer* layer = newLayer(256, 256);
@@ -385,7 +385,7 @@ TEST_CASE("the next graphics submission after an acquire waits for the drawable,
 
 TEST_CASE("present with no submission since the acquire waits for the drawable first", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
@@ -407,7 +407,7 @@ TEST_CASE("present with no submission since the acquire waits for the drawable f
 
 TEST_CASE("acquire returns null after about one second while maxLatency presents are pending, and changes nothing", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .imageCount = 2, .maxLatency = 1 });
@@ -441,7 +441,7 @@ TEST_CASE("acquire returns null after about one second while maxLatency presents
 
 TEST_CASE("after resize the next acquired image has the new extent", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
@@ -464,7 +464,7 @@ TEST_CASE("after resize the next acquired image has the new extent", "[metal4]")
 
 TEST_CASE("a swapchain of zero extent acquires null without asking the layer", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(0, 0);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
     device.beginFrame();
@@ -480,7 +480,7 @@ TEST_CASE("a swapchain of zero extent acquires null without asking the layer", "
 
 TEST_CASE("a swapchain destroyed with an image acquired hands its drawable back to the layer when it retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(256, 256);
     // Two swapchains each keep a drawable of a layer that has two; held, they would leave none for the third.
     for (uint32_t i = 0; i < 2; ++i)
@@ -511,7 +511,7 @@ TEST_CASE("a swapchain destroyed with an image acquired hands its drawable back 
 
 TEST_CASE("a swapchain destroyed with an image acquired leaves no drawable wait for the next graphics submission", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2 });
+    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
     Queue graphics = device.queue(QueueType::Graphics);
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
@@ -531,7 +531,7 @@ TEST_CASE("a swapchain destroyed with an image acquired leaves no drawable wait 
 
 TEST_CASE("destroyDevice releases a drawable a live swapchain still holds", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     CA::MetalLayer* layer = newLayer(256, 256);
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
     device.beginFrame();
@@ -545,7 +545,7 @@ TEST_CASE("destroyDevice releases a drawable a live swapchain still holds", "[me
 TEST_CASE("VU-rojo-core-0002 an image handle is stale after present", "[metal4][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0002", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         CA::MetalLayer* layer = newLayer(256, 256);
         Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer });
         device.beginFrame();
@@ -558,7 +558,7 @@ TEST_CASE("VU-rojo-core-0002 an image handle is stale after present", "[metal4][
 TEST_CASE("VU-rojo-present-0002 a swapchain is created on an object that is not a Metal layer", "[metal4][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0002", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         const metal4::AutoreleasePool pool;
         NS::String* text = metal4::makeString("not a layer");
         (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = text });

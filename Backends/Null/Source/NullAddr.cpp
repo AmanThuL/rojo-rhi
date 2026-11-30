@@ -18,7 +18,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Addr operator+(Addr base, uint64_t offset)
+    Addr operator+(Addr base, uint64_t offset) noexcept
     {
         // The Null encoding keeps the byte offset in `hi`; the offset is checked alone first so the sum cannot wrap.
         core::checkAddrOffset(offset, kNullMaxAddrOffset);

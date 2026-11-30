@@ -33,7 +33,7 @@ TEST_CASE("VU-rojo-cmd-0002 reaches stderr while a callback keeps every message"
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0002", [] {
         rojoRHI::setMessageCallback(keepEveryMessage, nullptr);
-        rojoRHI::Device device = *rojoRHI::createDevice();
+        rojoRHI::Device device = *rojoRHI::createDevice({ .pipelineCacheData = false });
         device.beginFrame();
         rojoRHI::CommandList list = device.acquireCommandList(rojoRHI::QueueType::Graphics, "test.list");
         list.end();

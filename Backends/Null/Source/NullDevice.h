@@ -31,7 +31,8 @@ namespace rojoRHI {
     // resolves like any buffer's, with the `IndirectArgs` usage because frame data may serve as indirect arguments.
     Result<core::ArenaPage> createArenaPage(void* context, uint64_t size);
 
-    // Zeroed and aligned to `core::kArenaPageAlignment`; null when out of memory.
+    // Zeroed and aligned to `core::kArenaPageAlignment`; null when out of memory, which the caller reports as
+    // `OutOfMemory`, since these bytes stand for device memory (ADR 0055).
     std::byte* allocateHostMemory(uint64_t size);
 
     void freeHostMemory(void* memory);

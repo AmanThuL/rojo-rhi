@@ -280,7 +280,7 @@ TEST_CASE("VU-rojo-diag-0007 a list ends with a declaration no draw followed", "
 TEST_CASE("VU-rojo-diag-0009 the capture path is empty", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-diag-0009", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.beginCapture("");
     });
 }
@@ -288,7 +288,7 @@ TEST_CASE("VU-rojo-diag-0009 the capture path is empty", "[contract][death]")
 TEST_CASE("VU-rojo-diag-0010 endCapture is called with no capture in progress", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-diag-0010", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         device.endCapture();
     });
 }

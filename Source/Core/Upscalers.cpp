@@ -14,15 +14,25 @@
 #include "Core/Tracker/TrackerLog.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <format>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace rojoRHI::core {
     namespace {
+        // A format a later API version appends is no upscaler format until a conformance case has run it (chapter 12).
+        [[maybe_unused]] bool isVersion10Format(Format format)
+        {
+            return static_cast<uint32_t>(format) < kVersion10FormatCount;
+        }
+
         [[maybe_unused]] bool isColorFormat(Format format)
         {
-            return formatCeiling(format).colorAttachment;
+            return isVersion10Format(format) && formatCeiling(format).colorAttachment;
         }
 
         // `RG16Float` is the only two-channel floating-point `Format`.
@@ -53,7 +63,58 @@ namespace rojoRHI::core {
             }
             return "unknown";
         }
+
+        // In double, which holds every uint32_t exactly: a float output above 2^24 rounds, and the result with it.
+        uint32_t smallestAxis(uint32_t input, uint32_t output, float maxScale)
+        {
+            const double scale = maxScale;
+            auto smallest = static_cast<uint32_t>(std::ceil(static_cast<double>(output) / scale));
+            // The division may round below the exact quotient; the scale of the result must not pass the maximum.
+            while ((smallest < input) && (static_cast<double>(output) / static_cast<double>(smallest) > scale))
+            {
+                ++smallest;
+            }
+            return std::clamp(smallest, 1u, input);
+        }
+
+#ifndef NDEBUG
+        // The process's XeSS thread: Intel's guide has every XeSS call made on the thread that initialized XeSS, and does not
+        // say whether per context or per process, so the reference takes the process (ADR 0056). Debug-tier state only.
+        struct XessThread
+        {
+            std::mutex mutex;
+            std::thread::id owner;
+            uint64_t live = 0;
+        };
+
+        XessThread& xessThread()
+        {
+            static XessThread state;
+            return state;
+        }
+
+        // The one VU-rojo-upscale-0017 site; `state.mutex` is held.
+        void checkXessOwner(const XessThread& state, std::string_view call)
+        {
+            ROJORHI_VU(
+                state.live == 0 || state.owner == std::this_thread::get_id(),
+                "VU-rojo-upscale-0017",
+                "{} ran on a thread other than the one that created the process's live XeSS upscalers",
+                call
+            );
+        }
+#endif
     } // namespace
+
+    Extent2D smallestContent(Extent2D input, Extent2D output, float maxScale)
+    {
+        return { smallestAxis(input.width, output.width, maxScale), smallestAxis(input.height, output.height, maxScale) };
+    }
+
+    Extent2D minInputContent(DeviceCore& core, Upscaler upscaler)
+    {
+        return core.pool<Upscaler>().checkedRead(upscaler, Extent2D{ 1, 1 }, [](const UpscalerRecord& record) { return record.minInputContent; });
+    }
 
     Result<UpscalerRecord> prepareUpscaler(DeviceCore& core, const UpscalerDesc& desc)
     {
@@ -70,10 +131,11 @@ namespace rojoRHI::core {
             desc.input.height
         );
         ROJORHI_VU(
-            isColorFormat(desc.color) && isColorFormat(desc.outputFormat) && isDepthFormat(desc.depth) && isMotionFormat(desc.motion),
+            isColorFormat(desc.color) && isColorFormat(desc.outputFormat) && isVersion10Format(desc.depth) && isDepthFormat(desc.depth) &&
+                isMotionFormat(desc.motion),
             "VU-rojo-upscale-0003",
-            "the formats do not fit their roles: color {} and outputFormat {} are color formats, depth {} is a depth format and motion {} is a two-channel "
-            "floating-point format",
+            "the formats do not fit their roles: color {} and outputFormat {} are color formats of API version 1.0, depth {} is a depth format and motion "
+            "{} is a two-channel floating-point format",
             std::to_underlying(desc.color),
             std::to_underlying(desc.outputFormat),
             std::to_underlying(desc.depth),
@@ -84,11 +146,13 @@ namespace rojoRHI::core {
         const std::span<const UpscalerSupport> offered = core.capabilities().upscalers;
         if (desc.kind == UpscalerKind::Auto)
         {
-            if (offered.empty())
+            // XeSS narrows the caller's threading (VU-rojo-upscale-0017), so it is created only when asked for by name.
+            const auto chosen = std::ranges::find_if(offered, [](const UpscalerSupport& support) { return support.kind != UpscalerKind::XeSS; });
+            if (chosen == offered.end())
             {
-                return std::unexpected(Error{ ErrorCategory::Unsupported, "the device lists no upscaler kind for Auto to select" });
+                return std::unexpected(Error{ ErrorCategory::Unsupported, "the device lists no upscaler kind for Auto to select; Auto never selects XeSS" });
             }
-            record.kind = offered.front().kind;
+            record.kind = chosen->kind;
         }
         else if (std::ranges::find(offered, desc.kind, &UpscalerSupport::kind) != offered.end())
         {
@@ -97,6 +161,10 @@ namespace rojoRHI::core {
         else
         {
             return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("the device cannot create a {} upscaler", kindName(desc.kind)) });
+        }
+        if (record.kind == UpscalerKind::XeSS)
+        {
+            checkXessThread("createUpscaler of an XeSS upscaler");
         }
         record.input = desc.input;
         record.output = desc.output;
@@ -117,6 +185,10 @@ namespace rojoRHI::core {
 #ifndef NDEBUG
         // The records feed the Debug-tier checks only; reading them takes the pools' locks (ADR 0041).
         UpscalerRecord* scaler = list.device->pool<Upscaler>().checked(upscaler, false);
+        if (scaler->kind == UpscalerKind::XeSS)
+        {
+            checkXessThread("upscale of an XeSS upscaler");
+        }
         auto& textures = list.device->pool<Texture>();
         const TextureRecord* color = textures.checked(params.color, true);
         const TextureRecord* depth = textures.checked(params.depth, true);
@@ -194,6 +266,18 @@ namespace rojoRHI::core {
             scaler->input.width,
             scaler->input.height
         );
+        // MetalFX's backend raises a smaller content itself and FSR takes any; DLSS and XeSS take none below their mode's.
+        ROJORHI_VU(
+            wholeInput || (scaler->kind != UpscalerKind::DLSS && scaler->kind != UpscalerKind::XeSS) ||
+                (params.inputContent.width >= scaler->minInputContent.width && params.inputContent.height >= scaler->minInputContent.height),
+            "VU-rojo-upscale-0018",
+            "inputContent {}x{} of the upscaler \"{}\" is below its minInputContent {}x{}",
+            params.inputContent.width,
+            params.inputContent.height,
+            scaler->label,
+            scaler->minInputContent.width,
+            scaler->minInputContent.height
+        );
         // Exchanged without a lock, after the other checks so a rejected upscale does not count; a second upscale in one frame
         // reads the same frame back.
         const uint64_t previous = scaler->lastFrame.frame.exchange(list.frame, std::memory_order_relaxed);
@@ -212,5 +296,49 @@ namespace rojoRHI::core {
 #endif
         // The operation forms its own debug group, a scope of the timings report, named `params.label`.
         recordScope(list, params.label, "rojorhi.upscale.unnamed", static_cast<uint32_t>(list.scopes.size()));
+    }
+
+    void checkXessThread([[maybe_unused]] std::string_view call)
+    {
+#ifndef NDEBUG
+        XessThread& state = xessThread();
+        const std::lock_guard held(state.mutex);
+        checkXessOwner(state, call);
+#endif
+    }
+
+    void noteUpscalerCreated([[maybe_unused]] UpscalerKind kind)
+    {
+#ifndef NDEBUG
+        if (kind != UpscalerKind::XeSS)
+        {
+            return;
+        }
+        // Checked again under the lock that counts: two threads' first creations both pass prepareUpscaler's check.
+        XessThread& state = xessThread();
+        const std::lock_guard held(state.mutex);
+        checkXessOwner(state, "createUpscaler of an XeSS upscaler");
+        if (state.live++ == 0)
+        {
+            state.owner = std::this_thread::get_id();
+        }
+#endif
+    }
+
+    void noteUpscalerReleased([[maybe_unused]] const UpscalerRecord& record, [[maybe_unused]] std::string_view call)
+    {
+#ifndef NDEBUG
+        if (record.kind != UpscalerKind::XeSS)
+        {
+            return;
+        }
+        XessThread& state = xessThread();
+        const std::lock_guard held(state.mutex);
+        checkXessOwner(state, call);
+        if (--state.live == 0)
+        {
+            state.owner = std::thread::id{};
+        }
+#endif
     }
 } // namespace rojoRHI::core

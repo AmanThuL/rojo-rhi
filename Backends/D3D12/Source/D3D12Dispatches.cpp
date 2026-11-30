@@ -59,7 +59,7 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    void CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z)
+    void CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::dispatch(list.core, x, y, z);
@@ -72,7 +72,7 @@ namespace rojoRHI {
         core::noteNativeCall(list.core);
     }
 
-    void CommandList::dispatchIndirect(Addr args)
+    void CommandList::dispatchIndirect(Addr args) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::dispatchIndirect(list.core, args);

@@ -509,10 +509,8 @@ TEST_CASE("AbiTextures texture2DMSMain reads a cleared multisample texture", "[c
     );
     clearMultisample(kit, texture, 0);
     const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{});
-    // Other targets load sample 0 of texel (1, 1), the cleared color. On Metal the kernel stores (width, height, samples, 0)
-    // instead: the pinned Slang miscompiles the multisample `Load`.
-    const Float4 expected = test::multisampleReadsSize() ? Float4{ 4, 4, 4, 0 } : Float4{ 1, 0, 1, 1 };
-    CHECK(fetch(kit, "texture2DMSMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == expected);
+    // Sample 0 of texel (1, 1), read through `rojoRHI::readSample`, holds the cleared color.
+    CHECK(fetch(kit, "texture2DMSMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == Float4{ 1, 0, 1, 1 });
 }
 
 TEST_CASE("AbiTextures texture2DMSArrayMain reads a cleared multisample array", "[conformance]")
@@ -530,10 +528,43 @@ TEST_CASE("AbiTextures texture2DMSArrayMain reads a cleared multisample array", 
     );
     clearMultisample(kit, texture, 1);
     const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .type = TextureType::Tex2DArray });
-    // Other targets load sample 0 of texel (1, 1) of layer 1, the cleared color. On Metal the kernel stores (width, height,
-    // array size, samples) instead, for the same reason.
-    const Float4 expected = test::multisampleReadsSize() ? Float4{ 4, 4, 3, 4 } : Float4{ 1, 0, 1, 1 };
-    CHECK(fetch(kit, "texture2DMSArrayMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == expected);
+    // Sample 0 of texel (1, 1) of layer 1, read through `rojoRHI::readSample`, holds the cleared color.
+    CHECK(fetch(kit, "texture2DMSArrayMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == Float4{ 1, 0, 1, 1 });
+}
+
+TEST_CASE("AbiTextures texture2DMSSizeMain and texture2DMSArraySizeMain read a multisample view's size", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    // Two counts, so a size query that returns a constant count fails one of them.
+    const uint32_t samples = GENERATE(2u, 4u);
+    CAPTURE(samples);
+    if ((kit.device.formatCapabilities(Format::RGBA8Unorm).sampleCounts & samples) == 0)
+    {
+        SKIP("the device does not report this sample count for RGBA8Unorm");
+    }
+    const auto create = [&](TextureType type, uint32_t width, uint32_t height, uint32_t layers) {
+        return *kit.device.createTexture(
+            TextureDesc{ .type = type,
+                         .format = Format::RGBA8Unorm,
+                         .extent = { width, height, 1 },
+                         .layers = layers,
+                         .samples = samples,
+                         .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                         .label = "test.msSize" }
+        );
+    };
+    // Sides unequal to each other and to every count, so a swapped width, height or count fails whichever counts run.
+    // The clear moves every layer to ShaderRead, where the view is read.
+    const Texture single = create(TextureType::Tex2D, 8, 5, 1);
+    clearMultisample(kit, single, 0);
+    const ViewIndex singleView = *kit.device.createView(single, TextureViewDesc{});
+    CHECK(fetch(kit, "texture2DMSSizeMain", FetchRoot{ .view = static_cast<uint32_t>(singleView) }) == Float4{ 8, 5, static_cast<float>(samples), 0 });
+
+    const Texture array = create(TextureType::Tex2DArray, 8, 5, 3);
+    clearMultisample(kit, array, 0);
+    const ViewIndex arrayView = *kit.device.createView(array, TextureViewDesc{ .type = TextureType::Tex2DArray });
+    CHECK(fetch(kit, "texture2DMSArraySizeMain", FetchRoot{ .view = static_cast<uint32_t>(arrayView) }) == Float4{ 8, 5, 3, static_cast<float>(samples) });
 }
 
 TEST_CASE("AbiTextures rwTexture1DMain reads texel 1 of a 1D storage texture", "[conformance]")

@@ -10,7 +10,10 @@
 #include <cstdint>
 
 namespace rojoRHI::core {
-    inline constexpr uint32_t kFormatCount = static_cast<uint32_t>(Format::RGB10A2Unorm) + 1;
+    inline constexpr uint32_t kFormatCount = static_cast<uint32_t>(Format::RGBA32Uint) + 1;
+
+    // The formats of API version 1.0, `Undefined` to `RGB10A2Unorm`; the formats later versions append follow them.
+    inline constexpr uint32_t kVersion10FormatCount = static_cast<uint32_t>(Format::RGB10A2Unorm) + 1;
 
     using FormatTable = std::array<FormatCapabilities, kFormatCount>;
 
@@ -32,6 +35,24 @@ namespace rojoRHI::core {
     bool isBlockCompressed(Format format);
 
     bool isDepthFormat(Format format);
+
+    // Chapter 15's unsigned class: each channel holds an unsigned integer of its width.
+    bool isUnsignedInteger(Format format);
+
+    struct UintChannels
+    {
+        uint32_t count = 0; // 0 for a format outside the unsigned class.
+        uint32_t max = 0;   // The largest value each channel holds.
+    };
+
+    UintChannels uintChannels(Format format);
+
+    // A render target's unsigned clear, which D3D12 takes as floats, holds every integer up to this (VU-rojo-cmd-0075).
+    inline constexpr uint32_t kMaxRenderTargetClearUint = 16'777'216;
+
+    // Checks each component of `value` that clears a channel of `format`, an unsigned-integer format; `renderTarget` when the
+    // texture has `RenderTarget` usage. `entry` names the caller in the message.
+    void checkClearUint(Format format, const ClearColorUint& value, bool renderTarget, const char* entry);
 
     // `capabilities.sampleCounts` sets bit log2(`samples`) for each supported count.
     bool samplesSupported(uint32_t samples, const FormatCapabilities& capabilities);

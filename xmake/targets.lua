@@ -31,6 +31,9 @@ local thirdparty_dir = rojorhi_thirdparty and path.absolute(rojorhi_thirdparty)
                        or path.join(component_dir, "ThirdParty")
 local thirdparty = path.relative(thirdparty_dir, os.scriptdir())
 local imgui_target = rojorhi_imgui_target
+-- The public export leaves the Vulkan backend out until an entry of it runs (#431), and a tree without it offers no
+-- vulkan backend: the option lists no such value and a configure that names it fails.
+local has_vulkan = os.isdir(path.join(component_dir, "Backends/Vulkan"))
 
 -- The backend compiled into RojoRHI (ADR 0012); one backend per build.
 -- The default is metal4 on a macOS host and null elsewhere. Option scope runs before the platform is
@@ -41,9 +44,14 @@ option("rojorhi_backend")
     else
         set_default("null")
     end
-    set_values("null", "metal4", "d3d12")
     set_showmenu(true)
-    set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+    if has_vulkan then
+        set_values("null", "metal4", "d3d12", "vulkan")
+        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only), vulkan (builds on Windows only; its entry points are stubs, and no entry runs) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+    else
+        set_values("null", "metal4", "d3d12")
+        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+    end
 option_end()
 
 -- The adapter a d3d12 build creates its device on, and the D3D12 debug features it enables. Both are
@@ -61,6 +69,15 @@ option("rojorhi_d3d12_debug")
     set_showmenu(true)
     set_description("D3D12 debug features of a d3d12 build: mode (the debug layer and DRED in Debug builds, nothing in Release; the default), off, layer (the debug layer and DRED) or gbv (the debug layer, GPU-based validation and DRED)")
 option_end()
+
+if has_vulkan then
+    option("rojorhi_vulkan_debug")
+        set_default("mode")
+        set_values("mode", "off", "layer", "sync")
+        set_showmenu(true)
+        set_description("Vulkan debug features of a vulkan build: mode (the Khronos validation layer in Debug builds, nothing in Release; the default), off, layer (the validation layer) or sync (the validation layer with synchronization validation)")
+    option_end()
+end
 
 -- Release builds use link-time optimization, so a call into the library inlines into its caller
 -- (ADR 0012): ThinLTO with clang, /GL with /LTCG on MSVC. A host compiles its own Release targets
@@ -80,6 +97,33 @@ end
 -- as every warning is off Windows. The library, the ImGui adapter, the tests and the benchmark harness take it.
 local function warn_unreachable()
     add_cxxflags("-Wunreachable-code", "-Wunreachable-code-return", {tools = "clang"})
+end
+
+-- The Vulkan backend opens a device, signals fences, paces frames and creates buffers and heaps, and every other entry aborts until implemented.
+-- Release link-time code generation sees through the aborts, so in an executable that calls the library it finds the
+-- code after each such call unreachable (C4702) and a destructor that calls one never returning (C4722), which /WX
+-- makes errors. Link-time code generation compiles each object with its own target's flags, so every target whose
+-- objects a Release executable links calls this, the library and the ImGui adapter included, to turn those two warnings
+-- off on a vulkan Release build; every other warning still fails it.
+local function unreachable_after_stubs()
+    if has_vulkan and is_config("rojorhi_backend", "vulkan") and is_mode("release") then
+        add_cxflags("/wd4702", "/wd4722")
+    end
+end
+
+-- The debug features a vulkan build selects, as a private define of the calling target: the library acts on it, and
+-- the Vulkan cases check the device against it.
+local function vulkan_selection()
+    add_options("rojorhi_vulkan_debug")
+    if is_config("rojorhi_vulkan_debug", "off") then
+        add_defines("ROJORHI_VULKAN_DEBUG_OFF")
+    elseif is_config("rojorhi_vulkan_debug", "layer") then
+        add_defines("ROJORHI_VULKAN_DEBUG_LAYER")
+    elseif is_config("rojorhi_vulkan_debug", "sync") then
+        add_defines("ROJORHI_VULKAN_DEBUG_SYNC")
+    else
+        add_defines("ROJORHI_VULKAN_DEBUG_MODE")
+    end
 end
 
 -- The adapter and debug features a d3d12 build selects, as private defines of the calling target: the
@@ -102,11 +146,41 @@ local function d3d12_selection()
     end
 end
 
+-- The DLSS and XeSS SDKs a d3d12 build compiles in, each opted into: off by default, so a default xmake setup fetches
+-- neither and the backend refuses both kinds with Unsupported (chapter 12). With an option on, xmake setup fetches that
+-- SDK and the build requires it. FidelityFX's headers are always required.
+option("rojorhi_dlss")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Compile NVIDIA DLSS into a d3d12 build: xmake setup then fetches the DLSS SDK, under NVIDIA's licence (off by default)")
+option_end()
+
+option("rojorhi_xess")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Compile Intel XeSS into a d3d12 build: xmake setup then fetches the XeSS SDK, under Intel's licence (off by default)")
+option_end()
+
+-- The defines and system include directories of the upscaler SDKs; a target that compiles against the backend's upscaler
+-- declarations calls this for the same ones the backend has.
+local function d3d12_upscalers()
+    add_options("rojorhi_dlss", "rojorhi_xess")
+    add_sysincludedirs(path.join(thirdparty, "agility/include"), path.join(thirdparty, "fidelityfx/include"))
+    if has_config("rojorhi_dlss") then
+        add_sysincludedirs(path.join(thirdparty, "dlss/include"))
+        add_defines("ROJORHI_D3D12_DLSS")
+    end
+    if has_config("rojorhi_xess") then
+        add_sysincludedirs(path.join(thirdparty, "xess/include"))
+        add_defines("ROJORHI_D3D12_XESS")
+    end
+end
+
 -- The D3D12 runtime an executable loads from its own directory, copied there after each build:
 -- the Agility SDK's D3D12Core.dll and d3d12SDKLayers.dll into D3D12/, and WARP's d3d10warp.dll
--- beside the executable. The FidelityFX loader and upscaler DLLs are copied only when the
--- third-party directory holds them: the backend lists FSR only when its loader loads, so their
--- absence is a supported state. An executable adds the rule and sets the value rojorhi.thirdparty
+-- beside the executable. The FidelityFX loader and upscaler DLLs, and the DLSS and XeSS runtimes
+-- of a build that opted into them, are copied only when the third-party directory holds them: the
+-- backend lists each upscaler only when its runtime loads, so their absence is a supported state. An executable adds the rule and sets the value rojorhi.thirdparty
 -- to the absolute third-party directory setup fills; a host does the same for its own executable.
 rule("rojorhi.d3d12_runtime")
     after_build(function (target)
@@ -132,6 +206,18 @@ rule("rojorhi.d3d12_runtime")
         copy(path.join(thirdparty, "warp", "bin", "d3d10warp.dll"), targetdir, true)
         copy(path.join(thirdparty, "fidelityfx", "bin", "amd_fidelityfx_loader_dx12.dll"), targetdir, false)
         copy(path.join(thirdparty, "fidelityfx", "bin", "amd_fidelityfx_upscaler_dx12.dll"), targetdir, false)
+        if has_config("rojorhi_dlss") then
+            copy(path.join(thirdparty, "dlss", "bin", "nvngx_dlss.dll"), targetdir, false)
+        else
+            -- An earlier configure with the option on staged the DLL; a build without it must not leave it to be shipped.
+            os.tryrm(path.join(targetdir, "nvngx_dlss.dll"))
+        end
+        if has_config("rojorhi_xess") then
+            copy(path.join(thirdparty, "xess", "bin", "libxess.dll"), targetdir, false)
+        else
+            -- An earlier configure with the option on staged the DLL; a build without it must not leave it to be shipped.
+            os.tryrm(path.join(targetdir, "libxess.dll"))
+        end
     end)
 rule_end()
 
@@ -150,7 +236,11 @@ end
 
 target("RojoRHI")
     set_kind("static")
+    if has_vulkan then
+        set_values("rojorhi.has_vulkan", "y")
+    end
     warn_unreachable()
+    unreachable_after_stubs()
     add_options("rojorhi_backend")
     release_lto()
     add_files(path.join(component, "Source/**.cpp"))
@@ -171,12 +261,28 @@ target("RojoRHI")
         add_files(path.join(component, "Backends/D3D12/Kernels/*.hlsl"))
         set_values("rojorhi.dxc", path.join(thirdparty_dir, "dxc/bin/x64/dxc.exe"))
         -- System includes, so the Agility headers shadow the Windows SDK's older d3d12.h and /external:W0 covers them and
-        -- the FidelityFX headers the upscaler compiles against; its runtime is loaded beside the executable.
-        add_sysincludedirs(path.join(thirdparty, "agility/include"), path.join(thirdparty, "fidelityfx/include"))
+        -- the FidelityFX, NGX and XeSS headers the upscalers compile against; their runtimes load beside the executable.
+        d3d12_upscalers()
         add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         d3d12_selection()
+        -- NGX, the DLSS SDK's API, is a static library that finds the driver's NGX core at run time; the executable links
+        -- the variant built for its C runtime, which on_config picks.
+        if has_config("rojorhi_dlss") then
+            add_linkdirs(path.join(thirdparty, "dlss/lib"), {public = true})
+            -- advapi32 for the registry reads with which NGX finds the driver's NGX core.
+            add_syslinks("advapi32", {public = true})
+            set_values("rojorhi.dlss", true)
+        end
+        set_values("rojorhi.thirdparty", thirdparty_dir)
         -- user32 for IsWindow, the surface check; shell32 and ole32 for the Program Files folder the PIX capturer is found under.
         add_syslinks("d3d12", "dxgi", "dxguid", "user32", "shell32", "ole32", {public = true})
+    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        add_files(path.join(component, "Backends/Vulkan/Source/*.cpp"))
+        -- A system include, so /external:W0 covers the pinned Vulkan headers `xmake setup` fetches. The backend links no
+        -- Vulkan library: the device loads vulkan-1.dll from the system directory at run time.
+        add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
+        vulkan_selection()
+        add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
     -- The Null backend directory holds no source until a part adds one, and xmake warns on an empty glob.
     elseif #os.files(path.join(component_dir, "Backends/Null/Source/*.cpp")) > 0 then
         add_files(path.join(component, "Backends/Null/Source/*.cpp"))
@@ -189,8 +295,33 @@ target("RojoRHI")
             assert(target:is_plat("macosx"), format("rojorhi_backend=metal4 builds on macOS only; this platform is %s, so use null", target:plat()))
         elseif backend == "d3d12" then
             assert(target:is_plat("windows"), format("rojorhi_backend=d3d12 builds on Windows only; this platform is %s, so use null", target:plat()))
+        elseif backend == "vulkan" and target:values("rojorhi.has_vulkan") then
+            assert(target:is_plat("windows"), format("rojorhi_backend=vulkan builds on Windows only; this platform is %s, so use null", target:plat()))
         else
-            assert(backend == "null", format("rojorhi_backend=%s is not a backend; the values are null, metal4 and d3d12", tostring(backend)))
+            local values = target:values("rojorhi.has_vulkan") and "null, metal4, d3d12 and vulkan" or "null, metal4 and d3d12"
+            assert(backend == "null", format("rojorhi_backend=%s is not a backend; the values are %s", tostring(backend), values))
+        end
+        if target:values("rojorhi.dlss") then
+            -- The NGX variants: _s for the static C runtime (cl's default), _d for the dynamic one, _dbg for its debug build.
+            local runtime = target:runtimes() or "MT"
+            local variants = {MT = "nvsdk_ngx_s", MTd = "nvsdk_ngx_s_dbg", MD = "nvsdk_ngx_d", MDd = "nvsdk_ngx_d_dbg"}
+            local ngx = variants[runtime]
+            assert(ngx, format("the C runtime %s has no NGX library; the runtimes are MT, MTd, MD and MDd", tostring(runtime)))
+            target:add("links", ngx, {public = true})
+        end
+    end)
+    -- An SDK the build opted into must be there before anything compiles against it: xmake setup, run after the configure
+    -- that turned its option on, fetches it.
+    before_build(function (target)
+        local thirdparty = target:values("rojorhi.thirdparty")
+        if type(thirdparty) == "table" then
+            thirdparty = thirdparty[1]
+        end
+        for _, sdk in ipairs({{option = "rojorhi_dlss", file = "dlss/include/nvsdk_ngx.h"}, {option = "rojorhi_xess", file = "xess/include/xess/xess_d3d12.h"}}) do
+            if get_config("rojorhi_backend") == "d3d12" and has_config(sdk.option) then
+                assert(os.isfile(path.join(thirdparty, sdk.file)),
+                       format("--%s=y needs %s; run xmake setup after the configure that turned it on", sdk.option, path.join(thirdparty, sdk.file)))
+            end
         end
     end)
 
@@ -203,6 +334,7 @@ if imgui_target then
     target("RojoRHIImGui")
         set_kind("static")
         warn_unreachable()
+        unreachable_after_stubs()
         release_lto()
         set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/rojorhi-imgui")
         add_files(path.join(component, "Adapters/ImGui/Source/*.cpp"))
@@ -248,6 +380,35 @@ target("RojoRHITests")
                 assert(os.isfile(file), format("the d3d12 build leaves out %s, which does not exist; remove or rename the entry", file))
             end
         end)
+    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        -- The contract files whose chapters the Vulkan backend does not implement yet. A file leaves the list when it
+        -- passes whole on the GPU under the Khronos validation layer, and the list ends empty.
+        local vulkan_pending = {
+            "AliasingDeathTests.cpp", "AliasingTests.cpp", "BarrierDeathTests.cpp", "BarrierTests.cpp",
+            "CopyDeathTests.cpp", "CopyTests.cpp", "CounterTests.cpp", "DeviceDeathTests.cpp", "DeviceTests.cpp",
+            "DiagnosticsDeathTests.cpp", "DiagnosticsTests.cpp", "DrawDeathTests.cpp", "DrawIdTests.cpp",
+            "DrawTests.cpp", "FormatDeathTests.cpp", "FormatTests.cpp", "HandoffDeathTests.cpp", "HandoffTests.cpp",
+            "HazardDeathTests.cpp", "HazardTests.cpp", "HeapDeathTests.cpp", "IndirectHazardDeathTests.cpp",
+            "IndirectHazardTests.cpp", "LifetimeDeathTests.cpp", "LifetimeTests.cpp", "PipelineDeathTests.cpp",
+            "PipelineTests.cpp", "QueueHazardDeathTests.cpp", "QueueHazardTests.cpp", "RenderPassDeathTests.cpp",
+            "RenderPassTests.cpp", "SamplerDeathTests.cpp", "SamplerTests.cpp", "SparseDeathTests.cpp",
+            "SparseOrderDeathTests.cpp", "SparseOrderTests.cpp", "SparseTests.cpp", "SwapchainDeathTests.cpp",
+            "SwapchainTests.cpp", "TextureDeathTests.cpp", "TextureTests.cpp", "TrackerDeathTests.cpp",
+            "TrackerTests.cpp", "UpscaleDeathTests.cpp", "UpscalerTests.cpp",
+        }
+        -- A renamed or deleted contract file must leave the list too, so on_config fails on a name that matches no file.
+        -- The check runs in script scope, the only scope that can fail a configuration, so the values travel absolute.
+        local pending = {}
+        for _, name in ipairs(vulkan_pending) do
+            table.insert(contract_left_out, name)
+            table.insert(pending, path.join(component_dir, "Tests/Contract", name))
+        end
+        set_values("rojorhi.vulkan_pending", pending)
+        on_config(function (target)
+            for _, file in ipairs(table.wrap(target:values("rojorhi.vulkan_pending"))) do
+                assert(os.isfile(file), format("vulkan_pending names %s, which does not exist; remove or rename the entry", file))
+            end
+        end)
     end
     for _, file in ipairs(os.files(path.join(component_dir, "Tests/Contract/*.cpp"))) do
         if not table.contains(contract_left_out, path.filename(file)) then
@@ -261,11 +422,16 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Conformance", path.filename(file)))
         end
     end
+    -- Libraries an earlier release packaged, which the cases read where the source tree keeps them.
+    add_defines(format('ROJORHI_TEST_FIXTURES="%s"', path.unix(path.join(component_dir, "Tests/Fixtures"))))
     -- The shader library cases name the configured backend's container, which EmbeddedShaders.h holds.
     if is_config("rojorhi_backend", "metal4") then
         add_defines("ROJORHI_TEST_BACKEND_METAL4")
     elseif is_config("rojorhi_backend", "d3d12") then
         add_defines("ROJORHI_TEST_BACKEND_D3D12")
+    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        add_defines("ROJORHI_TEST_BACKEND_VULKAN")
+        vulkan_selection()
     else
         add_defines("ROJORHI_TEST_BACKEND_NULL")
     end
@@ -294,9 +460,21 @@ target("RojoRHITests")
         add_includedirs(path.join(component, "Backends/D3D12/Source"))
         add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         d3d12_selection()
-        add_sysincludedirs(path.join(thirdparty, "agility/include"), path.join(thirdparty, "fidelityfx/include"))
+        d3d12_upscalers()
         add_rules("rojorhi.d3d12_runtime")
         set_values("rojorhi.thirdparty", thirdparty_dir)
+    end
+    -- Vulkan cases may reach the backend's private headers and the pinned Vulkan headers. An abort ends the process
+    -- with a message on stderr, never a modal dialog, as on d3d12.
+    if has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        if #os.files(path.join(component_dir, "Tests/Vulkan/*.cpp")) > 0 then
+            add_files(path.join(component, "Tests/Vulkan/*.cpp"))
+        end
+        add_files(path.join(component, "Tests/Support/Vulkan/*.cpp"))
+        add_files(path.join(component, "Tests/Support/D3D12/D3D12NoDialog.cpp"))
+        add_includedirs(path.join(component, "Backends/Vulkan/Source"))
+        add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+        add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
     end
     -- The ImGui adapter's cases, with its private headers for the frame-buffer cases, exist when a host ImGui target does.
     if imgui_target then
@@ -315,6 +493,7 @@ target("RojoRHITests")
     if is_plat("windows") then
         add_defines("_CRT_SECURE_NO_WARNINGS")
     end
+    unreachable_after_stubs()
     if is_config("rojorhi_backend", "metal4") then
         -- Every Metal 4 entry runs under the Metal validation layer, from the test directory. The [capture] cases arm the
         -- capture manager, so they run in their own entry, with MTL_CAPTURE_ENABLED set.
@@ -341,6 +520,21 @@ target("RojoRHITests")
         if imgui_target then
             add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
         end
+    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        -- No capture or imgui entry: each would match no case or fail every case it runs, and Catch2 fails a filter that
+        -- matches none. conformance runs the conformance files the backend passes whole, by file tag, and by name the buffer
+        -- cases of CopyConformanceTests.cpp and the scope cases of ScopeConformanceTests.cpp that time fills, until textures
+        -- and pipelines exist and it runs them all.
+        local vulkan_conformance = table.concat({
+            "[#BufferConformanceTests]", "[#FillConformanceTests]", "copyBuffer moves bytes*", "copyBuffer within one buffer*",
+            "a scope around GPU work reports a positive duration", "nested scopes report parents before children*",
+            "scopes on the compute queue are timed*", "an empty scope reports a finite duration*",
+        }, ",")
+        add_tests("contract", {runargs = {"[contract]~[death]~[capture],[vulkan]~[death]~[capture]"}, realtime_output = true})
+        add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 300000})
+        add_tests("conformance", {runargs = {"-#", vulkan_conformance}, realtime_output = true})
+        -- The same cases with every queue on the graphics queue, the path a device with one queue takes (#570).
+        add_tests("conformance-shared", {runargs = {"-#", vulkan_conformance}, runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
     else
         add_tests("contract", {runargs = {"[contract]~[death],[core]~[death],[null]~[death]"}, realtime_output = true})
         -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang.
@@ -381,6 +575,6 @@ target("RojoRHITests")
 if os.isfile(path.join(os.scriptdir(), "dev.lua")) then
     rojorhi_dev = {component = component, component_dir = component_dir, thirdparty = thirdparty,
                    thirdparty_dir = thirdparty_dir, release_lto = release_lto, warn_unreachable = warn_unreachable,
-                   d3d12_selection = d3d12_selection}
+                   d3d12_selection = d3d12_selection, unreachable_after_stubs = unreachable_after_stubs}
     includes("dev.lua")
 end

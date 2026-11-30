@@ -89,6 +89,16 @@ namespace rojoRHI::test {
         return readLibrary(std::filesystem::path("Shaders") / (std::string(name) + ".d3d12lib"));
     }
 
+    std::vector<std::byte> releasedLibraryFile(std::string_view release, std::string_view name)
+    {
+        const std::filesystem::path path = std::filesystem::path(ROJORHI_TEST_FIXTURES) / release / (std::string(name) + ".d3d12lib");
+        if (!std::filesystem::exists(path))
+        {
+            FAIL("no fixture at " << path.string() << ": this backend keeps every released library");
+        }
+        return readLibrary(path);
+    }
+
     // Each surface is a hidden window whose client area is 256 x 256, the extent a new swapchain takes, never shown, created
     // on first use and alive for the process.
     void* surface(uint32_t index)
@@ -150,9 +160,9 @@ namespace rojoRHI::test {
         return true;
     }
 
-    bool multisampleReadsSize()
+    bool hostWaitsBlock()
     {
-        return false;
+        return true;
     }
 
     std::string_view misplacedClearEndsRecording()

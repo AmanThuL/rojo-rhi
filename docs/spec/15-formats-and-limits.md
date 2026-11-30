@@ -1,14 +1,15 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
-This chapter defines the texture formats the interface names and how a device reports what it can
-do with each of them; the numeric limits every other chapter checks against are in
-[part 2](15-formats-and-limits-part2.md). Notation, cost classes and valid-usage identifiers follow
-[conventions](00-conventions.md). Values marked *unverified* come from vendor documentation or
-research notes and have not been measured on hardware; a backend reports what its device actually
-supports, and the reference value changes only through a new API version.
+This chapter defines the texture formats the interface names. The numeric limits every other chapter
+checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
+reports for each format is in [part 3](15-formats-and-limits-part3.md). Notation, cost classes and
+valid-usage identifiers follow [conventions](00-conventions.md). Values marked *unverified* come
+from vendor documentation or research notes and have not been measured on hardware; a backend
+reports what its device actually supports, and the reference value changes only through a new API
+version.
 
 ## Formats
 
@@ -30,6 +31,31 @@ enum class Format : uint32_t {
     R32Float,         // full-precision single channel
     D32FloatS8,       // 32-bit floating-point depth with 8-bit stencil
     RGB10A2Unorm,     // 10-bit normalized RGB with 2-bit alpha, the HDR10 presentation format
+    R8Uint,           // 8-bit unsigned integer, single channel; since 1.1.0, as are the seven below
+    R16Uint,          // 16-bit unsigned integer, single channel
+    R32Uint,          // 32-bit unsigned integer, single channel
+    RG16Uint,         // 16-bit unsigned integer, two channels
+    RG32Uint,         // 32-bit unsigned integer, two channels
+    RGBA8Uint,        // 8-bit unsigned integer RGBA
+    RGBA16Uint,       // 16-bit unsigned integer RGBA
+    RGBA32Uint,       // 32-bit unsigned integer RGBA
+    RG8Unorm,         // 8-bit normalized, two channels; since 1.1.0, as are the eight below
+    R16Unorm,         // 16-bit normalized single channel
+    RG16Unorm,        // 16-bit normalized, two channels
+    RGBA16Unorm,      // 16-bit normalized RGBA
+    RG32Float,        // full-precision float, two channels
+    RGBA32Float,      // full-precision float RGBA
+    RG11B10Float,     // packed unsigned float RGB, 11, 11 and 10 bits; no alpha
+    RGB9E5Float,      // packed unsigned float RGB, 9-bit mantissas with a shared exponent; no alpha
+    D16Unorm,         // 16-bit normalized depth
+    BC3Unorm,         // BC3 block-compressed color; since 1.1.0, as are the seven below
+    BC3Unorm_sRGB,    // BC3 block-compressed color, sRGB transfer
+    BC4Unorm,         // BC4 block-compressed single channel
+    BC5Unorm,         // BC5 block-compressed two channels
+    BC6HUfloat,       // BC6H block-compressed HDR color, unsigned
+    BC6HFloat,        // BC6H block-compressed HDR color, signed
+    BC7Unorm,         // BC7 block-compressed color
+    BC7Unorm_sRGB,    // BC7 block-compressed color, sRGB transfer
 };
 ```
 
@@ -37,9 +63,13 @@ enum class Format : uint32_t {
 or a pipeline target. The set is the one the former v1 interface named, with its `Unknown` renamed
 `Undefined`, plus `D32FloatS8` so that the stencil state and operations of the interface have a
 format to act on, and `RGB10A2Unorm` so that the `HDR10` color space of
-[presentation](11-presentation.md) has a format. New formats are appended in later API versions;
-existing enumerator values never change
-(ADR 0022).
+[presentation](11-presentation.md) has a format. API version 1.1.0 appends the eight
+unsigned-integer formats, the nine normalized, float and depth formats and the eight
+block-compressed formats of BC3 to BC7, in that order, the formats that
+interface coverage adds. New formats are
+appended in later API versions; existing enumerator values never change
+(ADR 0022,
+ADR 0045).
 
 | `Format` | Texel or block | Family | `MTL::PixelFormat` | `DXGI_FORMAT` | `VkFormat` |
 |---|---|---|---|---|---|
@@ -57,6 +87,31 @@ existing enumerator values never change
 | `R32Float` | 4 B | own | `R32Float` | `R32_FLOAT` | `VK_FORMAT_R32_SFLOAT` |
 | `D32FloatS8` | 8 B on D3D12; implementation-defined on Metal 4 and Vulkan | own | `Depth32Float_Stencil8` | `D32_FLOAT_S8X24_UINT` | `VK_FORMAT_D32_SFLOAT_S8_UINT` |
 | `RGB10A2Unorm` | 4 B | own | `RGB10A2Unorm` | `R10G10B10A2_UNORM` | `VK_FORMAT_A2B10G10R10_UNORM_PACK32` |
+| `R8Uint` | 1 B | own | `R8Uint` | `R8_UINT` | `VK_FORMAT_R8_UINT` |
+| `R16Uint` | 2 B | own | `R16Uint` | `R16_UINT` | `VK_FORMAT_R16_UINT` |
+| `R32Uint` | 4 B | own | `R32Uint` | `R32_UINT` | `VK_FORMAT_R32_UINT` |
+| `RG16Uint` | 4 B | own | `RG16Uint` | `R16G16_UINT` | `VK_FORMAT_R16G16_UINT` |
+| `RG32Uint` | 8 B | own | `RG32Uint` | `R32G32_UINT` | `VK_FORMAT_R32G32_UINT` |
+| `RGBA8Uint` | 4 B | own | `RGBA8Uint` | `R8G8B8A8_UINT` | `VK_FORMAT_R8G8B8A8_UINT` |
+| `RGBA16Uint` | 8 B | own | `RGBA16Uint` | `R16G16B16A16_UINT` | `VK_FORMAT_R16G16B16A16_UINT` |
+| `RGBA32Uint` | 16 B | own | `RGBA32Uint` | `R32G32B32A32_UINT` | `VK_FORMAT_R32G32B32A32_UINT` |
+| `RG8Unorm` | 2 B | own | `RG8Unorm` | `R8G8_UNORM` | `VK_FORMAT_R8G8_UNORM` |
+| `R16Unorm` | 2 B | own | `R16Unorm` | `R16_UNORM` | `VK_FORMAT_R16_UNORM` |
+| `RG16Unorm` | 4 B | own | `RG16Unorm` | `R16G16_UNORM` | `VK_FORMAT_R16G16_UNORM` |
+| `RGBA16Unorm` | 8 B | own | `RGBA16Unorm` | `R16G16B16A16_UNORM` | `VK_FORMAT_R16G16B16A16_UNORM` |
+| `RG32Float` | 8 B | own | `RG32Float` | `R32G32_FLOAT` | `VK_FORMAT_R32G32_SFLOAT` |
+| `RGBA32Float` | 16 B | own | `RGBA32Float` | `R32G32B32A32_FLOAT` | `VK_FORMAT_R32G32B32A32_SFLOAT` |
+| `RG11B10Float` | 4 B | own | `RG11B10Float` | `R11G11B10_FLOAT` | `VK_FORMAT_B10G11R11_UFLOAT_PACK32` |
+| `RGB9E5Float` | 4 B | own | `RGB9E5Float` | `R9G9B9E5_SHAREDEXP` | `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32` |
+| `D16Unorm` | 2 B | own | `Depth16Unorm` | `D16_UNORM` | `VK_FORMAT_D16_UNORM` |
+| `BC3Unorm` | 16 B per 4x4 block | BC3 | `BC3_RGBA` | `BC3_UNORM` | `VK_FORMAT_BC3_UNORM_BLOCK` |
+| `BC3Unorm_sRGB` | 16 B per 4x4 block | BC3 | `BC3_RGBA_sRGB` | `BC3_UNORM_SRGB` | `VK_FORMAT_BC3_SRGB_BLOCK` |
+| `BC4Unorm` | 8 B per 4x4 block | own | `BC4_RUnorm` | `BC4_UNORM` | `VK_FORMAT_BC4_UNORM_BLOCK` |
+| `BC5Unorm` | 16 B per 4x4 block | own | `BC5_RGUnorm` | `BC5_UNORM` | `VK_FORMAT_BC5_UNORM_BLOCK` |
+| `BC6HUfloat` | 16 B per 4x4 block | own | `BC6H_RGBUfloat` | `BC6H_UF16` | `VK_FORMAT_BC6H_UFLOAT_BLOCK` |
+| `BC6HFloat` | 16 B per 4x4 block | own | `BC6H_RGBFloat` | `BC6H_SF16` | `VK_FORMAT_BC6H_SFLOAT_BLOCK` |
+| `BC7Unorm` | 16 B per 4x4 block | BC7 | `BC7_RGBAUnorm` | `BC7_UNORM` | `VK_FORMAT_BC7_UNORM_BLOCK` |
+| `BC7Unorm_sRGB` | 16 B per 4x4 block | BC7 | `BC7_RGBAUnorm_sRGB` | `BC7_UNORM_SRGB` | `VK_FORMAT_BC7_SRGB_BLOCK` |
 
 Metal names omit the `MTL::PixelFormat` prefix and DXGI names the `DXGI_FORMAT_` prefix. Every
 format has a native equivalent on all three APIs; none is emulated.
@@ -70,86 +125,100 @@ of eight paired processes, M3 Max); the backend sets `MTL::TextureUsagePixelForm
 stencil plane view of a `Sampled` `D32FloatS8` texture, the one reinterpretation Metal's validation
 layer rejects without it. Vulkan needs `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, and the D3D12 backend
 creates the resource with a castable-format list or the family's typeless format
-(`R8G8B8A8_TYPELESS`, `BC1_TYPELESS`). The backend chooses this at creation; the caller states
-nothing extra.
+(`R8G8B8A8_TYPELESS`, `BC1_TYPELESS`, `BC3_TYPELESS`, `BC7_TYPELESS`). The backend chooses this at
+creation; the caller states nothing extra.
 
-**sRGB formats.** `RGBA8Unorm_sRGB` and `BC1Unorm_sRGB` decode to linear values when sampled, encode
-on attachment writes and blend in linear space. Shader storage access to an sRGB format is not part
-of the floor below. Two formats that differ only in sRGB transfer are copy-compatible: a copy
-between them ([command recording](07-command-recording-part3.md#commandlistcopytexture)) moves the
-stored bits unchanged and neither encodes nor decodes. `BGRA8Unorm` has no sRGB partner in this
-version; presentation formats and their color spaces belong to [presentation](11-presentation.md). A
-D3D12 flip-model swap chain cannot hold an `_SRGB` format, so sRGB presentation on the D3D12
-backend would render through an sRGB view of a linear buffer.
+**sRGB formats.** A format named `_sRGB` decodes to linear values when sampled; `RGBA8Unorm_sRGB`,
+the one that is an attachment, encodes on attachment writes and blends in linear space. Shader
+storage access to an sRGB format is not part of the floor
+([part 3](15-formats-and-limits-part3.md#guaranteed-capabilities)). Two formats that differ only in
+sRGB transfer are copy-compatible: a copy between them
+([command recording](07-command-recording-part3.md#commandlistcopytexture)) moves the stored bits
+unchanged and neither encodes nor decodes. `BGRA8Unorm` has no sRGB partner in this version;
+presentation formats and their color spaces belong to [presentation](11-presentation.md). A D3D12
+flip-model swap chain cannot hold an `_SRGB` format, so sRGB presentation on the D3D12 backend
+would render through an sRGB view of a linear buffer.
 
-**Depth formats.** `D32Float` holds depth only; `D32FloatS8` adds an 8-bit stencil, which the
-stencil state in [pipelines](06-pipelines.md) and the stencil load and store operations in
-[command recording](07-command-recording.md) act on. Both are depth attachments and, sampled, a
-single-channel float depth read through `rojoRHI::texture`. The memory size of `D32FloatS8` is 8
-bytes per texel on D3D12 and implementation-defined on Metal 4 and Vulkan, which may store the
-two aspects separately; no copy layout may assume a packed size for it. The D3D12 backend creates
+**Depth formats.** `D32Float` and `D16Unorm` hold depth only, as a 32-bit float and as a 16-bit
+normalized value; `D32FloatS8` adds an 8-bit stencil, which the stencil state in
+[pipelines](06-pipelines.md) and the stencil load and store operations in
+[command recording](07-command-recording.md) act on. All three are depth attachments and, sampled, a
+single-channel float depth read through `rojoRHI::texture`. Every rule that names a depth format
+holds for `D16Unorm` as it does for `D32Float`. The memory size of `D32FloatS8` is 8 bytes per
+texel on D3D12 and implementation-defined on Metal 4 and Vulkan, which may store the two aspects
+separately; no copy layout may assume a packed size for it. The D3D12 backend creates
 a sampled depth texture typeless and views it per aspect:
 
 | `Format` | D3D12 resource | Depth-stencil view | Depth shader view | Stencil shader view |
 |---|---|---|---|---|
 | `D32Float` | `R32_TYPELESS` | `D32_FLOAT` | `R32_FLOAT` | none |
+| `D16Unorm` | `R16_TYPELESS` | `D16_UNORM` | `R16_UNORM` | none |
 | `D32FloatS8` | `R32G8X24_TYPELESS` | `D32_FLOAT_S8X24_UINT` | `R32_FLOAT_X8X24_TYPELESS` | `X32_TYPELESS_G8X24_UINT` |
 
 Stencil values are sampled through a stencil-aspect view: `X32_Stencil8` on Metal 4, a view with
 `VK_IMAGE_ASPECT_STENCIL_BIT` on Vulkan and the stencil shader view above on D3D12; the view
 itself belongs to [textures and heaps](04-textures-and-heaps.md). The caller sees one format.
 
-**Block-compressed formats.** BC1 stores 4x4 texel blocks of 8 bytes. Metal's `BC1_RGBA` covers
-both the opaque and the one-bit-alpha encodings, selected per block by endpoint order; Vulkan's
-`BC1_RGBA` forms match it. BC formats need `supportsBCTextureCompression` on Metal 4, which every
-Apple silicon Mac reports (*unverified* on Apple7 hardware by this project) and `createDevice`
-([device](02-device.md)) requires, are required at
-the D3D12 floor, and need the `textureCompressionBC` feature on Vulkan. Upload and copy
-row pitches count rows of blocks, `((width + 3) / 4) * 8` bytes per row; see
+**Numeric classes and unsigned-integer formats.** Every format has a numeric class, which is the
+class of the value a shader reads from it or writes to it. The `Uint` formats are the unsigned
+class: each channel holds an unsigned integer of its width, read and written without normalization.
+Every other format is the float class, the depth aspect of a depth format included. The element type
+`T` of `rojoRHI::texture`, `rojoRHI::wTexture` ([shader ABI](05-shader-abi-part2.md)) and of a
+fragment output matches the class of the format it meets: `uint`, `uint2` or `uint4` for an
+unsigned-integer format, a float type for the rest. A shader's reads and writes are invisible to the
+CPU, so a mismatch is undefined and no check exists for it. The module gains no accessor for these
+formats, since its accessors already take the element type; the hosted ABI cases compile an unsigned
+accessor of each texture shape to every target, and `ROJORHI_SHADER_ABI_VERSION` stays at 3 while
+they pass. Signed-integer and signed-normalized formats are not part of this version.
+
+An unsigned-integer format differs from a float-class format in five ways:
+
+- **It is read by `Load` or a subscript, never through a sampler.** D3D12 samples an integer
+  format only under Shader Model 6.7's advanced texture operations, above the floor, so sampling
+  one is undefined on every backend; `sampled` names the view. `filterLinear` is false for it.
+- **It is never blended and never resolved.** `blend` and `resolve` are false on every device, so
+  `VU-rojo-format-0003` forbids `BlendState::enable` on such a target
+  ([pipelines](06-pipelines.md#colortarget)) and a resolve attachment of such a format
+  ([command recording](07-command-recording.md#colorattachment)). A multisampled unsigned-integer
+  texture, where a device reports the sample count, is read per sample, through
+  [`rojoRHI::readSample`](05-shader-abi-part2.md#rojorhireadsample).
+- **It is cleared through the unsigned members.** `ColorAttachment::clearUint` and
+  `ClearValue::colorUint` ([command recording](07-command-recording-part3.md#clearvalue)) carry
+  its clear, exactly. Each component is at most the channel's largest value (`VU-rojo-cmd-0074`)
+  and, where the texture has `RenderTarget` usage, at most 16,777,216, because D3D12 takes that
+  clear as floats (`VU-rojo-cmd-0075`). A storage-only texture is cleared to any value.
+- **A value a shader writes that the channel cannot hold is undefined.** A write to `R8Uint` stays
+  within 255 and one to `R16Uint` within 65,535.
+- **Its storage reads follow the storage-read sets of part 3.** `RG16Uint` and `RG32Uint` are
+  outside them, as `RG16Float` is.
+
+**Packed float formats.** `RG11B10Float` holds three unsigned floats in 32 bits, with 11 bits for
+red, 11 for green and 10 for blue, and `RGB9E5Float` holds three 9-bit mantissas that share one
+5-bit exponent. Neither has a sign bit or an alpha channel, so neither holds a negative value.
+`RG11B10Float` is a color attachment and blends on every device. `RGB9E5Float` is a color
+attachment and a storage write only where a device reports it, which Metal 4 does and D3D12 never
+does: a renderer that runs on both treats it as a sampled format, filled by upload or copy.
+
+**Block-compressed formats.** Every BC format stores 4x4 texel blocks, of 8 bytes for BC1 and BC4
+and of 16 for BC3, BC5, BC6H and BC7. BC1 holds color with one bit of alpha; Metal's `BC1_RGBA`
+covers both the opaque and the one-bit-alpha encodings, selected per block by endpoint order, and
+Vulkan's `BC1_RGBA` forms match it. BC3 holds color with interpolated alpha and BC7 color with or
+without alpha. BC4 holds one channel and BC5 two, read as red and as red and green. BC6H holds HDR
+color without alpha as half floats, which `BC6HFloat` signs and `BC6HUfloat` does not. All are
+float-class formats that are sampled and filtered and nothing else
+([part 3](15-formats-and-limits-part3.md#guaranteed-capabilities)); the signed forms of BC4 and BC5
+are not part of this version. Every BC format sits behind the one support BC1 needs:
+`supportsBCTextureCompression` on Metal 4, which every Apple silicon Mac reports (*unverified* on
+Apple7 hardware by this project) and `createDevice` ([device](02-device.md)) requires, the D3D12
+floor, and the `textureCompressionBC` feature on Vulkan. Upload and copy row pitches count rows of
+blocks, `(width + 3) / 4` blocks of 8 or 16 bytes per row; see
 [command recording](07-command-recording.md). A copy region in a block-compressed texture starts on
 a 4-texel boundary and spans whole blocks unless it reaches the edge of its mip level, as
 `VU-rojo-cmd-0040` of [`TextureRegion`](07-command-recording-part3.md#textureregion) requires.
 
-**Guaranteed capabilities.** Every device that meets the hardware floor supports at least the
-following; anything outside it is reported by `Device::formatCapabilities`. The table is read from
-the Apple7 pixel-format capability tables and the D3D12 required format support at feature level
-12_2 (the floor of ADR 0010). Every row is checked on Metal 4
-hardware by `Tests/Conformance/FormatConformanceTests.cpp`, which exercises each capability a device
-reports for each format; on D3D12 it runs on WARP
-(evidence) and on an RTX 3080 Ti (the hardware
-run). A "no" is unsupported on every backend in this
-version; "reported" varies by device.
-
-| `Format` | Sampled | Linear filter | Storage read | Storage write | Color attachment and blend | Depth attachment |
-|---|---|---|---|---|---|---|
-| `BGRA8Unorm` | yes | yes | reported | reported | yes | no |
-| `RGBA8Unorm` | yes | yes | yes | yes | yes | no |
-| `RGBA8Unorm_sRGB` | yes | yes | no | no | yes | no |
-| `RGBA16Float` | yes | yes | yes | yes | yes | no |
-| `RG16Float` | yes | yes | reported | yes | yes | no |
-| `R8Unorm` | yes | yes | yes | yes | yes | no |
-| `BC1Unorm`, `BC1Unorm_sRGB` | yes | yes | no | no | no | no |
-| `D32Float` | yes | reported | no | no | no | yes |
-| `R16Float` | yes | yes | yes | yes | yes | no |
-| `R32Float` | yes | reported | yes | yes | reported | no |
-| `D32FloatS8` | yes, depth aspect | reported | no | no | no | yes |
-| `RGB10A2Unorm` | yes | yes | reported | reported | yes | no |
-
-Linear filtering of `R32Float` on Metal 4 follows `supports32BitFloatFiltering`, and filtering of
-depth formats follows the device family (*unverified*). The storage reads of `RGBA8Unorm`,
-`RGBA16Float`, `R16Float` and `R8Unorm` are "yes" because the floor requires D3D12's
-`TypedUAVLoadAdditionalFormats` capability, which loads that set together, and Metal 4 read-write
-texture tier 2; `createDevice` ([device](02-device.md)) checks both. Without them only `R32Float`
-loads would be unconditional. `RG16Float` and `RGB10A2Unorm` are outside both sets and are queried
-on their own, so their storage reads are reported. Storage writes of `RG16Float` are guaranteed
-while its reads are reported; a format that reports `storageWrite` without `storageRead` is written
-through the write-only accessors (`rojoRHI::wTexture*`, [shader ABI](05-shader-abi-part2.md)).
-Metal 4 reports exactly that for `BGRA8Unorm`, `RGB10A2Unorm` and `RG16Float`. On Vulkan
-`R16Float`, `RG16Float` and `R8Unorm` storage needs `shaderStorageImageExtendedFormats`.
-Multisampling, resolve and sparse residency are reported per device and are not part of the floor.
-Linear filtering of an sRGB format decodes each texel to linear before it filters, and the result is
-within one 8-bit step, 1/255, of the exact linear mean: filtering units decode at a limited
-precision, and an RTX 3080 Ti returns its means on a grid of 1/512.
+**Guaranteed capabilities.** What every device at the hardware floor supports for each format is
+the table of [part 3](15-formats-and-limits-part3.md#guaranteed-capabilities), which also defines
+`FormatCapabilities` and `Device::formatCapabilities`.
 
 #### Valid usage
 - `VU-rojo-format-0001` Every `Format` value passed to RojoRHI is one of the enumerators above.
@@ -168,65 +237,9 @@ precision, and an RTX 3080 Ti returns its means on a grid of 1/512.
 | Family reinterpretation | none for the sRGB and linear partners; `MTL::TextureUsagePixelFormatView` for the stencil plane view | castable-format list or typeless resource format | `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` |
 | Sampled depth | depth texture read directly; `X32_Stencil8` view for stencil | typeless resource with per-aspect views | depth image read directly; aspect view for stencil |
 | Block-size rule | not required by Metal | required for BC level 0 | not required by Vulkan |
+| Unsigned-integer read | `read` of a texture of an unsigned element type | `Load`; `Sample` only with Shader Model 6.7's advanced texture operations, which the floor lacks, and Slang 2026.14.1 rejects it for HLSL where it compiles it for Metal and SPIR-V | `texelFetch` of an unsigned image |
+| Unsigned-integer clear | `MTL::ClearColor`, whose components are doubles; their conversion to an integer format is *unverified* until the conformance case runs | the clear color of a render target as floats, exact to 16,777,216; `ClearUnorderedAccessViewUint`, which copies the bits, for a storage clear | `VkClearColorValue::uint32` |
 | Cost | native | native: typeless resources chosen at creation | native |
 
 VU-rojo-format-0004 is the D3D12 rule for BC resources; Metal 4 and Vulkan accept any extent, and
 the rule binds every backend so a texture valid on one is valid on all.
-
-## Format capabilities
-
-### `FormatCapabilities`
-
-```cpp
-struct FormatCapabilities {
-    bool sampled = false;          // readable through a Sampled view
-    bool filterLinear = false;     // linear minification and magnification filtering
-    bool storageRead = false;      // readable through a Storage view
-    bool storageWrite = false;     // writable through a Storage view
-    bool colorAttachment = false;  // usable as a ColorAttachment texture
-    bool blend = false;            // blendable as a color attachment
-    bool depthAttachment = false;  // usable as a DepthAttachment texture
-    bool resolve = false;          // usable as a ColorAttachment resolve target
-    bool sparse = false;           // creatable with TextureUsage::Sparse
-    uint32_t sampleCounts = 1;     // bit i set: 1 << i samples supported; bit 0 always set
-};
-```
-
-`FormatCapabilities` states what one device supports for one format. A member is `true` only when
-every operation it names is supported for every texture type the device can create in that
-format. `sampleCounts` lists supported sample counts for attachments; a count missing from it is
-invalid in `TextureDesc::samples` for that format. Every value is at least the guaranteed
-capability in the `Format` entry above. Capabilities are fixed for the lifetime of the device.
-
-#### Valid usage
-- None.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Source | Apple7+ feature set tables keyed by `supportsFamily`, refined by `supports32BitFloatFiltering` and `supportsTextureSampleCount`; `supportsBCTextureCompression` is part of the floor `createDevice` checks | `D3D12_FEATURE_FORMAT_SUPPORT` (`Support1`, `Support2`) | `VkFormatProperties3` optimal tiling features |
-| Sample counts | `supportsTextureSampleCount` per count | `D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS` per count | `vkGetPhysicalDeviceImageFormatProperties2` |
-| Sparse | `supportsPlacementSparse` and a nonzero `sparseTileSize` of the 2D type at `MTL::SparsePageSize64` | `D3D12_FORMAT_SUPPORT2_TILED`; a format with a stencil plane is never sparse: its stencil plane is a separate set of subresources that a `TileMapping` cannot name | `vkGetPhysicalDeviceSparseImageFormatProperties2` |
-| Cost | cheap: backend-owned table, no per-format native query | native | native |
-
-### `Device::formatCapabilities`
-
-```cpp
-FormatCapabilities Device::formatCapabilities(Format format) const;
-```
-
-Returns the capabilities of `format` on this device. The backend computes every format's
-capabilities once at device creation, so the call is a table lookup that takes no lock and may be
-made from any thread; [fundamentals](01-fundamentals.md) owns the threading contract. Whole-device
-facts, such as upload-heap availability and upscalers, belong to `Capabilities` in
-[device](02-device.md).
-
-#### Valid usage
-- `VU-rojo-format-0005` `format` is not `Format::Undefined`.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| At device creation | evaluate the family table for every format | `CheckFeatureSupport` for every format | `vkGetPhysicalDeviceFormatProperties2` for every format |
-| Per call | array lookup | array lookup | array lookup |
-| Cost | cheap: lookup in a backend-built table | native | native |

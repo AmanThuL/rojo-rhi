@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -36,7 +36,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.0.4
+**API version**: 1.1.0
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
@@ -76,7 +76,7 @@ The skeleton, shown indented here so it is not itself an entry:
 ````markdown
   ### `Device::createBuffer`
   ```cpp
-  Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial = {});
+  Result<Buffer> Device::createBuffer(const BufferDesc& desc, std::span<const std::byte> initial = {}, Placement placement = {}) noexcept;
   ```
   Semantics prose.
   #### Valid usage
@@ -165,19 +165,19 @@ than `Cost` are free-form and name their subject in the first column (`Call`, `O
 |---|---|
 | [00 Conventions](00-conventions.md) | none |
 | [01 Fundamentals](01-fundamentals.md), [part 2](01-fundamentals-part2.md) | `core` |
-| [02 Device](02-device.md) | `device` |
+| [02 Device](02-device.md), [part 2](02-device-part2.md) | `device` |
 | [03 Memory and buffers](03-memory-and-buffers.md), [part 2](03-memory-and-buffers-part2.md) | `buffer`, `heap` |
 | [04 Textures and heaps](04-textures-and-heaps.md), [part 2](04-textures-and-heaps-part2.md) | `texture` |
-| [05 Shader ABI](05-shader-abi.md), [part 2](05-shader-abi-part2.md), [part 3](05-shader-abi-part3.md), [part 4](05-shader-abi-part4.md) | `abi` |
+| [05 Shader ABI](05-shader-abi.md), [part 2](05-shader-abi-part2.md), [part 3](05-shader-abi-part3.md), [part 4](05-shader-abi-part4.md), [part 5](05-shader-abi-part5.md) | `abi` |
 | [06 Pipelines](06-pipelines.md), [part 2](06-pipelines-part2.md) | `pipeline` |
 | [07 Command recording](07-command-recording.md), [part 2](07-command-recording-part2.md), [part 3](07-command-recording-part3.md) | `cmd` |
 | [08 GPU-driven rendering](08-gpu-driven.md) | `indirect` |
 | [09 Synchronization](09-synchronization.md), [part 2](09-synchronization-part2.md) | `sync` |
 | [10 Queues and frames](10-queues-and-frames.md) | `queue` |
 | [11 Presentation](11-presentation.md) | `present` |
-| [12 Upscaling](12-upscaling.md) | `upscale` |
+| [12 Upscaling](12-upscaling.md), [part 2](12-upscaling-part2.md) | `upscale` |
 | [13 Sparse resources](13-sparse.md) | `sparse` |
-| [14 Diagnostics](14-diagnostics.md) | `diag` |
-| [15 Formats and limits](15-formats-and-limits.md), [part 2](15-formats-and-limits-part2.md) | `format` |
+| [14 Diagnostics](14-diagnostics.md), [part 2](14-diagnostics-part2.md) | `diag` |
+| [15 Formats and limits](15-formats-and-limits.md), [part 2](15-formats-and-limits-part2.md), [part 3](15-formats-and-limits-part3.md) | `format` |
 | [A Cost summary](A-cost-summary.md) | none |
 | [B Reserved: ray tracing](B-reserved-ray-tracing.md) | none |

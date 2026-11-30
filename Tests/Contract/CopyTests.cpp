@@ -182,7 +182,7 @@ TEST_CASE("copies, fills and clears record again after a render pass", "[contrac
 
 TEST_CASE("clearTexture accepts maxStorageClearsPerFrame storage mips in each of two frames", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const uint32_t limit = device.capabilities().limits.maxStorageClearsPerFrame;
     // A backend whose storage clears take no descriptor reports UINT32_MAX; clearing that many is not a test.
     if (limit > 65'536)

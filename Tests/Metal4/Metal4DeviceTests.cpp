@@ -40,7 +40,7 @@ namespace {
 
 TEST_CASE("a Metal 4 device names its adapter and its Apple family", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     CHECK_FALSE(caps.adapterName.empty());
@@ -71,7 +71,7 @@ TEST_CASE("a Metal 4 device names its adapter and its Apple family", "[metal4]")
 
 TEST_CASE("the limits a Metal 4 device reports come from the device", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     const Limits& limits = caps.limits;
@@ -94,7 +94,7 @@ TEST_CASE("the limits a Metal 4 device reports come from the device", "[metal4]"
 
 TEST_CASE("the floor check refuses a device below any floor item it reports", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const metal4::FloorReport met = metal4::floorReport(nativeOf(device));
     CHECK(metal4::checkFloor(met).has_value());
     // Each item exactly at its floor is accepted.
@@ -128,7 +128,7 @@ TEST_CASE("the floor check refuses a device below any floor item it reports", "[
 
 TEST_CASE("the format table follows the device's BC, float-filtering and sample-count support", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     const bool bc = native->supportsBCTextureCompression();
     CHECK(device.formatCapabilities(Format::BC1Unorm).sampled == bc);
@@ -155,13 +155,23 @@ TEST_CASE("the format table follows the device's BC, float-filtering and sample-
 
 TEST_CASE("the format table narrows storage, R32Float resolve and depth filtering as the Apple family tables state", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     for (const Format format : { Format::BGRA8Unorm, Format::RGB10A2Unorm, Format::RG16Float })
     {
         CAPTURE(static_cast<uint32_t>(format));
         CHECK_FALSE(device.formatCapabilities(format).storageRead);
         CHECK(device.formatCapabilities(format).storageWrite);
+    }
+    // Read-write texture tiers 1 and 2 leave out the two-channel unsigned formats; the other six load, and all eight store.
+    for (const Format format :
+         { Format::R8Uint, Format::R16Uint, Format::R32Uint, Format::RG16Uint, Format::RG32Uint, Format::RGBA8Uint, Format::RGBA16Uint, Format::RGBA32Uint })
+    {
+        CAPTURE(static_cast<uint32_t>(format));
+        const bool twoChannel = format == Format::RG16Uint || format == Format::RG32Uint;
+        CHECK(device.formatCapabilities(format).storageRead == !twoChannel);
+        CHECK(device.formatCapabilities(format).storageWrite);
+        CHECK(device.formatCapabilities(format).colorAttachment);
     }
     const FormatCapabilities r32 = device.formatCapabilities(Format::R32Float);
     CHECK(r32.resolve == native->supports32BitFloatFiltering());
@@ -174,7 +184,7 @@ TEST_CASE("the format table narrows storage, R32Float resolve and depth filterin
 
 TEST_CASE("the device reports no conservative raster, upload in device memory and mesh tasks on Apple9", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     CHECK_FALSE(caps.conservativeRaster);
@@ -185,7 +195,7 @@ TEST_CASE("the device reports no conservative raster, upload in device memory an
 
 TEST_CASE("placementSparse follows the device, and a format is sparse when the device tiles its 2D textures at 64 KiB", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     MTL::Device* native = nativeOf(device);
     CHECK(device.capabilities().placementSparse == native->supportsPlacementSparse());
     for (uint32_t value = 1; value < core::kFormatCount; ++value)
@@ -202,7 +212,7 @@ TEST_CASE("frames past the first framesInFlight wait on the frame event", "[meta
 {
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight });
+    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
     const Counters start = device.counters();
     runFrames(device, framesInFlight);
     const Counters early = device.counters();
@@ -227,8 +237,8 @@ TEST_CASE("frames past the first framesInFlight wait on the frame event", "[meta
 
 TEST_CASE("two devices pace their frames independently", "[metal4]")
 {
-    Device first = *createDevice({ .framesInFlight = 2 });
-    Device second = *createDevice({ .framesInFlight = 3 });
+    Device first = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device second = *createDevice({ .framesInFlight = 3, .pipelineCacheData = false });
     CHECK(DeviceImpl::of(first).frameEvent != DeviceImpl::of(second).frameEvent);
     const Counters firstStart = first.counters();
     const Counters secondStart = second.counters();
@@ -252,7 +262,7 @@ TEST_CASE("two devices pace their frames independently", "[metal4]")
 
 TEST_CASE("the view and sampler tables are resident Shared buffers of maxViews and maxSamplers entries", "[metal4]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     DeviceImpl& impl = DeviceImpl::of(device);
     const Capabilities& caps = device.capabilities();
     REQUIRE(impl.viewTable != nullptr);

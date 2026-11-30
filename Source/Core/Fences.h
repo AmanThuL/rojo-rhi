@@ -23,18 +23,71 @@ namespace rojoRHI::core {
     enum class SignalCompletion
     {
         Immediate, // Every signal is reached before the submission returns.
-        Later      // The backend reports each signal through `completeFence`.
+        Later      // A host wait or query reads each signal from the native fence (`closeWait`, `closeQuery`).
     };
 
     void recordSignals(DeviceCore& core, std::span<const FenceValue> signal, SignalCompletion completion);
 
-    void completeFence(DeviceCore& core, FenceValue value);
-
-    // Tells the validation tracker the work that value orders is complete.
-    uint64_t completedValue(DeviceCore& core, Fence fence);
-
-    // A reached value tells the tracker the work it orders is complete.
-    bool checkWait(DeviceCore& core, FenceValue value, uint64_t timeoutNs);
-
     void destroyFence(DeviceCore& core, Fence fence);
+
+    // A host wait's or query's hold on a fence's slot. While it is held, retirement keeps the fence's record and native
+    // payload, so a destroy on another thread, which chapter 01's free-threaded class allows, releases neither under the
+    // call (#576). Move-only; it unpins when it ends.
+    class FencePin
+    {
+      public:
+        FencePin() = default;
+        FencePin(DeviceCore& core, uint32_t index, void* native);
+        FencePin(FencePin&& other) noexcept;
+        FencePin& operator=(FencePin&& other) noexcept;
+        FencePin(const FencePin&) = delete;
+        FencePin& operator=(const FencePin&) = delete;
+        ~FencePin();
+
+        // The native fence, kept until the pin ends; null on an empty pin.
+        void* native() const
+        {
+            return m_native;
+        }
+
+        uint32_t index() const
+        {
+            return m_index;
+        }
+
+        explicit operator bool() const
+        {
+            return m_core != nullptr;
+        }
+
+      private:
+        void reset();
+
+        DeviceCore* m_core = nullptr;
+        uint32_t m_index = 0;
+        void* m_native = nullptr;
+    };
+
+    struct AdmittedWait
+    {
+        bool reached = false; // Reached already; `pin` is then empty and no native wait is needed.
+        FencePin pin;
+    };
+
+    // The handle rules, the pin and `VU-rojo-queue-0008` in one step under the fence pool's lock, then the reached check:
+    // a value not reached keeps the pin for the native wait, and a reached one tells the validation tracker and keeps
+    // none. In a Release build a handle that is not live, which valid usage excludes, reads as not reached with an empty
+    // pin.
+    AdmittedWait admitWait(DeviceCore& core, FenceValue value, uint64_t timeoutNs);
+
+    // After the native wait the pin held reached `value`: raises the record through the pin, never through the handle,
+    // which a destroy since may have made stale, and tells the validation tracker, which forgot a destroyed fence.
+    void closeWait(DeviceCore& core, const FencePin& pin, FenceValue value);
+
+    // The handle rules, then the pin a native read of the fence's value holds.
+    FencePin admitQuery(DeviceCore& core, Fence fence);
+
+    // After the pin's native read returned `completed`: raises the record through the pin, counts the read, tells the
+    // tracker and returns the record's completed value.
+    uint64_t closeQuery(DeviceCore& core, const FencePin& pin, Fence fence, uint64_t completed);
 } // namespace rojoRHI::core

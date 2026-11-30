@@ -1,7 +1,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file AbiTextures.slang
-/// @brief Conformance kernels, one per texture type: each fetches one view slot of the module at a fixed coordinate
-/// and stores a single `float4` at `output`, so a readback checks one type at a time.
+/// @brief Conformance kernels, one per texture type, and one more per multisample type for its size: each fetches one
+/// view slot of the module at a fixed coordinate and stores a single `float4` at `output`, so a readback checks one
+/// type at a time.
 //----------------------------------------------------------------------------------------------------------------------
 
 import RojoRHI;
@@ -96,39 +97,13 @@ void compareMain()
     rojoRHI::store<float4>(root.output, 0, value);
 }
 
-// The pinned Slang lowers a multisample `Load` on Metal with signed coordinates, which MSL rejects, so Metal reads
-// the size of the fetched view and the other targets `Load` a sample. It is `[ForceInline]` because a helper that
-// takes a texture parameter loses the NonUniform decoration in SPIR-V with the pinned Slang.
-[ForceInline]
-float4 readMultisample(Texture2DMS<float4> view)
-{
-    __target_switch
-    {
-    case metal:
-        __intrinsic_asm "float4($0.get_width(), $0.get_height(), $0.get_num_samples(), 0)";
-    default:
-        return view.Load(int2(1, 1), 0);
-    }
-}
-
-[ForceInline]
-float4 readMultisample(Texture2DMSArray<float4> view)
-{
-    __target_switch
-    {
-    case metal:
-        __intrinsic_asm "float4($0.get_width(), $0.get_height(), $0.get_array_size(), $0.get_num_samples())";
-    default:
-        return view.Load(int3(1, 1, 1), 0);
-    }
-}
-
+// Sample 0 of texel (1, 1), of layer 1 for the array, through the module's per-sample read.
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void texture2DMSMain()
 {
     FetchRoot root = rojoRHI::root<FetchRoot>();
-    float4 value = readMultisample(rojoRHI::texture2DMS(root.view));
+    float4 value = rojoRHI::readSample(rojoRHI::texture2DMS(root.view), uint2(1, 1), 0);
     rojoRHI::store<float4>(root.output, 0, value);
 }
 
@@ -137,7 +112,26 @@ void texture2DMSMain()
 void texture2DMSArrayMain()
 {
     FetchRoot root = rojoRHI::root<FetchRoot>();
-    float4 value = readMultisample(rojoRHI::texture2DMSArray<float4>(root.view));
+    float4 value = rojoRHI::readSample(rojoRHI::texture2DMSArray(root.view), uint2(1, 1), 1, 0);
+    rojoRHI::store<float4>(root.output, 0, value);
+}
+
+// The view's size through the module's size query: (width, height, samples, 0) and (width, height, layers, samples).
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void texture2DMSSizeMain()
+{
+    FetchRoot root = rojoRHI::root<FetchRoot>();
+    float4 value = float4(float3(rojoRHI::multisampleSize(rojoRHI::texture2DMS(root.view))), 0);
+    rojoRHI::store<float4>(root.output, 0, value);
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void texture2DMSArraySizeMain()
+{
+    FetchRoot root = rojoRHI::root<FetchRoot>();
+    float4 value = float4(rojoRHI::multisampleSize(rojoRHI::texture2DMSArray(root.view)));
     rojoRHI::store<float4>(root.output, 0, value);
 }
 

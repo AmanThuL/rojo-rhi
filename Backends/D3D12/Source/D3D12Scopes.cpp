@@ -91,7 +91,7 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    void CommandList::beginScope(std::string_view label)
+    void CommandList::beginScope(std::string_view label) noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         // The core records the scope with its label, or its default label, which the record keeps.
@@ -99,7 +99,7 @@ namespace rojoRHI {
         d3d12::beginNativeScope(list, label);
     }
 
-    void CommandList::endScope()
+    void CommandList::endScope() noexcept
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::endScope(list.core);

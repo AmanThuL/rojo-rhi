@@ -102,7 +102,7 @@ TEST_CASE("a validating device runs 100,000 frames on three queues with bounded 
     constexpr uint64_t kFrames = 100'000;
     constexpr uint64_t kWarmup = 1'000;
     constexpr uint64_t kSlots = 3;
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.stress.swapchain" });
     const Fence copyFence = *device.createFence(0, "test.stress.copy");
     const Fence computeFence = *device.createFence(0, "test.stress.compute");
@@ -207,7 +207,7 @@ TEST_CASE("every queue submits from its own thread while another thread reads th
     constexpr uint64_t kRounds = 1'000;
     constexpr uint64_t kWaitEvery = 8;
     constexpr std::array<QueueType, 3> kQueues{ QueueType::Graphics, QueueType::Compute, QueueType::Copy };
-    Device device = *createDevice(DeviceDesc{ .validation = true });
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     const Buffer common = *device.createBuffer(BufferDesc{ .size = kSourceBytes, .label = "test.stress.common" });
     std::array<Buffer, 3> destinations{};
     std::array<Fence, 3> fences{};

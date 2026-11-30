@@ -23,6 +23,19 @@
 
 namespace rojoRHI {
     namespace {
+        // The commit-timing handler's body. A block literal cannot be declared `noexcept`, so the block calls this, which
+        // is (ADR 0054): an exception from the callback ends the process here, never unwinding through Metal's frames.
+        void reportCommit(
+            metal4::CommitTimingCallback callback, void* user, QueueType type, uint64_t serial, MTL4::CommitFeedback* feedback, MTL4::CommitOptions* options
+        ) noexcept
+        {
+            // Metal's notification thread holds no autorelease pool.
+            const metal4::AutoreleasePool handlerPool;
+            const metal4::CommitTime time{ type, serial, feedback->GPUStartTime(), feedback->GPUEndTime(), feedback->error() != nullptr };
+            callback(user, time);
+            options->release();
+        }
+
         // With a commit timing callback set, the commit carries feedback that reports its GPU span and then releases
         // the options; commit options count nothing.
         void commit(QueueImpl& queue)
@@ -42,11 +55,7 @@ namespace rojoRHI {
             // handler releases the options after its report, so the submission does not, as the native arm releases its
             // options after its frame wait: neither arm's timed span holds that release.
             options->addFeedbackHandler(^(MTL4::CommitFeedback* feedback) {
-              // Metal's notification thread holds no autorelease pool.
-              const metal4::AutoreleasePool handlerPool;
-              const metal4::CommitTime time{ type, serial, feedback->GPUStartTime(), feedback->GPUEndTime(), feedback->error() != nullptr };
-              callback(user, time);
-              options->release();
+              reportCommit(callback, user, type, serial, feedback, options);
             });
             queue.native->commit(queue.commitBuffers.data(), queue.commitBuffers.size(), options);
         }
@@ -65,7 +74,7 @@ namespace rojoRHI {
         return queue;
     }
 
-    void Queue::submit(std::span<const CommandList> lists, std::span<const FenceValue> wait, std::span<const FenceValue> signal)
+    void Queue::submit(std::span<const CommandList> lists, std::span<const FenceValue> wait, std::span<const FenceValue> signal) noexcept
     {
         QueueImpl& queue = QueueImpl::of(*this);
         DeviceImpl& device = *queue.device;
@@ -133,13 +142,13 @@ namespace rojoRHI {
         core::releaseSubmitted(lists);
     }
 
-    void Queue::present(Swapchain swapchain)
+    void Queue::present(Swapchain swapchain) noexcept
     {
         QueueImpl& queue = QueueImpl::of(*this);
         metal4::presentSwapchain(queue, SwapchainImpl::of(swapchain));
     }
 
-    void Queue::mapTiles(std::span<const TileMapping> mappings)
+    void Queue::mapTiles(std::span<const TileMapping> mappings) noexcept
     {
         metal4::mapTiles(QueueImpl::of(*this), mappings);
     }

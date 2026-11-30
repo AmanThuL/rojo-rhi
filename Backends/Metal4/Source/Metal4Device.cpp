@@ -165,6 +165,11 @@ namespace rojoRHI {
             impl.residency.release();
             impl.depthStencils.release(impl.core.counts());
             impl.kernels.release();
+            if (impl.kernelCompiler != nullptr)
+            {
+                impl.kernelCompiler->release();
+                impl.kernelCompiler = nullptr;
+            }
             if (impl.compiler != nullptr)
             {
                 impl.compiler->release();
@@ -234,13 +239,18 @@ namespace rojoRHI {
                     impl.queues[i].carry->setLabel(metal4::makeString(std::format("{}.carry", kQueueLabels[i])));
                 }
             }
-            if (Result<void> created = impl.pipelineCache.create(impl.device); !created)
+            if (Result<void> created = impl.pipelineCache.create(impl.device, impl.core.recordsPipelines()); !created)
             {
                 return created;
             }
             MTL4::CompilerDescriptor* compilerDescriptor = MTL4::CompilerDescriptor::alloc()->init();
             compilerDescriptor->setLabel(metal4::makeString("rojorhi.compiler"));
-            compilerDescriptor->setPipelineDataSetSerializer(impl.pipelineCache.serializer());
+            // A device that records no pipeline has no serializer, and its compiler then leaves no `gpuarchiver-*`
+            // directory in the user cache (#447).
+            if (MTL4::PipelineDataSetSerializer* serializer = impl.pipelineCache.serializer(); serializer != nullptr)
+            {
+                compilerDescriptor->setPipelineDataSetSerializer(serializer);
+            }
             error = nullptr;
             impl.compiler = impl.device->newCompiler(compilerDescriptor, &error);
             compilerDescriptor->release();
@@ -248,7 +258,16 @@ namespace rojoRHI {
             {
                 return std::unexpected(Error{ ErrorCategory::DriverFailure, std::format("the compiler was not created: {}", metal4::describe(error)) });
             }
-            if (Result<void> created = impl.kernels.create(impl.device, impl.compiler); !created)
+            MTL4::CompilerDescriptor* kernelDescriptor = MTL4::CompilerDescriptor::alloc()->init();
+            kernelDescriptor->setLabel(metal4::makeString("rojorhi.compiler.kernels"));
+            error = nullptr;
+            impl.kernelCompiler = impl.device->newCompiler(kernelDescriptor, &error);
+            kernelDescriptor->release();
+            if (impl.kernelCompiler == nullptr)
+            {
+                return std::unexpected(Error{ ErrorCategory::DriverFailure, std::format("the kernel compiler was not created: {}", metal4::describe(error)) });
+            }
+            if (Result<void> created = impl.kernels.create(impl.device, impl.kernelCompiler); !created)
             {
                 return created;
             }
@@ -352,7 +371,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Result<Device> createDevice(const DeviceDesc& desc)
+    Result<Device> createDevice(const DeviceDesc& desc) noexcept
     {
         if (Result<void> valid = core::validateDeviceDesc(desc); !valid)
         {
@@ -407,7 +426,7 @@ namespace rojoRHI {
         return DeviceImpl::wrap(impl.release());
     }
 
-    void destroyDevice(Device device)
+    void destroyDevice(Device device) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(device);
         {
@@ -438,17 +457,17 @@ namespace rojoRHI {
         delete &impl;
     }
 
-    const Capabilities& Device::capabilities() const
+    const Capabilities& Device::capabilities() const noexcept
     {
         return DeviceImpl::of(*this).core.capabilities();
     }
 
-    FormatCapabilities Device::formatCapabilities(Format format) const
+    FormatCapabilities Device::formatCapabilities(Format format) const noexcept
     {
         return DeviceImpl::of(*this).core.formatCapabilities(format);
     }
 
-    void Device::beginFrame()
+    void Device::beginFrame() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // The core waits for the frame whose slot it reuses through the waitFrame hook, after its own checks.
@@ -465,7 +484,7 @@ namespace rojoRHI {
         }
     }
 
-    void Device::endFrame()
+    void Device::endFrame() noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         impl.core.endFrame();
@@ -473,7 +492,7 @@ namespace rojoRHI {
         core::DeviceCounts::add(impl.core.counts().nativeSubmitCalls);
     }
 
-    Queue Device::queue(QueueType type)
+    Queue Device::queue(QueueType type) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const size_t index = static_cast<size_t>(type);
@@ -481,22 +500,22 @@ namespace rojoRHI {
         return QueueImpl::wrap(&impl.queues[index]);
     }
 
-    Counters Device::counters() const
+    Counters Device::counters() const noexcept
     {
         return DeviceImpl::of(*this).core.counters();
     }
 
-    std::span<const ScopeTiming> Device::scopeTimings()
+    std::span<const ScopeTiming> Device::scopeTimings() noexcept
     {
         return DeviceImpl::of(*this).core.scopeTimings();
     }
 
-    TileShape Device::tileShape(Texture texture)
+    TileShape Device::tileShape(Texture texture) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, texture);
     }
 
-    TileShape Device::tileShape(Buffer buffer)
+    TileShape Device::tileShape(Buffer buffer) noexcept
     {
         return core::tileShape(DeviceImpl::of(*this).core, buffer);
     }

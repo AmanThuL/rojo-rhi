@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 using namespace rojoRHI;
 using test::PassKit;
@@ -94,6 +95,54 @@ TEST_CASE("VU-rojo-buffer-0020 setRoot is given frame data of an earlier frame",
         kit.device.beginFrame();
         CommandList next = kit.device.acquireCommandList(QueueType::Graphics, "next");
         next.setRoot(stale);
+    });
+}
+
+TEST_CASE("VU-rojo-buffer-0020 frame data of the slot's last frame is used while the list that keeps its page has not written", "[contract][death]")
+{
+    // The producing list keeps its page in the slot, and acquiring it again does not mark the page as the new frame's:
+    // only its first write does, as a claim would.
+    ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0020", [] {
+        PassKit kit;
+        const Addr stale = kit.list.uploadFrameData(kBytes);
+        kit.list.end();
+        const std::array<CommandList, 1> lists{ kit.list };
+        kit.device.queue(QueueType::Graphics).submit(lists);
+        kit.device.endFrame();
+        for (uint32_t frame = 1; frame < DeviceDesc{}.framesInFlight; ++frame)
+        {
+            kit.device.beginFrame();
+            kit.device.endFrame();
+        }
+        kit.device.beginFrame();
+        CommandList keeper = kit.device.acquireCommandList(QueueType::Graphics, "keeper");
+        CommandList next = kit.device.acquireCommandList(QueueType::Graphics, "next");
+        (void)keeper;
+        next.setRoot(stale);
+    });
+}
+
+TEST_CASE("VU-rojo-buffer-0020 frame data of the slot's last frame is used after the keeping list's first upload took a page of its own", "[contract][death]")
+{
+    // An upload larger than a standard page does not fit the kept page, so the list leaves it as the frame that last wrote
+    // it left it.
+    ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0020", [] {
+        PassKit kit;
+        const Addr stale = kit.list.uploadFrameData(kBytes);
+        kit.list.end();
+        const std::array<CommandList, 1> lists{ kit.list };
+        kit.device.queue(QueueType::Graphics).submit(lists);
+        kit.device.endFrame();
+        for (uint32_t frame = 1; frame < DeviceDesc{}.framesInFlight; ++frame)
+        {
+            kit.device.beginFrame();
+            kit.device.endFrame();
+        }
+        kit.device.beginFrame();
+        CommandList keeper = kit.device.acquireCommandList(QueueType::Graphics, "keeper");
+        const std::vector<std::byte> large((1u << 20) + 1);
+        (void)keeper.uploadFrameData(large);
+        keeper.setRoot(stale);
     });
 }
 
@@ -459,7 +508,7 @@ TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount of ze
 
 TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount above the limit with a small buffer", "[contract][death]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const bool indirect = device.capabilities().meshTasksIndirect;
     destroyDevice(device);
     if (!indirect)

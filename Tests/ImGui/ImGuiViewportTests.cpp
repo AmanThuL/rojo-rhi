@@ -172,7 +172,7 @@ namespace {
         g_windows.assign(1, FakeWindow{ .pos = ImVec2(0.0f, 0.0f), .size = ImVec2(float(kEdge), float(kEdge)) });
         g_surfaces = {};
         g_framebufferScale = ImVec2(1.0f, 1.0f);
-        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device" });
+        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
         context = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(float(kEdge), float(kEdge));

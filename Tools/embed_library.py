@@ -5,7 +5,7 @@ Each --library NAME=PATH becomes one array in the header, in the order given:
 
   inline constexpr std::byte k<Name>Library[] = { std::byte{0x72}, ... };
 
-preceded by a comment naming the --format (metal4, d3d12 or null) and NAME.slang. The header is
+preceded by a comment naming the --format (metal4, d3d12, vulkan or null) and NAME.slang. The header is
 rewritten only when its text changes, so an unchanged library leaves its modification time alone.
 """
 
@@ -104,7 +104,7 @@ def read_libraries(arguments: list[tuple[str, Path]]) -> list[tuple[str, bytes]]
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", required=True, type=Path, help="header to write")
-    parser.add_argument("--format", required=True, choices=("metal4", "d3d12", "null"), help="library format")
+    parser.add_argument("--format", required=True, choices=("metal4", "d3d12", "vulkan", "null"), help="library format")
     parser.add_argument(
         "--library", action="append", required=True, type=library_argument, metavar="NAME=PATH",
         help="library to embed as k<NAME>Library, once for each library",

@@ -11,6 +11,7 @@
 #include "Base/Log.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
+#include "Core/Formats.h"
 #include "Core/Heaps.h"
 #include "Core/Records.h"
 #include "Core/Textures.h"
@@ -339,14 +340,14 @@ namespace rojoRHI {
         }
     } // namespace d3d12
 
-    PlacementRequirements Device::placementRequirements(const TextureDesc& desc)
+    PlacementRequirements Device::placementRequirements(const TextureDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkTextureRequirementsQuery(impl.core, desc);
         return allocationOf(impl, resourceDesc(impl, desc), castablesOf(impl, desc));
     }
 
-    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement)
+    Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         const bool placed = placement.heap.bits != 0;
@@ -405,6 +406,7 @@ namespace rojoRHI {
         core::DeviceCounts::add(impl.core.counts().cpuAllocations);
         payload->resourceFormat = native.Format;
         payload->format = record.format;
+        payload->unsignedInteger = core::isUnsignedInteger(record.format);
         payload->type = record.type;
         payload->usage = record.usage;
         payload->width = record.extent.width;
@@ -444,7 +446,7 @@ namespace rojoRHI {
         return handle;
     }
 
-    void Device::destroy(Texture texture)
+    void Device::destroy(Texture texture) noexcept
     {
         core::destroyTexture(DeviceImpl::of(*this).core, texture);
     }

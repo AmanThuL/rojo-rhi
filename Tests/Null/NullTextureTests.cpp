@@ -12,7 +12,7 @@ using namespace rojoRHI;
 
 TEST_CASE("the Null device places a texture at 1024 bytes and rounds its size up to 1024", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const PlacementRequirements tiny =
         device.placementRequirements(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled });
     CHECK(tiny.size == 1024);
@@ -25,7 +25,7 @@ TEST_CASE("the Null device places a texture at 1024 bytes and rounds its size up
 
 TEST_CASE("the Null placement size sums the mips, layers and samples", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const PlacementRequirements chain =
         device.placementRequirements(TextureDesc{ .format = Format::R8Unorm, .extent = { 64, 64, 1 }, .mips = 7, .layers = 1, .usage = TextureUsage::Sampled });
     CHECK(chain.size == (64 * 64 + 32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1 + 1023) / 1024 * 1024);
@@ -41,7 +41,7 @@ TEST_CASE("the Null placement size sums the mips, layers and samples", "[null]")
 
 TEST_CASE("the Null placement size counts block-compressed blocks and volume slices", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const PlacementRequirements blocks =
         device.placementRequirements(TextureDesc{ .format = Format::BC1Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::Sampled });
     CHECK(blocks.size == 16 * 16 * 8);
@@ -54,7 +54,7 @@ TEST_CASE("the Null placement size counts block-compressed blocks and volume sli
 
 TEST_CASE("the Null view heap hands out slots from zero", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
     CHECK(std::to_underlying(*device.createView(texture, {})) == 0);
     CHECK(std::to_underlying(*device.createView(texture, {})) == 1);

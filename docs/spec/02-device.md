@@ -1,11 +1,12 @@
 # 02. Device
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 The `Device` owns every resource, queue and frame slot RojoRHI creates. This chapter specifies its
 creation and teardown, the capabilities it reports, the frame calls that pace the CPU against the
-GPU, and deferred destruction. Queues and fences are specified in
+GPU, and deferred destruction, whose entry, `Device::destroy`, is in [part 2](02-device-part2.md).
+Queues and fences are specified in
 [queues and frames](10-queues-and-frames.md), counters, scope timings and captures in
 [diagnostics](14-diagnostics.md), and format support and limits in
 [formats and limits](15-formats-and-limits.md) and its [part 2](15-formats-and-limits-part2.md).
@@ -36,6 +37,8 @@ struct DeviceDesc {
     std::span<const std::byte> pipelineCache;   // blob from Device::pipelineCacheData; empty for none
     std::string_view label;                     // "rojorhi.device.unnamed" when empty
     bool debugMarkers = false;                  // debug groups and labels for scopes, passes and upscales
+    bool pipelineCacheData = true;              // record pipelines for Device::pipelineCacheData; since 1.1.0
+    std::string_view applicationId;             // GUID naming the application to vendor SDKs; since 1.1.0
 };
 ```
 - `validation` runs the validation tracker for the device's lifetime: every observable access and
@@ -45,7 +48,7 @@ struct DeviceDesc {
   no tracker, and `createDevice` with `validation` set returns `ErrorCategory::Unsupported` there.
   Timed measurements run with it off. The tracker's behaviour is specified in
   [diagnostics](14-diagnostics.md).
-- `enableCapture` prepares the process for `Device::beginCapture` ([diagnostics](14-diagnostics.md))
+- `enableCapture` prepares the process for `Device::beginCapture` ([diagnostics](14-diagnostics-part2.md))
   where the native capture tool must be loaded before the device exists. Without it, a capture
   request on such a backend fails as specified there.
 - `scopeTimings` makes the device write GPU timestamps at the boundaries of every scope, render pass
@@ -63,10 +66,18 @@ struct DeviceDesc {
   ([pipelines](06-pipelines.md)) and passes back so pipeline creation can hit instead of compile.
   It is read during `createDevice`. A blob from another driver, device or RojoRHI version is
   ignored, not an error.
+- `pipelineCacheData`, since 1.1.0 and set by default, makes the device record its pipelines for
+  [`Device::pipelineCacheData`](06-pipelines-part2.md#devicepipelinecachedata), which defines it.
 - `label` names the device in captures and messages.
+- `applicationId`, since 1.1.0 and empty by default, names the application to the vendor SDKs an
+  upscaler calls, as a GUID in either case. Empty, the device names RojoRHI instead, which every
+  application that leaves it empty shares; [upscaling](12-upscaling-part2.md#deviceapplicationid-and-vendor-sdks)
+  states what each SDK does with it.
 
 #### Valid usage
 - `VU-rojo-device-0001` `framesInFlight` is 2 or 3.
+- `VU-rojo-device-0011` `applicationId` is empty, or 36 characters: hexadecimal digits in groups
+  of 8, 4, 4, 4 and 12, joined by hyphens.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -75,12 +86,14 @@ struct DeviceDesc {
 | `enableCapture` | implies `debugMarkers`; capture availability is fixed at launch by `MTL_CAPTURE_ENABLED` and read through `MTL::CaptureManager::supportsDestination` | `LoadLibraryExW` of the newest `%ProgramFiles%\Microsoft PIX\<version>\WinPixGpuCapturer.dll` (the search `PIXLoadLatestWinPixGpuCapturerLibrary` makes) before the device factory; a machine without PIX creates the device and `Device::beginCapture` returns `Unsupported` | RenderDoc in-application API loaded before `vkCreateInstance` (reserved) |
 | `scopeTimings` | the frame slots' `MTL4::CounterHeap`s, the timestamp writes and their resolve at the frame wait; without it none of them | each list's timestamp query heaps and readback buffers, the queries and their resolve at `end`; without it none of them | `VK_QUERY_TYPE_TIMESTAMP` query pools, the queries and their read at the frame wait |
 | `debugMarkers` | `MTL4::CommandBuffer::pushDebugGroup` and `popDebugGroup`, or the render encoder's, for each scope, pass and upscale, and `setLabel` on each encoder a list opens; without it none of them | `BeginEvent` and `EndEvent` for each scope, pass and upscale; without it none | `vkCmdBeginDebugUtilsLabelEXT` and `vkCmdEndDebugUtilsLabelEXT`; without them none |
-| `pipelineCache` | a RojoRHI header around a Metal 4 archive: `MTL::Device::newArchive` from an `NS::URL`, looked up through `MTL4::CompilerTaskOptions::setLookupArchives`; saved with `MTL4::PipelineDataSetSerializer::serializeAsArchiveAndFlushToURL`. Both are URL-based, so a caller blob takes a temporary file, kept while the device lives | a RojoRHI header around an `ID3D12PipelineLibrary1`: `ID3D12Device1::CreatePipelineLibrary` on a copy of the library bytes, kept while the device lives | `VkPipelineCacheCreateInfo::pInitialData`, or `VK_KHR_pipeline_binary` data |
+| `pipelineCache` | a RojoRHI header around a Metal 4 archive: `MTL::Device::newArchive` from an `NS::URL`, looked up through `MTL4::CompilerTaskOptions::setLookupArchives`; saved with `MTL4::PipelineDataSetSerializer::serializeAsArchiveAndFlushToURL`. Both are URL-based, so each archive of a caller blob takes a temporary file, kept while the device lives | a RojoRHI header around an `ID3D12PipelineLibrary1`: `ID3D12Device1::CreatePipelineLibrary` on a copy of the library bytes, kept while the device lives | `VkPipelineCacheCreateInfo::pInitialData`, or `VK_KHR_pipeline_binary` data |
+| `pipelineCacheData` | the `MTL4::PipelineDataSetSerializer` (`CaptureBinaries`) set on the descriptor of the compiler that creates the consumer's pipelines; without it that compiler has no serializer. A compiler with the serializer that compiles a pipeline Metal's shader cache misses leaves a `gpuarchiver` directory of about 0.6 MB in the user's cache directory, which Metal removes neither when the compiler is released nor when the process exits; a device whose pipelines are all served by `pipelineCache` leaves none | `ID3D12PipelineLibrary1::StorePipeline` for each pipeline a creation compiles; without it none is stored, and a library made from `pipelineCache` still serves `LoadPipeline` | whether pipeline creation writes the device's `VkPipelineCache` or keeps `VK_KHR_pipeline_binary` data (reserved) |
+| `applicationId` | unused: MetalFX takes no application identity | the NGX project identifier, `InProjectId` of `NVSDK_NGX_D3D12_Init_with_ProjectID` with `NVSDK_NGX_ENGINE_TYPE_CUSTOM`, RojoRHI's own GUID when empty; FSR and XeSS take none | unverified: `InProjectId` of `NVSDK_NGX_VULKAN_Init_with_ProjectID` |
 | Cost | costly: tracking when `validation` is set; native otherwise, `scopeTimings` adding its writes and resolves and `debugMarkers` its markers | costly: same | costly: same |
 
 ### `createDevice`
 ```cpp
-Result<Device> createDevice(const DeviceDesc& desc = {});
+Result<Device> createDevice(const DeviceDesc& desc = {}) noexcept;
 ```
 Opens the system's GPU, checks the hardware floor, and creates the queues, the device-wide
 residency or descriptor state, the frame slots and the message routing. It returns
@@ -106,13 +119,13 @@ A device is not tied to a thread. Free-threaded; several devices may coexist.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Open | `MTL::CreateSystemDefaultDevice` | `ID3D12SDKConfiguration1::CreateDeviceFactory` with the SDK beside the executable, `IDXGIFactory6::EnumAdapterByGpuPreference` (or `EnumWarpAdapter` on a WARP build), `ID3D12DeviceFactory::CreateDevice` at `D3D_FEATURE_LEVEL_12_2` | `vkCreateInstance`, `vkEnumeratePhysicalDevices`, `vkCreateDevice` |
-| Floor check | `MTL::Device::supportsFamily` with `MTL::GPUFamilyMetal4` and `MTL::GPUFamilyApple7`; `MTL::Device::readWriteTextureSupport` at `MTL::ReadWriteTextureTier2`; `MTL::Device::maxArgumentBufferSamplerCount` at least 996, `MTL::Device::maxBufferLength` at least 2^32 (a `maxAddrOffset` of 2^32 − 1, above the floor's 2^29 − 1), `MTL::Device::maxThreadsPerThreadgroup` at least 1,024 x 1,024 x 64 and `MTL::Device::maxThreadgroupMemoryLength` at least 32,768, the floors of [formats and limits, part 2](15-formats-and-limits-part2.md#limits); `MTL::Device::supportsBCTextureCompression`, which the BC1 rows of [formats and limits](15-formats-and-limits.md) need | `ID3D12Device::CheckFeatureSupport` for `D3D12_FEATURE_SHADER_MODEL`, `D3D12_FEATURE_D3D12_OPTIONS` (binding tier, `TypedUAVLoadAdditionalFormats`, `ResourceHeapTier` 2, which `HeapDesc`'s `ALLOW_ALL_BUFFERS_AND_TEXTURES` needs (part 2 of memory and buffers), not a new floor); a view heap of at least 1,000,000 descriptors, resource binding tier 3's, which leaves a `maxViews` of at least 996,926 after the reserved leading slots (2 + `framesInFlight` × 1,024; ADR 0030), so a device whose `D3D12_FEATURE_D3D12_OPTIONS19` maximum is smaller is refused, and one without `OPTIONS19` is tried at that size (verified on WARP only), `D3D12_FEATURE_D3D12_OPTIONS12` (`EnhancedBarriersSupported`) and `D3D12_FEATURE_D3D12_OPTIONS16` (`DynamicDepthBiasSupported`) | `vkGetPhysicalDeviceFeatures2` for Vulkan 1.4, descriptor heap, device address commands and mesh shaders |
+| Floor check | `MTL::Device::supportsFamily` with `MTL::GPUFamilyMetal4` and `MTL::GPUFamilyApple7`; `MTL::Device::readWriteTextureSupport` at `MTL::ReadWriteTextureTier2`; `MTL::Device::maxArgumentBufferSamplerCount` at least 996, `MTL::Device::maxBufferLength` at least 2^32 (a `maxAddrOffset` of 2^32 − 1, above the floor's 2^29 − 1), `MTL::Device::maxThreadsPerThreadgroup` at least 1,024 x 1,024 x 64 and `MTL::Device::maxThreadgroupMemoryLength` at least 32,768, the floors of [formats and limits, part 2](15-formats-and-limits-part2.md#limits); `MTL::Device::supportsBCTextureCompression`, which the BC1 rows of [formats and limits](15-formats-and-limits.md) need | `ID3D12Device::CheckFeatureSupport` for `D3D12_FEATURE_SHADER_MODEL`, `D3D12_FEATURE_D3D12_OPTIONS` (binding tier, `TypedUAVLoadAdditionalFormats`, `ResourceHeapTier` 2, which `HeapDesc`'s `ALLOW_ALL_BUFFERS_AND_TEXTURES` needs (part 2 of memory and buffers), not a new floor); a view heap of at least 1,000,000 descriptors, resource binding tier 3's, which leaves a `maxViews` of at least 996,926 after the reserved leading slots (2 + `framesInFlight` × 1,024; ADR 0030), so a device whose `D3D12_FEATURE_D3D12_OPTIONS19` maximum is smaller is refused, and one without `OPTIONS19` is tried at that size (verified on WARP only), `D3D12_FEATURE_D3D12_OPTIONS12` (`EnhancedBarriersSupported`) and `D3D12_FEATURE_D3D12_OPTIONS16` (`DynamicDepthBiasSupported`) | `VkPhysicalDeviceProperties::apiVersion` at Vulkan 1.4; `vkEnumerateDeviceExtensionProperties` for `VK_EXT_descriptor_heap`, `VK_KHR_shader_untyped_pointers`, `VK_KHR_device_address_commands`, `VK_EXT_mesh_shader` and calibrated timestamps (`VK_KHR_calibrated_timestamps`, or `VK_EXT_calibrated_timestamps` on a device without it; ADR 0058), which are enabled, and `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`, which are checked and not enabled; `vkGetPhysicalDeviceFeatures2` for `descriptorHeap`, `shaderUntypedPointers`, `deviceAddressCommands`, `meshShader`, `taskShader` and `bufferDeviceAddress`, `accelerationStructure` and `rayQuery` (not enabled), and the features the Vulkan cells of this reference rely on, all enabled: `multiDrawIndirect`, `drawIndirectFirstInstance`, `samplerAnisotropy`, `textureCompressionBC`, `shaderStorageImageExtendedFormats`, `shaderStorageImageReadWithoutFormat`, `shaderStorageImageWriteWithoutFormat`, `imageCubeArray`, `independentBlend`, `fragmentStoresAndAtomics`, `vertexPipelineStoresAndAtomics`, `shaderInt64`, `shaderInt16`, `depthClamp`, `depthBiasClamp`, `fillModeNonSolid`, `shaderImageGatherExtended`, `shaderDrawParameters`, `storageBuffer16BitAccess`, `drawIndirectCount`, `timelineSemaphore`, `scalarBlockLayout`, `vulkanMemoryModel`, `vulkanMemoryModelDeviceScope`, `shaderInt8`, `storageBuffer8BitAccess`, `hostQueryReset`, `shaderSampledImageArrayNonUniformIndexing`, `runtimeDescriptorArray`, `separateDepthStencilLayouts`, `uniformBufferStandardLayout`, `subgroupBroadcastDynamicId`, `dynamicRendering`, `synchronization2`, `maintenance4`, `shaderDemoteToHelperInvocation`, `subgroupSizeControl`, `computeFullSubgroups`, `maintenance5`, `maintenance6` and `indexTypeUint8`; `unifiedImageLayouts`, with `VK_KHR_unified_image_layouts`, and `VK_EXT_memory_budget` are enabled where present and never required (ADR 0050); `vkGetPhysicalDeviceProperties2` for the limits behind every floor of [formats and limits, part 2](15-formats-and-limits-part2.md#limits), each as its row maps it, `minUniformBufferOffsetAlignment` at most 256 and `maxSamplerLodBias` at least 15; `vkGetPhysicalDeviceFormatProperties2` with `VkFormatProperties3`, optimal tiling, for every "yes" cell of the guaranteed table of [formats and limits, part 3](15-formats-and-limits-part3.md), a storage cell counting only with `STORAGE_READ_WITHOUT_FORMAT` or `STORAGE_WRITE_WITHOUT_FORMAT`; and a queue family with graphics and compute. Of the physical devices that meet it, the first discrete GPU in the loader's order is opened, else the first of any type |
 | Device state | `MTL::Device::newMTL4CommandQueue`, `MTL::Device::newResidencySet` added with `MTL4::CommandQueue::addResidencySet` | `ID3D12Device::CreateCommandQueue`, one shader-visible `ID3D12DescriptorHeap` per heap type, one global `ID3D12RootSignature` | `vkGetDeviceQueue`, `vkCreateCommandPool`, resource and sampler descriptor heaps |
 | Cost | native | native | native |
 
 ### `destroyDevice`
 ```cpp
-void destroyDevice(Device device);
+void destroyDevice(Device device) noexcept;
 ```
 Waits for all work submitted on the device's queues to complete, releases every object the device
 still owns, and invalidates every handle and object handle it produced. With
@@ -167,7 +180,7 @@ the owning chapter.
   ([pipelines](06-pipelines.md)). With it, a triangle covers every pixel any part of which it
   touches, and may also cover a pixel up to half a pixel outside it; a device may overestimate by
   less.
-- `capture` reports whether `Device::beginCapture` ([diagnostics](14-diagnostics.md)) can start a
+- `capture` reports whether `Device::beginCapture` ([diagnostics](14-diagnostics-part2.md)) can start a
   capture in this process; the call may still return an error, and on a device that reports
   `false` it returns `Unsupported`.
 - `upscalers` lists one `UpscalerSupport` ([upscaling](12-upscaling.md#upscalersupport)) per kind
@@ -183,8 +196,8 @@ the owning chapter.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | `adapterName` | `MTL::Device::name` | `IDXGIAdapter1::GetDesc1` | `VkPhysicalDeviceProperties::deviceName` |
-| `maxViews`, `maxSamplers` | views from the Metal feature set tables by GPU family; samplers from `MTL::Device::maxArgumentBufferSamplerCount`. Research figures of 1,000,000 textures and 996 (Apple7, Apple8) or 500,000 (Apple9 and later) samplers are unverified | resource binding tier 3: 1,000,000 views and 2,048 samplers; `D3D12_FEATURE_D3D12_OPTIONS19` where reported (an RTX 3080 Ti on driver 621.14 reports 1,000,000 views and 4,080 samplers; other shipping values unverified) | `VkPhysicalDeviceDescriptorHeapPropertiesEXT` (unverified structure name) |
-| `uploadInDeviceMemory` | always true: unified memory | `D3D12_FEATURE_D3D12_OPTIONS16::GPUUploadHeapSupported` | a memory type with `DEVICE_LOCAL` and `HOST_VISIBLE` from `vkGetPhysicalDeviceMemoryProperties` |
+| `maxViews`, `maxSamplers` | views from the Metal feature set tables by GPU family; samplers from `MTL::Device::maxArgumentBufferSamplerCount`. Research figures of 1,000,000 textures and 996 (Apple7, Apple8) or 500,000 (Apple9 and later) samplers are unverified | resource binding tier 3: 1,000,000 views and 2,048 samplers; `D3D12_FEATURE_D3D12_OPTIONS19` where reported (an RTX 3080 Ti on driver 621.14 reports 1,000,000 views and 4,080 samplers; other shipping values unverified) | `VkPhysicalDeviceDescriptorHeapPropertiesEXT`: each heap's size less its reserved range, over its descriptor's size rounded up to its alignment |
+| `uploadInDeviceMemory` | always true: unified memory | `D3D12_FEATURE_D3D12_OPTIONS16::GPUUploadHeapSupported` | a `DEVICE_LOCAL \| HOST_VISIBLE \| HOST_COHERENT` type on the largest device-local heap, from `vkGetPhysicalDeviceMemoryProperties`; an `Upload` buffer that needs new memory while that heap is over its budget is in system memory |
 | `placementSparse` | `MTL::Device::supportsPlacementSparse` | `D3D12_FEATURE_D3D12_OPTIONS::TiledResourcesTier`: tier 2 or higher; 3D textures at tier 3 | `VkPhysicalDeviceFeatures::sparseBinding` and the sparse residency features |
 | `meshTasksIndirect` | `MTL::Device::supportsFamily` with `MTL::GPUFamilyApple9`, the family the feature tables list for indirect mesh draws (*unverified*) | always true at the floor: `ExecuteIndirect` with `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH` | `VkPhysicalDeviceMeshShaderFeaturesEXT::meshShader` |
 | `conservativeRaster` | always false: Metal 4 has no conservative rasterization | `D3D12_FEATURE_D3D12_OPTIONS::ConservativeRasterizationTier` of tier 1 or higher: tier 1 overestimates by up to half a pixel, tiers 2 and 3 by up to 1/256; tier 3 on an RTX 3080 Ti on driver 621.14 | `VK_EXT_conservative_rasterization` with `VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT` |
@@ -194,7 +207,7 @@ the owning chapter.
 
 ### `Device::capabilities`
 ```cpp
-const Capabilities& Device::capabilities() const;
+const Capabilities& Device::capabilities() const noexcept;
 ```
 Returns the device's capabilities. The reference stays valid until `destroyDevice`. Free-threaded
 and lock-free.
@@ -210,7 +223,7 @@ and lock-free.
 
 ### `Device::beginFrame`
 ```cpp
-void Device::beginFrame();
+void Device::beginFrame() noexcept;
 ```
 Opens the next frame. The call waits until the frame slot last opened `framesInFlight` frames
 earlier has retired on the graphics queue, then recycles that slot: its command allocators are
@@ -233,7 +246,7 @@ racing `beginFrame` is undefined behaviour, which no tier detects.
 
 ### `Device::endFrame`
 ```cpp
-void Device::endFrame();
+void Device::endFrame() noexcept;
 ```
 Closes the open frame by signalling the slot's internal fence on the graphics queue after every
 submission made to that queue during the frame. When the fence completes, every graphics-queue
@@ -253,46 +266,3 @@ see `Queue::present` in [presentation](11-presentation.md). Thread class: frame.
 |---|---|---|---|
 | Call | `MTL4::CommandQueue::signalEvent` with the frame event | `ID3D12CommandQueue::Signal` | `vkQueueSubmit2` with a `VkSemaphoreSubmitInfo` signal on a timeline semaphore |
 | Cost | native: one queue signal | native: one queue signal | native: one queue signal |
-
-### `Device::destroy`
-```cpp
-void Device::destroy(Buffer);
-void Device::destroy(Texture);
-void Device::destroy(Pipeline);
-void Device::destroy(ShaderLibrary);
-void Device::destroy(Heap);
-void Device::destroy(Fence);
-void Device::destroy(Upscaler);
-void Device::destroy(ViewIndex);
-void Device::destroy(SamplerIndex);
-void Device::destroy(Swapchain);
-```
-Destroys an object or releases a heap slot, deferred. What becomes invalid at once depends on the
-kind: a resource handle's slot generation advances, so any later use of the handle is a detectable
-misuse; a `ViewIndex` or `SamplerIndex` is released into the deferred path and is not handed out
-again until that path completes, so no unretired work can read a reused slot; a `Swapchain` is a
-pointer wrapper, and using it after the call is undefined behaviour; an image it holds acquired is
-released with it. The native object or descriptor slot is released when the frame slot that was
-open at the call, or the next one opened if none is, retires; the caller never waits and never
-tracks GPU progress for destruction.
-Destroying a `Buffer` invalidates every `Addr` derived from it ([memory](03-memory-and-buffers.md)).
-Destroying a sparse `Texture` or `Buffer` unmaps all its tiles at the call
-([sparse resources](13-sparse.md)).
-Caller-reserved index ranges are released through `Device::release` instead
-([textures and heaps](04-textures-and-heaps.md)). Free-threaded.
-
-#### Valid usage
-- `VU-rojo-device-0007` The object is not referenced by a command list that has been recorded but
-  not yet submitted. Checked by the validation tracker.
-- `VU-rojo-device-0008` A `Heap` is destroyed only after every resource placed in it has been
-  destroyed.
-- `VU-rojo-device-0009` A `Heap` is destroyed only while no tile mapped from it remains mapped.
-- `VU-rojo-device-0010` A `ViewIndex` or `SamplerIndex` passed to `destroy` was returned by
-  `Device::createView` or `Device::createSampler`, not written into a range from
-  `Device::reserveViews` or `Device::reserveSamplers`.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Release | `MTL::ResidencySet::removeAllocation`, then `release` on the object; the set is committed later, at the next submission or staged upload | `Release` on the `ID3D12Resource`, `ID3D12PipelineState`, `ID3D12Heap`, `ID3D12Fence` or `IDXGISwapChain3`; slot returned to the descriptor-heap free list | `vkDestroyBuffer`, `vkDestroyImage`, `vkDestroyImageView`, `vkDestroySampler`, `vkDestroyPipeline`, `vkFreeMemory`, `vkDestroySemaphore`, `vkDestroySwapchainKHR` |
-| Cost | cheap: one deferred-release queue entry, released at slot retirement | cheap: same | cheap: same |

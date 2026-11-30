@@ -13,13 +13,15 @@
 #include <cmath>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <thread>
 
 using namespace rojoRHI;
 using rojoRHI::test::UpscaleKit;
 
 TEST_CASE("an upscaler is created from the default description with Auto", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 } });
     REQUIRE(upscaler.has_value());
     device.destroy(*upscaler);
@@ -28,7 +30,7 @@ TEST_CASE("an upscaler is created from the default description with Auto", "[con
 
 TEST_CASE("every kind the device lists can be created", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const UpscalerSupport& support : device.capabilities().upscalers)
     {
         const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .kind = support.kind, .input = { 64, 64 }, .output = { 64, 64 } });
@@ -39,7 +41,7 @@ TEST_CASE("every kind the device lists can be created", "[contract]")
 
 TEST_CASE("an upscaler at a listed kind's smallest input scale is created", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const UpscalerSupport& support : device.capabilities().upscalers)
     {
         const auto axis = static_cast<uint32_t>(std::ceil(128.0 * support.minInputScale));
@@ -50,9 +52,52 @@ TEST_CASE("an upscaler at a listed kind's smallest input scale is created", "[co
     destroyDevice(device);
 }
 
+TEST_CASE("each kind's smallest content lies within its input, and is MetalFX's listed minimum", "[contract]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    for (const UpscalerSupport& support : device.capabilities().upscalers)
+    {
+        const auto axis = static_cast<uint32_t>(std::ceil(128.0 * std::max(support.minInputScale, 0.5f)));
+        const UpscalerDesc desc{ .kind = support.kind, .input = { axis, axis }, .output = { 128, 128 } };
+        const Result<Upscaler> created = device.createUpscaler(desc);
+        if (!created)
+        {
+            // The reference lets a listed kind refuse an extent (chapter 12).
+            continue;
+        }
+        const Upscaler upscaler = *created;
+        const Extent2D smallest = device.minInputContent(upscaler);
+        CHECK(smallest.width >= 1);
+        CHECK(smallest.height >= 1);
+        CHECK(smallest.width <= desc.input.width);
+        CHECK(smallest.height <= desc.input.height);
+        // MetalFX's listed range is the content it takes, so its smallest is the least content within it: one texel less
+        // falls below it. FSR takes any content, below its listed range too.
+        if (support.kind == UpscalerKind::MetalFX)
+        {
+            const auto scaleOf = [&](uint32_t content) { return static_cast<double>(content) / static_cast<double>(desc.output.width); };
+            const double least = support.minInputScale * (1.0 - 1e-6);
+            CHECK(scaleOf(smallest.width) >= least);
+            CHECK(scaleOf(smallest.height) >= least);
+            CHECK((smallest.width == 1 || scaleOf(smallest.width - 1) < support.minInputScale));
+            CHECK((smallest.height == 1 || scaleOf(smallest.height - 1) < support.minInputScale));
+        }
+        if (support.kind == UpscalerKind::FSR)
+        {
+            CHECK(smallest.width == 1);
+            CHECK(smallest.height == 1);
+        }
+        // Fixed at creation.
+        CHECK(device.minInputContent(upscaler).width == smallest.width);
+        CHECK(device.minInputContent(upscaler).height == smallest.height);
+        device.destroy(upscaler);
+    }
+    destroyDevice(device);
+}
+
 TEST_CASE("a kind the device does not list is an error, never a substitution", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const std::span<const UpscalerSupport> listed = device.capabilities().upscalers;
     for (const UpscalerKind kind : { UpscalerKind::MetalFX, UpscalerKind::DLSS, UpscalerKind::FSR, UpscalerKind::XeSS })
     {
@@ -68,9 +113,17 @@ TEST_CASE("a kind the device does not list is an error, never a substitution", "
 
 TEST_CASE("an upscaler with every flag and an equal output extent is created", "[contract]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const UpscalerFlags flags = UpscalerFlags::HDR | UpscalerFlags::ReversedDepth | UpscalerFlags::AutoExposure;
-    CHECK(device.createUpscaler(UpscalerDesc{ .input = { 32, 16 }, .output = { 32, 16 }, .flags = flags }).has_value());
+    // 64 by 32 texels: DLSS refuses an axis under 32 texels, an extent the reference lets an implementation refuse.
+    for (const UpscalerSupport& support : device.capabilities().upscalers)
+    {
+        CAPTURE(static_cast<int>(support.kind));
+        const Result<Upscaler> upscaler =
+            device.createUpscaler(UpscalerDesc{ .kind = support.kind, .input = { 64, 32 }, .output = { 64, 32 }, .flags = flags });
+        INFO((upscaler ? std::string() : upscaler.error().message));
+        CHECK(upscaler.has_value());
+    }
     destroyDevice(device);
 }
 
@@ -86,7 +139,9 @@ TEST_CASE("an upscale with the optional inputs, a content rectangle and a label 
     UpscaleKit kit;
     kit.params.exposure = kit.exposureTexture();
     kit.params.reactive = kit.reactiveTexture();
-    kit.params.inputContent = { 32, 48 };
+    // A content inside the input, and at least the upscaler's smallest (VU-rojo-upscale-0018).
+    const Extent2D least = kit.kit.device.minInputContent(kit.upscaler);
+    kit.params.inputContent = { std::max(32u, least.width), std::max(48u, least.height) };
     kit.params.jitterX = 0.25f;
     kit.params.jitterY = -0.25f;
     kit.params.preExposure = 2.0f;
@@ -101,6 +156,14 @@ TEST_CASE("an upscale takes a content rectangle equal to the whole input", "[con
 {
     UpscaleKit kit;
     kit.params.inputContent = kit.desc.input;
+    kit.upscale();
+    kit.kit.finish();
+}
+
+TEST_CASE("an upscale takes a content rectangle of the upscaler's smallest content", "[contract]")
+{
+    UpscaleKit kit;
+    kit.params.inputContent = kit.kit.device.minInputContent(kit.upscaler);
     kit.upscale();
     kit.kit.finish();
 }
@@ -128,4 +191,30 @@ TEST_CASE("a destroyed upscaler is gone after its frame slot retires", "[contrac
     UpscaleKit kit;
     kit.kit.device.destroy(kit.upscaler);
     kit.kit.finish();
+}
+
+TEST_CASE("the last XeSS upscaler's release frees XeSS for another thread", "[contract]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const auto upscalers = device.capabilities().upscalers;
+    if (std::ranges::find(upscalers, UpscalerKind::XeSS, &UpscalerSupport::kind) == upscalers.end())
+    {
+        destroyDevice(device);
+        SKIP("the device lists no XeSS upscaler");
+    }
+    UpscalerDesc desc = UpscaleKit::defaultDesc();
+    desc.kind = UpscalerKind::XeSS;
+    const Result<Upscaler> first = device.createUpscaler(desc);
+    REQUIRE(first.has_value());
+    // Device::destroy is free-threaded; the release itself runs in this thread's destroyDevice.
+    std::thread([&] { device.destroy(*first); }).join();
+    destroyDevice(device);
+    bool created = false;
+    std::thread([&] {
+        Device other = *createDevice({ .pipelineCacheData = false });
+        const Result<Upscaler> second = other.createUpscaler(desc);
+        created = second.has_value();
+        destroyDevice(other);
+    }).join();
+    CHECK(created);
 }

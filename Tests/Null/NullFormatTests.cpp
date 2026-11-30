@@ -10,7 +10,7 @@ using namespace rojoRHI;
 
 TEST_CASE("the Null device reports every capability the reference allows a color format", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const Format format : { Format::BGRA8Unorm,
                                  Format::RGBA8Unorm,
                                  Format::RGBA16Float,
@@ -38,7 +38,7 @@ TEST_CASE("the Null device reports every capability the reference allows a color
 
 TEST_CASE("the Null device reports no storage for an sRGB format", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const FormatCapabilities caps = device.formatCapabilities(Format::RGBA8Unorm_sRGB);
     CHECK(caps.sampled);
     CHECK(caps.colorAttachment);
@@ -50,7 +50,7 @@ TEST_CASE("the Null device reports no storage for an sRGB format", "[null]")
 
 TEST_CASE("the Null device reports a block-compressed format as sampled only", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const Format format : { Format::BC1Unorm, Format::BC1Unorm_sRGB })
     {
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -70,7 +70,7 @@ TEST_CASE("the Null device reports a block-compressed format as sampled only", "
 
 TEST_CASE("the Null device reports a depth format as a depth attachment without storage or color use", "[null]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     for (const Format format : { Format::D32Float, Format::D32FloatS8 })
     {
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -84,6 +84,28 @@ TEST_CASE("the Null device reports a depth format as a depth attachment without 
         CHECK_FALSE(caps.colorAttachment);
         CHECK_FALSE(caps.blend);
         CHECK_FALSE(caps.resolve);
+    }
+    destroyDevice(device);
+}
+
+TEST_CASE("the Null device reports an unsigned-integer format as loaded, stored and rendered, never filtered, blended or resolved", "[null]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    for (const Format format :
+         { Format::R8Uint, Format::R16Uint, Format::R32Uint, Format::RG16Uint, Format::RG32Uint, Format::RGBA8Uint, Format::RGBA16Uint, Format::RGBA32Uint })
+    {
+        CAPTURE(static_cast<uint32_t>(format));
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        CHECK(caps.sampled);
+        CHECK(caps.storageRead);
+        CHECK(caps.storageWrite);
+        CHECK(caps.colorAttachment);
+        CHECK(caps.sparse);
+        CHECK(caps.sampleCounts == 0b1111);
+        CHECK_FALSE(caps.filterLinear);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.resolve);
+        CHECK_FALSE(caps.depthAttachment);
     }
     destroyDevice(device);
 }

@@ -349,7 +349,7 @@ TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers 
 
 TEST_CASE("mesh ICBs are reused across frames like the others", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true });
+    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     std::vector<const MTL::IndirectCommandBuffer*> first;

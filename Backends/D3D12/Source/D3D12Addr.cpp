@@ -80,7 +80,7 @@ namespace rojoRHI {
         }
     } // namespace core
 
-    Addr operator+(Addr base, uint64_t offset)
+    Addr operator+(Addr base, uint64_t offset) noexcept
     {
         // The byte offset lives in `hi`; the offset is checked alone first so the sum cannot wrap.
         core::checkAddrOffset(offset, d3d12::kMaxAddrOffset);

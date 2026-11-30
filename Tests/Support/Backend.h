@@ -23,13 +23,18 @@ namespace rojoRHI::test {
     // binary. Fails the running case when the file is missing or empty.
     std::vector<std::byte> shaderLibraryFile(std::string_view name);
 
+    // The library `name` as release `release` packaged it, kept in the source tree as `Tests/Fixtures/<release>/<name>` in the
+    // compiled backend's format. Empty where the backend keeps none (Metal 4, Vulkan); where it keeps them, a missing one
+    // fails the case.
+    std::vector<std::byte> releasedLibraryFile(std::string_view release, std::string_view name);
+
     // Distinct for each `index` below 8 and alive for the process.
     void* surface(uint32_t index = 0);
 
     bool runsOnGpu();
 
-    // True on the pinned Slang's Metal lowering, whose conformance shaders read a multisample view's size, not a sample.
-    bool multisampleReadsSize();
+    // True where `Device::wait` blocks until its value or its timeout; false on Null, whose work completes at submission.
+    bool hostWaitsBlock();
 
     // Why the runtime ends the process at the clear of a texture that an earlier barrier in the same list moved to a layout
     // other than `CopyDst`, before the tracker judges the list at submission; empty when it lets the tracker judge it. A

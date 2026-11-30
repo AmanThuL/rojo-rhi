@@ -289,7 +289,7 @@ namespace rojoRHI::metal4 {
         descriptor->release();
         if (m_untested == nullptr)
         {
-            return std::unexpected(Error{ ErrorCategory::DriverFailure, "the untested depth-stencil state was not created" });
+            return std::unexpected(Error{ ErrorCategory::OutOfMemory, "the untested depth-stencil state was not created" });
         }
         return {};
     }

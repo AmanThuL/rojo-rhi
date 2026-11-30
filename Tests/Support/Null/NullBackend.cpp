@@ -83,6 +83,16 @@ namespace rojoRHI::test {
         return readLibrary(std::filesystem::path("Shaders") / (std::string(name) + ".nulllib"));
     }
 
+    std::vector<std::byte> releasedLibraryFile(std::string_view release, std::string_view name)
+    {
+        const std::filesystem::path path = std::filesystem::path(ROJORHI_TEST_FIXTURES) / release / (std::string(name) + ".nulllib");
+        if (!std::filesystem::exists(path))
+        {
+            FAIL("no fixture at " << path.string() << ": this backend keeps every released library");
+        }
+        return readLibrary(path);
+    }
+
     // Fails the running case through Catch2, so it is called from a test thread.
     void* surface(uint32_t index)
     {
@@ -98,7 +108,7 @@ namespace rojoRHI::test {
         return false;
     }
 
-    bool multisampleReadsSize()
+    bool hostWaitsBlock()
     {
         return false;
     }

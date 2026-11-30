@@ -24,6 +24,7 @@ namespace rojoRHI::d3d12 {
         uint32_t targetLayers = 1; // Faces for cube types; 1 for a 3D texture.
         uint32_t targetDepth = 1;  // Depth slices of mip 0 for a 3D texture; 1 otherwise.
         Format format = Format::Undefined;
+        bool unsignedInteger = false; // The format is an unsigned-integer one, whose clears take the integer value.
         TextureType type = TextureType::Tex2D;
         TextureUsage usage = TextureUsage::None;
         uint32_t width = 1;

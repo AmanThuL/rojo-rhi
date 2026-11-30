@@ -119,7 +119,9 @@ namespace rojoRHI::d3d12 {
             return std::unexpected(failure(impl, created, std::format("ID3D12Device2::CreatePipelineState for pipeline \"{}\"", label)));
         }
         HRESULT stored = S_OK;
-        if (m_library)
+        // A device created with `DeviceDesc::pipelineCacheData` cleared stores nothing it compiles; a library made from
+        // `DeviceDesc::pipelineCache` still serves the loads above (chapter 02).
+        if (m_library && impl.core.recordsPipelines())
         {
             const std::lock_guard lock(m_mutex);
             stored = m_library->StorePipeline(name.c_str(), pso.get());

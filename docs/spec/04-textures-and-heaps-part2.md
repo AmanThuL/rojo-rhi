@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
 This part specifies samplers and caller-owned index ranges; textures, views and the view heap are
 in [part 1](04-textures-and-heaps.md). On Metal 4 a slot is an entry of the backend's ID table, as
@@ -13,7 +13,7 @@ slot, or a write racing the release of its range, may not.
 
 The default is RHI-assigned slots: [`Device::createView`](04-textures-and-heaps.md#devicecreateview)
 and [`Device::createSampler`](#devicecreatesampler) allocate a slot, and
-[`Device::destroy`](02-device.md#devicedestroy) releases it through the same deferred path as any
+[`Device::destroy`](02-device-part2.md#devicedestroy) releases it through the same deferred path as any
 resource, so a slot is never reused while unretired work may read it.
 
 Callers that need layout control reserve caller-owned contiguous ranges. Ranges let a material
@@ -35,29 +35,59 @@ hybrid costs nothing when ranges are unused.
 ### `SamplerDesc`
 ```cpp
 enum class SamplerFilter : uint8_t { Nearest, Linear };
-enum class SamplerAddress : uint8_t { Repeat, MirrorRepeat, ClampToEdge };
+enum class SamplerAddress : uint8_t { Repeat, MirrorRepeat, ClampToEdge, ClampToBorder };
+enum class SamplerBorder : uint8_t { TransparentBlack, OpaqueBlack, OpaqueWhite };  // since 1.1.0
 struct SamplerDesc {
-    SamplerFilter filter = SamplerFilter::Linear;      // minification and magnification
+    SamplerFilter filter = SamplerFilter::Linear;      // minification; magnification: see magFilter
     SamplerFilter mipFilter = SamplerFilter::Linear;   // between mip levels
-    SamplerAddress address = SamplerAddress::Repeat;   // every axis
+    SamplerAddress address = SamplerAddress::Repeat;   // the first axis; the others: see addressV
     uint32_t maxAnisotropy = 1;                        // 1 disables anisotropic filtering
     bool compareEnable = false;                        // true: a comparison sampler
     CompareOp compare = CompareOp::LessOrEqual;        // used only when compareEnable
     std::string_view label;                            // empty: a rojorhi.-prefixed default
+    std::optional<SamplerFilter> magFilter;            // magnification; empty: filter
+    std::optional<SamplerAddress> addressV, addressW;  // second and third axes; empty: address
+    float lodBias = 0.0f;                              // added to the computed level of detail
+    float minLod = 0.0f, maxLod = 1000.0f;             // level clamp; 1,000 or more: no upper clamp
+    SamplerBorder border = SamplerBorder::TransparentBlack;  // read by ClampToBorder axes
 };
 ```
 `CompareOp` is the one comparison enum of the interface, defined in
 [pipelines](06-pipelines.md#compareop); `compare` applies only when `compareEnable` is true.
 `LessOrEqual` is the shadow comparison for a conventional depth buffer and `GreaterOrEqual` its
 reversed-depth counterpart. A comparison sampler is fetched only for depth comparisons.
+
+`ClampToBorder`, `SamplerBorder` and the six members after `label` are since 1.1.0, and each
+defaults to the sampler 1.0 created: a `SamplerDesc` written against 1.0 creates the same sampler.
+An empty `magFilter` takes `filter`, and an empty `addressV` or `addressW` takes `address`; the
+members are optional and not defaulted, so that setting `filter` or `address` alone still sets
+every filter or every axis. `lodBias` is added to the level of detail a fetch computes, before the
+clamp to `[minLod, maxLod]`; level 0 is the largest mip. Whether that is the view's first mip or
+the texture's is *unverified* on Metal 4 and D3D12 until a conformance case samples a view that
+starts at mip 1; Vulkan counts from the view's. A `maxLod` of 1,000 or more is no upper clamp, each
+API's own spelling of it. A coordinate outside `[0, 1]` on a `ClampToBorder` axis reads
+`border`: all zeros, opaque black or opaque white, Metal's whole set and so the interface's.
+`border` is ignored when no axis is `ClampToBorder`. A border has no custom color in this version.
+
 #### Valid usage
 - `VU-rojo-texture-0029` `maxAnisotropy` is between 1 and 16 inclusive.
 - `VU-rojo-texture-0030` When `maxAnisotropy` is greater than 1, `filter` and `mipFilter` are
   `Linear`.
+- `VU-rojo-texture-0043` When `maxAnisotropy` is greater than 1, `magFilter` is empty or `Linear`.
+- `VU-rojo-texture-0044` `minLod` is at least 0 and at most `maxLod`.
+- `VU-rojo-texture-0045` `lodBias` lies in `[-15, 15]`.
+
+`VU-rojo-texture-0045` is narrower than Metal's and D3D12's range, `[-16, 15.99]`, because Vulkan
+makes the largest bias a device limit, `maxSamplerLodBias`, which the Vulkan floor requires at 15
+(ADR 0050).
+
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Descriptor | `MTL::SamplerDescriptor` with `setMinFilter`, `setMagFilter`, `setMipFilter`, `setSAddressMode`, `setTAddressMode`, `setRAddressMode`, `setMaxAnisotropy`, `setCompareFunction` and `setSupportArgumentBuffers(true)` | `D3D12_SAMPLER_DESC` with a `D3D12_FILTER`, including comparison and anisotropic variants, `D3D12_TEXTURE_ADDRESS_MODE` and `ComparisonFunc` | `VkSamplerCreateInfo` with `compareEnable` and `compareOp` |
+| Magnification and axes | `setMagFilter`; `setTAddressMode`, `setRAddressMode` | the `MIN_*_MAG_*_MIP_*` member of `D3D12_FILTER`; `AddressV`, `AddressW` | `magFilter`; `addressModeV`, `addressModeW` |
+| Level of detail | `setLodBias` (macOS 26, the floor), `setLodMinClamp`, `setLodMaxClamp`; *unverified* on a sampler with `setSupportArgumentBuffers(true)`, as the border is, until the conformance cases run | `MipLODBias`, `MinLOD`, `MaxLOD`, with `D3D12_FLOAT32_MAX` for no upper clamp | `mipLodBias`, `minLod`, `maxLod`, with `VK_LOD_CLAMP_NONE` |
+| Border | `MTL::SamplerAddressModeClampToBorderColor` with `setBorderColor`, at GPU family Apple7 | `D3D12_TEXTURE_ADDRESS_MODE_BORDER` with `BorderColor` 0, 0, 0, 0; 0, 0, 0, 1; or 1, 1, 1, 1 | `VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER` with the three `VK_BORDER_COLOR_FLOAT_*` colors |
 | Cost | native | native | native |
 
 ### `SamplerIndex`
@@ -74,15 +104,15 @@ or released slot; these shader-side requirements are stated with
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Fetch | sampler `MTL::ResourceID` loaded from the hidden sampler ID table | `SamplerDescriptorHeap[index]` | sampler descriptor heap index |
-| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | sampler heap size of `VK_EXT_descriptor_heap` (value unverified) |
+| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured (ADR 0050) |
 | Cost | cheap: one extra 8-byte load | native | native |
 
 ### `Device::createSampler`
 ```cpp
-Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc);
+Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc) noexcept;
 ```
 Allocates an RHI-assigned slot in the sampler heap and writes the sampler into it. The sampler
-takes effect for work submitted after the call; [`Device::destroy`](02-device.md#devicedestroy)
+takes effect for work submitted after the call; [`Device::destroy`](02-device-part2.md#devicedestroy)
 releases the slot through the deferred path. A full sampler heap is an error result.
 #### Valid usage
 - None.
@@ -114,7 +144,7 @@ index or sampler index a shader fetches, so a range is indexable by offset in sh
 
 ### `Device::reserveViews`
 ```cpp
-Result<IndexRange> Device::reserveViews(uint32_t count);
+Result<IndexRange> Device::reserveViews(uint32_t count) noexcept;
 ```
 Reserves `count` contiguous slots in the view heap, returned with `Kind::Views`. The slots hold no
 view until [`Device::writeView`](#devicewriteview) writes one. No contiguous run of `count` free
@@ -130,7 +160,7 @@ slots is an error result. The call is free-threaded.
 ### `Device::writeView`
 ```cpp
 void Device::writeView(IndexRange range, uint32_t index, Texture texture,
-                       const TextureViewDesc& desc);
+                       const TextureViewDesc& desc) noexcept;
 ```
 Writes a view of `texture` into slot `range.base + index`, replacing any view there. The write
 takes effect for work submitted after the call. A native refusal to create the view is fatal. The
@@ -154,7 +184,7 @@ invisible to the CPU, and RojoRHI takes no per-slot lock.
 
 ### `Device::reserveSamplers`
 ```cpp
-Result<IndexRange> Device::reserveSamplers(uint32_t count);
+Result<IndexRange> Device::reserveSamplers(uint32_t count) noexcept;
 ```
 Reserves `count` contiguous slots in the sampler heap, returned with `Kind::Samplers`. The slots
 hold no sampler until [`Device::writeSampler`](#devicewritesampler) writes one. No contiguous run
@@ -169,7 +199,7 @@ of `count` free slots is an error result. The call is free-threaded.
 
 ### `Device::writeSampler`
 ```cpp
-void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc);
+void Device::writeSampler(IndexRange range, uint32_t index, const SamplerDesc& desc) noexcept;
 ```
 Writes a sampler into slot `range.base + index`, replacing any sampler there. The write takes
 effect for work submitted after the call. A native refusal to create the sampler is fatal. The
@@ -189,7 +219,7 @@ diagnoses.
 
 ### `Device::release`
 ```cpp
-void Device::release(IndexRange range);
+void Device::release(IndexRange range) noexcept;
 ```
 Releases a caller-owned range, deferred like `Device::destroy`: its slots and the views or
 samplers in them return to the heap once the last frame that could have read them has retired.

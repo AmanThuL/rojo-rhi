@@ -11,8 +11,11 @@
 #include "Core/Label.h"
 #include "Core/Swapchains.h"
 #include "Core/Tracker/Tracker.h"
+#include "Core/Upscalers.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -37,6 +40,30 @@ namespace rojoRHI::core {
                 hook(context, native);
             }
         }
+
+        // Empty, or 36 characters: hexadecimal digits in groups of 8, 4, 4, 4 and 12 joined by hyphens.
+        [[maybe_unused]] bool isApplicationId(std::string_view id)
+        {
+            if (id.empty())
+            {
+                return true;
+            }
+            if (id.size() != 36)
+            {
+                return false;
+            }
+            for (size_t i = 0; i < id.size(); ++i)
+            {
+                const char c = id[i];
+                const bool hyphen = i == 8 || i == 13 || i == 18 || i == 23;
+                const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (hyphen ? c != '-' : !hex)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
     } // namespace
 
     Result<void> validateDeviceDesc([[maybe_unused]] const DeviceDesc& desc)
@@ -48,6 +75,14 @@ namespace rojoRHI::core {
         }
 #endif
         ROJORHI_VU(desc.framesInFlight == 2 || desc.framesInFlight == 3, "VU-rojo-device-0001", "framesInFlight is {}, not 2 or 3", desc.framesInFlight);
+        ROJORHI_VU(
+            isApplicationId(desc.applicationId),
+            "VU-rojo-device-0011",
+            "applicationId \"{}\" is neither empty nor a GUID of 8, 4, 4, 4 and 12 hexadecimal digits joined by hyphens",
+            desc.applicationId
+        );
+        // A backend's creation may reach XeSS, as D3D12's probe does.
+        checkXessThread("createDevice");
         return {};
     }
 
@@ -67,8 +102,8 @@ namespace rojoRHI::core {
               PoolCapacity{ poolCapacity }
           ),
           m_framesInFlight(desc.framesInFlight), m_validation(desc.validation), m_timesScopes(desc.scopeTimings),
-          m_marksScopes(desc.debugMarkers || desc.enableCapture), m_label(resolveLabel(desc.label, "rojorhi.device.unnamed")), m_scopes(desc.framesInFlight),
-          m_arena(desc.framesInFlight)
+          m_marksScopes(desc.debugMarkers || desc.enableCapture), m_recordsPipelines(desc.pipelineCacheData),
+          m_label(resolveLabel(desc.label, "rojorhi.device.unnamed")), m_scopes(desc.framesInFlight), m_arena(desc.framesInFlight)
     {
         std::get<HandlePool<Buffer, BufferRecord>>(m_pools).countInto(&m_counts.nativeCreateCalls, &m_counts.gpuAllocations);
         std::get<HandlePool<Texture, TextureRecord>>(m_pools).countInto(&m_counts.nativeCreateCalls, &m_counts.gpuAllocations);
@@ -107,6 +142,10 @@ namespace rojoRHI::core {
             forEachPool([&](auto& pool) {
                 const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
                 pool.retire(retired, [&](auto& record) {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
+                    {
+                        noteUpscalerReleased(record, "beginFrame's release of an XeSS upscaler");
+                    }
                     if (hook != nullptr)
                     {
                         hook(m_hooks.context, record);
@@ -124,6 +163,9 @@ namespace rojoRHI::core {
                                           m_samplers.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
             DeviceCounts::add(m_counts.deferredRetired, heapReleases);
             DeviceCounts::add(m_counts.nativeCreateCalls, heapReleases);
+#ifndef NDEBUG
+            forgetRetiredFences(retired);
+#endif
             const uint32_t slot = static_cast<uint32_t>(frame % m_framesInFlight);
             // The slot's scopes leave the arena pages their labels live in before the rewind makes the pages claimable,
             // and the backend reads their timestamps while the labels are still valid.
@@ -203,6 +245,10 @@ namespace rojoRHI::core {
         forEachPool([&](auto& pool) {
             const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
             pool.drain([&](auto& record) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
+                {
+                    noteUpscalerReleased(record, "destroyDevice's release of an XeSS upscaler");
+                }
                 if (hook != nullptr)
                 {
                     hook(m_hooks.context, record);
@@ -414,6 +460,7 @@ namespace rojoRHI::core {
         return m_arena;
     }
 
+#ifndef NDEBUG
     void DeviceCore::noteListAcquired()
     {
         ++m_unsubmittedLists;
@@ -423,6 +470,38 @@ namespace rojoRHI::core {
     {
         --m_unsubmittedLists;
     }
+
+    void DeviceCore::forgetFenceAtRetire(Fence fence)
+    {
+        if (m_validation)
+        {
+            const std::lock_guard held(m_forgottenMutex);
+            m_forgottenFences.push_back(ForgottenFence{ fence, releaseFrame() });
+        }
+    }
+
+    void DeviceCore::forgetRetiredFences(uint64_t retired)
+    {
+        // Only `beginFrame` calls it, with no pool lock held: the tracker's lock is never taken under a pool's.
+        std::vector<Fence> forget;
+        {
+            const std::lock_guard held(m_forgottenMutex);
+            std::erase_if(m_forgottenFences, [&](const ForgottenFence& entry) {
+                // A wait or query that observes does so before it drops its pin, so a fence with none has observed.
+                if (entry.frame > retired || pool<Fence>().pinCount(HandlePool<Fence, FenceRecord>::slotIndex(entry.fence)) != 0)
+                {
+                    return false;
+                }
+                forget.push_back(entry.fence);
+                return true;
+            });
+        }
+        for (const Fence fence : forget)
+        {
+            forgetFence(*this, fence);
+        }
+    }
+#endif
 
     uint32_t DeviceCore::framesInFlight() const
     {
@@ -442,6 +521,11 @@ namespace rojoRHI::core {
     bool DeviceCore::marksScopes() const
     {
         return m_marksScopes;
+    }
+
+    bool DeviceCore::recordsPipelines() const
+    {
+        return m_recordsPipelines;
     }
 
     Tracker& DeviceCore::tracker()

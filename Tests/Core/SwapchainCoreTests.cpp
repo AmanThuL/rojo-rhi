@@ -40,7 +40,7 @@ namespace {
 
 TEST_CASE("a swapchain's record keeps its description with every image available", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain swapchain = *device.createSwapchain(
         SwapchainDesc{ .nativeSurface = &g_surfaces[0],
                        .format = Format::RGBA16Float,
@@ -66,7 +66,7 @@ TEST_CASE("a swapchain's record keeps its description with every image available
 
 TEST_CASE("an unlabelled swapchain takes the default label", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     const Swapchain swapchain = makeSwapchain(device, 3, "");
     CHECK(core::coreOf(swapchain).label == "rojorhi.swapchain.unnamed");
     destroyDevice(device);
@@ -74,7 +74,7 @@ TEST_CASE("an unlabelled swapchain takes the default label", "[core]")
 
 TEST_CASE("an acquired image is a RenderTarget texture record labelled after the swapchain", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -96,7 +96,7 @@ TEST_CASE("an acquired image is a RenderTarget texture record labelled after the
 
 TEST_CASE("acquire hands the images out in order and wraps", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device, 3);
     for (const uint32_t expected : { 0u, 1u, 2u, 0u, 1u })
     {
@@ -111,7 +111,7 @@ TEST_CASE("acquire hands the images out in order and wraps", "[core]")
 
 TEST_CASE("present makes the image available and its handle stale", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -125,7 +125,7 @@ TEST_CASE("present makes the image available and its handle stale", "[core]")
 
 TEST_CASE("destroying a swapchain releases the image it holds", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -137,7 +137,7 @@ TEST_CASE("destroying a swapchain releases the image it holds", "[core]")
 
 TEST_CASE("resize changes the extent the next image has", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     swapchain.resize({ 320, 200 });
     device.beginFrame();
@@ -153,7 +153,7 @@ TEST_CASE("resize changes the extent the next image has", "[core]")
 
 TEST_CASE("an image acquired again after a present is a different texture of the same swapchain", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device, 2);
     acquireAndPresent(device, swapchain);
     acquireAndPresent(device, swapchain);
@@ -164,7 +164,7 @@ TEST_CASE("an image acquired again after a present is a different texture of the
 
 TEST_CASE("an acquired image's texture carries the backend's payload from its allocation", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     int payload = 0;
     device.beginFrame();
@@ -177,7 +177,7 @@ TEST_CASE("an acquired image's texture carries the backend's payload from its al
 
 TEST_CASE("checkAcquireImage refuses no valid acquire and leaves the swapchain unchanged", "[core]")
 {
-    Device device = *createDevice();
+    Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     acquireAndPresent(device, swapchain);
     device.beginFrame();
@@ -201,7 +201,7 @@ TEST_CASE("checkAcquireImage refuses no valid acquire and leaves the swapchain u
 TEST_CASE("VU-rojo-present-0002 a surface the backend's predicate rejects creates a swapchain", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0002", [] {
-        Device device = *createDevice();
+        Device device = *createDevice({ .pipelineCacheData = false });
         core::coreOf(device).setSurfaceCheck([](const void*) { return false; });
         (void)makeSwapchain(device);
     });

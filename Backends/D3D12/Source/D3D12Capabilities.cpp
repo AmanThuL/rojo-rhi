@@ -147,8 +147,8 @@ namespace rojoRHI::d3d12 {
 
         // Nothing past the floor is reported until the backend implements it. Placement sparse needs tiled-resources
         // tier 2: an unmapped tile then reads as zero and discards writes, which tier 1 leaves undefined, and no mip of
-        // at least one tile is packed into the tail. FSR is listed when the FidelityFX runtime loaded beside the
-        // executable and offers a provider for the device.
+        // at least one tile is packed into the tail. Each upscaler is listed when its runtime loaded beside the
+        // executable and takes the device.
         Capabilities& capabilities = impl.core.capabilities();
         capabilities.adapterName = impl.adapterName;
         capabilities.floorName = impl.floorName;
@@ -159,7 +159,7 @@ namespace rojoRHI::d3d12 {
         capabilities.meshTasksIndirect = true;
         // Tier 1 rasterizes every pixel a triangle touches, overestimating by up to half a pixel; chapter 02 states it.
         capabilities.conservativeRaster = impl.features.conservativeRasterTier >= static_cast<uint32_t>(D3D12_CONSERVATIVE_RASTERIZATION_TIER_1);
-        capabilities.upscalers = listedUpscalers(impl.fsr.fidelityFx, *device);
+        capabilities.upscalers = listUpscalers(impl);
 
         // A buffer is as large as the adapter's memory, which is shared memory on an adapter with no dedicated memory, and no
         // larger than one resource's virtual address space.

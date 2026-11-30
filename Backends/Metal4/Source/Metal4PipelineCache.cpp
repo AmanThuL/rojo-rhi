@@ -173,10 +173,7 @@ namespace rojoRHI::metal4 {
             archives.push_back(blob.subspan(start, static_cast<size_t>(size)));
             at = start + static_cast<size_t>(size);
         }
-        if (archives.empty())
-        {
-            return std::unexpected("holds no archive");
-        }
+        // A header with no section is the blob of a device that compiled no pipeline: an empty cache.
         return archives;
     }
 
@@ -305,8 +302,11 @@ namespace rojoRHI::metal4 {
         const time_t now = time(nullptr);
         size_t failed = 0;
         std::string first;
-        for (const std::filesystem::directory_entry& entry : entries)
+        // Advanced with `increment(error)`, never `operator++`: the creating entry is `noexcept` (ADR 0054), so a
+        // `filesystem_error` from the walk would end the process, and this cleanup is best effort.
+        for (const std::filesystem::directory_iterator end; !error && entries != end; entries.increment(error))
         {
+            const std::filesystem::directory_entry& entry = *entries;
             const std::string name = entry.path().filename().string();
             struct stat status = {};
             if (!name.starts_with(kFilePrefix) || !name.ends_with(kFileSuffix) || lstat(entry.path().c_str(), &status) != 0 || !S_ISREG(status.st_mode) ||
@@ -322,21 +322,29 @@ namespace rojoRHI::metal4 {
                 }
             }
         }
+        if (error)
+        {
+            ROJORHI_LOG_WARN("the search for abandoned pipeline cache files in \"{}\" stopped: {}", directory.string(), error.message());
+        }
         if (failed != 0)
         {
             ROJORHI_LOG_WARN("{} abandoned pipeline cache file(s) were not removed; the first, {}", failed, first);
         }
     }
 
-    Result<void> PipelineCache::create(MTL::Device* device)
+    Result<void> PipelineCache::create(MTL::Device* device, bool record)
     {
+        if (!record)
+        {
+            return {};
+        }
         MTL4::PipelineDataSetSerializerDescriptor* descriptor = MTL4::PipelineDataSetSerializerDescriptor::alloc()->init();
         descriptor->setConfiguration(MTL4::PipelineDataSetSerializerConfigurationCaptureBinaries);
         m_serializer = device->newPipelineDataSetSerializer(descriptor);
         descriptor->release();
         if (m_serializer == nullptr)
         {
-            return std::unexpected(Error{ ErrorCategory::DriverFailure, "the pipeline data set serializer was not created" });
+            return std::unexpected(Error{ ErrorCategory::OutOfMemory, "the pipeline data set serializer was not created" });
         }
         return {};
     }
@@ -356,6 +364,10 @@ namespace rojoRHI::metal4 {
         if (!archives)
         {
             discard(archives.error());
+            return;
+        }
+        if (archives->empty())
+        {
             return;
         }
         std::vector<MTL4::Archive*> opened;
@@ -486,9 +498,25 @@ namespace rojoRHI::metal4 {
 
     Result<std::vector<std::byte>> PipelineCache::data(MTL::Device* device)
     {
+        // A device that records no pipeline returns zero bytes, which a later device reads as no cache (chapter 06).
+        if (m_serializer == nullptr)
+        {
+            return std::vector<std::byte>{};
+        }
         const AutoreleasePool pool;
         // Exclusive: flushing the serializer while the compiler records a pipeline into it crashes inside Metal.
         const std::unique_lock lock(m_mutex);
+        // An archive an earlier call flushed but could not read is read first, so no blob omits what it held.
+        if (m_unread)
+        {
+            Result<std::vector<std::byte>> unread = m_unread->read();
+            if (!unread)
+            {
+                return std::unexpected(std::move(unread.error()));
+            }
+            m_written.push_back(std::move(*unread));
+            m_unread.reset();
+        }
         Result<TemporaryFile> file = TemporaryFile::create();
         if (!file)
         {
@@ -498,8 +526,9 @@ namespace rojoRHI::metal4 {
         if (!m_serializer->serializeAsArchiveAndFlushToURL(file->url(), &error))
         {
             // Metal refuses a serializer that recorded nothing since its last flush as a compilation failure ("Nothing to
-            // serialize"); the archives written so far then cover every pipeline.
-            if (!m_written.empty() && nothingRecorded(error))
+            // serialize"); the archives written so far then cover every pipeline, and a device that compiled none
+            // returns the header alone.
+            if (nothingRecorded(error))
             {
                 return writeBlob(device, m_written);
             }
@@ -508,6 +537,7 @@ namespace rojoRHI::metal4 {
         Result<std::vector<std::byte>> archive = file->read();
         if (!archive)
         {
+            m_unread.emplace(std::move(*file));
             return std::unexpected(std::move(archive.error()));
         }
         // The serializer now holds nothing of what it wrote, so the blob carries every archive written so far.

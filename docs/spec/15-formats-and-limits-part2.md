@@ -1,10 +1,11 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.0.4
+**API version**: 1.1.0
 
-This part defines the numeric limits every other chapter checks against; formats and format
-capabilities are in [part 1](15-formats-and-limits.md). Notation, cost classes and valid-usage
+This part defines the numeric limits every other chapter checks against; formats are in
+[part 1](15-formats-and-limits.md) and format capabilities in
+[part 3](15-formats-and-limits-part3.md). Notation, cost classes and valid-usage
 identifiers follow [conventions](00-conventions.md). Values marked *unverified* come from vendor
 documentation or research notes and have not been measured on hardware.
 
@@ -47,10 +48,10 @@ identifier; this entry only defines the values.
 
 | Field | Floor | Metal 4 (Apple7+) | D3D12 (FL 12_2) | Vulkan oracle |
 |---|---|---|---|---|
-| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | descriptor-heap size properties of `VK_EXT_descriptor_heap` |
-| `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | sampler-heap size properties of `VK_EXT_descriptor_heap` |
+| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's size: 1,045,552 on the one GPU measured |
+| `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured |
 | `maxRootBlockSize` | 65,536 | bounded by `maxBufferLength` | 65,536, the constant buffer limit kept as the portable cap | bounded by the buffer, read through a device address |
-| `rootAlignment` | 256 | 4, raised to 256 | 256, `D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT` | `minUniformBufferOffsetAlignment`, at most 256 |
+| `rootAlignment` | 256 | 4, raised to 256 | 256, `D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT` | 256; the floor checks that `minUniformBufferOffsetAlignment` is at most 256 |
 | `frameDataAlignment` | 256 | 256 | 256 | 256 |
 | `maxBufferSize` | device | `maxBufferLength` | adapter memory; an `Addr` reaches only `maxAddrOffset` bytes of it | `maxBufferSize` (Vulkan 1.3) |
 | `maxAddrOffset` | 536,870,911 (2^29 − 1) | `maxBufferLength` − 1, per device: an `Addr` is a GPU virtual address and reaches every byte of the largest buffer, and `createDevice` refuses a `maxBufferLength` below 2^32 | 2^29 − 1: an `Addr` is a raw-buffer heap index and a byte offset into that buffer's raw view, and a raw view holds at most 2^27 four-byte elements (`D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP`), 512 MiB | per device, up to 2^64 − 1: a buffer device address |
@@ -63,13 +64,13 @@ identifier; this entry only defines the values.
 | `maxColorBytesPerSample` | 64 | 64, counted with Metal's per-format render-target sizes (*unverified*) | none below 8 targets of 16 bytes | none |
 | `maxSamplerAnisotropy` | 16 | 16 | 16 | `maxSamplerAnisotropy` |
 | `maxStorageClearsPerFrame` | 1,024 | `UINT32_MAX`: a storage clear is a dispatch of the backend's clear kernel and takes no descriptor | 1,024, one frame slot's block of the transient descriptor ring, which only storage clears use | none: `vkCmdClearColorImage` takes no descriptor |
-| `maxDrawIndirectCount` | 65,535 | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | `maxDrawIndirectCount`, at least 65,535 with `multiDrawIndirect` |
+| `maxDrawIndirectCount` | 65,535 | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | `maxDrawIndirectCount`, at least 65,535 with `multiDrawIndirect`, and at most 16,777,216, D3D12's verified count (unverified on Vulkan) |
 | `maxDispatchGroups` | 65,535 | bounded by 32-bit grid counts (*unverified*) | 65,535, `D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION` | `maxComputeWorkGroupCount` |
 | `maxThreadsPerGroup` | 1,024 | `maxThreadsPerThreadgroup`, 1,024 | 1,024 | `maxComputeWorkGroupInvocations` |
 | `maxGroupSize` | 1,024 x 1,024 x 64 | 1,024 per axis from `maxThreadsPerThreadgroup` | 1,024 x 1,024 x 64 | `maxComputeWorkGroupSize` |
 | `maxGroupSharedMemory` | 32,768 | 32,768, `maxThreadgroupMemoryLength` | 32,768 | `maxComputeSharedMemorySize`, at least 16,384, per device |
 | `maxMeshTaskGroups` | 65,535 | *unverified* | 65,535 per dimension of `DispatchMesh` | `maxMeshWorkGroupCount` or `maxTaskWorkGroupCount` |
-| `maxMeshTaskGroupsTotal` | 4,194,304 | *unverified* | 2^22 total groups of `DispatchMesh` | `maxMeshWorkGroupTotalCount` |
+| `maxMeshTaskGroupsTotal` | 4,194,304 | *unverified* | 2^22 total groups of `DispatchMesh` | the smaller of `maxMeshWorkGroupTotalCount` and `maxTaskWorkGroupTotalCount`, each at least 2^22 |
 
 Notes on the floor:
 
