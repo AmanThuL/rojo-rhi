@@ -22,7 +22,17 @@ until the project's owner decides, and is published here with what is known of i
 This page holds the latest judged round of each backend, with every budget it missed.
 
 
-## Metal 4: round 7
+## Metal 4: round 7, at 1.1.0's tree
+
+Metal 4 was last measured at the tree v1.1.0 was cut from, in the round below; 1.2.0 carries no
+Metal 4 round. Its round for 1.2 stopped on 2026-12-05 at the test machine's own check, before
+anything of the release was timed: the check, extended for this round, compared its readings with
+references taken from a run of a different composition, and it needs a new form before the round
+can run. Two changes since 1.1.0 reach code a Metal 4 command list runs in a timed span, both
+in the first allocation from a list's frame-data page: frame data aligned by its offset from the
+page's start, and a check that refuses padding that would end an upload beyond its address's reach
+(the alignment fix of 1.2.0). Their cost is not measured. Metal 4's round for 1.2 is planned for a
+patch release, at that patch's tree.
 
 Measured on 2026-11-30 on an Apple M4 Pro under macOS 27.2.1 (26B131), at the tree v1.1.0 was cut
 from, in two sessions. The seven fixed-cost misses below were not predicted before the round was
@@ -56,33 +66,39 @@ ns above native; it judges nothing:
 Medians of 20 processes an arm on one boot, each binary's two runs averaged; it judges nothing.
 RojoRHI's side of a list rose by about 150 ns in both binaries, and native code's did not.
 
-## Direct3D 12: round 4
+## Direct3D 12: round 5
 
 The Direct3D 12 backend passes the conformance suite on one GPU, an NVIDIA GeForce RTX 3080 Ti on
 driver 621.14; other vendors' GPUs are not tested. Its CPU cost was above the project's budgets
 when last measured, in the round below.
 
-Measured on 2026-11-30 on an NVIDIA GeForce RTX 3080 Ti, driver 621.14, with an Intel Core
-i9-14900K under Windows 11 build 26300, at the tree v1.1.0 was cut from, on the same machine as
-round 3; no figure here is judged against round 3's. Each timed process ran on one logical CPU with
-the processor's clock capped at 5,200 MHz, and every cost judged at one batch size was timed in two
-sessions and read in both. Every miss below was predicted, with its cause, before the round was
-timed, and each came in within its predicted bound.
+Measured on 2026-12-05 and 12-06 on an NVIDIA GeForce RTX 3080 Ti, driver 621.14, with an Intel Core
+i9-14900K under Windows 11 build 26300, at the tree v1.2.0 was cut from, on the same machine as
+round 4. Each timed process ran on one logical CPU with the processor's clock capped at 5,200 MHz,
+and every cost judged at one batch size was timed in two sessions and read in both. A fixed cost
+that misses its budget where 1.1.0's own build met it is read against that build, timed in the check
+that opens each session. One miss was not predicted, a counted indirect draw's fixed cost per
+command list, and 1.2 is published with it stated, by the owner's decision. Every other miss was
+predicted before the round was timed and came in within its predicted bound, and the causes placed
+before timing cover each but 47 ns of an indexed draw's fixed cost.
 
 | Budget | Result | Measured |
 |---|---|---|
-| CPU, per operation | **missed** in 1 of 9 workloads, as predicted | a render pass: 47.36 and 46.89 ns above native in the two sessions against a budget of 35.00 (predicted at most 56), in the scope's bookkeeping, the core's work for a barrier the lowering leaves out and a part that moves with where the executable is loaded; the starting state of a pass, part of this cost in round 3, is gone. A counted indirect draw's cost per draw is not settled: 5.17 ns against 5.00 in one session and 4.39 in the other. Every other workload meets in both sessions, within its spread. The submission meets, judged at 100 a list by its per-call floor: 185.2 and 126.5 ns against 937.4 and 933.2 |
-| CPU, fixed cost per command list | **missed** in 4 of 9 workloads, as predicted | a draw with a root block, 566.2 and 441.6 ns above native against budgets of 416.8 and 419.3 (predicted at most 870), and an indexed draw, 641.1 and 491.7 against 419.3 (at most 870), in the core's list begin and the root constant `drawId` needs; a counted indirect draw, 444.4 and 493.0 against 418.3 and 420.8 (at most 860), in the core's list begin; a render pass, 550.9 and 548.0 against 403.7 and 398.7 (at most 900), in the pass's scope and the pass itself. Every other workload meets in both sessions, a dispatch with a root block included, which round 3 left not settled |
-| GPU time, composed frame | met | the paired difference is +904 ns [418, 1,710], +0.12% |
+| CPU, per operation | **missed** in 1 of 9 workloads, as predicted | a render pass: 45.53 and 44.86 ns above native in the two sessions against a budget of 35.00 (predicted at most 48), in the scope's bookkeeping, the core's work for a barrier and a part that moves with where the executable is loaded. Three costs are not settled, each within its budget in both sessions with the sessions further apart than its spread: a pipeline switch and draw, 5.78 and 4.69 ns against 10.00; a dispatch and a global barrier, 10.39 and 12.78 against 15.83 and 15.35; and a counted indirect draw's cost per draw, 2.22 and 3.78 against 5.00. Every other workload meets in both sessions, within its spread. The submission meets, judged at 100 a list by its per-call floor: 180.5 and 177.2 ns against 936.4 and 937.0 |
+| CPU, fixed cost per command list | **missed** in 4 of 9 workloads, 3 as predicted and 1 not predicted | not predicted: a counted indirect draw, 510.4 and 506.4 ns above native against budgets of 415.8 and 420.9, of which the core's list begin accounts for 81.6 ns. It is the miss 1.1.0 published, and no bound was registered for it this round, because one of its configurations could not be timed in the round's profile, where the processor's clock fell below its floor; 1.2 is published with it stated, by the owner's decision. Predicted, and within their bounds: a draw with a root block, 491.6 and 491.7 against 419.2 and 414.3 (at most 850), and an indexed draw, 491.4 and 590.7 against 414.3 (at most 1,100), in the core's list begin and the root constant `drawId` needs, which leave 47 ns of the indexed draw's 176 above its budget unplaced; a render pass, 453.7 and 453.6 against 398.5 and 398.4 (at most 900), in the pass's scope and the pass itself. Two are not settled, and neither is counted as met: a pipeline switch and draw, 519.4 and 495.4 against 450.5, and a dispatch with a root block, 391.6 and 392.8 against 360.7 and 358.2. Each reads about 100 ns above 1.1.0's own build, timed in the check that opens each session, in both sessions, one tick of the machine's clock, a difference the rule does not resolve. A check of the two changes made since 1.1.0 to what a command list runs once, its opening and its first claim of frame data, timed both versions in an instrumented build and read them the same to about 1 ns. Every other workload meets in both sessions |
+| GPU time, composed frame | met | the paired difference is +284 ns [−236, 1,356], +0.04% |
 | Heap allocations per frame | met | counted as C++ `operator new` calls, not the Metal measure: 0 against 0 in every judged configuration; RojoRHI's own allocations are 0 in every frame |
 | Native calls | met | within the limit in every judged workload |
 | Pipelines and native objects after warm-up | met | none in any configuration |
 
-Two GPU figures outside the composed frame are reported, not judged. 1.0.4 read a dispatch and a
-global barrier 5.49% to 5.81% above native from 100 a list, and a dispatch with a root block at
-100,000 a list +5.32%. This round, with the GPU's clock held at 1,920 MHz and its memory clock at
-9,501 MHz, reads the first +1.24% at 100 a list, +0.25% at 1,000, +0.00% at 10,000 and +0.65% at
-100,000, and the second +0.13%. 1.1's shader-read barrier no longer names constant-buffer access,
-the first figure's cause in 1.0.4; the round does not separate that change from the clock's hold.
+GPU figures outside the composed frame are reported, not judged, and each is read in one session.
+This round reads a dispatch and a global barrier +20.00%, +4.76%, +1.24%, +0.13%, +0.29% and +0.06%
+above native at 1, 10, 100, 1,000, 10,000 and 100,000 a list, the first two one step of the timer; a
+draw with a root block and an indexed draw at 100,000 a list +20.42% and +20.11%, about 78 µs of 465
+µs, with no cause on record; and a kernel of 2^20 threads, each loading through an `Addr` at the
+same base, +87.88%, 29.7 µs of 63.5 µs, where native code reads through a root descriptor with no
+descriptor fetch, the cost the reference states for an `Addr` load on D3D12, not measured at this
+size. The last three read the same in 1.1.0's round, to within one step of the timer, and 1.1.0's
+page did not give them. They are tracked for a future release.
 
 Work on the CPU cost of both backends continues, and each backend's next round replaces its table.

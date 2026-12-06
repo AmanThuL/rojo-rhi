@@ -97,9 +97,9 @@ namespace rojoRHI::test {
         }
 
         // Makes the subresource a copy source when `after` is `D3D12_BARRIER_LAYOUT_COPY_SOURCE`, else waits for the
-        // copy and leaves no access behind. The first waits on every scope for the accesses `before` admits: GPU-based
-        // validation rejects `SYNC_NONE` before a subresource an earlier command list touched, and the layer accepts no
-        // access in a defined layout only with `SYNC_NONE`.
+        // copy and leaves no access behind. The incoming barrier conservatively waits on `SYNC_ALL` for the accesses
+        // `before` admits: `readNativeTexture` records it as the first command in its one-shot readback
+        // `ExecuteCommandLists` call.
         D3D12_TEXTURE_BARRIER layoutBarrier(ID3D12Resource* texture, uint32_t subresource, D3D12_BARRIER_LAYOUT before, D3D12_BARRIER_LAYOUT after)
         {
             const bool toCopy = after == D3D12_BARRIER_LAYOUT_COPY_SOURCE;

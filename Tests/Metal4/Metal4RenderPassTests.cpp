@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string>
 #include <vector>
@@ -547,6 +548,40 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
         }
     }
     CHECK(kit.readTexture(read, TextureRegion{ .extent = { 16, 16, 1 } }, Format::RGBA8Unorm) == expected);
+}
+
+TEST_CASE("an RGB9E5Float target stores the shared exponent with an R|G|B write mask", "[metal4]")
+{
+    test::GpuKit kit;
+    constexpr Format kFormat = Format::RGB9E5Float;
+    // Chapter 15: RGB9E5Float is rendered to on Metal 4, so a missing capability fails the case.
+    REQUIRE(kit.device.formatCapabilities(kFormat).colorAttachment);
+    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const std::array targets{ ColorTarget{ .format = kFormat, .writeMask = ColorWriteMask::R | ColorWriteMask::G | ColorWriteMask::B } };
+    const Result<Pipeline> pipeline = kit.device.createPipeline(
+        GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.sharedexponent" }
+    );
+    REQUIRE(pipeline.has_value());
+    const Texture target = makeTexture(kit.device, kFormat);
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+    CommandList list = kit.list(QueueType::Graphics, "test.sharedexponent");
+    test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+    list.beginRenderPass(passOf(colors));
+    list.setPipeline(*pipeline);
+    list.setViewport(Viewport{ .width = 16.0f, .height = 16.0f });
+    list.setScissor(Rect2D{ 0, 0, 16, 16 });
+    list.draw(3);
+    list.endRenderPass();
+    test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+    kit.run(std::array{ list });
+
+    const std::vector<std::byte> bytes = kit.readTexture(target, TextureRegion{ .offset = { 8, 8, 0 }, .extent = { 1, 1, 1 } }, kFormat);
+    uint32_t texel = 0;
+    REQUIRE(bytes.size() == sizeof(texel));
+    std::memcpy(&texel, bytes.data(), sizeof(texel));
+    // fsMain writes (0.25, 0.5, 0.75). Exponent 15 gives a step of 2^(15 - 24), so the mantissas are 128, 256 and 384.
+    // The packed word is (15 << 27) | (384 << 18) | (256 << 9) | 128.
+    CHECK(texel == 0x7E02'0080u);
 }
 
 TEST_CASE("the descriptor takes each pass's attachment values though it is set only where they change", "[metal4]")

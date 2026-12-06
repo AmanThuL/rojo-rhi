@@ -22,7 +22,7 @@ namespace rojoRHI::core {
         uint64_t encodersOpened = 0; // Native encoders on Metal 4; render passes begun elsewhere. Counted by the backend.
     };
 
-    // Incremented and read relaxed from any thread, so a snapshot takes no lock. The handle pools add to the creation counts
+    // Updated and read relaxed from any thread, so a snapshot takes no lock. The handle pools add to the creation counts
     // as they issue records.
     struct DeviceCounts
     {
@@ -49,6 +49,12 @@ namespace rojoRHI::core {
         static void add(std::atomic<uint64_t>& counter, uint64_t by = 1)
         {
             counter.fetch_add(by, std::memory_order_relaxed);
+        }
+
+        // A caller may only undo its own additions, up to the amount it added.
+        static void remove(std::atomic<uint64_t>& counter, uint64_t by = 1)
+        {
+            counter.fetch_sub(by, std::memory_order_relaxed);
         }
 
         static uint64_t read(const std::atomic<uint64_t>& counter)

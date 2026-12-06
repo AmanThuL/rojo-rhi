@@ -13,6 +13,7 @@
 #include "Metal4Formats.h"
 #include "Metal4Sparse.h"
 #include "Metal4TextureDescriptor.h"
+#include "Support/Backend.h"
 #include "Support/SparseKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -108,6 +109,10 @@ TEST_CASE("the device reports placement sparse and every format it reports spars
     for (uint32_t value = 1; value < core::kFormatCount; ++value)
     {
         const auto format = static_cast<Format>(value);
+        if (!test::formatPending(format).empty())
+        {
+            continue;
+        }
         CAPTURE(value);
         const bool expected = metal4::sparseTileExtent(native, MTL::TextureType2D, metal4::pixelFormat(format)).width != 0;
         CHECK(device.formatCapabilities(format).sparse == expected);

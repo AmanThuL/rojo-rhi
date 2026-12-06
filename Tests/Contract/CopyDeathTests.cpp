@@ -59,6 +59,20 @@ TEST_CASE("VU-rojo-cmd-0035 a layout row pitch is not a multiple of 256", "[cont
     });
 }
 
+TEST_CASE("VU-rojo-cmd-0035 a layout row pitch is too small for a row of BC7Unorm blocks", "[contract][death]")
+{
+    if (const std::string_view pending = test::formatPending(Format::BC7Unorm); !pending.empty())
+    {
+        SKIP(pending);
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0035", [] {
+        PassKit kit;
+        // Seventeen 16-byte blocks need 272 bytes in one row, more than kLayout's 256-byte pitch.
+        const Texture texture = *kit.device.createTexture({ .format = Format::BC7Unorm, .extent = { 68, 4, 1 }, .usage = TextureUsage::Sampled });
+        kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, texture, box(68, 4));
+    });
+}
+
 TEST_CASE("VU-rojo-cmd-0036 a layout has fewer rows per image than the region", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0036", [] {
@@ -99,6 +113,19 @@ TEST_CASE("VU-rojo-cmd-0040 a block-compressed region cuts a block", "[contract]
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0040", [] {
         PassKit kit;
         kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.texture(Format::BC1Unorm), box(6, 8));
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0040 a BC7Unorm region starts inside a block", "[contract][death]")
+{
+    if (const std::string_view pending = test::formatPending(Format::BC7Unorm); !pending.empty())
+    {
+        SKIP(pending);
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0040", [] {
+        PassKit kit;
+        const TextureRegion region{ .offset = { 2, 0, 0 }, .extent = { 4, 4, 1 } };
+        kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.texture(Format::BC7Unorm), region);
     });
 }
 
@@ -291,17 +318,19 @@ TEST_CASE("VU-rojo-cmd-0065 copyTextureToBuffer writes past the end of the buffe
 
 TEST_CASE("VU-rojo-cmd-0066 copyBufferToTexture writes a multisampled texture", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0066", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0066", [samples] {
         PassKit kit;
-        kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.target(Format::RGBA8Unorm, 4), box(16, 16));
+        kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.target(Format::RGBA8Unorm, samples), box(16, 16));
     });
 }
 
 TEST_CASE("VU-rojo-cmd-0068 copyTextureToBuffer reads a multisampled texture", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0068", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0068", [samples] {
         PassKit kit;
-        kit.list.copyTextureToBuffer(kit.target(Format::RGBA8Unorm, 4), box(16, 16), kit.buffer(BufferUsage::None, kBig), kLayout);
+        kit.list.copyTextureToBuffer(kit.target(Format::RGBA8Unorm, samples), box(16, 16), kit.buffer(BufferUsage::None, kBig), kLayout);
     });
 }
 
@@ -339,9 +368,10 @@ TEST_CASE("VU-rojo-cmd-0043 copyBuffer writes past the end of the destination", 
 
 TEST_CASE("VU-rojo-cmd-0053 copyTexture copies between multisampled textures", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0053", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0053", [samples] {
         PassKit kit;
-        kit.list.copyTexture(kit.target(Format::RGBA8Unorm, 4), box(16, 16), kit.target(Format::RGBA8Unorm, 4), box(16, 16));
+        kit.list.copyTexture(kit.target(Format::RGBA8Unorm, samples), box(16, 16), kit.target(Format::RGBA8Unorm, samples), box(16, 16));
     });
 }
 

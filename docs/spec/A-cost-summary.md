@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -73,7 +73,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`TextureType`](04-textures-and-heaps.md#texturetype) | 04 | native | native | native | none |
 | [`TextureUsage`](04-textures-and-heaps.md#textureusage) | 04 | native | native | native | none |
 | [`TextureDesc`](04-textures-and-heaps.md#texturedesc) | 04 | native | native | native | `placementSparse` |
-| [`TextureData`](04-textures-and-heaps.md#texturedata) | 04 | native | cheap | native | none |
+| [`TextureData`](04-textures-and-heaps.md#texturedata) | 04 | native | cheap | cheap | none |
 | [`SubresourceRange`](04-textures-and-heaps.md#subresourcerange) | 04 | native | native | native | none |
 | [`Device::createTexture`](04-textures-and-heaps.md#devicecreatetexture) | 04 | native | native | native | none |
 | [`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc) | 04 | native | native | native | none |
@@ -96,12 +96,6 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`rojoRHI::load`](05-shader-abi-part2.md#rojorhiload) | 05 | native | costly | native | none |
 | [`rojoRHI::store`](05-shader-abi-part2.md#rojorhistore) | 05 | native | costly | native | none |
 | [`rojoRHI::atomicAdd`](05-shader-abi-part5.md#rojorhiatomicadd) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicMin`](05-shader-abi-part5.md#rojorhiatomicmin) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicMax`](05-shader-abi-part5.md#rojorhiatomicmax) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicAnd`](05-shader-abi-part5.md#rojorhiatomicand) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicOr`](05-shader-abi-part5.md#rojorhiatomicor) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicExchange`](05-shader-abi-part5.md#rojorhiatomicexchange) | 05 | native | costly | native | none |
-| [`rojoRHI::atomicCompareExchangeWeak`](05-shader-abi-part5.md#rojorhiatomiccompareexchangeweak) | 05 | native | costly | native | none |
 | [`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture) | 05 | cheap | native | native | none |
 | [`rojoRHI::wTexture`](05-shader-abi-part2.md#rojorhiwtexture) | 05 | cheap | native | native | none |
 | [`rojoRHI::readSample`](05-shader-abi-part2.md#rojorhireadsample) | 05 | native | native | native | none |
@@ -153,7 +147,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`CommandList::copyBuffer`](07-command-recording-part3.md#commandlistcopybuffer) | 07 | native | native | native | none |
 | [`CommandList::copyBufferToTexture`](07-command-recording-part3.md#commandlistcopybuffertotexture) | 07 | native | native | native | none |
 | [`CommandList::copyTextureToBuffer`](07-command-recording-part3.md#commandlistcopytexturetobuffer) | 07 | native | native | native | none |
-| [`CommandList::copyTexture`](07-command-recording-part3.md#commandlistcopytexture) | 07 | native | native | native | none |
+| [`CommandList::copyTexture`](07-command-recording-part3.md#commandlistcopytexture) | 07 | native | native | cheap | none |
 | [`CommandList::fillBuffer`](07-command-recording-part3.md#commandlistfillbuffer) | 07 | cheap | costly | native | none |
 | [`ClearValue`](07-command-recording-part3.md#clearvalue) | 07 | native | native | native | none |
 | [`CommandList::clearTexture`](07-command-recording-part3.md#commandlistcleartexture) | 07 | costly | costly | native | none |
@@ -180,6 +174,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Device::wait`](10-queues-and-frames.md#devicewait) | 10 | native | native | native | none |
 | [`ColorSpace`](11-presentation.md#colorspace) | 11 | native | native | native | none |
 | [`PresentMode`](11-presentation.md#presentmode) | 11 | native | native | native | none |
+| [`WindowSystem`](11-presentation.md#windowsystem) | 11 | native | native | native | none |
 | [`SwapchainDesc`](11-presentation.md#swapchaindesc) | 11 | cheap | native | cheap | none |
 | [`Device::createSwapchain`](11-presentation.md#devicecreateswapchain) | 11 | native | native | native | none |
 | [`Swapchain::resize`](11-presentation.md#swapchainresize) | 11 | native | native | native | none |

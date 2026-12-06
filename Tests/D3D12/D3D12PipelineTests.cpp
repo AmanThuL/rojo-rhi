@@ -249,6 +249,18 @@ TEST_CASE("colour targets map to RTVFormats in order and an sRGB target keeps it
     destroyDevice(device);
 }
 
+TEST_CASE("the blend description enables the shared exponent write for RGB9E5Float", "[d3d12]")
+{
+    constexpr ColorWriteMask kRgb = ColorWriteMask::R | ColorWriteMask::G | ColorWriteMask::B;
+    constexpr std::array targets = {
+        ColorTarget{ .format = Format::RGB9E5Float, .writeMask = kRgb },
+        ColorTarget{ .format = Format::RGBA8Unorm, .writeMask = kRgb },
+    };
+    const D3D12_BLEND_DESC blend = d3d12::blendDesc(targets);
+    CHECK(blend.RenderTarget[0].RenderTargetWriteMask == D3D12_COLOR_WRITE_ENABLE_ALL);
+    CHECK(blend.RenderTarget[1].RenderTargetWriteMask == (D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_GREEN | D3D12_COLOR_WRITE_ENABLE_BLUE));
+}
+
 TEST_CASE("a D32Float pipeline's DSVFormat is D32_FLOAT and a D32FloatS8 pipeline's D32_FLOAT_S8X24_UINT", "[d3d12]")
 {
     Device device = makeDevice();

@@ -60,8 +60,14 @@ TEST_CASE("a render pass takes a mip and a layer of an attachment texture", "[co
 TEST_CASE("a multisampled attachment resolves into a single-sample texture", "[contract]")
 {
     PassKit kit;
+    const uint32_t samples = test::smallestMultisampledCount(kit.device, Format::RGBA8Unorm, ~0u, /*requireResolve=*/true);
+    if (samples == 0)
+    {
+        kit.finish();
+        SKIP("the device does not support multisample resolve for RGBA8Unorm");
+    }
     const std::array<ColorAttachment, 1> colors{ ColorAttachment{
-        .texture = kit.target(Format::RGBA8Unorm, 4), .store = StoreOp::DontCare, .resolve = kit.target() } };
+        .texture = kit.target(Format::RGBA8Unorm, samples), .store = StoreOp::DontCare, .resolve = kit.target() } };
     kit.list.beginRenderPass(test::fullPass(colors));
     kit.list.endRenderPass();
     kit.finish();
@@ -126,12 +132,19 @@ TEST_CASE("scopes are valid on every queue type", "[contract]")
 TEST_CASE("a graphics pipeline binds inside a pass that matches it", "[contract]")
 {
     PassKit kit;
-    const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA16Float, 4) } };
+    const uint32_t depthCounts = kit.device.formatCapabilities(Format::D32Float).sampleCounts;
+    const uint32_t samples = test::smallestMultisampledCount(kit.device, Format::RGBA16Float, depthCounts);
+    if (samples == 0)
+    {
+        kit.finish();
+        SKIP("the device reports no common multisampled count for RGBA16Float and D32Float");
+    }
+    const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA16Float, samples) } };
     constexpr std::array<Format, 1> formats = { Format::RGBA16Float };
     RenderPassDesc desc = test::fullPass(colors);
-    desc.depth = { .texture = kit.depthTarget(Format::D32Float, 4) };
+    desc.depth = { .texture = kit.depthTarget(Format::D32Float, samples) };
     kit.list.beginRenderPass(desc);
-    kit.list.setPipeline(kit.graphics(formats, Format::D32Float, 4));
+    kit.list.setPipeline(kit.graphics(formats, Format::D32Float, samples));
     kit.list.endRenderPass();
     kit.finish();
 }
@@ -237,9 +250,24 @@ TEST_CASE("a depth bias is set while the bound pipeline has depth bias", "[contr
 TEST_CASE("a list records a second pass after the first ends", "[contract]")
 {
     PassKit kit;
+    const Texture target = kit.target();
+    // As beginSimplePass does, so the tracker sees the attachment in its layout on every backend.
+    test::transition(kit.list, target, Layout::Undefined, Layout::ColorAttachment);
+    const std::array colors{ ColorAttachment{ .texture = target } };
+    const std::array barriers{ TextureBarrier{ .texture = target,
+                                               .srcStage = Stage::ColorAttachment,
+                                               .srcAccess = Access::ColorAttachmentWrite,
+                                               .dstStage = Stage::ColorAttachment,
+                                               .dstAccess = Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
+                                               .oldLayout = Layout::ColorAttachment,
+                                               .newLayout = Layout::ColorAttachment } };
     for (int pass = 0; pass < 3; ++pass)
     {
-        kit.beginSimplePass();
+        if (pass != 0)
+        {
+            kit.list.barrier({}, {}, barriers);
+        }
+        kit.list.beginRenderPass(test::fullPass(colors));
         kit.list.setViewport({ .width = 8.0f, .height = 8.0f });
         kit.list.endRenderPass();
     }

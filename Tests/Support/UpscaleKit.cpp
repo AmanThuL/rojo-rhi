@@ -7,6 +7,8 @@
 
 #include "Support/Backend.h"
 
+#include <catch2/catch_test_macros.hpp>
+
 #include <array>
 
 namespace rojoRHI::test {
@@ -18,7 +20,15 @@ namespace rojoRHI::test {
     UpscaleKit::UpscaleKit(QueueType type, const UpscalerDesc& description, bool validation, bool scopeTimings, bool debugMarkers)
         : kit(type, validation, scopeTimings, debugMarkers), desc(description), m_moveTextures(!validation && type == QueueType::Graphics && layoutsAreNative())
     {
-        upscaler = *kit.device.createUpscaler(desc);
+        // The reference lets a device refuse an upscaler, and the case then skips (the testing conventions).
+        Result<Upscaler> created = kit.device.createUpscaler(desc);
+        if (!created)
+        {
+            // The device, its frame and its list end here, as a finished case's would.
+            kit.finish();
+            SKIP("the device refuses the upscaler: " << created.error().message);
+        }
+        upscaler = *created;
         // A new texture is Undefined (chapter 09). The cases that only record an upscale record no barrier, which Metal and the
         // Null backend ignore and a D3D12 upscale does not, since it names the layouts chapter 12 requires to the vendor call.
         params.color = moved(make(desc.color, desc.input, TextureUsage::Sampled), Layout::ShaderRead);
@@ -69,6 +79,6 @@ namespace rojoRHI::test {
         kit.device.queue(kit.type).submit(lists);
         kit.device.endFrame();
         kit.device.beginFrame();
-        kit.list = kit.device.acquireCommandList(kit.type, "kit.list");
+        kit.acquireList();
     }
 } // namespace rojoRHI::test

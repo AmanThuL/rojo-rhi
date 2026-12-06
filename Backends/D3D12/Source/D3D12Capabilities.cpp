@@ -204,6 +204,12 @@ namespace rojoRHI::d3d12 {
         {
             return std::unexpected(table.error());
         }
+        const Result<TextureDimensionTable> dimensions = queryTextureDimensions(device, impl.features.relaxedFormatCasting);
+        if (!dimensions)
+        {
+            return std::unexpected(dimensions.error());
+        }
+        impl.features.textureDimensions = *dimensions;
         impl.core.setFormatTable(*table);
         return {};
     }

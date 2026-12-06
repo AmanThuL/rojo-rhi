@@ -2,14 +2,21 @@
 /// @file SlotAllocatorTests.cpp
 /// @brief Tests the slot allocator behind the view heap: order, capacity, owners and deferred reuse.
 //----------------------------------------------------------------------------------------------------------------------
+#include <rojoRHI/RHI.h>
+
+#include "Core/DeviceCore.h"
+#include "Core/Samplers.h"
 #include "Core/SlotAllocator.h"
+#include "Core/Textures.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI::core;
@@ -341,4 +348,98 @@ TEST_CASE("drain ends a reservation", "[core]")
     CHECK(slots.empty());
     CHECK(slots.state(0) == SlotState::Free);
     CHECK(slots.allocate(4, 1) == 0);
+}
+
+TEST_CASE("abandon returns a newly allocated slot to the free list at once without frame deferral", "[core]")
+{
+    SlotAllocator slots;
+    for (uint32_t i = 0; i + 1 < kCapacity; ++i)
+    {
+        REQUIRE(slots.allocate(kCapacity, i) == i);
+    }
+    const std::optional<uint32_t> last = slots.allocate(kCapacity, 77, nullptr);
+    REQUIRE(last == kCapacity - 1);
+    CHECK_FALSE(slots.allocate(kCapacity, 99).has_value());
+    CHECK(slots.assignedCount() == kCapacity);
+    CHECK(slots.owner(*last) == 77);
+
+    slots.abandon(*last, 77);
+    CHECK(slots.assignedCount() == kCapacity - 1);
+    CHECK(slots.state(*last) == SlotState::Free);
+    CHECK(slots.allocate(kCapacity, 88) == *last);
+    CHECK(slots.owner(*last) == 88);
+
+    // Abandoning a slot schedules no retirement.
+    slots.abandon(*last, 88);
+    Handed handed;
+    CHECK(slots.retire(UINT64_MAX, handed.sink()) == 0);
+    slots.drain(handed.sink());
+    CHECK(handed.payloads.empty());
+
+    // A retired slot reused on a full-but-one allocator also returns to the free list immediately.
+    for (uint32_t i = 0; i < kCapacity; ++i)
+    {
+        REQUIRE(slots.allocate(kCapacity, i) == i);
+    }
+    REQUIRE(slots.release(1, [] { return uint64_t{ 1 }; }) == 1);
+    slots.retire(1);
+    const std::optional<uint32_t> reused = slots.allocate(kCapacity, 55);
+    REQUIRE(reused == 1);
+    CHECK_FALSE(slots.allocate(kCapacity, 56).has_value());
+    slots.abandon(*reused, 55);
+    CHECK(slots.assignedCount() == kCapacity - 1);
+    CHECK(slots.allocate(kCapacity, 57) == 1);
+}
+
+TEST_CASE("abandonView restores the texture view count and frees the slot at once", "[core]")
+{
+    DeviceCore core{ rojoRHI::DeviceDesc{} };
+    core.capabilities().maxViews = 2;
+    const rojoRHI::Texture kept = *addTexture(
+        core, TextureRecord{ .label = "test.kept", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+    );
+    const rojoRHI::Texture solo = *addTexture(
+        core, TextureRecord{ .label = "test.solo", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+    );
+    REQUIRE(addView(core, kept, nullptr).has_value());
+
+    const uint64_t writesBefore = core.counters().descriptorWrites;
+    const uint64_t createsBefore = core.counters().nativeCreateCalls;
+    const rojoRHI::Result<rojoRHI::ViewIndex> view = addView(core, solo, nullptr);
+    REQUIRE(view.has_value());
+    CHECK_FALSE(addView(core, solo, nullptr).has_value());
+    CHECK(core.pool<rojoRHI::Texture>().lookup(solo).record->views == 1);
+
+    abandonView(core, *view);
+    CHECK(core.pool<rojoRHI::Texture>().lookup(solo).record->views == 0);
+    CHECK(core.views().assignedCount() == 1);
+    CHECK(core.counters().descriptorWrites == writesBefore);
+    CHECK(core.counters().nativeCreateCalls == createsBefore + 1);
+    CHECK(addView(core, kept, nullptr) == *view);
+
+    // Destroying the texture is allowed because abandoning its view restored its view count to zero.
+    destroyTexture(core, solo);
+    core.beginDestroy();
+}
+
+TEST_CASE("abandonSampler frees the slot at once and restores the descriptor write count", "[core]")
+{
+    DeviceCore core{ rojoRHI::DeviceDesc{} };
+    core.capabilities().maxSamplers = 2;
+    REQUIRE(addSampler(core, nullptr).has_value());
+
+    const uint64_t writesBefore = core.counters().descriptorWrites;
+    const uint64_t createsBefore = core.counters().nativeCreateCalls;
+    const rojoRHI::Result<rojoRHI::SamplerIndex> sampler = addSampler(core, nullptr);
+    REQUIRE(sampler.has_value());
+    CHECK_FALSE(addSampler(core, nullptr).has_value());
+
+    abandonSampler(core, *sampler);
+    CHECK(core.samplers().assignedCount() == 1);
+    CHECK(core.samplers().state(std::to_underlying(*sampler)) == SlotState::Free);
+    CHECK(core.counters().descriptorWrites == writesBefore);
+    CHECK(core.counters().nativeCreateCalls == createsBefore + 1);
+    CHECK(addSampler(core, nullptr) == *sampler);
+
+    core.beginDestroy();
 }

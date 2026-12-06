@@ -1,0 +1,252 @@
+# Getting Started
+
+**Status**: Accepted
+
+This guide takes a clean clone of RojoRHI to a passing test suite, a running example and a first
+program of your own that links the library. It assumes C++ and a terminal, and nothing about
+RojoRHI. The [README](../../README.md) gives the platform table and the short form of these
+commands; this page is the full path, one platform at a time.
+
+RojoRHI builds one backend per build, chosen when xmake configures:
+
+- `metal4`, the Metal 4 backend, on macOS, where it is the default.
+- `d3d12`, the Direct3D 12 backend, on Windows, is implemented and conformant (T1) on one GPU, an
+  NVIDIA GeForce RTX 3080 Ti on driver 621.14, with its overhead budgets not yet met and other
+  vendors unverified.
+- `null`, a test-only backend that implements the whole interface on any host with no GPU.
+
+## 1. Prerequisites
+
+On every host: [xmake](https://xmake.io), Git, and Python 3 on `PATH` as `python3` or `python`.
+`xmake setup` fetches through Git, and the shader rule packages compiled shaders with Python.
+
+**macOS** on Apple silicon, macOS 26 or later:
+
+- Xcode 26 or later, with the Metal toolchain: `xcrun metal --version` prints a version once it is
+  installed, and `xcodebuild -downloadComponent MetalToolchain` installs it when it is not.
+
+**Windows 11** x64:
+
+- Visual Studio with MSVC and its C++23 support; run every command below from a Visual Studio
+  developer command prompt.
+- The Windows optional feature Graphics Tools, which a Debug build needs, because it turns on the
+  native debug layer; without it device creation fails with `DXGI_ERROR_SDK_COMPONENT_MISSING`.
+  From an elevated prompt:
+  `dism /online /add-capability /capabilityname:Tools.Graphics.DirectX~~~~0.0.1.0`.
+
+The build requires xmake 3.0.5 or newer and refuses older versions. The runs of this guide used
+xmake v3.1.2 on macOS and Windows; CI builds with the latest xmake release.
+
+The device floor of each backend, checked when a device is created, is in
+[the device chapter](../spec/02-device.md); below it creation fails, with no reduced mode.
+
+## 2. Set up and configure
+
+From the root of the clone, fetch the vendored dependencies once, into `ThirdParty/`:
+
+```
+xmake setup
+```
+
+It fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC and FidelityFX on
+Windows; and Slang on x86-64 Linux. On every host it also fetches Dear ImGui, which the ImGui
+adapter builds against.
+
+Then configure a Debug build for one backend. On macOS:
+
+```
+xmake f -m debug -y --rojorhi_backend=metal4
+```
+
+On Windows:
+
+```
+xmake f -m debug -y --rojorhi_backend=d3d12
+```
+
+On any of the three, for the Null backend:
+
+```
+xmake f -m debug -y --rojorhi_backend=null
+```
+
+xmake keeps an option a later `xmake f` leaves out, so name the backend in every configure.
+
+## 3. Build and test
+
+`xmake` builds the library and the ImGui adapter, and `xmake build RojoRHITests` the test
+program. Then run the contract cases, which check the interface's behaviour on the backend you
+configured:
+
+```
+xmake
+xmake build RojoRHITests
+xmake test RojoRHITests/contract
+```
+
+On macOS and Windows, run the conformance cases too. They render and dispatch on the device and
+read the results back:
+
+```
+xmake test RojoRHITests/conformance
+```
+
+The Null backend has no conformance entry. Each build has more entries, among them `death`, which
+checks that misuse stops the program, and `abi`, which checks the shader ABI's shared layouts. On
+macOS every entry runs under Metal's validation layer, `MTL_DEBUG_LAYER=1`, which the entry sets
+itself, and the Metal 4 entries need the Mac's GPU. On Windows the entries run on the GPU by
+default; conformance on hardware is the result that counts, and a run on WARP, the software
+adapter, is not one.
+
+Checks come in tiers. A Debug build checks arguments, handle generations and scope rules, and a
+broken one stops the program with its valid-usage identifier, as `VU-rojo-cmd-0001`. A device
+created with `DeviceDesc::validation` in a Debug build also runs the validation tracker, which
+checks barriers, cross-queue ordering and lifetimes. Release builds leave every check out
+([fundamentals](../spec/01-fundamentals.md)).
+
+## 4. Run an example
+
+The examples build on the Metal 4 and Windows backends and fetch GLFW for their window, so they
+are opt-in. Configure with the option and build; the first build fetches GLFW through xmake's
+package manager. On macOS:
+
+```
+xmake f -m debug -y --rojorhi_backend=metal4 --rojorhi_examples=y
+xmake
+xmake run 02_Triangle
+```
+
+On Windows, the configure is:
+
+```
+xmake f -m debug -y --rojorhi_backend=d3d12 --rojorhi_examples=y
+```
+
+A window opens with one rotating triangle; closing it ends the program. On the macOS run of this
+guide, the build printed a Slang warning, `writable resources in non-void vertex function`, for
+`Triangle.slang`, and a line saying DXIL was skipped because the probe could not load `dxc`;
+neither stopped the build.
+
+[`Examples/02_Triangle`](../../Examples/02_Triangle/main.cpp) is the shortest program that
+presents, and it shows the model the rest of the interface follows:
+
+- **No vertex layout.** The pipeline names a vertex and a fragment entry point of a Slang library
+  and one color format, and nothing about vertices.
+- **The shader pulls its vertices.** Each frame, `CommandList::uploadFrameData` copies the three
+  vertices into the frame's upload memory and returns their `Addr`, and `CommandList::pushRoot`
+  binds a small root block holding that address. In
+  [`Triangle.slang`](../../Examples/02_Triangle/Triangle.slang),
+  `rojoRHI::root<TriangleRoot>()` reads the block and `rojoRHI::load<Vertex>` reads the vertex at
+  `rojoRHI::vertexIndex(ids)`. Neither the C++ nor the shader declares a binding.
+- **A frame is explicit.** `Device::beginFrame` waits for the frame slot to come free, and
+  `Swapchain::acquire` returns the image; when it returns a null texture, the program closes the
+  frame with `Device::endFrame` and skips it. Otherwise one command list moves the image to its
+  attachment layout, clears it, draws and moves it to `Layout::Present`, and `CommandList::end`,
+  `Queue::submit`, `Queue::present` and `Device::endFrame` close the frame.
+- **Barriers are the caller's.** Both layout changes are barriers the program writes. The example
+  creates its device with `DeviceDesc::validation` in Debug builds, so a missing one stops the
+  program with the rule it breaks.
+
+[`Examples/README.md`](../../Examples/README.md) lists the six other examples.
+
+## 5. Use RojoRHI in your own xmake project
+
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.1.0, and commit
+the pin in your project:
+
+```
+git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
+git -C RojoRHI checkout v1.1.0
+git add .gitmodules RojoRHI
+git commit -m "Add RojoRHI v1.1.0"
+```
+
+Fetch RojoRHI's dependencies from inside the submodule. **The `-P .` rule:** xmake takes as the
+project root the outermost directory above the current one that holds an `xmake.lua`. Inside your
+checkout that is your root, not `RojoRHI/`, so a command meant for RojoRHI alone names its root
+with `-P .`; without it, the same command acts on your project instead:
+
+```
+cd RojoRHI
+xmake setup -P .
+cd ..
+```
+
+`xmake setup -P .` fetches into `RojoRHI/ThirdParty/`, where `targets.lua` looks by default; a
+project that keeps its third-party code elsewhere sets the global `rojorhi_thirdparty` to that
+directory before the include.
+
+Your project's `xmake.lua` includes RojoRHI's target file, `RojoRHI/xmake/targets.lua`, and links
+the `RojoRHI` target. It never includes RojoRHI's own root `xmake.lua`, which holds settings for a
+standalone build. On Windows the executable also needs the Agility SDK's runtime beside it, which
+a rule of `targets.lua` copies there from the directory setup filled, as the `if` block below
+shows:
+
+```lua
+set_languages("c++23")
+add_rules("mode.debug", "mode.release")
+includes("RojoRHI/xmake/targets.lua")
+
+target("MyRenderer")
+    set_kind("binary")
+    add_files("Source/*.cpp")
+    add_deps("RojoRHI")
+    if is_config("rojorhi_backend", "d3d12") then
+        add_rules("rojorhi.d3d12_runtime")
+        set_values("rojorhi.thirdparty", path.join(os.scriptdir(), "RojoRHI/ThirdParty"))
+    end
+```
+
+Your code includes the one public header as `<rojoRHI/RHI.h>`. A first `Source/main.cpp` opens a
+device, destroys it and exits:
+
+```cpp
+#include <rojoRHI/RHI.h>
+
+int main()
+{
+    const rojoRHI::Result<rojoRHI::Device> device = rojoRHI::createDevice({});
+    if (!device)
+    {
+        return 1;
+    }
+    rojoRHI::destroyDevice(*device);
+    return 0;
+}
+```
+
+At your project's root, configure with RojoRHI's options, which join your project's configure,
+then build and run. Name the backend: away from macOS the default is `null`. On macOS:
+
+```
+xmake f -m debug -y --rojorhi_backend=metal4
+xmake
+xmake run MyRenderer
+```
+
+On Windows, configure with the backend option of section 2 instead. A plain `xmake` builds
+`MyRenderer` and not RojoRHI's tests. To build and run those from inside the submodule, configure
+it there with `-P .` too, with the Windows backend option on Windows:
+
+```
+cd RojoRHI
+xmake f -m debug -y --rojorhi_backend=metal4 -P .
+xmake test RojoRHITests/contract -P .
+```
+
+To build them from your own project instead, add `add_requires("catch2 3.x")` to its
+`xmake.lua`, which the tests use, and run `xmake build RojoRHITests` at its root.
+
+A CMake project adds RojoRHI from a release tree instead; [the CMake
+guide](cmake-consumer.md) has both forms and its options.
+
+## 6. Where to read next
+
+- [The API reference](../spec/00-conventions.md), entered through its conventions chapter, then
+  [fundamentals](../spec/01-fundamentals.md) for errors, labels, the check tiers and the threading
+  contract.
+- [The shader ABI](../spec/05-shader-abi.md): how a Slang shader reaches its data through the
+  root block, addresses and heap indices.
+- [The cost summary](../spec/A-cost-summary.md): each entry's cost on each backend.
+- [The examples](../../Examples/README.md), in order: `01_HelloCompute` is headless compute,
+  `02_Triangle` the first frame, and each later one adds one part of the interface.

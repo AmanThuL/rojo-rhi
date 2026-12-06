@@ -246,7 +246,7 @@ namespace rojoRHI {
             MTL4::CompilerDescriptor* compilerDescriptor = MTL4::CompilerDescriptor::alloc()->init();
             compilerDescriptor->setLabel(metal4::makeString("rojorhi.compiler"));
             // A device that records no pipeline has no serializer, and its compiler then leaves no `gpuarchiver-*`
-            // directory in the user cache (#447).
+            // directory in the user cache.
             if (MTL4::PipelineDataSetSerializer* serializer = impl.pipelineCache.serializer(); serializer != nullptr)
             {
                 compilerDescriptor->setPipelineDataSetSerializer(serializer);

@@ -12,6 +12,7 @@
 
 namespace rojoRHI::metal4 {
     MTL::TextureType textureType(TextureType type, uint32_t samples);
+    bool createsTexture(const TextureDesc& desc);
 
     // Returns +1; the caller releases it.
     MTL::TextureDescriptor* textureDescriptor(const TextureDesc& desc, bool placed);

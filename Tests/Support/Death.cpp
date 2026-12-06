@@ -7,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/interfaces/catch_interfaces_capture.hpp>
+#include <catch2/internal/catch_test_failure_exception.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
@@ -88,6 +89,35 @@ namespace rojoRHI::test {
                 std::setvbuf(stream, nullptr, _IONBF, 0);
             }
 #endif
+        }
+
+        // What a child writes to standard error, on a line of its own, when its setup skips the case. The parent looks for it
+        // without the line's end, which a Windows child writes as \r\n.
+        constexpr std::string_view kChildSkipped = "rojorhi.death.child-skipped";
+
+        // Whether `text` holds the marker as a whole line, its end being \n or \r\n.
+        bool childSkipped(std::string_view text)
+        {
+            while (!text.empty())
+            {
+                // The child writes the marker's line end, so a line without one is not the marker.
+                const std::size_t end = text.find('\n');
+                if (end == std::string_view::npos)
+                {
+                    break;
+                }
+                std::string_view line = text.substr(0, end);
+                if (line.ends_with('\r'))
+                {
+                    line.remove_suffix(1);
+                }
+                if (line == kChildSkipped)
+                {
+                    return true;
+                }
+                text.remove_prefix(end + 1);
+            }
+            return false;
         }
 
         struct ChildResult
@@ -408,7 +438,17 @@ namespace rojoRHI::test {
             {
                 // A crash must end the child without a modal dialog that would hang a runner.
                 quietAborts();
-                body();
+                try
+                {
+                    body();
+                }
+                catch (const Catch::TestSkipException&)
+                {
+                    // A setup the reference lets the device refuse skipped the case; the parent skips it too.
+                    // A line break first, so the marker starts its own line after anything the setup wrote.
+                    std::fprintf(stderr, "\n%.*s\n", static_cast<int>(kChildSkipped.size()), kChildSkipped.data());
+                    std::fflush(stderr);
+                }
                 std::exit(0);
             }
 
@@ -426,6 +466,10 @@ namespace rojoRHI::test {
 
             INFO("child: " << child.status << "\ncaptured:\n" << text);
             REQUIRE(child.launched);
+            if (!child.died && childSkipped(text))
+            {
+                SKIP("the child's setup skipped, as the device refuses what the case needs");
+            }
             REQUIRE(child.died);
             REQUIRE(matches(text));
         }

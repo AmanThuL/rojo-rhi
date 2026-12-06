@@ -1,7 +1,7 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
@@ -140,15 +140,29 @@ A memory dependency and layout transition for a range of one texture.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Lowering | folded into the batch's stage barrier; layouts ignored | `D3D12_TEXTURE_BARRIER` with `LayoutBefore` and `LayoutAfter`; `Undefined` adds `D3D12_TEXTURE_BARRIER_FLAG_DISCARD` and, in the same call, a global barrier from the writes of the source stages | `VkImageMemoryBarrier2` with `oldLayout` and `newLayout` |
-| Cost | native | native | native |
+| Cost | native | native | native: a placed texture's barrier from `Undefined` takes two barrier calls |
 
 A barrier from `Undefined` names no source access (`VU-rojo-sync-0016`), yet it still orders the
 writes before it (`VU-rojo-sync-0024`). On Vulkan it lowers with `srcAccessMask` widened to the
 write accesses its source stages perform, so those writes are made available before the layout
-changes. On D3D12 the texture barrier has `AccessBefore` `D3D12_BARRIER_ACCESS_NO_ACCESS` with its
+changes. A placed texture's barrier from `Undefined` is preceded by a `vkCmdPipelineBarrier2` of its
+own with a `VkMemoryBarrier2` from those writes, because a write through another resource on the
+same bytes is outside the image barrier's scope and a layout transition waits only for its own
+dependency. On D3D12 the texture barrier has `AccessBefore` `D3D12_BARRIER_ACCESS_NO_ACCESS` with its
 `SyncBefore` stages, which does not wait for those writes on NVIDIA's driver (an RTX 3080 Ti on
 driver 621.14 let the work after the discard overtake them), so the same `Barrier` call carries a
 global barrier from the write accesses the source stages perform to the barrier's destination.
+
+A barrier cannot say that its sources lie in an earlier submission. D3D12 has ordered such sources
+already, since an `ExecuteCommandLists` call completes as a full sync, and hand-written code may
+write `D3D12_BARRIER_SYNC_NONE` before and no global barrier. The backend does not know at recording
+which submission a source lies in, so it sends the source syncs and the global barrier every time.
+Against native code that omits them, a composed frame's GPU time read +0.12% on that GPU (round
+4), within its budget. On the CPU, the
+lowering of each such global barrier read 34.04 ns in one probe session on that machine (the
+probes), over the 5 ns floor of a call's budget
+(ADR 0025). Metal 4 and Vulkan need the sources in
+either case.
 
 ### `CommandList::barrier`
 

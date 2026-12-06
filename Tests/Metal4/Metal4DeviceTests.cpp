@@ -9,6 +9,7 @@
 #include "Metal4Common.h"
 #include "Metal4Device.h"
 #include "Metal4Formats.h"
+#include "Support/Backend.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -138,6 +139,10 @@ TEST_CASE("the format table follows the device's BC, float-filtering and sample-
     for (uint32_t value = 1; value < core::kFormatCount; ++value)
     {
         const Format format = static_cast<Format>(value);
+        if (!test::formatPending(format).empty())
+        {
+            continue;
+        }
         CAPTURE(value);
         const FormatCapabilities ceiling = core::formatCeiling(format);
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -149,6 +154,36 @@ TEST_CASE("the format table follows the device's BC, float-filtering and sample-
             const bool expected = (ceiling.sampleCounts & bit) != 0 && native->supportsTextureSampleCount(samples);
             CHECK(((caps.sampleCounts & bit) != 0) == expected);
         }
+    }
+    destroyDevice(device);
+}
+
+TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 formats", "[metal4]")
+{
+    constexpr std::array<std::pair<Format, const char*>, 8> kFormats = { {
+        { Format::BC3Unorm, "BC3Unorm" },
+        { Format::BC3Unorm_sRGB, "BC3Unorm_sRGB" },
+        { Format::BC4Unorm, "BC4Unorm" },
+        { Format::BC5Unorm, "BC5Unorm" },
+        { Format::BC6HUfloat, "BC6HUfloat" },
+        { Format::BC6HFloat, "BC6HFloat" },
+        { Format::BC7Unorm, "BC7Unorm" },
+        { Format::BC7Unorm_sRGB, "BC7Unorm_sRGB" },
+    } };
+    Device device = *createDevice({ .pipelineCacheData = false });
+    for (const auto& [format, name] : kFormats)
+    {
+        INFO(name);
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        CHECK(caps.sampled);
+        CHECK(caps.filterLinear);
+        CHECK_FALSE(caps.storageRead);
+        CHECK_FALSE(caps.storageWrite);
+        CHECK_FALSE(caps.colorAttachment);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.depthAttachment);
+        CHECK_FALSE(caps.resolve);
+        CHECK(caps.sampleCounts == 1u);
     }
     destroyDevice(device);
 }
@@ -201,6 +236,10 @@ TEST_CASE("placementSparse follows the device, and a format is sparse when the d
     for (uint32_t value = 1; value < core::kFormatCount; ++value)
     {
         const auto format = static_cast<Format>(value);
+        if (!test::formatPending(format).empty())
+        {
+            continue;
+        }
         CAPTURE(value);
         const MTL::Size tile = native->sparseTileSize(MTL::TextureType2D, metal4::pixelFormat(format), 1, MTL::SparsePageSize64);
         CHECK(device.formatCapabilities(format).sparse == (native->supportsPlacementSparse() && tile.width != 0));

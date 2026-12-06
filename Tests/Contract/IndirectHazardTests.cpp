@@ -17,12 +17,14 @@ using test::PassKit;
 
 namespace {
     [[maybe_unused]] constexpr uint64_t kBytes = 1024;
+    [[maybe_unused]] constexpr std::array<std::byte, kBytes> kZeroArgs{};
+    [[maybe_unused]] constexpr std::array<std::byte, 4096> kZeroIndices{};
     // The count sits in the last word, after the records.
     [[maybe_unused]] constexpr uint64_t kCountOffset = 1020;
 
     [[maybe_unused]] Buffer argsBuffer(PassKit& kit)
     {
-        return kit.buffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, kBytes);
+        return kit.initializedBuffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, kZeroArgs);
     }
 
     [[maybe_unused]] void global(CommandList list, Stage srcStage, Access srcAccess, Stage dstStage, Access dstAccess)
@@ -63,8 +65,8 @@ TEST_CASE("indirect draws read records and a count a copy wrote, after a global 
 #else
     PassKit kit(QueueType::Graphics, true);
     const Buffer args = argsBuffer(kit);
-    const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Buffer indices = kit.buffer(BufferUsage::Index);
+    const Buffer source = kit.initializedBuffer(BufferUsage::None, kZeroArgs);
+    const Buffer indices = kit.initializedBuffer(BufferUsage::Index, kZeroIndices);
     kit.list.copyBuffer(source, 0, args, 0, kBytes);
     global(kit.list, Stage::Copy, Access::CopyWrite, Stage::IndirectArgs, Access::IndirectArgs);
     const Addr records = kit.device.address(args);
@@ -86,9 +88,8 @@ TEST_CASE("indirect commands read arguments only the CPU wrote with no barrier",
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const std::array<std::byte, kBytes> initial{};
-    const Buffer args = *kit.device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::IndirectArgs, .label = "test.args" }, initial);
-    const Buffer indices = kit.buffer(BufferUsage::Index);
+    const Buffer args = *kit.device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::IndirectArgs, .label = "test.args" }, kZeroArgs);
+    const Buffer indices = kit.initializedBuffer(BufferUsage::Index, kZeroIndices);
     const Addr records = kit.device.address(args);
     const Addr count = kit.device.address(args, kCountOffset);
     kit.readyToDraw();
@@ -110,7 +111,7 @@ TEST_CASE("a compute write after an indirect read is ordered after the earlier w
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Buffer args = kit.buffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite);
+    const Buffer args = kit.initializedBuffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, std::array<std::byte, 4096>{});
     const std::array<ResourceAccess, 1> writes{ ResourceAccess{ .buffer = args, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } };
     kit.list.setPipeline(kit.compute());
     kit.list.declareAccess(writes);

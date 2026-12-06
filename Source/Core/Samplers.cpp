@@ -29,9 +29,19 @@ namespace rojoRHI::core {
         {
             return desc.maxAnisotropy <= 1 || (desc.filter == SamplerFilter::Linear && desc.mipFilter == SamplerFilter::Linear);
         }
+
+        [[maybe_unused]] bool anisotropyMagFilterLinear(const SamplerDesc& desc)
+        {
+            return desc.maxAnisotropy <= 1 || !desc.magFilter || *desc.magFilter == SamplerFilter::Linear;
+        }
+
+        [[maybe_unused]] bool lodRangeValid(const SamplerDesc& desc)
+        {
+            return desc.minLod >= 0.0f && desc.minLod <= desc.maxLod;
+        }
     } // namespace
 
-    void checkSampler([[maybe_unused]] DeviceCore& core, const SamplerDesc& desc)
+    std::string checkSampler([[maybe_unused]] DeviceCore& core, const SamplerDesc& desc)
     {
         ROJORHI_VU(anisotropyInRange(core, desc), "VU-rojo-texture-0029", "maxAnisotropy {} is not in 1 to {}", desc.maxAnisotropy, anisotropyBound(core));
         ROJORHI_VU(
@@ -40,7 +50,15 @@ namespace rojoRHI::core {
             "maxAnisotropy {} is above 1 but the filter or the mip filter is not Linear",
             desc.maxAnisotropy
         );
-        (void)resolveLabel(desc.label, "rojorhi.sampler.unnamed");
+        ROJORHI_VU(
+            anisotropyMagFilterLinear(desc),
+            "VU-rojo-texture-0043",
+            "maxAnisotropy {} is above 1 but magFilter {} is not Linear",
+            desc.maxAnisotropy,
+            std::to_underlying(samplerMagFilter(desc))
+        );
+        ROJORHI_VU(lodRangeValid(desc), "VU-rojo-texture-0044", "minLod {} must be at least 0 and at most maxLod {}", desc.minLod, desc.maxLod);
+        return resolveLabel(desc.label, "rojorhi.sampler.unnamed");
     }
 
     Result<SamplerIndex> addSampler(DeviceCore& core, void* native)
@@ -55,6 +73,12 @@ namespace rojoRHI::core {
         return static_cast<SamplerIndex>(*slot);
     }
 
+    void abandonSampler(DeviceCore& core, SamplerIndex sampler)
+    {
+        core.samplers().abandon(std::to_underlying(sampler), 0);
+        DeviceCounts::remove(core.counts().descriptorWrites);
+    }
+
     void destroySampler(DeviceCore& core, SamplerIndex sampler)
     {
         [[maybe_unused]] const std::optional<uint64_t> owner = core.samplers().release(std::to_underlying(sampler), [&core] { return core.releaseFrame(); });
@@ -66,7 +90,9 @@ namespace rojoRHI::core {
         );
     }
 
-    void checkSamplerWrite([[maybe_unused]] DeviceCore& core, [[maybe_unused]] IndexRange range, [[maybe_unused]] uint32_t index, const SamplerDesc& desc)
+    std::string checkSamplerWrite(
+        [[maybe_unused]] DeviceCore& core, [[maybe_unused]] IndexRange range, [[maybe_unused]] uint32_t index, const SamplerDesc& desc
+    )
     {
         ROJORHI_VU(
             range.kind == IndexRange::Kind::Samplers && index < range.count,
@@ -77,11 +103,17 @@ namespace rojoRHI::core {
             range.kind == IndexRange::Kind::Samplers ? "sampler" : "view"
         );
         ROJORHI_VU(
-            anisotropyInRange(core, desc) && anisotropyFiltersLinear(desc),
+            anisotropyInRange(core, desc) && anisotropyFiltersLinear(desc) && anisotropyMagFilterLinear(desc) && lodRangeValid(desc),
             "VU-rojo-texture-0037",
-            "the sampler descriptor breaks a SamplerDesc rule: maxAnisotropy {} must be in 1 to {} and above 1 only with Linear filters",
+            "the sampler descriptor breaks a SamplerDesc rule: maxAnisotropy {} must be in 1 to {} and above 1 only with Linear "
+            "filters (filter {}, effective magFilter {}, mipFilter {}); minLod {} must be at least 0 and at most maxLod {}",
             desc.maxAnisotropy,
-            anisotropyBound(core)
+            anisotropyBound(core),
+            std::to_underlying(desc.filter),
+            std::to_underlying(samplerMagFilter(desc)),
+            std::to_underlying(desc.mipFilter),
+            desc.minLod,
+            desc.maxLod
         );
         ROJORHI_VU(
             core.samplers().holdsRange(range.base, range.count),
@@ -90,7 +122,7 @@ namespace rojoRHI::core {
             range.count,
             range.base
         );
-        (void)resolveLabel(desc.label, "rojorhi.sampler.unnamed");
+        return resolveLabel(desc.label, "rojorhi.sampler.unnamed");
     }
 
     bool placeSampler(DeviceCore& core, IndexRange range, uint32_t index, void* native)

@@ -281,7 +281,7 @@ namespace rojoRHI::core {
 
         // Pins a live slot: until the matching `unpin`, `retire` keeps its record and native payload and the slot is not
         // reused, though a release still advances its generation at once. Pins nest. Only the fence pool pins, for a
-        // host wait or query that another thread's destroy may overtake (#576), so the counts sit beside the slots and
+        // host wait or query that another thread's destroy may overtake, so the counts sit beside the slots and
         // every other pool's stay empty. Anything but Ok pins nothing.
         PinnedSlot pin(Handle handle)
         {

@@ -39,6 +39,14 @@ namespace rojoRHI::core {
         // Prefers a retired slot over a fresh one. Empty when every slot is assigned or waiting to retire.
         std::optional<uint32_t> allocate(uint32_t capacity, uint64_t owner, void* native = nullptr);
 
+        // The owner word of a singly assigned slot.
+        uint64_t owner(uint32_t index);
+
+        // Returns a newly allocated slot with a null payload to the free list at once. The slot must never have been
+        // returned to a consumer or published to submitted work. A slot handed a payload goes through `release` so
+        // the payload is handed back exactly once.
+        void abandon(uint32_t index, uint64_t owner);
+
         // The slots form one range until `releaseRange`, each with a null payload; `count` is not zero.
         std::optional<uint32_t> allocateRange(uint32_t capacity, uint32_t count, uint64_t owner);
 

@@ -11,7 +11,8 @@
 #include <cstdint>
 
 namespace rojoRHI::test {
-    // It never ends or destroys anything, so a death test can abort at any point.
+    // It never ends or destroys anything, so a death test can abort at any point. A device that refuses the upscaler skips
+    // the case at construction.
     class UpscaleKit
     {
       public:

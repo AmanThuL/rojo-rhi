@@ -483,8 +483,13 @@ TEST_CASE("on a device with debug markers a render pass and an upscale each coun
         destroyDevice(kit.kit.device);
         return recorded;
     };
-    CHECK(pass(true) == pass(false) + 2);
-    CHECK(upscale(true) == upscale(false) + 2);
+    // Built outside the assertions, so a kit that skips is a skip, not an exception inside one.
+    const uint64_t passMarked = pass(true);
+    const uint64_t passPlain = pass(false);
+    const uint64_t upscaleMarked = upscale(true);
+    const uint64_t upscalePlain = upscale(false);
+    CHECK(passMarked == passPlain + 2);
+    CHECK(upscaleMarked == upscalePlain + 2);
 }
 
 TEST_CASE("a submission counts one native call and one for each wait it carries", "[null]")

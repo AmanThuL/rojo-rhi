@@ -15,6 +15,7 @@
 #include <dxcore_interface.h>
 #include <dxgi1_6.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -242,6 +243,41 @@ TEST_CASE("an sRGB format is created castable or typeless", "[d3d12]")
     CHECK(castable[0] == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     CHECK(castable[1] == DXGI_FORMAT_R8G8B8A8_UNORM);
     CHECK(d3d12::castableFormats(Format::RGBA16Float).empty());
+}
+
+TEST_CASE("the BC3 through BC7 textures use their DXGI formats and sRGB families", "[d3d12]")
+{
+    struct Row
+    {
+        Format format;
+        DXGI_FORMAT typed;
+        DXGI_FORMAT withoutRelaxedCasting;
+        std::span<const DXGI_FORMAT> castable;
+    };
+    static constexpr DXGI_FORMAT kBc3[] = { DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC3_UNORM };
+    static constexpr DXGI_FORMAT kBc7[] = { DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_BC7_UNORM };
+    constexpr Row kRows[] = {
+        { Format::BC3Unorm, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_TYPELESS, kBc3 },
+        { Format::BC3Unorm_sRGB, DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC3_TYPELESS, kBc3 },
+        { Format::BC4Unorm, DXGI_FORMAT_BC4_UNORM, DXGI_FORMAT_BC4_UNORM, {} },
+        { Format::BC5Unorm, DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM, {} },
+        { Format::BC6HUfloat, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC6H_UF16, {} },
+        { Format::BC6HFloat, DXGI_FORMAT_BC6H_SF16, DXGI_FORMAT_BC6H_SF16, {} },
+        { Format::BC7Unorm, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_TYPELESS, kBc7 },
+        { Format::BC7Unorm_sRGB, DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_BC7_TYPELESS, kBc7 },
+    };
+    for (const Row& row : kRows)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        CHECK(d3d12::dxgiFormat(row.format) == row.typed);
+        CHECK(d3d12::resourceFormat(row.format, TextureUsage::Sampled, true) == row.typed);
+        CHECK(d3d12::resourceFormat(row.format, TextureUsage::Sampled, false) == row.withoutRelaxedCasting);
+        CHECK(std::ranges::is_permutation(d3d12::castableFormats(row.format), row.castable));
+    }
+    CHECK(d3d12::viewFormat(Format::BC3Unorm, Format::BC3Unorm_sRGB, TextureAspect::Color, TextureUsage::Sampled) == DXGI_FORMAT_BC3_UNORM_SRGB);
+    CHECK(d3d12::viewFormat(Format::BC3Unorm_sRGB, Format::BC3Unorm, TextureAspect::Color, TextureUsage::Sampled) == DXGI_FORMAT_BC3_UNORM);
+    CHECK(d3d12::viewFormat(Format::BC7Unorm, Format::BC7Unorm_sRGB, TextureAspect::Color, TextureUsage::Sampled) == DXGI_FORMAT_BC7_UNORM_SRGB);
+    CHECK(d3d12::viewFormat(Format::BC7Unorm_sRGB, Format::BC7Unorm, TextureAspect::Color, TextureUsage::Sampled) == DXGI_FORMAT_BC7_UNORM);
 }
 
 TEST_CASE("a sampled depth texture is created typeless and viewed per aspect", "[d3d12]")

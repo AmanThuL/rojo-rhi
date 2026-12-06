@@ -123,6 +123,28 @@ TEST_CASE("VU-rojo-present-0005 a swapchain has a maximum latency above its imag
     });
 }
 
+TEST_CASE("VU-rojo-present-0020 a Platform swapchain names a non-null display", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0020", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        int display = 0;
+        SwapchainDesc desc = described();
+        desc.nativeDisplay = &display;
+        (void)device.createSwapchain(desc);
+    });
+}
+
+TEST_CASE("VU-rojo-present-0020 an Xlib swapchain names a null display", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0020", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        SwapchainDesc desc = described();
+        desc.windowSystem = WindowSystem::Xlib;
+        desc.nativeDisplay = nullptr;
+        (void)device.createSwapchain(desc);
+    });
+}
+
 TEST_CASE("VU-rojo-core-0006 a swapchain label is not valid UTF-8", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0006", [] {

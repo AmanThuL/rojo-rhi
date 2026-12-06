@@ -18,7 +18,8 @@ namespace rojoRHI::core {
             None,
             Color,
             ColorNoStorage,
-            Uint, // Read by `Load`, never filtered, blended or resolved.
+            ColorNoStorageRead, // The shared-exponent format (`RGB9E5Float`): writable in storage where reported, never storage-read.
+            Uint,               // Read by `Load`, never filtered, blended or resolved.
             BlockCompressed,
             Depth,
         };
@@ -29,10 +30,20 @@ namespace rojoRHI::core {
             {
             case Format::Undefined: return FormatClass::None;
             case Format::RGBA8Unorm_sRGB: return FormatClass::ColorNoStorage;
+            case Format::RGB9E5Float: return FormatClass::ColorNoStorageRead;
             case Format::BC1Unorm:
-            case Format::BC1Unorm_sRGB: return FormatClass::BlockCompressed;
+            case Format::BC1Unorm_sRGB:
+            case Format::BC3Unorm:
+            case Format::BC3Unorm_sRGB:
+            case Format::BC4Unorm:
+            case Format::BC5Unorm:
+            case Format::BC6HUfloat:
+            case Format::BC6HFloat:
+            case Format::BC7Unorm:
+            case Format::BC7Unorm_sRGB: return FormatClass::BlockCompressed;
             case Format::D32Float:
-            case Format::D32FloatS8: return FormatClass::Depth;
+            case Format::D32FloatS8:
+            case Format::D16Unorm: return FormatClass::Depth;
             case Format::R8Uint:
             case Format::R16Uint:
             case Format::R32Uint:
@@ -75,6 +86,10 @@ namespace rojoRHI::core {
             caps.storageRead = true;
             caps.storageWrite = true;
         }
+        else if (formatClass == FormatClass::ColorNoStorageRead)
+        {
+            caps.storageWrite = true;
+        }
         return caps;
     }
 
@@ -96,14 +111,28 @@ namespace rojoRHI::core {
         case Format::R8Unorm:
         case Format::R8Uint: return { 1, 1, 1 };
         case Format::R16Float:
-        case Format::R16Uint: return { 1, 1, 2 };
+        case Format::R16Uint:
+        case Format::RG8Unorm:
+        case Format::R16Unorm:
+        case Format::D16Unorm: return { 1, 1, 2 };
         case Format::RGBA16Float:
         case Format::RG32Uint:
-        case Format::RGBA16Uint: return { 1, 1, 8 };
-        case Format::RGBA32Uint: return { 1, 1, 16 };
+        case Format::RGBA16Uint:
+        case Format::RGBA16Unorm:
+        case Format::RG32Float: return { 1, 1, 8 };
+        case Format::RGBA32Uint:
+        case Format::RGBA32Float: return { 1, 1, 16 };
         case Format::D32FloatS8: return {}; // No packed texel size: a copy layout never assumes one (chapter 15).
         case Format::BC1Unorm:
-        case Format::BC1Unorm_sRGB: return { 4, 4, 8 };
+        case Format::BC1Unorm_sRGB:
+        case Format::BC4Unorm: return { 4, 4, 8 };
+        case Format::BC3Unorm:
+        case Format::BC3Unorm_sRGB:
+        case Format::BC5Unorm:
+        case Format::BC6HUfloat:
+        case Format::BC6HFloat:
+        case Format::BC7Unorm:
+        case Format::BC7Unorm_sRGB: return { 4, 4, 16 };
         case Format::BGRA8Unorm:
         case Format::RGBA8Unorm:
         case Format::RGBA8Unorm_sRGB:
@@ -113,7 +142,10 @@ namespace rojoRHI::core {
         case Format::RGB10A2Unorm:
         case Format::R32Uint:
         case Format::RG16Uint:
-        case Format::RGBA8Uint: return { 1, 1, 4 };
+        case Format::RGBA8Uint:
+        case Format::RG16Unorm:
+        case Format::RG11B10Float:
+        case Format::RGB9E5Float: return { 1, 1, 4 };
         }
         return {};
     }
@@ -201,6 +233,10 @@ namespace rojoRHI::core {
         case Format::RGBA8Unorm_sRGB: return Format::RGBA8Unorm;
         case Format::BC1Unorm: return Format::BC1Unorm_sRGB;
         case Format::BC1Unorm_sRGB: return Format::BC1Unorm;
+        case Format::BC3Unorm: return Format::BC3Unorm_sRGB;
+        case Format::BC3Unorm_sRGB: return Format::BC3Unorm;
+        case Format::BC7Unorm: return Format::BC7Unorm_sRGB;
+        case Format::BC7Unorm_sRGB: return Format::BC7Unorm;
         default: return Format::Undefined;
         }
     }

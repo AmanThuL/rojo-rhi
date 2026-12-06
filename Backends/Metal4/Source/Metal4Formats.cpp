@@ -48,6 +48,23 @@ namespace rojoRHI::metal4 {
         case Format::RGBA8Uint: return MTL::PixelFormatRGBA8Uint;
         case Format::RGBA16Uint: return MTL::PixelFormatRGBA16Uint;
         case Format::RGBA32Uint: return MTL::PixelFormatRGBA32Uint;
+        case Format::RG8Unorm: return MTL::PixelFormatRG8Unorm;
+        case Format::R16Unorm: return MTL::PixelFormatR16Unorm;
+        case Format::RG16Unorm: return MTL::PixelFormatRG16Unorm;
+        case Format::RGBA16Unorm: return MTL::PixelFormatRGBA16Unorm;
+        case Format::RG32Float: return MTL::PixelFormatRG32Float;
+        case Format::RGBA32Float: return MTL::PixelFormatRGBA32Float;
+        case Format::RG11B10Float: return MTL::PixelFormatRG11B10Float;
+        case Format::RGB9E5Float: return MTL::PixelFormatRGB9E5Float;
+        case Format::D16Unorm: return MTL::PixelFormatDepth16Unorm;
+        case Format::BC3Unorm: return MTL::PixelFormatBC3_RGBA;
+        case Format::BC3Unorm_sRGB: return MTL::PixelFormatBC3_RGBA_sRGB;
+        case Format::BC4Unorm: return MTL::PixelFormatBC4_RUnorm;
+        case Format::BC5Unorm: return MTL::PixelFormatBC5_RGUnorm;
+        case Format::BC6HUfloat: return MTL::PixelFormatBC6H_RGBUfloat;
+        case Format::BC6HFloat: return MTL::PixelFormatBC6H_RGBFloat;
+        case Format::BC7Unorm: return MTL::PixelFormatBC7_RGBAUnorm;
+        case Format::BC7Unorm_sRGB: return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
         }
         return MTL::PixelFormatInvalid;
     }
@@ -77,6 +94,23 @@ namespace rojoRHI::metal4 {
         case MTL::PixelFormatRGBA8Uint: return Format::RGBA8Uint;
         case MTL::PixelFormatRGBA16Uint: return Format::RGBA16Uint;
         case MTL::PixelFormatRGBA32Uint: return Format::RGBA32Uint;
+        case MTL::PixelFormatRG8Unorm: return Format::RG8Unorm;
+        case MTL::PixelFormatR16Unorm: return Format::R16Unorm;
+        case MTL::PixelFormatRG16Unorm: return Format::RG16Unorm;
+        case MTL::PixelFormatRGBA16Unorm: return Format::RGBA16Unorm;
+        case MTL::PixelFormatRG32Float: return Format::RG32Float;
+        case MTL::PixelFormatRGBA32Float: return Format::RGBA32Float;
+        case MTL::PixelFormatRG11B10Float: return Format::RG11B10Float;
+        case MTL::PixelFormatRGB9E5Float: return Format::RGB9E5Float;
+        case MTL::PixelFormatDepth16Unorm: return Format::D16Unorm;
+        case MTL::PixelFormatBC3_RGBA: return Format::BC3Unorm;
+        case MTL::PixelFormatBC3_RGBA_sRGB: return Format::BC3Unorm_sRGB;
+        case MTL::PixelFormatBC4_RUnorm: return Format::BC4Unorm;
+        case MTL::PixelFormatBC5_RGUnorm: return Format::BC5Unorm;
+        case MTL::PixelFormatBC6H_RGBUfloat: return Format::BC6HUfloat;
+        case MTL::PixelFormatBC6H_RGBFloat: return Format::BC6HFloat;
+        case MTL::PixelFormatBC7_RGBAUnorm: return Format::BC7Unorm;
+        case MTL::PixelFormatBC7_RGBAUnorm_sRGB: return Format::BC7Unorm_sRGB;
         default: return Format::Undefined;
         }
     }
@@ -97,12 +131,20 @@ namespace rojoRHI::metal4 {
 
     core::FormatTable metalFormatTable(MTL::Device* device)
     {
+        // Chapter 15 part 3 gives every BC format BC1's sampled and filterLinear row. The core ceiling supplies it,
+        // and checkFloor requires supportsBCTextureCompression. Sparse residency is reported per device below.
         core::FormatTable table = core::formatCeilings();
         for (uint32_t value = 0; value < core::kFormatCount; ++value)
         {
+            const MTL::PixelFormat native = pixelFormat(static_cast<Format>(value));
+            if (native == MTL::PixelFormatInvalid)
+            {
+                table[value] = FormatCapabilities{};
+                continue;
+            }
             FormatCapabilities& capabilities = table[value];
             // A format is sparse when the device tiles its 2D textures with 64 KiB pages.
-            capabilities.sparse = capabilities.sparse && value != 0 && sparseFormat(device, pixelFormat(static_cast<Format>(value)));
+            capabilities.sparse = capabilities.sparse && sparseFormat(device, native);
             // Each count follows supportsTextureSampleCount; bit i of the mask is a count of 1 << i, so count n is bit mask n.
             for (const uint32_t samples : { 2u, 4u, 8u })
             {
@@ -112,12 +154,14 @@ namespace rojoRHI::metal4 {
                 }
             }
         }
-        // BC formats need supportsBCTextureCompression (chapter 15), which checkFloor requires, so they keep their ceiling.
-        // R32Float: the Apple7 and Apple8 columns list Write, Color, MSAA and Blend, and Apple9 and later list All; footnote 6
-        // gives Filter and Resolve to the devices that report supports32BitFloatFiltering (Metal Feature Set Tables, May 2026,
-        // ordinary 32-bit pixel formats). Blend stays at the ceiling.
-        entry(table, Format::R32Float).filterLinear = device->supports32BitFloatFiltering();
-        entry(table, Format::R32Float).resolve = device->supports32BitFloatFiltering();
+        // Filter and Resolve for 32-bit float channels follow supports32BitFloatFiltering (chapter 15 and the
+        // Metal Feature Set Tables' pixel-format footnote 6). Blend stays at the ceiling.
+        const bool floatFilter = device->supports32BitFloatFiltering();
+        for (const Format format : { Format::R32Float, Format::RG32Float, Format::RGBA32Float })
+        {
+            entry(table, format).filterLinear = floatFilter;
+            entry(table, format).resolve = floatFilter;
+        }
         // Storage reads go through the ABI's read_write rwTexture accessors, and read-write texture tier 2 lists none
         // of BGRA8Unorm, RG16Float and RGB10A2Unorm (Metal Feature Set Tables, May 2026). Apple7 and later list Write
         // for all three, and the write-only conformance cases read every texel back bit-exact through wTexture
@@ -125,6 +169,11 @@ namespace rojoRHI::metal4 {
         entry(table, Format::BGRA8Unorm).storageRead = false;
         entry(table, Format::RGB10A2Unorm).storageRead = false;
         entry(table, Format::RG16Float).storageRead = false;
+        // Chapter 15's normalized and float formats outside read-write texture tier 2 retain write-only storage access.
+        for (const Format format : { Format::RG8Unorm, Format::R16Unorm, Format::RG16Unorm, Format::RGBA16Unorm, Format::RG32Float, Format::RG11B10Float })
+        {
+            entry(table, format).storageRead = false;
+        }
         // The unsigned-integer formats: Apple7 and later list Write, Color and MSAA for all eight, and Filter, Blend and
         // Resolve for none, which the core's ceiling already leaves out. Read-write texture tier 1 lists R32Uint and tier 2
         // R8Uint, R16Uint, RGBA8Uint, RGBA16Uint and RGBA32Uint, but neither lists RG16Uint or RG32Uint (Metal Feature Set

@@ -179,8 +179,9 @@ TEST_CASE("a texture handed to Compute and back to Graphics follows the handoff 
 TEST_CASE("a swapchain image handed to Compute in General and back is presented", "[contract]")
 {
 #ifndef NDEBUG
+    void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
     const Fence fence = *device.createFence(0, "test.fence");
     const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> handled{ FenceValue{ fence, 2 } };

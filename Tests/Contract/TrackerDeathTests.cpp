@@ -256,9 +256,10 @@ TEST_CASE("VU-rojo-cmd-0007 a color attachment is not in ColorAttachment", "[con
 
 TEST_CASE("VU-rojo-cmd-0007 a resolve target is not in ColorAttachment", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0007", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm", ~0u, /*requireResolve=*/true);
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0007", [samples] {
         PassKit kit(QueueType::Graphics, true);
-        const Texture multisampled = kit.target(Format::RGBA8Unorm, 4);
+        const Texture multisampled = kit.target(Format::RGBA8Unorm, samples);
         const Texture resolve = kit.target();
         move(kit.list, multisampled, Layout::Undefined, Layout::ColorAttachment);
         // The resolve target stays in Undefined.

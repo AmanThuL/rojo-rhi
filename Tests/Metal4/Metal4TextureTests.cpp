@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -589,6 +590,108 @@ TEST_CASE("a sampler stores its resource ID in the sampler table and honours com
     releaseRetired();
 }
 
+TEST_CASE("a sampler with only a filter, mip filter and address keeps the original descriptor defaults", "[metal4]")
+{
+    const metal4::AutoreleasePool pool;
+    const SamplerDesc desc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge };
+    MTL::SamplerDescriptor* descriptor = metal4::samplerDescriptor(desc, "test.sampler.defaults");
+    MTL::SamplerDescriptor* defaults = MTL::SamplerDescriptor::alloc()->init();
+    CHECK(descriptor->minFilter() == MTL::SamplerMinMagFilterNearest);
+    CHECK(descriptor->magFilter() == descriptor->minFilter());
+    CHECK(descriptor->mipFilter() == MTL::SamplerMipFilterNearest);
+    CHECK(descriptor->sAddressMode() == MTL::SamplerAddressModeClampToEdge);
+    CHECK(descriptor->tAddressMode() == descriptor->sAddressMode());
+    CHECK(descriptor->rAddressMode() == descriptor->sAddressMode());
+    CHECK(descriptor->lodMinClamp() == 0.0f);
+    CHECK(descriptor->lodMaxClamp() == std::numeric_limits<float>::max());
+    CHECK(descriptor->borderColor() == defaults->borderColor());
+    defaults->release();
+    descriptor->release();
+}
+
+TEST_CASE("a sampler can set magnification and the second and third address modes independently", "[metal4]")
+{
+    const metal4::AutoreleasePool pool;
+    const SamplerDesc desc{
+        .filter = SamplerFilter::Linear,
+        .address = SamplerAddress::Repeat,
+        .magFilter = SamplerFilter::Nearest,
+        .addressV = SamplerAddress::ClampToEdge,
+        .addressW = SamplerAddress::MirrorRepeat,
+    };
+    MTL::SamplerDescriptor* descriptor = metal4::samplerDescriptor(desc, "test.sampler.filters-and-axes");
+    CHECK(descriptor->minFilter() == MTL::SamplerMinMagFilterLinear);
+    CHECK(descriptor->magFilter() == MTL::SamplerMinMagFilterNearest);
+    CHECK(descriptor->sAddressMode() == MTL::SamplerAddressModeRepeat);
+    CHECK(descriptor->tAddressMode() == MTL::SamplerAddressModeClampToEdge);
+    CHECK(descriptor->rAddressMode() == MTL::SamplerAddressModeMirrorRepeat);
+    descriptor->release();
+}
+
+TEST_CASE("a sampler maps its lod clamps and leaves the upper lod unclamped from 1000", "[metal4]")
+{
+    const metal4::AutoreleasePool pool;
+    SamplerDesc desc{ .minLod = 1.0f, .maxLod = 3.0f };
+    MTL::SamplerDescriptor* descriptor = metal4::samplerDescriptor(desc, "test.sampler.lod");
+    CHECK(descriptor->lodMinClamp() == 1.0f);
+    CHECK(descriptor->lodMaxClamp() == 3.0f);
+    descriptor->release();
+    for (const float maxLod : { 1000.0f, 5000.0f })
+    {
+        CAPTURE(maxLod);
+        desc.maxLod = maxLod;
+        descriptor = metal4::samplerDescriptor(desc, "test.sampler.lod");
+        CHECK(descriptor->lodMaxClamp() == std::numeric_limits<float>::max());
+        descriptor->release();
+    }
+}
+
+TEST_CASE("a sampler uses its border color when the third axis alone clamps to border", "[metal4]")
+{
+    const metal4::AutoreleasePool pool;
+    MTL::SamplerDescriptor* defaults = MTL::SamplerDescriptor::alloc()->init();
+    const MTL::SamplerBorderColor defaultBorder = defaults->borderColor();
+    defaults->release();
+    for (const auto& [border, color] : {
+             std::pair{ SamplerBorder::TransparentBlack, MTL::SamplerBorderColorTransparentBlack },
+             std::pair{ SamplerBorder::OpaqueBlack, MTL::SamplerBorderColorOpaqueBlack },
+             std::pair{ SamplerBorder::OpaqueWhite, MTL::SamplerBorderColorOpaqueWhite },
+         })
+    {
+        CAPTURE(border);
+        MTL::SamplerDescriptor* descriptor = metal4::samplerDescriptor({ .addressW = SamplerAddress::ClampToBorder, .border = border }, "test.sampler.border");
+        CHECK(descriptor->sAddressMode() == MTL::SamplerAddressModeRepeat);
+        CHECK(descriptor->tAddressMode() == MTL::SamplerAddressModeRepeat);
+        CHECK(descriptor->rAddressMode() == MTL::SamplerAddressModeClampToBorderColor);
+        CHECK(descriptor->borderColor() == color);
+        descriptor->release();
+        descriptor = metal4::samplerDescriptor({ .border = border }, "test.sampler.border");
+        CHECK(descriptor->borderColor() == defaultBorder);
+        descriptor->release();
+    }
+}
+
+TEST_CASE("a device creates a sampler with independent axes, magnification, lod clamps and a border", "[metal4]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const SamplerDesc desc{
+        .magFilter = SamplerFilter::Nearest,
+        .addressV = SamplerAddress::ClampToEdge,
+        .addressW = SamplerAddress::ClampToBorder,
+        .minLod = 1.0f,
+        .maxLod = 3.0f,
+        .border = SamplerBorder::OpaqueWhite,
+    };
+    const Result<SamplerIndex> sampler = device.createSampler(desc);
+    INFO((sampler ? "" : sampler.error().message));
+    CHECK(sampler.has_value());
+    if (sampler)
+    {
+        device.destroy(*sampler);
+    }
+    destroyDevice(device);
+}
+
 TEST_CASE("placement requirements of a texture are the device's size and alignment for the placed descriptor", "[metal4]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
@@ -608,6 +711,57 @@ TEST_CASE("placement requirements of a texture are the device's size and alignme
         CHECK(requirements.size == expected.size);
         CHECK(requirements.alignment == expected.align);
     }
+    destroyDevice(device);
+}
+
+TEST_CASE("Metal refuses a depth format in a 1D, 1D array or 3D texture", "[metal4]")
+{
+    const Result<Device> created = createDevice({ .pipelineCacheData = false });
+    INFO((created ? "" : created.error().message));
+    REQUIRE(created.has_value());
+    Device device = *created;
+    const Result<Heap> createdHeap = device.createHeap({ .size = 1u << 16 });
+    INFO((createdHeap ? "" : createdHeap.error().message));
+    REQUIRE(createdHeap.has_value());
+    const Heap heap = *createdHeap;
+    const auto checkRefusal = [&device, heap](const TextureDesc& desc) {
+        CAPTURE(desc.format, desc.type, desc.usage);
+        const PlacementRequirements requirements = device.placementRequirements(desc);
+        CHECK(requirements.size == 0u);
+        CHECK(requirements.alignment == 0u);
+        for (const Placement placement : { Placement{}, Placement{ .heap = heap } })
+        {
+            CAPTURE(placement.heap.bits != 0);
+            const Result<Texture> texture = device.createTexture(desc, {}, placement);
+            REQUIRE_FALSE(texture.has_value());
+            CHECK(texture.error().category == ErrorCategory::Unsupported);
+        }
+    };
+    for (const Format format : { Format::D16Unorm, Format::D32Float, Format::D32FloatS8 })
+    {
+        checkRefusal({ .type = TextureType::Tex1D, .format = format, .extent = { 16, 1, 1 }, .usage = TextureUsage::Sampled });
+        checkRefusal({ .type = TextureType::Tex1DArray, .format = format, .extent = { 16, 1, 1 }, .layers = 2, .usage = TextureUsage::Sampled });
+        checkRefusal({ .type = TextureType::Tex3D, .format = format, .extent = { 16, 16, 4 }, .usage = TextureUsage::Sampled });
+    }
+    checkRefusal({ .type = TextureType::Tex1D, .format = Format::D32Float, .extent = { 16, 1, 1 }, .usage = TextureUsage::DepthStencil });
+    device.destroy(heap);
+    destroyDevice(device);
+}
+
+TEST_CASE("Metal reports placement requirements and creates a sampled 2D depth texture", "[metal4]")
+{
+    const Result<Device> created = createDevice({ .pipelineCacheData = false });
+    INFO((created ? "" : created.error().message));
+    REQUIRE(created.has_value());
+    Device device = *created;
+    const TextureDesc desc{ .type = TextureType::Tex2D, .format = Format::D32Float, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled };
+    const PlacementRequirements requirements = device.placementRequirements(desc);
+    CHECK(requirements.size > 0u);
+    CHECK(requirements.alignment > 0u);
+    const Result<Texture> texture = device.createTexture(desc);
+    INFO((texture ? "" : texture.error().message));
+    REQUIRE(texture.has_value());
+    device.destroy(*texture);
     destroyDevice(device);
 }
 

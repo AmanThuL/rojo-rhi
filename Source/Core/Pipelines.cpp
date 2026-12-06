@@ -60,8 +60,10 @@ namespace rojoRHI::core {
                 colors.size(),
                 core.capabilities().limits.maxColorAttachments
             );
-            for ([[maybe_unused]] const ColorTarget& target : colors)
+            [[maybe_unused]] constexpr ColorWriteMask kRgb = ColorWriteMask::R | ColorWriteMask::G | ColorWriteMask::B;
+            for ([[maybe_unused]] size_t i = 0; i < colors.size(); ++i)
             {
+                [[maybe_unused]] const ColorTarget& target = colors[i];
                 ROJORHI_VU(target.format != Format::Undefined, "VU-rojo-format-0002", "a color target has Format::Undefined");
                 [[maybe_unused]] const FormatCapabilities capabilities = core.formatCapabilities(target.format);
                 ROJORHI_VU(capabilities.colorAttachment, "VU-rojo-format-0003", "the device cannot use the color target format as an attachment");
@@ -69,6 +71,13 @@ namespace rojoRHI::core {
                     !target.blend.enable || capabilities.blend, "VU-rojo-format-0003", "blending is enabled for a color target format that cannot blend"
                 );
                 ROJORHI_VU(samplesSupported(samples, capabilities), "VU-rojo-format-0003", "a color target format does not support {} samples", samples);
+                ROJORHI_VU(
+                    target.format != Format::RGB9E5Float || (target.writeMask & kRgb) == kRgb,
+                    "VU-rojo-format-0006",
+                    "color target {} has Format::RGB9E5Float with writeMask {:#x}, which must include all of R, G and B",
+                    i,
+                    static_cast<uint32_t>(target.writeMask)
+                );
             }
         }
 
@@ -178,8 +187,9 @@ namespace rojoRHI::core {
         record.stages |= checkEntry(core, desc.mesh, ShaderStage::Mesh);
         record.stages |= checkEntry(core, desc.fragment, ShaderStage::Fragment);
         // A task and mesh pipeline reads when either entry is named.
-        record.readsDrawId = entryReadsDrawId(core, desc.vertex, ShaderStage::Vertex) || entryReadsDrawId(core, desc.task, ShaderStage::Task) ||
-                             entryReadsDrawId(core, desc.mesh, ShaderStage::Mesh);
+        record.meshReadsDrawId = entryReadsDrawId(core, desc.mesh, ShaderStage::Mesh);
+        record.readsDrawId =
+            entryReadsDrawId(core, desc.vertex, ShaderStage::Vertex) || entryReadsDrawId(core, desc.task, ShaderStage::Task) || record.meshReadsDrawId;
         ROJORHI_VU(
             !desc.raster.conservative || core.capabilities().conservativeRaster,
             "VU-rojo-pipeline-0006",

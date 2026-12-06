@@ -1,7 +1,7 @@
 # 01. Fundamentals
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This chapter defines what every other chapter assumes: the shapes of public type, how failure and
 misuse are reported, the threading contract, handles, and the shared value types. Labels, the
@@ -78,8 +78,17 @@ entry point; the classes below state what is safe. An entry's semantics name its
 
 A `CommandList` may move between threads between calls; the caller provides the happens-before
 ordering. A frame-class call racing a call that uses the open frame (`Device::acquireCommandList`,
-a `CommandList` member, `Queue::submit`) is undefined behaviour; RojoRHI does not detect it. The
-message callback may run on any thread, including threads the native API owns.
+a `CommandList` member, `Queue::submit`, `Swapchain::acquire`, `Queue::present`) is undefined
+behaviour; RojoRHI does not detect it. The message callback may run on any thread, including
+threads the native API owns.
+
+A call uses every object it is given until it returns. Destroying one of them from another thread
+before then is a use of a destroyed object: undefined behaviour that RojoRHI does not detect.
+Deferred destruction covers the GPU's use of an object, not another thread's. For example,
+`Device::createPipeline` reads its libraries for as long as it compiles, so a library is destroyed
+only after every creation that names it has returned. This qualifies the Free-threaded class and
+adds no rule: the calls may run concurrently, and an object one of them still uses is not yet the
+caller's to destroy.
 
 The reasons: only the caller knows its scheduling priorities; a thread pool inside the RHI would
 oversubscribe cores beside the caller's job system and the drivers' compiler threads; D3D12

@@ -18,12 +18,34 @@ namespace rojoRHI::d3d12 {
     namespace {
         bool isSrgb(Format format)
         {
-            return format == Format::RGBA8Unorm_sRGB || format == Format::BC1Unorm_sRGB;
+            return format == Format::RGBA8Unorm_sRGB || format == Format::BC1Unorm_sRGB || format == Format::BC3Unorm_sRGB || format == Format::BC7Unorm_sRGB;
         }
 
         bool has(UINT flags, UINT flag)
         {
             return (flags & flag) == flag;
+        }
+
+        uint8_t dimensionBits(UINT support1)
+        {
+            uint8_t bits = 0;
+            if (has(support1, D3D12_FORMAT_SUPPORT1_TEXTURE1D))
+            {
+                bits |= kTextureDim1D;
+            }
+            if (has(support1, D3D12_FORMAT_SUPPORT1_TEXTURE2D))
+            {
+                bits |= kTextureDim2D;
+            }
+            if (has(support1, D3D12_FORMAT_SUPPORT1_TEXTURE3D))
+            {
+                bits |= kTextureDim3D;
+            }
+            if (has(support1, D3D12_FORMAT_SUPPORT1_TEXTURECUBE))
+            {
+                bits |= kTextureDimCube;
+            }
+            return bits;
         }
 
         Result<D3D12_FEATURE_DATA_FORMAT_SUPPORT> supportOf(ID3D12Device12* device, DXGI_FORMAT format)
@@ -54,15 +76,15 @@ namespace rojoRHI::d3d12 {
         // Never more than the core's ceiling.
         Result<FormatCapabilities> queryFormat(ID3D12Device12* device, Format format)
         {
-            const FormatCapabilities ceiling = core::formatCeiling(format);
             FormatCapabilities caps;
-            if (format == Format::Undefined)
+            const DXGI_FORMAT native = dxgiFormat(format);
+            if (native == DXGI_FORMAT_UNKNOWN)
             {
                 return caps;
             }
-            // A depth texture is sampled through its float view, so that view's support is what sampling needs.
+            const FormatCapabilities ceiling = core::formatCeiling(format);
+            // A depth texture is sampled through its depth-plane view, whose format determines sampling support.
             const bool depth = core::isDepthFormat(format);
-            const DXGI_FORMAT native = dxgiFormat(format);
             const Result<D3D12_FEATURE_DATA_FORMAT_SUPPORT> shaderSupport =
                 supportOf(device, depth ? viewFormat(format, Format::Undefined, TextureAspect::Depth, TextureUsage::Sampled) : native);
             if (!shaderSupport)
@@ -150,6 +172,23 @@ namespace rojoRHI::d3d12 {
         case Format::RGBA8Uint: return DXGI_FORMAT_R8G8B8A8_UINT;
         case Format::RGBA16Uint: return DXGI_FORMAT_R16G16B16A16_UINT;
         case Format::RGBA32Uint: return DXGI_FORMAT_R32G32B32A32_UINT;
+        case Format::RG8Unorm: return DXGI_FORMAT_R8G8_UNORM;
+        case Format::R16Unorm: return DXGI_FORMAT_R16_UNORM;
+        case Format::RG16Unorm: return DXGI_FORMAT_R16G16_UNORM;
+        case Format::RGBA16Unorm: return DXGI_FORMAT_R16G16B16A16_UNORM;
+        case Format::RG32Float: return DXGI_FORMAT_R32G32_FLOAT;
+        case Format::RGBA32Float: return DXGI_FORMAT_R32G32B32A32_FLOAT;
+        case Format::RG11B10Float: return DXGI_FORMAT_R11G11B10_FLOAT;
+        case Format::RGB9E5Float: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+        case Format::D16Unorm: return DXGI_FORMAT_D16_UNORM;
+        case Format::BC3Unorm: return DXGI_FORMAT_BC3_UNORM;
+        case Format::BC3Unorm_sRGB: return DXGI_FORMAT_BC3_UNORM_SRGB;
+        case Format::BC4Unorm: return DXGI_FORMAT_BC4_UNORM;
+        case Format::BC5Unorm: return DXGI_FORMAT_BC5_UNORM;
+        case Format::BC6HUfloat: return DXGI_FORMAT_BC6H_UF16;
+        case Format::BC6HFloat: return DXGI_FORMAT_BC6H_SF16;
+        case Format::BC7Unorm: return DXGI_FORMAT_BC7_UNORM;
+        case Format::BC7Unorm_sRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
         }
         return DXGI_FORMAT_UNKNOWN;
     }
@@ -159,11 +198,28 @@ namespace rojoRHI::d3d12 {
         const bool sampled = (usage & TextureUsage::Sampled) == TextureUsage::Sampled;
         if (core::isDepthFormat(format) && sampled)
         {
-            return format == Format::D32Float ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R32G8X24_TYPELESS;
+            switch (format)
+            {
+            case Format::D16Unorm: return DXGI_FORMAT_R16_TYPELESS;
+            case Format::D32Float: return DXGI_FORMAT_R32_TYPELESS;
+            case Format::D32FloatS8: return DXGI_FORMAT_R32G8X24_TYPELESS;
+            default: return DXGI_FORMAT_UNKNOWN;
+            }
         }
-        if (!relaxedCasting && core::srgbCounterpart(format) != Format::Undefined)
+        if (!relaxedCasting)
         {
-            return core::isBlockCompressed(format) ? DXGI_FORMAT_BC1_TYPELESS : DXGI_FORMAT_R8G8B8A8_TYPELESS;
+            switch (format)
+            {
+            case Format::RGBA8Unorm:
+            case Format::RGBA8Unorm_sRGB: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
+            case Format::BC1Unorm:
+            case Format::BC1Unorm_sRGB: return DXGI_FORMAT_BC1_TYPELESS;
+            case Format::BC3Unorm:
+            case Format::BC3Unorm_sRGB: return DXGI_FORMAT_BC3_TYPELESS;
+            case Format::BC7Unorm:
+            case Format::BC7Unorm_sRGB: return DXGI_FORMAT_BC7_TYPELESS;
+            default: break;
+            }
         }
         return dxgiFormat(format);
     }
@@ -172,12 +228,18 @@ namespace rojoRHI::d3d12 {
     {
         static constexpr DXGI_FORMAT kRgba8[] = { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM };
         static constexpr DXGI_FORMAT kBc1[] = { DXGI_FORMAT_BC1_UNORM_SRGB, DXGI_FORMAT_BC1_UNORM };
+        static constexpr DXGI_FORMAT kBc3[] = { DXGI_FORMAT_BC3_UNORM_SRGB, DXGI_FORMAT_BC3_UNORM };
+        static constexpr DXGI_FORMAT kBc7[] = { DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_BC7_UNORM };
         switch (format)
         {
         case Format::RGBA8Unorm:
         case Format::RGBA8Unorm_sRGB: return kRgba8;
         case Format::BC1Unorm:
         case Format::BC1Unorm_sRGB: return kBc1;
+        case Format::BC3Unorm:
+        case Format::BC3Unorm_sRGB: return kBc3;
+        case Format::BC7Unorm:
+        case Format::BC7Unorm_sRGB: return kBc7;
         default: return {};
         }
     }
@@ -191,7 +253,13 @@ namespace rojoRHI::d3d12 {
         }
         if (aspect == TextureAspect::Depth)
         {
-            return texture == Format::D32Float ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+            switch (texture)
+            {
+            case Format::D16Unorm: return DXGI_FORMAT_R16_UNORM;
+            case Format::D32Float: return DXGI_FORMAT_R32_FLOAT;
+            case Format::D32FloatS8: return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+            default: return DXGI_FORMAT_UNKNOWN;
+            }
         }
         Format chosen = view == Format::Undefined ? texture : view;
         if ((viewUsage & TextureUsage::Storage) == TextureUsage::Storage && isSrgb(chosen))
@@ -203,7 +271,7 @@ namespace rojoRHI::d3d12 {
 
     DXGI_FORMAT dsvFormat(Format format)
     {
-        return format == Format::D32Float ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+        return core::isDepthFormat(format) ? dxgiFormat(format) : DXGI_FORMAT_UNKNOWN;
     }
 
     Result<core::FormatTable> queryFormatTable(ID3D12Device12* device)
@@ -217,6 +285,43 @@ namespace rojoRHI::d3d12 {
                 return std::unexpected(caps.error());
             }
             table[value] = *caps;
+        }
+        return table;
+    }
+
+    Result<TextureDimensionTable> queryTextureDimensions(ID3D12Device12* device, bool relaxedCasting)
+    {
+        TextureDimensionTable table = {};
+        for (uint32_t value = 0; value < core::kFormatCount; ++value)
+        {
+            const auto format = static_cast<Format>(value);
+            const DXGI_FORMAT plain = resourceFormat(format, TextureUsage::None, relaxedCasting);
+            if (plain == DXGI_FORMAT_UNKNOWN)
+            {
+                continue;
+            }
+            const Result<D3D12_FEATURE_DATA_FORMAT_SUPPORT> plainSupport = supportOf(device, plain);
+            if (!plainSupport)
+            {
+                return std::unexpected(plainSupport.error());
+            }
+            const uint8_t plainBits = dimensionBits(static_cast<UINT>(plainSupport->Support1));
+            table[textureDimensionIndex(format, false)] = plainBits;
+
+            const DXGI_FORMAT sampled = resourceFormat(format, TextureUsage::Sampled, relaxedCasting);
+            if (sampled == plain)
+            {
+                table[textureDimensionIndex(format, true)] = plainBits;
+            }
+            else
+            {
+                const Result<D3D12_FEATURE_DATA_FORMAT_SUPPORT> sampledSupport = supportOf(device, sampled);
+                if (!sampledSupport)
+                {
+                    return std::unexpected(sampledSupport.error());
+                }
+                table[textureDimensionIndex(format, true)] = dimensionBits(static_cast<UINT>(sampledSupport->Support1));
+            }
         }
         return table;
     }

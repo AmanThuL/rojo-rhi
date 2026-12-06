@@ -146,7 +146,7 @@ namespace rojoRHI {
     {
         // Acquisition is free-threaded. Every holder takes it through `std::lock_guard` and calls nothing of RojoRHI's that
         // takes it again (an application's `std::new_handler` that acquires a list on the same thread would), and the pool
-        // lives in `DeviceImpl` for the device's lifetime, so the unfair lock's rules hold (#379).
+        // lives in `DeviceImpl` for the device's lifetime, so the unfair lock's rules hold.
         metal4::UnfairLock mutex;
         std::vector<std::unique_ptr<CommandListImpl>> lists;
         size_t used = 0;
@@ -180,7 +180,7 @@ namespace rojoRHI {
         MTL4::Compiler* compiler = nullptr; // The consumer's pipelines and MetalFX scalers, with the cache's serializer.
         // The backend's kernels, with no serializer: the cache covers the consumer's pipelines (chapter 06), and a
         // compiler with a `CaptureBinaries` serializer leaves a `gpuarchiver-*` directory in the user cache once it
-        // compiles a pipeline Metal's shader cache misses (#447). Kept for the device's life, so a kernel made after
+        // compiles a pipeline Metal's shader cache misses. Kept for the device's life, so a kernel made after
         // creation uses it too.
         MTL4::Compiler* kernelCompiler = nullptr;
         metal4::Kernels kernels; // Made with `kernelCompiler`.

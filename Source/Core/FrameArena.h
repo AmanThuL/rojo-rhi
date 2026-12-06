@@ -32,7 +32,7 @@ namespace rojoRHI::core {
     // claiming takes the arena's lock, and creating a page, a growth event, takes the buffer pool's lock inside it
     // (ADR 0041). Lists of one frame claim concurrently. Pages keep their memory and become claimable again when the
     // slot is reused, except a kept page: a pooled list keeps one standard page in its frame slot, holds it by value and
-    // reuses it with no claim, so a rewind leaves it claimed (#379).
+    // reuses it with no claim, so a rewind leaves it claimed.
     class FrameArena
     {
       public:

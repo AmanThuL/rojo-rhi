@@ -1,7 +1,7 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
@@ -119,14 +119,15 @@ source; `Min` and `Max` ignore the factors. `Constant` and `OneMinusConstant` re
 
 ```cpp
 enum class ColorWriteMask : uint8_t { None = 0, R = 1, G = 2, B = 4, A = 8, All = 15 };  // bit set
+constexpr ColorWriteMask operator|(ColorWriteMask, ColorWriteMask) noexcept;
+constexpr ColorWriteMask operator&(ColorWriteMask, ColorWriteMask) noexcept;
 struct ColorTarget { Format format; BlendState blend; ColorWriteMask writeMask = ColorWriteMask::All; };
 ```
 
-One color output of a graphics pipeline: the attachment format, its blend state and the channels
-written. Entry `i` of `GraphicsPipelineDesc::colors` matches color attachment `i` of the render pass
-([command recording](07-command-recording.md)). `Format` and `FormatCapabilities` are defined in
-[formats and limits](15-formats-and-limits.md); the format reports `colorAttachment`, and `blend`
-when blending is enabled, as `VU-rojo-format-0003` requires.
+One color output of a graphics pipeline: its format, its blend state and the channels written. Entry
+`i` of `GraphicsPipelineDesc::colors` matches color attachment `i` of the render pass ([command
+recording](07-command-recording.md)). The format reports `colorAttachment`, and `blend` when
+blending is enabled, as `VU-rojo-format-0003` requires.
 
 #### Valid usage
 
@@ -140,7 +141,7 @@ when blending is enabled, as `VU-rojo-format-0003` requires.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::RenderPipelineColorAttachmentDescriptor` (`setPixelFormat`, `setWriteMask`) | `RTVFormats[i]`, `RenderTargetWriteMask` | `VkPipelineRenderingCreateInfo` formats, `colorWriteMask` |
+| Call | `MTL4::RenderPipelineColorAttachmentDescriptor` (`setPixelFormat`, `setWriteMask`); for `MTLPixelFormatRGB9E5Float`, `MTLColorWriteMaskAll` | `RTVFormats[i]`, `RenderTargetWriteMask`; for `R9G9B9E5_SHAREDEXP`, `D3D12_COLOR_WRITE_ENABLE_ALL`, whose alpha bit writes the exponent | `VkPipelineRenderingCreateInfo` formats, `colorWriteMask`; for `VK_FORMAT_E5B9G9R9_UFLOAT_PACK32`, all four component bits (`VUID-VkGraphicsPipelineCreateInfo-None-09043` allows those or none) |
 | Cost | native | native | native |
 
 ### `RasterState`
@@ -219,11 +220,10 @@ struct DepthStencilState {
 ```
 
 Depth test, depth write, compare and stencil operations, baked into the pipeline. A face applies
-`fail` when its stencil test fails, `depthFail` when the stencil test passes and the depth test
-fails, and `pass` when both pass. `Replace` writes the reference set by
-`CommandList::setStencilReference`; `IncrementClamp` and `DecrementClamp` saturate at the maximum
-and at 0, `IncrementWrap` and `DecrementWrap` wrap around, and `Invert` inverts the bits. Depth
-bounds testing is not part of this version.
+`fail` when its stencil test fails, `depthFail` when that passes and the depth test fails, and
+`pass` when both pass. `Replace` writes the reference set by `CommandList::setStencilReference`;
+`IncrementClamp` and `DecrementClamp` saturate at the maximum and at 0, `IncrementWrap` and
+`DecrementWrap` wrap, and `Invert` inverts the bits. This version has no depth bounds test.
 
 #### Valid usage
 

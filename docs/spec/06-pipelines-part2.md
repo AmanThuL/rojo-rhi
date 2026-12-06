@@ -1,7 +1,7 @@
 # 06. Pipelines: creation and dynamic state
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part of the pipelines chapter ([pipelines](06-pipelines.md)) defines compute pipelines,
 pipeline creation, the pipeline cache and the dynamic state set on the command list.
@@ -147,6 +147,14 @@ Sets the single viewport. The origin is the top-left corner of the attachments a
 downwards; clip-space `+y` points up on every backend. Multiple viewports are not part of this
 version.
 
+D3D12 and Vulkan bound the rectangle, and no rule checks it in this version: outside their bounds
+the viewport is not defined on that backend, and neither backend clamps it. D3D12 keeps each edge
+(`x`, `y`, `x + width`, `y + height`) in [−32,768, 32,767], its `D3D12_VIEWPORT_BOUNDS_MIN` and
+`_MAX`. Vulkan keeps each edge in the device's `viewportBoundsRange` and `width` and `height`
+within its `maxViewportDimensions`, which cover the largest attachment and twice that on each side
+(`VkPhysicalDeviceLimits`, 1.4.368). So a viewport with its edges in [−32,768, 32,767] and neither
+side longer than `Limits::maxTextureDimension2D` is inside both. Metal 4's bounds are *unverified*.
+
 #### Valid usage
 
 - `VU-rojo-pipeline-0015` Recorded inside a render pass.
@@ -253,8 +261,9 @@ void CommandList::setDepthBias(float constant, float slopeScaled, float clamp) n
 ```
 
 Sets the depth bias added to each fragment's depth: `constant` in units of the format's minimum
-resolvable depth difference, plus `slopeScaled` times the polygon's maximum depth slope, limited in
-magnitude by `clamp` when `clamp` is not zero. The values apply only while the bound pipeline has
+resolvable depth difference, plus `slopeScaled` times the polygon's maximum depth slope. A `clamp`
+that is not zero bounds the sum from one side: a positive `clamp` is the largest bias a fragment
+gets, and a negative `clamp` the smallest. The values apply only while the bound pipeline has
 `RasterState::depthBias` set, and they persist across `setPipeline` until the render pass ends.
 The backend re-issues them after a pipeline change where native state does not carry them: Metal 4
 has no enable bit, so its backend sets a zero bias for pipelines without `depthBias` and restores

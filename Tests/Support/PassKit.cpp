@@ -7,6 +7,8 @@
 
 #include "Support/Backend.h"
 
+#include <catch2/catch_test_macros.hpp>
+
 #include <array>
 #include <vector>
 
@@ -16,7 +18,13 @@ namespace rojoRHI::test {
     {
         device = *createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers, .pipelineCacheData = false });
         device.beginFrame();
+        acquireList();
+    }
+
+    void PassKit::acquireList()
+    {
         list = device.acquireCommandList(type, "kit.list");
+        m_simpleTarget = {};
     }
 
     ShaderLibrary PassKit::ensureLibrary()
@@ -100,16 +108,34 @@ namespace rojoRHI::test {
 
     void PassKit::beginSimplePass()
     {
-        if (m_moveTargets && m_simpleTarget.bits == 0)
+        Texture color;
+        if (m_moveTargets)
         {
-            m_simpleTarget = target();
+            if (m_simpleTarget.bits == 0)
+            {
+                m_simpleTarget = target();
+            }
+            else
+            {
+                // The next pass loads the previous pass's contents before writing them.
+                const std::array barriers{ TextureBarrier{ .texture = m_simpleTarget,
+                                                           .srcStage = Stage::ColorAttachment,
+                                                           .srcAccess = Access::ColorAttachmentWrite,
+                                                           .dstStage = Stage::ColorAttachment,
+                                                           .dstAccess = Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
+                                                           .oldLayout = Layout::ColorAttachment,
+                                                           .newLayout = Layout::ColorAttachment } };
+                list.barrier({}, {}, barriers);
+            }
+            color = m_simpleTarget;
         }
-        const Texture color = m_moveTargets ? m_simpleTarget : target();
-        if (m_validation)
+        else
         {
-            // The tracker judges the attachment's layout and the barrier before it at submission, so a validating kit moves it
-            // first.
-            transition(list, color, Layout::Undefined, Layout::ColorAttachment);
+            color = target();
+            if (m_validation)
+            {
+                transition(list, color, Layout::Undefined, Layout::ColorAttachment);
+            }
         }
         const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = color } };
         list.beginRenderPass(fullPass(colors));
@@ -118,6 +144,11 @@ namespace rojoRHI::test {
     Buffer PassKit::buffer(BufferUsage usage, uint64_t size, Memory memory)
     {
         return *device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" });
+    }
+
+    Buffer PassKit::initializedBuffer(BufferUsage usage, std::span<const std::byte> initial)
+    {
+        return *device.createBuffer(BufferDesc{ .size = initial.size(), .usage = usage, .label = "kit.buffer" }, initial);
     }
 
     Texture PassKit::texture(Format format, TextureUsage usage, uint32_t mips, uint32_t layers)
@@ -170,6 +201,33 @@ namespace rojoRHI::test {
         }
         device.endFrame();
         destroyDevice(device);
+    }
+
+    uint32_t smallestMultisampledCount(Device device, Format format, uint32_t compatibleCounts, bool requireResolve)
+    {
+        const FormatCapabilities capabilities = device.formatCapabilities(format);
+        if (requireResolve && !capabilities.resolve)
+        {
+            return 0;
+        }
+        const uint32_t counts = capabilities.sampleCounts & compatibleCounts & ~1u;
+        return counts & (0u - counts);
+    }
+
+    uint32_t requireDeathTestMultisampledCount(Format format, std::string_view formatNames, uint32_t compatibleCounts, bool requireResolve)
+    {
+#ifdef NDEBUG
+        SKIP("death tests need a Debug build");
+#endif
+        const Result<Device> device = createDevice({ .pipelineCacheData = false });
+        REQUIRE(device.has_value());
+        const uint32_t samples = smallestMultisampledCount(*device, format, compatibleCounts, requireResolve);
+        destroyDevice(*device);
+        if (samples == 0)
+        {
+            SKIP("the device reports no compatible multisampled count" << (requireResolve ? " with resolve support" : "") << " for " << formatNames);
+        }
+        return samples;
     }
 
     RenderPassDesc fullPass(std::span<const ColorAttachment> colors)

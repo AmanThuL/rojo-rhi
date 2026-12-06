@@ -583,7 +583,7 @@ TEST_CASE("a device that created no pipeline returns a blob a later device accep
     Device first = *createDevice();
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
-    // The backend's kernels compile on a compiler of their own (#447), so the blob is the header alone.
+    // The backend's kernels compile on a compiler of their own, so the blob is the header alone.
     const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
     CHECK(text.starts_with("rojorhi.metal4.pipelinecache\n"));
     CHECK(std::ranges::count(text, '\n') == 5); // The five header lines.
@@ -602,7 +602,7 @@ TEST_CASE("a device that created no pipeline returns a blob a later device accep
 TEST_CASE("a device created with pipelineCacheData cleared returns zero bytes, which a later device takes as no cache", "[metal4]")
 {
     Device first = *createDevice({ .pipelineCacheData = false });
-    // No serializer at all, not one whose blob is withheld: a serializer would leave a gpuarchiver directory (#447).
+    // No serializer at all, not one whose blob is withheld: a serializer would leave a gpuarchiver directory.
     CHECK(DeviceImpl::of(first).compiler->pipelineDataSetSerializer() == nullptr);
     createRender(first, loadStandard(first));
     const std::vector<std::byte> blob = harvest(first);

@@ -176,8 +176,8 @@ namespace rojoRHI {
         for (const d3d12::LibraryEntry& entry : header->entries)
         {
             record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId });
-            payload->ranges.emplace_back(payload->dxil.size(), entry.dxil.size());
-            payload->dxil.insert(payload->dxil.end(), entry.dxil.begin(), entry.dxil.end());
+            payload->ranges.emplace_back(payload->dxil.size(), entry.code.size());
+            payload->dxil.insert(payload->dxil.end(), entry.code.begin(), entry.code.end());
         }
         record.native = payload.get();
         const ShaderLibrary library = impl.core.pool<ShaderLibrary>().allocate(std::move(record));

@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -97,21 +98,42 @@ namespace rojoRHI {
             case SamplerAddress::Repeat: return MTL::SamplerAddressModeRepeat;
             case SamplerAddress::MirrorRepeat: return MTL::SamplerAddressModeMirrorRepeat;
             case SamplerAddress::ClampToEdge: return MTL::SamplerAddressModeClampToEdge;
+            case SamplerAddress::ClampToBorder: return MTL::SamplerAddressModeClampToBorderColor;
             }
             return MTL::SamplerAddressModeRepeat;
+        }
+
+        MTL::SamplerBorderColor borderColor(SamplerBorder border)
+        {
+            switch (border)
+            {
+            case SamplerBorder::TransparentBlack: return MTL::SamplerBorderColorTransparentBlack;
+            case SamplerBorder::OpaqueBlack: return MTL::SamplerBorderColorOpaqueBlack;
+            case SamplerBorder::OpaqueWhite: return MTL::SamplerBorderColorOpaqueWhite;
+            }
+            return MTL::SamplerBorderColorTransparentBlack;
         }
     } // namespace
 
     namespace metal4 {
         MTL::SamplerDescriptor* samplerDescriptor(const SamplerDesc& desc, std::string_view label)
         {
+            constexpr float kNoUpperLodClamp = 1000.0f;
+            const SamplerAddress addressV = core::samplerAddressV(desc);
+            const SamplerAddress addressW = core::samplerAddressW(desc);
             MTL::SamplerDescriptor* descriptor = MTL::SamplerDescriptor::alloc()->init();
             descriptor->setMinFilter(minMagFilter(desc.filter));
-            descriptor->setMagFilter(minMagFilter(desc.filter));
+            descriptor->setMagFilter(minMagFilter(core::samplerMagFilter(desc)));
             descriptor->setMipFilter(mipFilter(desc.mipFilter));
             descriptor->setSAddressMode(addressMode(desc.address));
-            descriptor->setTAddressMode(addressMode(desc.address));
-            descriptor->setRAddressMode(addressMode(desc.address));
+            descriptor->setTAddressMode(addressMode(addressV));
+            descriptor->setRAddressMode(addressMode(addressW));
+            descriptor->setLodMinClamp(desc.minLod);
+            descriptor->setLodMaxClamp(desc.maxLod >= kNoUpperLodClamp ? std::numeric_limits<float>::max() : desc.maxLod);
+            if (desc.address == SamplerAddress::ClampToBorder || addressV == SamplerAddress::ClampToBorder || addressW == SamplerAddress::ClampToBorder)
+            {
+                descriptor->setBorderColor(borderColor(desc.border));
+            }
             descriptor->setMaxAnisotropy(desc.maxAnisotropy);
             if (desc.compareEnable)
             {

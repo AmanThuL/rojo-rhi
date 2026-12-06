@@ -8,7 +8,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "Base/Assert.h"
-#include "Base/Log.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
 #include "Core/Formats.h"
@@ -24,11 +23,11 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,6 +36,43 @@ namespace rojoRHI {
         bool hasUsage(TextureUsage usage, TextureUsage bit)
         {
             return (usage & bit) == bit;
+        }
+
+        uint8_t dimensionBitOf(TextureType type)
+        {
+            switch (type)
+            {
+            case TextureType::Tex1D:
+            case TextureType::Tex1DArray: return d3d12::kTextureDim1D;
+            case TextureType::Tex2D:
+            case TextureType::Tex2DArray: return d3d12::kTextureDim2D;
+            case TextureType::Tex3D: return d3d12::kTextureDim3D;
+            case TextureType::Cube:
+            case TextureType::CubeArray: return d3d12::kTextureDimCube;
+            }
+            return 0;
+        }
+
+        bool createsTexture(const DeviceImpl& impl, const TextureDesc& desc)
+        {
+            if (static_cast<uint32_t>(desc.format) >= core::kFormatCount)
+            {
+                return false;
+            }
+            const bool sampled = hasUsage(desc.usage, TextureUsage::Sampled);
+            const uint8_t supported = impl.features.textureDimensions[d3d12::textureDimensionIndex(desc.format, sampled)];
+            return (supported & dimensionBitOf(desc.type)) != 0;
+        }
+
+        std::unexpected<Error> unsupportedTexture(std::string_view label, const TextureDesc& desc)
+        {
+            std::string message = std::format(
+                "the device cannot create the texture \"{}\": format {} has no {} dimension on it",
+                label,
+                static_cast<uint32_t>(desc.format),
+                static_cast<uint32_t>(desc.type)
+            );
+            return std::unexpected(Error{ ErrorCategory::Unsupported, std::move(message) });
         }
 
         uint32_t slicesOf(uint32_t depth, uint32_t mip)
@@ -106,7 +142,6 @@ namespace rojoRHI {
             return d3d12::castableFormats(desc.format);
         }
 
-        // A description the runtime refuses is logged and aborts, in every build: the core accepted it.
         PlacementRequirements allocationOf(DeviceImpl& impl, const D3D12_RESOURCE_DESC1& native, std::span<const DXGI_FORMAT> castable)
         {
             const auto count = static_cast<UINT32>(castable.size());
@@ -115,8 +150,7 @@ namespace rojoRHI {
                 impl.device()->GetResourceAllocationInfo3(0, 1, &native, count == 0 ? nullptr : &count, count == 0 ? nullptr : &formats, nullptr);
             if (info.SizeInBytes == UINT64_MAX)
             {
-                ROJORHI_LOG_FATAL("ID3D12Device12::GetResourceAllocationInfo3 refused a texture of format {}", static_cast<uint32_t>(native.Format));
-                std::abort();
+                return PlacementRequirements{};
             }
             return PlacementRequirements{ info.SizeInBytes, info.Alignment };
         }
@@ -344,23 +378,36 @@ namespace rojoRHI {
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkTextureRequirementsQuery(impl.core, desc);
+        if (!createsTexture(impl, desc))
+        {
+            return PlacementRequirements{};
+        }
         return allocationOf(impl, resourceDesc(impl, desc), castablesOf(impl, desc));
     }
 
     Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
+        std::string label = core::checkTextureCreation(impl.core, desc, initial, placement);
+        if (!createsTexture(impl, desc))
+        {
+            return unsupportedTexture(label, desc);
+        }
         const bool placed = placement.heap.bits != 0;
         const D3D12_RESOURCE_DESC1 native = resourceDesc(impl, desc);
         const std::span<const DXGI_FORMAT> castable = castablesOf(impl, desc);
         PlacementRequirements requirements;
         if (placed)
         {
-            // The runtime never sees a description the core rejects.
-            core::checkTextureDesc(impl.core, desc);
             requirements = allocationOf(impl, native, castable);
+            if (requirements.size == 0 || requirements.alignment == 0)
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::DriverFailure, std::format("ID3D12Device12::GetResourceAllocationInfo3 refused the texture \"{}\"", label) }
+                );
+            }
         }
-        core::TextureRecord record = core::prepareTexture(impl.core, desc, initial, placement, requirements);
+        core::TextureRecord record = core::prepareCheckedTexture(impl.core, desc, initial, placement, requirements, std::move(label));
         // A texture without data starts in COMMON, the one layout a copy queue accesses; its first barrier from Undefined
         // still names LAYOUT_UNDEFINED and discards, which is legal whatever the layout.
         const D3D12_BARRIER_LAYOUT layout = initial.empty() ? D3D12_BARRIER_LAYOUT_COMMON : D3D12_BARRIER_LAYOUT_COPY_DEST;

@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part specifies samplers and caller-owned index ranges; textures, views and the view heap are
 in [part 1](04-textures-and-heaps.md). On Metal 4 a slot is an entry of the backend's ID table, as
@@ -36,7 +36,7 @@ hybrid costs nothing when ranges are unused.
 ```cpp
 enum class SamplerFilter : uint8_t { Nearest, Linear };
 enum class SamplerAddress : uint8_t { Repeat, MirrorRepeat, ClampToEdge, ClampToBorder };
-enum class SamplerBorder : uint8_t { TransparentBlack, OpaqueBlack, OpaqueWhite };  // since 1.1.0
+enum class SamplerBorder : uint8_t { TransparentBlack, OpaqueBlack, OpaqueWhite };  // since 1.2.0
 struct SamplerDesc {
     SamplerFilter filter = SamplerFilter::Linear;      // minification; magnification: see magFilter
     SamplerFilter mipFilter = SamplerFilter::Linear;   // between mip levels
@@ -47,7 +47,6 @@ struct SamplerDesc {
     std::string_view label;                            // empty: a rojorhi.-prefixed default
     std::optional<SamplerFilter> magFilter;            // magnification; empty: filter
     std::optional<SamplerAddress> addressV, addressW;  // second and third axes; empty: address
-    float lodBias = 0.0f;                              // added to the computed level of detail
     float minLod = 0.0f, maxLod = 1000.0f;             // level clamp; 1,000 or more: no upper clamp
     SamplerBorder border = SamplerBorder::TransparentBlack;  // read by ClampToBorder axes
 };
@@ -57,17 +56,30 @@ struct SamplerDesc {
 `LessOrEqual` is the shadow comparison for a conventional depth buffer and `GreaterOrEqual` its
 reversed-depth counterpart. A comparison sampler is fetched only for depth comparisons.
 
-`ClampToBorder`, `SamplerBorder` and the six members after `label` are since 1.1.0, and each
-defaults to the sampler 1.0 created: a `SamplerDesc` written against 1.0 creates the same sampler.
+`ClampToBorder`, `SamplerBorder` and the six members after `label` are since 1.2.0; the reference
+published with 1.1.0 dated them to 1.1.0, and that release did not have them. Each defaults to the
+sampler 1.0 created: a `SamplerDesc` written against 1.0 creates the same sampler.
 An empty `magFilter` takes `filter`, and an empty `addressV` or `addressW` takes `address`; the
 members are optional and not defaulted, so that setting `filter` or `address` alone still sets
-every filter or every axis. `lodBias` is added to the level of detail a fetch computes, before the
-clamp to `[minLod, maxLod]`; level 0 is the largest mip. Whether that is the view's first mip or
-the texture's is *unverified* on Metal 4 and D3D12 until a conformance case samples a view that
-starts at mip 1; Vulkan counts from the view's. A `maxLod` of 1,000 or more is no upper clamp, each
-API's own spelling of it. A coordinate outside `[0, 1]` on a `ClampToBorder` axis reads
-`border`: all zeros, opaque black or opaque white, Metal's whole set and so the interface's.
+every filter or every axis. The level of detail a fetch computes is clamped to
+`[minLod, maxLod]`; level 0 is the largest mip. That mip is the view's first, not the
+texture's: Vulkan defines it so, D3D12 passes the conformance case that samples a view that starts
+at mip 1, and Metal 4 does so on an Apple9 GPU. A `maxLod` of 1,000 or more is no upper clamp, each
+API's own spelling of it. On a `ClampToBorder` axis, `border` stands for every texel a fetch
+addresses outside the texture: all zeros, opaque black or opaque white, Metal's whole set and so the
+interface's. It replaces each such texel before filtering, so a linear fetch within half a texel of
+an edge, on either side, blends `border` with the edge texel. Vulkan 1.4.368 defines it so, Metal 4
+does so on an Apple9 GPU, and D3D12 passes the conformance case that samples across an edge.
 `border` is ignored when no axis is `ClampToBorder`. A border has no custom color in this version.
+It gives the components the view's format has, and a component the format lacks reads as it does
+from any texel of that format, 0 for green and blue and 1 for alpha: `OpaqueWhite` through an
+`R8Unorm` view is (1, 0, 0, 1), and `TransparentBlack` is (0, 0, 0, 1). Vulkan 1.4.368 defines it
+so in its border replacement table, D3D12 passes the conformance case that samples such a view, and
+Metal 4 does on an Apple9 GPU.
+A sampler with a `ClampToBorder` axis is for views of normalized, float and depth formats. Through
+a view of an integer format the value it returns is undefined: its border is a float color, which
+Vulkan makes poison against an integer view (1.4.368, texel input validation), and a sampler does
+not know the views it will meet.
 
 #### Valid usage
 - `VU-rojo-texture-0029` `maxAnisotropy` is between 1 and 16 inclusive.
@@ -75,18 +87,22 @@ API's own spelling of it. A coordinate outside `[0, 1]` on a `ClampToBorder` axi
   `Linear`.
 - `VU-rojo-texture-0043` When `maxAnisotropy` is greater than 1, `magFilter` is empty or `Linear`.
 - `VU-rojo-texture-0044` `minLod` is at least 0 and at most `maxLod`.
-- `VU-rojo-texture-0045` `lodBias` lies in `[-15, 15]`.
+- `VU-rojo-texture-0045` Retired in 1.2.0: `lodBias` lies in `[-15, 15]`.
 
-`VU-rojo-texture-0045` is narrower than Metal's and D3D12's range, `[-16, 15.99]`, because Vulkan
-makes the largest bias a device limit, `maxSamplerLodBias`, which the Vulkan floor requires at 15
-(ADR 0050).
+A NaN in `minLod` or `maxLod` does not satisfy `VU-rojo-texture-0044`.
+
+The reference published with 1.1.0 also described a `lodBias` member, added to the level of detail
+before the clamp, with `VU-rojo-texture-0045`. No release has had either, and this version does not:
+Metal lists a sampler's level-of-detail bias for the Apple10 family and newer (its feature set
+tables of 2026-11-13), and the Metal 4 floor is Apple7. The rule is retired, as a published
+identifier is ([conventions](00-conventions.md)), though no release checked it.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Descriptor | `MTL::SamplerDescriptor` with `setMinFilter`, `setMagFilter`, `setMipFilter`, `setSAddressMode`, `setTAddressMode`, `setRAddressMode`, `setMaxAnisotropy`, `setCompareFunction` and `setSupportArgumentBuffers(true)` | `D3D12_SAMPLER_DESC` with a `D3D12_FILTER`, including comparison and anisotropic variants, `D3D12_TEXTURE_ADDRESS_MODE` and `ComparisonFunc` | `VkSamplerCreateInfo` with `compareEnable` and `compareOp` |
 | Magnification and axes | `setMagFilter`; `setTAddressMode`, `setRAddressMode` | the `MIN_*_MAG_*_MIP_*` member of `D3D12_FILTER`; `AddressV`, `AddressW` | `magFilter`; `addressModeV`, `addressModeW` |
-| Level of detail | `setLodBias` (macOS 26, the floor), `setLodMinClamp`, `setLodMaxClamp`; *unverified* on a sampler with `setSupportArgumentBuffers(true)`, as the border is, until the conformance cases run | `MipLODBias`, `MinLOD`, `MaxLOD`, with `D3D12_FLOAT32_MAX` for no upper clamp | `mipLodBias`, `minLod`, `maxLod`, with `VK_LOD_CLAMP_NONE` |
+| Level of detail | `setLodMinClamp`, `setLodMaxClamp` | `MinLOD`, `MaxLOD`, with `D3D12_FLOAT32_MAX` for no upper clamp | `minLod`, `maxLod`, with `VK_LOD_CLAMP_NONE` |
 | Border | `MTL::SamplerAddressModeClampToBorderColor` with `setBorderColor`, at GPU family Apple7 | `D3D12_TEXTURE_ADDRESS_MODE_BORDER` with `BorderColor` 0, 0, 0, 0; 0, 0, 0, 1; or 1, 1, 1, 1 | `VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER` with the three `VK_BORDER_COLOR_FLOAT_*` colors |
 | Cost | native | native | native |
 
@@ -119,7 +135,7 @@ releases the slot through the deferred path. A full sampler heap is an error res
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newSamplerState(descriptor)`, its `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle in the shader-visible sampler heap | `vkWriteSamplerDescriptorsEXT` into the sampler heap |
+| Call | `MTL::Device::newSamplerState(descriptor)`, its `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle in the shader-visible sampler heap | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created |
 | Cost | cheap: one sampler object and one 8-byte table write | native | native |
 
 ### `IndexRange`
@@ -179,7 +195,7 @@ invisible to the CPU, and RojoRHI takes no per-slot lock.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkCreateImageView`, `vkWriteResourceDescriptorsEXT` |
+| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL` (ADR 0051); no `VkImageView` is created |
 | Cost | cheap: one view object and one 8-byte table write | native | native |
 
 ### `Device::reserveSamplers`
@@ -214,7 +230,7 @@ diagnoses.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newSamplerState`, `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle | `vkWriteSamplerDescriptorsEXT` |
+| Call | `MTL::Device::newSamplerState`, `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created |
 | Cost | cheap: one sampler object and one 8-byte table write | native | native |
 
 ### `Device::release`

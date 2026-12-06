@@ -46,6 +46,24 @@ namespace {
         }
     }
 
+    // Collects warnings for one case and restores the default sink however the case ends, a skip included.
+    struct WarningScope
+    {
+        WarningScope()
+        {
+            g_warnings.clear();
+            setMessageCallback(collectWarning, nullptr);
+        }
+
+        ~WarningScope()
+        {
+            setMessageCallback(nullptr, nullptr);
+        }
+
+        WarningScope(const WarningScope&) = delete;
+        WarningScope& operator=(const WarningScope&) = delete;
+    };
+
     size_t refusalWarnings()
     {
         return static_cast<size_t>(std::ranges::count_if(g_warnings, [](const std::string& text) {
@@ -1022,8 +1040,7 @@ TEST_CASE("an upscale writes its two timestamps around the carrier and the Metal
 
 TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope untimed", "[metal4]")
 {
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
+    const WarningScope warnings;
     {
         test::UpscaleKit kit(QueueType::Graphics, test::UpscaleKit::defaultDesc(), false, true);
         Device device = kit.kit.device;
@@ -1041,7 +1058,6 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
         device.endFrame();
         destroyDevice(device);
     }
-    setMessageCallback(nullptr, nullptr);
     CHECK(g_warnings.empty());
 }
 
@@ -1102,8 +1118,7 @@ TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner
 TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity write no timestamp, report zero and warn once", "[metal4]")
 {
     constexpr uint32_t kCapacity = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
+    const WarningScope warnings;
     {
         test::UpscaleKit kit(QueueType::Graphics, test::UpscaleKit::defaultDesc(), false, true);
         Device device = kit.kit.device;
@@ -1190,7 +1205,6 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         device.endFrame();
         destroyDevice(device);
     }
-    setMessageCallback(nullptr, nullptr);
 }
 
 TEST_CASE("a device without scopeTimings sends the same debug groups and encoders with no timestamp and no counter heap", "[metal4]")

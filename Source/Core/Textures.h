@@ -10,6 +10,7 @@
 #include "Core/Records.h"
 
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace rojoRHI::core {
@@ -18,11 +19,26 @@ namespace rojoRHI::core {
     // The one site of the description rules that creation and the placement query share.
     void checkTextureDesc(const DeviceCore& core, const TextureDesc& desc);
 
-    // The description rules, and the texture is not Sparse.
+    // The description and label rules, and the texture is not Sparse.
     void checkTextureRequirementsQuery(const DeviceCore& core, const TextureDesc& desc);
 
-    // A placed texture's heap and placement are checked against `requirements`, which the backend computes only then. A
-    // backend calls it first in `createTexture`; the record has no native payload yet.
+    // The description, initial-data, label and requirement-independent placement rules; returns the resolved label. A
+    // backend that may refuse a texture before sizing calls it first in `createTexture`, then `prepareCheckedTexture`.
+    std::string checkTextureCreation(DeviceCore& core, const TextureDesc& desc, std::span<const TextureData> initial, const Placement& placement);
+
+    // Builds a texture record from a label `checkTextureCreation` returned and checks a placed texture against
+    // `requirements`; the record has no native payload yet.
+    TextureRecord prepareCheckedTexture(
+        DeviceCore& core,
+        const TextureDesc& desc,
+        std::span<const TextureData> initial,
+        const Placement& placement,
+        const PlacementRequirements& requirements,
+        std::string label
+    );
+
+    // Runs `checkTextureCreation` and `prepareCheckedTexture` together. A backend that does not refuse before sizing
+    // calls it first in `createTexture`; the record has no native payload yet.
     TextureRecord prepareTexture(
         DeviceCore& core, const TextureDesc& desc, std::span<const TextureData> initial, const Placement& placement, const PlacementRequirements& requirements
     );
@@ -46,6 +62,11 @@ namespace rojoRHI::core {
     // A full heap is `OutOfMemory`, counting nothing; the caller still owns `native` and releases it. Otherwise the slot's
     // payload goes to the `view` retire hook when the slot retires or the device is destroyed.
     Result<ViewIndex> addView(DeviceCore& core, Texture texture, void* native);
+
+    // Undoes `addView` when the backend's descriptor write fails before the slot is returned to the caller: decrements
+    // the texture's view count and returns the slot to the free list at once without frame deferral.
+    // `descriptorWrites` returns to what it was; `nativeCreateCalls` keeps the native call made.
+    void abandonView(DeviceCore& core, ViewIndex view);
 
     // Asks the rules of `checkView` as one question. A backend calls it first in `writeView`, then `placeView`.
     const TextureRecord& checkViewWrite(DeviceCore& core, IndexRange range, uint32_t index, Texture texture, const TextureViewDesc& desc);

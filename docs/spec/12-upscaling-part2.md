@@ -1,7 +1,7 @@
 # 12. Upscaling (part 2)
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 **Entries**: none
 
 This part states the rules the vendor SDKs behind the D3D12 upscalers bring with them: their

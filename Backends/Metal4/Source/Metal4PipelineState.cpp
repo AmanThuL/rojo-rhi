@@ -224,7 +224,8 @@ namespace rojoRHI::metal4 {
             const ColorTarget& target = colors[i];
             MTL4::RenderPipelineColorAttachmentDescriptor* attachment = attachments->object(i);
             attachment->setPixelFormat(pixelFormat(target.format));
-            attachment->setWriteMask(colorWriteMask(target.writeMask));
+            // Chapter 06 maps RGB9E5Float to the full Metal mask so the shared exponent is written with the mantissas.
+            attachment->setWriteMask(target.format == Format::RGB9E5Float ? MTL::ColorWriteMaskAll : colorWriteMask(target.writeMask));
             attachment->setBlendingState(target.blend.enable ? MTL4::BlendStateEnabled : MTL4::BlendStateDisabled);
             if (target.blend.enable)
             {

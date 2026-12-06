@@ -7,6 +7,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Records.h"
+#include "Core/ShaderLibraryFormat.h"
 
 #include <array>
 #include <cstddef>
@@ -20,25 +21,12 @@
 namespace rojoRHI::d3d12 {
     inline constexpr std::string_view kLibraryMagic = "rojorhi.d3d12.shaderlibrary";
 
-    struct LibraryEntry
-    {
-        std::string name;
-        core::ShaderStage stage;
-        std::array<uint32_t, 3> size = {}; // The threadgroup size; zero for vertex and fragment entries.
-        std::span<const std::byte> dxil;   // A view into the parsed blob.
-        bool readsDrawId = true;           // As `core::ShaderEntryRecord::readsDrawId`, from the `drawid` line.
-    };
+    // An entry's `code` is its DXIL container.
+    using LibraryEntry = core::LibraryEntry;
+    using LibraryHeader = core::LibraryHeader;
 
-    struct LibraryHeader
-    {
-        uint32_t abi = 0;
-        std::vector<LibraryEntry> entries; // In file order.
-    };
-
-    // Another backend's blob, a bare DXIL container or a malformed header is `DriverFailure`; another ABI stamp is
-    // `ShaderAbiMismatch`, reported before any entry line or `drawid` line is read. The `drawid` line, when present,
-    // stands once between the last entry line and the `dxil` line and is read by `core::applyDrawIdLine`. The bytes after the `dxil` line are never read as
-    // text, and each entry's slice is checked to start `DXBC` and nothing more.
+    // `core::parseShaderLibrary` with the D3D12 form: the magic `kLibraryMagic`, an optional `drawid` line, the `dxil`
+    // payload line, and each entry's slice checked to start `DXBC` and nothing more.
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob);
 
     enum class MeshTopology : uint8_t

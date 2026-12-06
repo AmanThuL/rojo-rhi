@@ -71,8 +71,8 @@ namespace rojoRHI {
             } };
 
             // The source stages when the caller named some, else the destination's scope, else SYNC_ALL: GPU-based
-            // validation rejects SYNC_NONE before a resource any earlier command touched, in any earlier
-            // ExecuteCommandLists too, which RojoRHI does not track.
+            // validation rejects SYNC_NONE before a resource touched earlier in the same ExecuteCommandLists call,
+            // which a submission's lists share, and RojoRHI does not track that.
             D3D12_BARRIER_SYNC resourceSyncBefore(D3D12_BARRIER_SYNC before, D3D12_BARRIER_SYNC after, D3D12_BARRIER_ACCESS access)
             {
                 if (before != D3D12_BARRIER_SYNC_NONE)
@@ -151,9 +151,10 @@ namespace rojoRHI {
             }
 
             // For a texture side in a defined layout that names no access. The layer accepts no access there only with
-            // SYNC_NONE, and GPU-based validation rejects SYNC_NONE before a subresource an earlier command touched, so
-            // the side names the accesses the layout admits: those its scopes run, else every scope; a side with no
-            // scope takes the layout's own. A layout the queue admits no access in keeps the side as it is.
+            // SYNC_NONE, and GPU-based validation rejects SYNC_NONE before a subresource an earlier command of the same
+            // ExecuteCommandLists call touched, so the side names the accesses the layout admits: those its scopes run,
+            // else every scope; a side with no scope takes the layout's own. A layout the queue admits no access in
+            // keeps the side as it is.
             SyncAccess layoutSide(D3D12_BARRIER_SYNC sync, Layout layout, QueueType type)
             {
                 const SyncAccess use = layoutUse(layout);

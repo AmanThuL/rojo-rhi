@@ -70,17 +70,17 @@ namespace rojoRHI::core {
             return true;
         }
 
-        void checkTextureData(const TextureRecord& texture, const TextureData& data, uint32_t mip)
+        [[maybe_unused]] void checkTextureData(const TextureDesc& desc, const TextureData& data, uint32_t mip)
         {
             if (data.bytes.empty())
             {
                 return;
             }
-            const FormatLayout layout = formatLayout(texture.format);
-            const Extent3D extent = mipExtent(texture.extent, mip);
+            const FormatLayout layout = formatLayout(desc.format);
+            const Extent3D extent = mipExtent(desc.extent, mip);
             [[maybe_unused]] const uint64_t packedRow = (uint64_t{ extent.width } + layout.blockWidth - 1) / layout.blockWidth * layout.blockBytes;
             [[maybe_unused]] const uint64_t rows = (uint64_t{ extent.height } + layout.blockHeight - 1) / layout.blockHeight;
-            [[maybe_unused]] const bool volume = texture.type == TextureType::Tex3D;
+            [[maybe_unused]] const bool volume = desc.type == TextureType::Tex3D;
             ROJORHI_VU(
                 data.bytesPerRow >= packedRow && data.bytesPerRow % layout.blockBytes == 0,
                 "VU-rojo-texture-0013",
@@ -362,13 +362,15 @@ namespace rojoRHI::core {
     void checkTextureRequirementsQuery(const DeviceCore& core, const TextureDesc& desc)
     {
         checkTextureDesc(core, desc);
+        checkLabel(desc.label);
         ROJORHI_VU(!hasUsage(desc.usage, TextureUsage::Sparse), "VU-rojo-heap-0002", "placement requirements are requested for a Sparse texture");
     }
 
-    TextureRecord prepareTexture(
-        DeviceCore& core, const TextureDesc& desc, std::span<const TextureData> initial, const Placement& placement, const PlacementRequirements& requirements
+    std::string checkTextureCreation(
+        [[maybe_unused]] DeviceCore& core, const TextureDesc& desc, [[maybe_unused]] std::span<const TextureData> initial, const Placement& placement
     )
     {
+#ifndef NDEBUG
         checkTextureDesc(core, desc);
         ROJORHI_VU(
             initial.empty() || initial.size() == uint64_t{ desc.mips } * desc.layers,
@@ -386,11 +388,38 @@ namespace rojoRHI::core {
         ROJORHI_VU(
             initial.empty() || desc.format != Format::D32FloatS8, "VU-rojo-texture-0040", "initial data is given for D32FloatS8, which has no packed texel size"
         );
+        for (size_t index = 0; index < initial.size(); ++index)
+        {
+            checkTextureData(desc, initial[index], static_cast<uint32_t>(index % std::max(desc.mips, 1u)));
+        }
+        if (placement.heap.bits != 0)
+        {
+            // The rules a placement must meet whatever the texture's size and alignment, which are what a refused texture's requirements leave.
+            checkPlacement(
+                checkedHeap(core, placement.heap),
+                placement,
+                PlacementRequirements{ .size = 0, .alignment = 1 },
+                PlacedResource{ Memory::Gpu, true, hasUsage(desc.usage, TextureUsage::Sparse) }
+            );
+        }
+#endif
+        return resolveLabel(desc.label, placement.heap.bits != 0 ? "rojorhi.texture.placed.unnamed" : "rojorhi.texture.unnamed");
+    }
+
+    TextureRecord prepareCheckedTexture(
+        DeviceCore& core,
+        const TextureDesc& desc,
+        std::span<const TextureData> initial,
+        const Placement& placement,
+        const PlacementRequirements& requirements,
+        std::string label
+    )
+    {
         TextureRecord record;
+        record.label = std::move(label);
         record.heap = placement.heap;
         record.heapOffset = placement.heap.bits != 0 ? placement.offset : 0;
         record.heapSize = placement.heap.bits != 0 ? requirements.size : 0;
-        record.label = resolveLabel(desc.label, placement.heap.bits != 0 ? "rojorhi.texture.placed.unnamed" : "rojorhi.texture.unnamed");
         record.type = desc.type;
         record.format = desc.format;
         record.extent = desc.extent;
@@ -399,10 +428,9 @@ namespace rojoRHI::core {
         record.samples = desc.samples;
         record.usage = desc.usage;
         record.initialData = !initial.empty();
-        for (size_t index = 0; index < initial.size(); ++index)
+        for (const TextureData& data : initial)
         {
-            checkTextureData(record, initial[index], static_cast<uint32_t>(index % std::max(desc.mips, 1u)));
-            record.initialBytes += initial[index].bytes.size();
+            record.initialBytes += data.bytes.size();
         }
         if (placement.heap.bits != 0)
         {
@@ -411,6 +439,13 @@ namespace rojoRHI::core {
             );
         }
         return record;
+    }
+
+    TextureRecord prepareTexture(
+        DeviceCore& core, const TextureDesc& desc, std::span<const TextureData> initial, const Placement& placement, const PlacementRequirements& requirements
+    )
+    {
+        return prepareCheckedTexture(core, desc, initial, placement, requirements, checkTextureCreation(core, desc, initial, placement));
     }
 
     Result<Texture> addTexture(DeviceCore& core, TextureRecord record)
@@ -553,6 +588,20 @@ namespace rojoRHI::core {
         DeviceCounts::add(core.counts().descriptorWrites);
         DeviceCounts::add(core.counts().nativeCreateCalls);
         return static_cast<ViewIndex>(*slot);
+    }
+
+    void abandonView(DeviceCore& core, ViewIndex view)
+    {
+        const uint32_t index = std::to_underlying(view);
+        const uint64_t owner = core.views().owner(index);
+        ROJORHI_INTERNAL_ASSERT(owner != 0, "an abandoned view slot has no owning texture");
+        [[maybe_unused]] const LookupStatus status = core.pool<Texture>().update(Texture{ owner }, [](TextureRecord& held) {
+            ROJORHI_INTERNAL_ASSERT(held.views > 0, "a texture counts fewer views than hold it");
+            --held.views;
+        });
+        ROJORHI_INTERNAL_ASSERT(status == LookupStatus::Ok, "an abandoned view slot names a texture that is not live");
+        core.views().abandon(index, owner);
+        DeviceCounts::remove(core.counts().descriptorWrites);
     }
 
     const TextureRecord& checkViewWrite(

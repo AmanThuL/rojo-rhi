@@ -24,7 +24,7 @@
 using namespace rojoRHI;
 
 // The parity recorder sees R only through these lookups, so a lookup that answered with another object, or a role that
-// left out one of the backend's own, would hide a difference from the gate (#457).
+// left out one of the backend's own, would hide a difference from the gate.
 TEST_CASE("the native lookups return the objects the backend made, and null for a destroyed handle", "[metal4]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });

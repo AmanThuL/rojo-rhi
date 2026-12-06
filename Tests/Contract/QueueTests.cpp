@@ -181,7 +181,7 @@ TEST_CASE("a destroyed fence's handle is released like any resource", "[contract
 }
 
 // Chapter 01 lets a free-threaded destroy run beside a free-threaded wait, and chapter 02 defers the release: the wait
-// holds the fence's native payload, so the frames that retire the destroy release nothing under it (#576).
+// holds the fence's native payload, so the frames that retire the destroy release nothing under it.
 TEST_CASE("a fence destroyed while another thread waits on it releases nothing under the wait", "[contract]")
 {
 #ifdef NDEBUG

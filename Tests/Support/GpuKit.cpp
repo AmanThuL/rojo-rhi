@@ -37,17 +37,34 @@ namespace rojoRHI::test {
             case Format::RGB10A2Unorm:
             case Format::R32Uint:
             case Format::RG16Uint:
-            case Format::RGBA8Uint: return { 1, 4 };
+            case Format::RGBA8Uint:
+            case Format::RG16Unorm:
+            case Format::RG11B10Float:
+            case Format::RGB9E5Float: return { 1, 4 };
             case Format::RGBA16Float:
             case Format::RG32Uint:
-            case Format::RGBA16Uint: return { 1, 8 };
-            case Format::RGBA32Uint: return { 1, 16 };
+            case Format::RGBA16Uint:
+            case Format::RGBA16Unorm:
+            case Format::RG32Float: return { 1, 8 };
+            case Format::RGBA32Uint:
+            case Format::RGBA32Float: return { 1, 16 };
             case Format::R8Unorm:
             case Format::R8Uint: return { 1, 1 };
             case Format::R16Float:
-            case Format::R16Uint: return { 1, 2 };
+            case Format::R16Uint:
+            case Format::RG8Unorm:
+            case Format::R16Unorm:
+            case Format::D16Unorm: return { 1, 2 };
             case Format::BC1Unorm:
-            case Format::BC1Unorm_sRGB: return { 4, 8 };
+            case Format::BC1Unorm_sRGB:
+            case Format::BC4Unorm: return { 4, 8 };
+            case Format::BC3Unorm:
+            case Format::BC3Unorm_sRGB:
+            case Format::BC5Unorm:
+            case Format::BC6HUfloat:
+            case Format::BC6HFloat:
+            case Format::BC7Unorm:
+            case Format::BC7Unorm_sRGB: return { 4, 16 };
             case Format::Undefined:
             case Format::D32FloatS8: break;
             }
@@ -141,7 +158,11 @@ namespace rojoRHI::test {
 
     Buffer GpuKit::buffer(uint64_t size, Memory memory, BufferUsage usage, std::span<const std::byte> initial, Placement placement)
     {
-        const Buffer buffer = *device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" }, initial, placement);
+        const Result<Buffer> created =
+            device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" }, initial, placement);
+        INFO("createBuffer: " << (created ? "ok" : created.error().message));
+        REQUIRE(created.has_value());
+        const Buffer buffer = *created;
         m_buffers.push_back(Sized{ buffer, size });
         return buffer;
     }

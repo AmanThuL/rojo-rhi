@@ -35,7 +35,7 @@ namespace rojoRHI::core {
             return isVersion10Format(format) && formatCeiling(format).colorAttachment;
         }
 
-        // `RG16Float` is the only two-channel floating-point `Format`.
+        // `RG16Float` is the only two-channel floating-point `Format` of API version 1.0.
         [[maybe_unused]] bool isMotionFormat(Format format)
         {
             return format == Format::RG16Float;

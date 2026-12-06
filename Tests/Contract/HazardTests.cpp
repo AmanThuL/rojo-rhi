@@ -142,9 +142,16 @@ TEST_CASE("the uses one render pass makes of its attachments are not compared wi
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Texture multisampled = kit.target(Format::RGBA8Unorm, 4);
+    const uint32_t depthCounts = kit.device.formatCapabilities(Format::D32Float).sampleCounts;
+    const uint32_t samples = test::smallestMultisampledCount(kit.device, Format::RGBA8Unorm, depthCounts, /*requireResolve=*/true);
+    if (samples == 0)
+    {
+        kit.finish();
+        SKIP("the device lacks RGBA8Unorm resolve or a common multisampled count for RGBA8Unorm and D32Float");
+    }
+    const Texture multisampled = kit.target(Format::RGBA8Unorm, samples);
     const Texture resolve = kit.target();
-    const Texture depth = kit.depthTarget(Format::D32Float, 4);
+    const Texture depth = kit.depthTarget(Format::D32Float, samples);
     const std::array<TextureBarrier, 3> barriers{
         TextureBarrier{ .texture = multisampled,
                         .dstStage = Stage::ColorAttachment,
@@ -167,7 +174,7 @@ TEST_CASE("the uses one render pass makes of its attachments are not compared wi
     RenderPassDesc desc = test::fullPass(colors);
     desc.depth = DepthAttachment{ .texture = depth };
     const std::array<ColorTarget, 1> targets{ ColorTarget{ .format = Format::RGBA8Unorm, .blend = { .enable = true } } };
-    const Pipeline pipeline = kit.graphicsWith(targets, Format::D32Float, DepthStencilState{ .depthTest = true, .depthWrite = true }, 4);
+    const Pipeline pipeline = kit.graphicsWith(targets, Format::D32Float, DepthStencilState{ .depthTest = true, .depthWrite = true }, samples);
     kit.list.beginRenderPass(desc);
     kit.list.setPipeline(pipeline);
     kit.list.setViewport({ .width = static_cast<float>(PassKit::kSize), .height = static_cast<float>(PassKit::kSize) });

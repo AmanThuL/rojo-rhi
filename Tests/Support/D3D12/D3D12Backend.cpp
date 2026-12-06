@@ -165,6 +165,11 @@ namespace rojoRHI::test {
         return true;
     }
 
+    bool colorSpaceMayBeRefused()
+    {
+        return true;
+    }
+
     std::string_view misplacedClearEndsRecording()
     {
 #if defined(ROJORHI_D3D12_DEBUG_LAYER) || defined(ROJORHI_D3D12_DEBUG_GBV) || (defined(ROJORHI_D3D12_DEBUG_MODE) && !defined(NDEBUG))
@@ -198,5 +203,10 @@ namespace rojoRHI::test {
 #else
         return {};
 #endif
+    }
+
+    std::string_view formatPending(Format)
+    {
+        return {};
     }
 } // namespace rojoRHI::test

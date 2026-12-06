@@ -217,6 +217,40 @@ namespace {
         return static_cast<uint32_t>(index);
     }
 
+    // Chapter 15 allows one 8-bit step of error from the exact linear mean for sRGB filtering.
+    constexpr float kSrgbMeanBound = 1.0f / 255.0f;
+
+    void checkCompressedViews(test::GpuKit& kit, Format linearFormat, Format srgbFormat, const std::array<uint8_t, 16>& block, const Float4& linear)
+    {
+        for (const Format format : { linearFormat, srgbFormat })
+        {
+            if (!kit.device.formatCapabilities(format).sampled)
+            {
+                const std::string_view pending = test::formatPending(format);
+                const std::string_view reason = pending.empty() ? "the device does not sample the format" : pending;
+                SKIP(reason);
+            }
+        }
+        const auto sampledAs = [&](Format format, Format viewFormat) {
+            const Texture texture = *kit.device.createTexture(
+                TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.compressedFamily" },
+                std::array{ TextureData{ std::as_bytes(std::span(block)), block.size(), 0 } }
+            );
+            const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .format = viewFormat });
+            return fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
+        };
+        const Float4 toLinear = sampledAs(srgbFormat, linearFormat);
+        const Float4 toSrgb = sampledAs(linearFormat, srgbFormat);
+        for (size_t channel = 0; channel < 3; ++channel)
+        {
+            CAPTURE(channel);
+            CHECK(std::abs(toLinear[channel] - linear[channel]) <= kSrgbMeanBound);
+            CHECK(std::abs(toSrgb[channel] - std::pow((linear[channel] + 0.055f) / 1.055f, 2.4f)) <= kSrgbMeanBound);
+        }
+        CHECK(std::abs(toLinear[3] - linear[3]) <= kSrgbMeanBound);
+        CHECK(std::abs(toSrgb[3] - linear[3]) <= kSrgbMeanBound);
+    }
+
     Float4 sampledFetch(test::GpuKit& kit, std::string_view entry, TextureType type, uint32_t layers, TextureType viewType, uint32_t viewLayers)
     {
         const Texture texture = patternTexture(kit.device, type, layers, TextureUsage::None);
@@ -429,9 +463,27 @@ TEST_CASE("AbiTextures texture2DMain samples a BC1 texture through its sRGB view
     const Float4 toSrgb = sampledAs(Format::BC1Unorm, Format::BC1Unorm_sRGB);
     for (size_t channel = 0; channel < 3; ++channel)
     {
-        CHECK(std::abs(toLinear[channel] - linear[channel]) < 2e-3f);
-        CHECK(std::abs(toSrgb[channel] - std::pow((linear[channel] + 0.055f) / 1.055f, 2.4f)) < 2e-3f);
+        CHECK(std::abs(toLinear[channel] - linear[channel]) <= kSrgbMeanBound);
+        CHECK(std::abs(toSrgb[channel] - std::pow((linear[channel] + 0.055f) / 1.055f, 2.4f)) <= kSrgbMeanBound);
     }
+}
+
+TEST_CASE("AbiTextures texture2DMain samples a BC3 texture through its sRGB view and the reverse", "[conformance]")
+{
+    test::requireGpu();
+    // Both alpha endpoints are 255. The color block repeats BC1's RGB565 endpoint 0, giving 8-bit RGBA (140, 138, 74, 255).
+    constexpr std::array<uint8_t, 16> block{ 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0x49, 0x8C, 0, 0, 0, 0, 0, 0 };
+    test::GpuKit kit;
+    checkCompressedViews(kit, Format::BC3Unorm, Format::BC3Unorm_sRGB, block, { 140.0f / 255.0f, 138.0f / 255.0f, 74.0f / 255.0f, 1.0f });
+}
+
+TEST_CASE("AbiTextures texture2DMain samples a BC7 texture through its sRGB view and the reverse", "[conformance]")
+{
+    test::requireGpu();
+    // Mode 6, with zero indices and p-bits. The 7-bit endpoint 0 (64, 96, 32, 100) gives 8-bit RGBA (128, 192, 64, 200).
+    constexpr std::array<uint8_t, 16> block{ 0x40, 0x20, 0, 0x0C, 0, 0x01, 0xC8, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    test::GpuKit kit;
+    checkCompressedViews(kit, Format::BC7Unorm, Format::BC7Unorm_sRGB, block, { 128.0f / 255.0f, 192.0f / 255.0f, 64.0f / 255.0f, 200.0f / 255.0f });
 }
 
 TEST_CASE("AbiTextures texture2DArrayMain samples layer 1 of a 2D array", "[conformance]")

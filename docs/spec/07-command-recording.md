@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -176,9 +176,9 @@ mip 0 and layer 0. 3D textures are not attachments in 0.1.0.
   `VU-rojo-cmd-0071`.
 - `VU-rojo-cmd-0071` A non-null `resolve` requires `texture` to have more than one sample, and is
   a single-sample `RenderTarget` texture of the same format and of the extent of `texture` at `mip`.
+- `VU-rojo-cmd-0076` A non-null `resolve` is not a 3D texture.
 - `VU-rojo-cmd-0007` At `beginRenderPass`, the subresource and the resolve target are in
-  `Layout::ColorAttachment` ([synchronization](09-synchronization.md)). Checked by the validation
-  tracker.
+  `Layout::ColorAttachment` ([synchronization](09-synchronization.md)). The tracker checks it.
 
 #### Mapping
 

@@ -182,6 +182,10 @@ namespace rojoRHI {
     Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
+        if (Result<void> checked = core::checkWindowSystem(desc, "Metal 4"); !checked)
+        {
+            return std::unexpected(std::move(checked.error()));
+        }
         // The core checks the surface before anything reads it as a layer; the extent comes from the layer afterwards.
         core::SwapchainCore state = core::prepareSwapchain(impl.core, desc, {});
         const metal4::AutoreleasePool pool;

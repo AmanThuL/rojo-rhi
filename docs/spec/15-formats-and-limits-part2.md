@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -55,16 +55,16 @@ identifier; this entry only defines the values.
 | `frameDataAlignment` | 256 | 256 | 256 | 256 |
 | `maxBufferSize` | device | `maxBufferLength` | adapter memory; an `Addr` reaches only `maxAddrOffset` bytes of it | `maxBufferSize` (Vulkan 1.3) |
 | `maxAddrOffset` | 536,870,911 (2^29 − 1) | `maxBufferLength` − 1, per device: an `Addr` is a GPU virtual address and reaches every byte of the largest buffer, and `createDevice` refuses a `maxBufferLength` below 2^32 | 2^29 − 1: an `Addr` is a raw-buffer heap index and a byte offset into that buffer's raw view, and a raw view holds at most 2^27 four-byte elements (`D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP`), 512 MiB | per device, up to 2^64 − 1: a buffer device address |
-| `maxTextureDimension1D` | 16,384 | 16,384 | 16,384 | `maxImageDimension1D` |
-| `maxTextureDimension2D` | 16,384 | 16,384 | 16,384 | `maxImageDimension2D` |
-| `maxTextureDimension3D` | 2,048 | 2,048 | 2,048 | `maxImageDimension3D` |
-| `maxTextureDimensionCube` | 16,384 | 16,384 | 16,384 | `maxImageDimensionCube` |
+| `maxTextureDimension1D` | 16,384 | 16,384 | 16,384 | the lesser of `maxImageDimension1D` and `maxFramebufferWidth`, since a 1D texture can be a render target |
+| `maxTextureDimension2D` | 16,384 | 16,384 | 16,384 | the least of `maxImageDimension2D`, `maxFramebufferWidth` and `maxFramebufferHeight`, since a 2D texture can be a render target |
+| `maxTextureDimension3D` | 2,048 | 2,048 | 2,048 | the least of `maxImageDimension3D`, `maxFramebufferWidth` and `maxFramebufferHeight`, since a 3D texture can be created with `RenderTarget` usage |
+| `maxTextureDimensionCube` | 16,384 | 16,384 | 16,384 | the least of `maxImageDimensionCube`, `maxFramebufferWidth` and `maxFramebufferHeight`, since a cube face can be a render target |
 | `maxTextureLayers` | 2,048 | 2,048 | 2,048 | `maxImageArrayLayers` |
-| `maxColorAttachments` | 8 | 8 | 8 | `maxColorAttachments` |
+| `maxColorAttachments` | 8 | 8 | 8 | 8; the floor checks that `maxColorAttachments` is at least 8 |
 | `maxColorBytesPerSample` | 64 | 64, counted with Metal's per-format render-target sizes (*unverified*) | none below 8 targets of 16 bytes | none |
 | `maxSamplerAnisotropy` | 16 | 16 | 16 | `maxSamplerAnisotropy` |
 | `maxStorageClearsPerFrame` | 1,024 | `UINT32_MAX`: a storage clear is a dispatch of the backend's clear kernel and takes no descriptor | 1,024, one frame slot's block of the transient descriptor ring, which only storage clears use | none: `vkCmdClearColorImage` takes no descriptor |
-| `maxDrawIndirectCount` | 65,535 | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | `maxDrawIndirectCount`, at least 65,535 with `multiDrawIndirect`, and at most 16,777,216, D3D12's verified count (unverified on Vulkan) |
+| `maxDrawIndirectCount` | 65,535 | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | 16,777,216, D3D12's verified count (unverified on Vulkan). The floor requires the native `maxDrawIndirectCount` to be `UINT32_MAX`. |
 | `maxDispatchGroups` | 65,535 | bounded by 32-bit grid counts (*unverified*) | 65,535, `D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION` | `maxComputeWorkGroupCount` |
 | `maxThreadsPerGroup` | 1,024 | `maxThreadsPerThreadgroup`, 1,024 | 1,024 | `maxComputeWorkGroupInvocations` |
 | `maxGroupSize` | 1,024 x 1,024 x 64 | 1,024 per axis from `maxThreadsPerThreadgroup` | 1,024 x 1,024 x 64 | `maxComputeWorkGroupSize` |
@@ -109,11 +109,15 @@ Notes on the floor:
   mip, from a ring of 1,024 per frame slot that the device reserves beside the views; the contract
   case "clearTexture accepts maxStorageClearsPerFrame storage mips in each of two frames" verifies
   it. `UINT32_MAX` means no bound: the backend clears without a descriptor, as Metal 4 does.
-- `maxDrawIndirectCount`'s floor mirrors the Vulkan oracle's minimum. Metal 4 reports the 65,536
-  records spike 3 verified for its
-  kernel-encoded indirect command buffer. D3D12 reports 2^24, which a counted draw at that
+- The portable `maxDrawIndirectCount` floor of 65,535 is the minimum Vulkan guarantees with
+  `multiDrawIndirect`. Metal 4 reports the 65,536 records
+  spike 3 verified for its kernel-encoded
+  indirect command buffer. D3D12 reports 2^24, which a counted draw at that
   `maxCount` verifies on an RTX 3080 Ti on driver 621.14; its 24-byte indexed records take at most
-  384 MiB, within `maxBufferSize` on devices that allow it.
+  384 MiB, within `maxBufferSize` on devices that allow it. Vulkan reports the same count, and its
+  floor requires the native `maxDrawIndirectCount` at `UINT32_MAX`, since Vulkan bounds a stored GPU
+  count by that limit and chapter 08 lets a count exceed `maxCount`; every report on gpuinfo.org
+  that carries the floor's extensions has it (queried 2026-12-02).
 
 #### Valid usage
 - None.

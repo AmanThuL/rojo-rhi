@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file FencePins.h
-/// @brief Declares the test seam that reads how many host waits and queries hold a fence (#576).
+/// @brief Declares the test seam that reads how many host waits and queries hold a fence.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 

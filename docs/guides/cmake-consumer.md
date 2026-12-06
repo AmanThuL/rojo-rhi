@@ -272,7 +272,7 @@ cmake --build build/cmake
   consumer in Debug, Release and Release without link-time optimization, each run on the GPU under
   `MTL_DEBUG_LAYER=1`. The public CI's hosted macOS job compiles and links them without running
   them, from the first release that carries this build. By hand on the Mac mini, with macOS 27.2,
-  Xcode 27.1, CMake 4.4 and Ninja 1.13, each run on the GPU under `MTL_DEBUG_LAYER=1`:
+  Xcode 27.2, CMake 4.4 and Ninja 1.13, each run on the GPU under `MTL_DEBUG_LAYER=1`:
   - the consumer from the exported tree with Ninja, in Debug and Release;
   - the Xcode generator, in Debug and Release, with one kernel edited and rebuilt incrementally;
   - a parent project that adds RojoRHI through `FetchContent`, with Ninja and with Xcode.

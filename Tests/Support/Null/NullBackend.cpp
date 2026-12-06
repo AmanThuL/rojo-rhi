@@ -113,6 +113,11 @@ namespace rojoRHI::test {
         return false;
     }
 
+    bool colorSpaceMayBeRefused()
+    {
+        return false;
+    }
+
     std::string_view misplacedClearEndsRecording()
     {
         return {};
@@ -129,6 +134,11 @@ namespace rojoRHI::test {
     }
 
     std::string_view fusesPreciseArithmetic()
+    {
+        return {};
+    }
+
+    std::string_view formatPending(Format)
     {
         return {};
     }

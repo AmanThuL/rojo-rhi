@@ -249,6 +249,19 @@ TEST_CASE("an object destroyed outside a frame is released with the next frame o
     destroyDevice(device);
 }
 
+TEST_CASE("minInputContent returns the stored extent of a live upscaler", "[contract]")
+{
+    Device device = makeDevice();
+    const Extent2D expected{ 4, 3 };
+    const Upscaler upscaler =
+        core::coreOf(device).pool<Upscaler>().allocate({ .label = "test.upscaler", .input = { 8, 8 }, .output = { 16, 16 }, .minInputContent = expected });
+    const Extent2D actual = device.minInputContent(upscaler);
+    CHECK(actual.width == expected.width);
+    CHECK(actual.height == expected.height);
+    device.destroy(upscaler);
+    destroyDevice(device);
+}
+
 TEST_CASE("destroy accepts a live handle of every resource type", "[contract]")
 {
     Device device = makeDevice();
@@ -288,9 +301,9 @@ TEST_CASE("destroyDevice with validation warns of each live object by label", "[
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
+    Device device = makeDevice({ .validation = true });
     gMessages.clear();
     setMessageCallback(collectMessage, nullptr);
-    Device device = makeDevice({ .validation = true });
     core::DeviceCore& core = core::coreOf(device);
     core.pool<Buffer>().allocate({ "scene.vertices" });
     core.pool<Fence>().allocate({ "scene.fence" });
@@ -307,9 +320,9 @@ TEST_CASE("destroyDevice with validation warns of each live object by label", "[
 
 TEST_CASE("destroyDevice without validation reports nothing", "[contract]")
 {
+    Device device = makeDevice();
     gMessages.clear();
     setMessageCallback(collectMessage, nullptr);
-    Device device = makeDevice();
     core::coreOf(device).pool<Buffer>().allocate({ "scene.vertices" });
     destroyDevice(device);
     setMessageCallback(nullptr, nullptr);

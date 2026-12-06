@@ -1,7 +1,7 @@
 # 01. Fundamentals, part 2
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part continues [fundamentals](01-fundamentals.md) with the rectangle type, labels, the message
 callback and the version macros. Notation and cost classes follow [conventions](00-conventions.md).
@@ -26,7 +26,8 @@ rectangle ([command recording](07-command-recording.md), [pipelines](06-pipeline
 
 ### `Label`
 ```cpp
-std::string_view label;   // field of every descriptor, or parameter of every creation call, that names an object
+// std::string_view label
+// A member of every descriptor, or a parameter of every creation call, that names an object.
 ```
 Every GPU object RojoRHI creates carries a label, applied to the native object and used in
 captures, debug groups, timings and messages. A caller-supplied label is copied at creation and

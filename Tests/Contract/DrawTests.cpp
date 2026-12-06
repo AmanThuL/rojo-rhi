@@ -70,11 +70,15 @@ TEST_CASE("frame data of the open frame is a valid root, in the list that upload
 TEST_CASE("every direct draw and dispatch records in the state its entry requires", "[contract]")
 {
     PassKit kit;
+    const Buffer indices16 = kit.initializedBuffer(BufferUsage::Index, std::array<std::byte, 64>{});
+    // The second draw starts at index 8 and adds a base vertex of -1 to each index.
+    const std::array<uint32_t, 16> words{ 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1 };
+    const Buffer indices32 = kit.initializedBuffer(BufferUsage::Index, std::as_bytes(std::span(words)));
     kit.readyToDraw();
     kit.list.draw(3);
     kit.list.draw(0, 0);
-    kit.list.drawIndexed(kit.buffer(BufferUsage::Index, 64), IndexType::UInt16, 32);
-    kit.list.drawIndexed(kit.buffer(BufferUsage::Index, 64), IndexType::UInt32, 8, 2, 8, -1, 1);
+    kit.list.drawIndexed(indices16, IndexType::UInt16, 32);
+    kit.list.drawIndexed(indices32, IndexType::UInt32, 8, 2, 8, -1, 1);
     kit.list.endRenderPass();
     kit.readyToDraw(true);
     kit.list.drawMeshTasks(1, 1, 1);
@@ -90,8 +94,9 @@ TEST_CASE("every direct draw and dispatch records in the state its entry require
 TEST_CASE("an indexed draw may read the last index of a buffer sized to the byte", "[contract]")
 {
     PassKit kit;
+    const Buffer indices = kit.initializedBuffer(BufferUsage::Index, std::array<std::byte, 6>{});
     kit.readyToDraw();
-    kit.list.drawIndexed(kit.buffer(BufferUsage::Index, 6), IndexType::UInt16, 2, 1, 1);
+    kit.list.drawIndexed(indices, IndexType::UInt16, 2, 1, 1);
     kit.list.endRenderPass();
     kit.finish();
 }
@@ -99,14 +104,17 @@ TEST_CASE("an indexed draw may read the last index of a buffer sized to the byte
 TEST_CASE("indirect draws take records and an optional count from IndirectArgs buffers", "[contract]")
 {
     PassKit kit;
-    const Buffer args = kit.buffer(BufferUsage::IndirectArgs, 1024);
+    const Buffer args = kit.initializedBuffer(BufferUsage::IndirectArgs, std::array<std::byte, 1024>{});
+    const std::array<std::byte, 4096> zeroIndices{};
+    const Buffer indices32 = kit.initializedBuffer(BufferUsage::Index, zeroIndices);
+    const Buffer indices16 = kit.initializedBuffer(BufferUsage::Index, zeroIndices);
     const Addr records = kit.device.address(args);
     const Addr count = kit.device.address(args, 1020);
     kit.readyToDraw();
     kit.list.drawIndirect(records, 10);
     kit.list.drawIndirect(records + 256, 4, count);
-    kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt32, records, 10, count);
-    kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt16, records, 1);
+    kit.list.drawIndexedIndirect(indices32, IndexType::UInt32, records, 10, count);
+    kit.list.drawIndexedIndirect(indices16, IndexType::UInt16, records, 1);
     kit.list.endRenderPass();
     kit.readyToDraw(true);
     kit.list.drawMeshTasksIndirect(records, 64, count);
@@ -181,7 +189,19 @@ TEST_CASE("an indirect draw of the largest allowed maxCount names a sufficiently
         kit.finish();
         SKIP("maxDrawIndirectCount records exceed maxBufferSize, so no buffer holds the largest maxCount");
     }
-    const Buffer args = kit.buffer(BufferUsage::IndirectArgs, size);
+    Result<Buffer> created = kit.device.createBuffer(
+        BufferDesc{ .size = size, .memory = Memory::Gpu, .usage = BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, .label = "kit.buffer" }
+    );
+    if (!created)
+    {
+        kit.finish();
+        SKIP("the device could not make a buffer of maxDrawIndirectCount records: " << created.error().message);
+    }
+    const Buffer args = *created;
+    kit.list.fillBuffer(args, 0, size, 0);
+    const std::array barriers{ BufferBarrier{
+        .buffer = args, .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::IndirectArgs, .dstAccess = Access::IndirectArgs } };
+    kit.list.barrier({}, barriers);
     kit.readyToDraw();
     kit.list.drawIndirect(kit.device.address(args), limits.maxDrawIndirectCount);
     kit.list.endRenderPass();

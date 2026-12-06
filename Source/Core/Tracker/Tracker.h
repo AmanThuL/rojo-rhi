@@ -60,6 +60,8 @@ namespace rojoRHI::core {
 
         void removeTexture(Texture texture);
 
+        void removeTexture(const TrackerLock& held, Texture texture);
+
         std::optional<Layout> layoutOf(Texture texture, uint32_t mip, uint32_t layer);
 
         // A dedicated buffer passes a null heap. A `sparse` resource's tile uses and mapping changes are followed per queue
@@ -100,7 +102,8 @@ namespace rojoRHI::core {
         std::vector<AdviceMessage> finishAdvice(const TrackerLock& held, QueueType queue);
 #endif
 
-        // Every subresource must be in `Present` as the graphics queue sees it (VU-rojo-present-0018).
+        // A swapchain subresource whose layout a submitted texture barrier changed or discarded since acquire must be in
+        // `Present` as the graphics queue sees it (VU-rojo-present-0018).
         void checkPresent(const TrackerLock& held, Texture image);
 
         // Orders this submission and every later one on `queue` after `value`. A value at most the fence's initial value orders
@@ -152,12 +155,13 @@ namespace rojoRHI::core {
         Clock hostClock();
 
       private:
-        // A creation, an acquire, a barrier that changed the layout or discarded, or another resource's use of the memory (which
-        // leaves it `Undefined`). A queue sees the layout when the event is on it, precedes every submission, or is covered by
-        // its submission's clock; otherwise the queues race (VU-rojo-queue-0005). A covered event on another queue hands the
-        // subresource over (VU-rojo-sync-0025) unless it left it `Undefined`. An event with no queue is held by the queue of the
-        // latest use since. A Copy list's first use or barrier sets a created `Undefined` subresource to `General` unless the
-        // texture is placed, sparse or an acquired swapchain image (`newOnCopy`).
+        // A creation, an acquire, a submitted texture barrier that changed or discarded the layout, or an aliasing use of a
+        // placed texture's bytes. An aliasing use leaves the layout `Undefined`. A queue sees the layout when the event is on
+        // it, precedes every submission, or is covered by its submission's clock. Otherwise the queues race (VU-rojo-queue-0005).
+        // A covered event on another queue hands the subresource over (VU-rojo-sync-0025) unless it left it `Undefined`.
+        // An event with no queue is held by the queue of the latest use or barrier since.
+        // A Copy list's first use or barrier sets a created `Undefined` subresource to `General` unless the texture is placed,
+        // sparse or an acquired swapchain image (`newOnCopy`).
         struct LayoutEvent
         {
             Layout layout = Layout::Undefined;
@@ -424,7 +428,7 @@ namespace rojoRHI::core {
 
     void forgetFenceChecked(DeviceCore& core, Fence fence);
 
-    void checkPresentLayoutChecked(DeviceCore& core, Texture image);
+    void checkPresentLayoutAndForgetChecked(DeviceCore& core, Texture image);
 
     void trackTextureChecked(
         DeviceCore& core,
@@ -529,10 +533,10 @@ namespace rojoRHI::core {
 #endif
     }
 
-    inline void checkPresentLayout([[maybe_unused]] DeviceCore& core, [[maybe_unused]] Texture image)
+    inline void checkPresentLayoutAndForget([[maybe_unused]] DeviceCore& core, [[maybe_unused]] Texture image)
     {
 #ifndef NDEBUG
-        checkPresentLayoutChecked(core, image);
+        checkPresentLayoutAndForgetChecked(core, image);
 #endif
     }
 

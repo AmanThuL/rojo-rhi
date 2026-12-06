@@ -3,6 +3,8 @@
 -- which a host project includes instead of this file.
 -- xmake resolves a project root to the outermost ancestor holding an xmake.lua, so a configure
 -- from inside a host checkout names this directory explicitly: `xmake f -P RojoRHI`.
+-- Checked before any call an older xmake lacks; xmake/targets.lua says why 3.0.5 and checks a host.
+set_xmakever("3.0.5")
 set_project("RojoRHI")
 set_languages("c++23")
 add_rules("mode.debug", "mode.release")

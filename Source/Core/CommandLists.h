@@ -71,9 +71,9 @@ namespace rojoRHI::core {
         ArenaPage page;           // Null until the first upload.
         // The list's last scope label copied into this frame's arena, shared by a scope of the same text.
         std::string_view scopeCopy;
-        std::byte* cursor = nullptr; // The bump cursor; takes no lock.
-        std::byte* limit = nullptr;  // One past the last byte of `page` an `Addr` reaches.
-        RecordCounts counts;         // Folded into the device at submission.
+        uint64_t pageUsedBytes = 0; // The page-relative bump cursor.
+        uint64_t limit = 0;         // Bytes of `page` an `Addr` reaches.
+        RecordCounts counts;        // Folded into the device at submission.
     };
 
     // A backend's `CommandListImpl` embeds one. Each field declared here owns memory a recycled list keeps, and
@@ -91,9 +91,9 @@ namespace rojoRHI::core {
         TrackerLog trackerLog;                       // Validating devices only, in Debug.
         // The standard page this pooled list keeps in its frame slot, by value, and the limit an `Addr` reaches on it.
         // Every backend pools lists by frame slot, so the list records in that slot each time; its first bump of a
-        // recording adopts the page with no claim (#379).
+        // recording adopts the page with no claim.
         ArenaPage keptPage;
-        std::byte* keptLimit = nullptr;
+        uint64_t keptLimit = 0;
 #ifndef NDEBUG
         uint32_t keptSlot = 0;
 #endif
@@ -142,10 +142,11 @@ namespace rojoRHI::core {
     struct ArenaAllocation
     {
         Buffer page;
-        uint64_t offset; // A multiple of the requested alignment.
-        std::byte* memory;
-        // Meaningful only where `ArenaPage::address` is: on Null, whose pages have none, it holds just the offset.
-        uint64_t address;
+        // A byte offset from the page's start, aligned to the smaller of the requested alignment and kArenaPageAlignment.
+        // On a page at address zero, the offset has the requested alignment.
+        uint64_t offset;
+        std::byte* memory; // The page's host mapping plus `offset`.
+        uint64_t address;  // The page's GPU address plus `offset`, aligned to the requested alignment.
     };
 
     // Stamps the page's record with the list's frame for VU-rojo-buffer-0020 in Debug, and sets the list's limit to the
@@ -153,14 +154,14 @@ namespace rojoRHI::core {
     // (ADR 0041), so it stays out of line. A list with no kept page keeps a standard page it claims.
     void claimArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, ArenaPageSource source, void* context);
 
-    // Every arena page's host memory has this alignment, so rounding the cursor up to an alignment up to this one
-    // rounds the page offset up to it too.
+    // Backends guarantee this alignment for an arena page's GPU address. An offset aligned to this or a smaller power
+    // of two gives a GPU address with the same alignment. The host mapping may have any alignment.
     inline constexpr uint32_t kArenaPageAlignment = 256;
 
     // Zero before the list has a page.
     inline uint64_t pageUsedBytes(const CommandListCore& list)
     {
-        return static_cast<uint64_t>(list.cursor - list.page.host);
+        return list.pageUsedBytes;
     }
 
     // The slow path of `bumpArenaPage`, out of line. A list's first bump of a recording adopts its kept page, if it has
@@ -174,15 +175,15 @@ namespace rojoRHI::core {
     // checks.
     inline ArenaAllocation bumpArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context)
     {
-        const uintptr_t mask = uintptr_t{ alignment } - 1;
-        std::byte* const place = reinterpret_cast<std::byte*>((reinterpret_cast<uintptr_t>(list.cursor) + mask) & ~mask);
-        if (alignment > kArenaPageAlignment || list.limit - place <= static_cast<std::ptrdiff_t>(size)) [[unlikely]]
+        const uint64_t mask = uint64_t{ alignment } - 1;
+        const uint64_t offset = (list.pageUsedBytes + mask) & ~mask;
+        const uint64_t end = offset + size;
+        if (alignment > kArenaPageAlignment || end >= list.limit) [[unlikely]]
         {
             return bumpArenaPageSlow(core, list, size, alignment, source, context);
         }
-        list.cursor = place + size;
-        const uint64_t offset = static_cast<uint64_t>(place - list.page.host);
-        return ArenaAllocation{ list.page.buffer, offset, place, list.page.address + offset };
+        list.pageUsedBytes = end;
+        return ArenaAllocation{ list.page.buffer, offset, list.page.host + offset, list.page.address + offset };
     }
 
     // The checks of `allocateFrameData`, in Debug builds only.

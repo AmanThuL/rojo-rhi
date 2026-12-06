@@ -1,7 +1,7 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 copies, fills and clears. All are recorded outside render passes; on Metal 4 copies and fills
@@ -131,8 +131,8 @@ Copies texel data laid out by `layout` in `src` into `region` of `dst`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyMemoryToImageKHR` |
-| Cost | native | native | native |
+| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer or one for a 3D region; a 3D region of more than one depth slice whose `rowsPerImage` exceeds its height in texel blocks takes a second call for its last slice, or one call per depth slice when `rowsPerImage` spans more than 2048 texel rows, D3D12's limit on a 3D footprint. | `vkCmdCopyMemoryToImageKHR`, or `vkCmdCopyBufferToImage2` where the buffer's address is not a multiple of the format's texel block size, or of 4 for a depth format (`VUID-VkCopyDeviceMemoryImageInfoKHR-image-13029`, `VUID-VkCopyDeviceMemoryImageInfoKHR-image-13031`); where the device lacks `VK_EXT_depth_range_unrestricted`, Vulkan forbids depth data outside [0, 1] (`VUID-vkCmdCopyMemoryToImageKHR-None-13022`), which the backend cannot check, and the result of such a copy is undefined |
+| Cost | native | native | native: one command; a row past 2^31 − 1 bytes takes one per block row, and an image past `UINT32_MAX` rows one per image |
 
 ### `CommandList::copyTextureToBuffer`
 
@@ -161,8 +161,8 @@ Copies `region` of `src` into `dst`, laid out by `layout`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to buffer), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` to a placed footprint, one call per layer, or one over the depth of a 3D texture | `vkCmdCopyImageToMemoryKHR` |
-| Cost | native | native | native |
+| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to buffer), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` to a placed footprint, one call per layer or one for a 3D region; a 3D region of more than one depth slice whose `rowsPerImage` exceeds its height in texel blocks takes a second call for its last slice, or one call per depth slice when `rowsPerImage` spans more than 2048 texel rows, D3D12's limit on a 3D footprint. | `vkCmdCopyImageToBuffer2`, not the address form: on NVIDIA's driver 621.14 no barrier scoped to copies holds `vkCmdCopyImageToMemoryKHR` back behind an earlier write of its image within one command buffer (the case that shows it) |
+| Cost | native | native | native: one command; a row past 2^31 − 1 bytes takes one per block row, and an image past `UINT32_MAX` rows one per image |
 
 ### `CommandList::copyTexture`
 
@@ -189,8 +189,8 @@ copy-compatible: the stored bits move unchanged.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to texture), one call per layer, or one over the depth when either texture is 3D; the size counts whole blocks | `CopyTextureRegion` | `vkCmdCopyImage2` |
-| Cost | native | native | native |
+| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to texture), one call per layer, or one over the depth when either texture is 3D; the size counts whole blocks | `CopyTextureRegion` | `vkCmdCopyImage2`; when the two extents differ in texels at a mip edge of a block-compressed format, `vkCmdCopyImageToBuffer2` into frame-arena scratch, a barrier, then `vkCmdCopyBufferToImage2` |
+| Cost | native | native | cheap: a block-compressed mip edge takes, for each frame-arena page of scratch, two copies and a barrier; every other copy is native |
 
 ### `CommandList::fillBuffer`
 
@@ -295,5 +295,5 @@ native transitions its clear needs and returns them to `CopyDst`. A texture in `
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view (`ClearUnorderedAccessViewUint` for an unsigned-integer format), one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `TRANSFER_DST_OPTIMAL` |
+| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view (`ClearUnorderedAccessViewUint` for an unsigned-integer format), one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `GENERAL` |
 | Cost | costly: one render encoder per mip and layer, per depth plane for a 3D texture, closing the compute encoder; or one dispatch per mip on the compute encoder | costly: two hidden transitions per call and two transient descriptors per mip of a Storage texture, within `Limits::maxStorageClearsPerFrame` | native |

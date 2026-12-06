@@ -304,7 +304,7 @@ TEST_CASE("clearTexture clears Storage-only textures of every type", "[conforman
                       bytesOf(std::array<uint32_t, 4>{ 0xFFFF'FFFFu, 0x89AB'CDEFu, 0, 16'777'217 }) }
     );
     CAPTURE(static_cast<int>(shape.type), static_cast<uint32_t>(clear.format));
-    // The unsigned kernels' formats are API version 1.1's, which a backend may not implement yet (#217).
+    // The unsigned kernels' formats are API version 1.1's, which a backend may not implement yet.
     test::GpuKit kit;
     const TextureDesc desc{ .type = shape.type,
                             .format = clear.format,

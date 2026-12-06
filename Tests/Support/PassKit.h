@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace rojoRHI::test {
     // The library of the standard entries loads when the first pipeline needs it, so a kit that only copies or clears never
@@ -19,6 +20,8 @@ namespace rojoRHI::test {
 
         // `validation` selects `DeviceDesc::validation`, which a Release build refuses, so only Debug-only tests pass true.
         explicit PassKit(QueueType type = QueueType::Graphics, bool validation = false, bool scopeTimings = false, bool debugMarkers = false);
+
+        void acquireList();
 
         // Where layouts are native and the kit does not validate, a Graphics kit first records the barrier that moves it to
         // `ColorAttachment`, which a pass needs and the case does not record.
@@ -41,12 +44,12 @@ namespace rojoRHI::test {
 
         Pipeline compute();
 
-        // A validating kit first records the barrier that moves the texture to `ColorAttachment`. Where layouts are native and
-        // the kit does not validate, every call renders to one texture `target` moved once, so a call inside an open pass
-        // records no barrier there.
+        // A validating kit moves a fresh target to `ColorAttachment`. A kit that moves targets reuses one per list and
+        // orders each pass after the previous pass's writes.
         void beginSimplePass();
 
         Buffer buffer(BufferUsage usage, uint64_t size = 4096, Memory memory = Memory::Gpu);
+        Buffer initializedBuffer(BufferUsage usage, std::span<const std::byte> initial);
 
         Texture texture(Format format = Format::RGBA8Unorm, TextureUsage usage = TextureUsage::Sampled, uint32_t mips = 1, uint32_t layers = 1);
 
@@ -70,10 +73,13 @@ namespace rojoRHI::test {
 
         bool m_validation;
         bool m_moveTargets;     //`target` and `depthTarget` move what they create out of `Undefined` (`layoutsAreNative`).
-        Texture m_simpleTarget; // The texture `beginSimplePass` renders to while `m_moveTargets`; null until its first call.
+        Texture m_simpleTarget; // This holds the current list's reusable color attachment after its first simple pass.
         Fence m_join;           // The fence `joinQueues` signals and waits on; null until its first call.
         uint64_t m_joined = 0;
     };
+
+    uint32_t smallestMultisampledCount(Device device, Format format, uint32_t compatibleCounts = ~0u, bool requireResolve = false);
+    uint32_t requireDeathTestMultisampledCount(Format format, std::string_view formatNames, uint32_t compatibleCounts = ~0u, bool requireResolve = false);
 
     RenderPassDesc fullPass(std::span<const ColorAttachment> colors);
 

@@ -1,7 +1,7 @@
 # 03. Memory and buffers (part 2)
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part specifies placement heaps; memory classes, buffers, addresses, per-frame data and
 residency are in [part 1](03-memory-and-buffers.md). Placement serves transient aliasing, whose
@@ -56,6 +56,10 @@ Returns the bytes a buffer or texture described by `desc` occupies inside a heap
 its offset must satisfy. The answer is the backend's for that exact descriptor, so a caller packing
 a heap asks rather than computing sizes from texel counts. The call is free-threaded, allocates
 nothing and returns the same value for equal descriptors on one device.
+
+A descriptor that satisfies these rules can still be one the device cannot create, such as a
+format it does not support for that texture type. Creation returns an error for it, and this call
+returns a size and an alignment of 0. A caller tests for a size of 0 before it uses the alignment.
 #### Valid usage
 - `VU-rojo-heap-0002` `desc` satisfies the rules of its descriptor
   ([`BufferDesc`](03-memory-and-buffers.md#bufferdesc) or
@@ -80,7 +84,8 @@ created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` o
 [`Device::destroy`](02-device-part2.md#devicedestroy) requires.
 #### Valid usage
 - `VU-rojo-heap-0003` When `heap` is not null, `offset` plus `req.size` is at most the heap's size.
-- `VU-rojo-heap-0004` When `heap` is not null, `offset` is a multiple of `req.alignment`.
+- `VU-rojo-heap-0004` When `heap` is not null and `req.size` is not 0, `offset` is a multiple of
+  `req.alignment`.
 - `VU-rojo-heap-0005` When `heap` is not null, the resource's memory class equals the heap's; a
   texture is placed only in a `Memory::Gpu` heap.
 - `VU-rojo-heap-0006` When `heap` is not null, the resource is not created with `Sparse` usage.

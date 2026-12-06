@@ -6,11 +6,14 @@
 #include "Core/CommandLists.h"
 
 #include "Base/Assert.h"
+#include "Base/Log.h"
 #include "Core/Accesses.h"
 #include "Core/Label.h"
 #include "Core/Tracker/References.h"
 
 #include <bit>
+#include <cstdlib>
+#include <format>
 #include <utility>
 
 namespace rojoRHI::core {
@@ -144,15 +147,13 @@ namespace rojoRHI::core {
         const bool keep = list.keptPage.host == nullptr;
         list.page = core.arena().claim(slot, size, core.capabilities().limits.maxBufferSize, source, context, keep);
         stampArenaFrame(core, list);
-        ROJORHI_INTERNAL_ASSERT(
-            reinterpret_cast<uintptr_t>(list.page.host) % kArenaPageAlignment == 0, "an arena page's host memory is not aligned to kArenaPageAlignment"
-        );
-        list.cursor = list.page.host;
+        ROJORHI_INTERNAL_ASSERT(list.page.address % kArenaPageAlignment == 0, "an arena page's GPU address is not aligned to kArenaPageAlignment");
+        list.pageUsedBytes = 0;
         // The list bumps only within the bytes an Addr reaches (VU-rojo-buffer-0011): on a page larger than the reach, which
         // an upload above it created and a later claim may reuse, the list claims a new page there. An upload larger than the
         // reach still lands at offset zero of a page of its own. Capping the limit here keeps the bump at the compare it had.
         const uint64_t maxAddrOffset = core.capabilities().limits.maxAddrOffset;
-        list.limit = list.page.host + (list.page.size < maxAddrOffset ? list.page.size : maxAddrOffset);
+        list.limit = list.page.size < maxAddrOffset ? list.page.size : maxAddrOffset;
         // The arena marked the same page kept: both test the claim's `keep` and the page's size.
         if (keep && list.page.size == kFrameArenaPageBytes)
         {
@@ -166,26 +167,45 @@ namespace rojoRHI::core {
 
     ArenaAllocation bumpArenaPageSlow(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context)
     {
-        // Adopted only when it supplies this allocation, at its offset zero, so the stamp marks a page the list writes: an
-        // upload past the kept page's reach claims a page as before, and the kept page keeps the frame that last wrote it.
-        if (list.page.host == nullptr && list.keptPage.host != nullptr && size <= static_cast<uint64_t>(list.keptLimit - list.keptPage.host))
+        const uint64_t mask = uint64_t{ alignment } - 1;
+        const bool canAdoptKeptPage = list.page.host == nullptr && list.keptPage.host != nullptr;
+        const uint64_t address = canAdoptKeptPage ? list.keptPage.address : list.page.address;
+        uint64_t offset = ((address + list.pageUsedBytes + mask) & ~mask) - address;
+        // Stamp the kept page only if it supplies this aligned allocation.
+        if (canAdoptKeptPage && offset + size <= list.keptLimit)
         {
             // The slot's rewind left the page claimed for this list, and the frame wait before it proved the GPU done with
             // it, as for any page a claim returns after a rewind.
             ROJORHI_INTERNAL_ASSERT(list.keptSlot == list.frame % core.framesInFlight(), "a list recorded outside the frame slot that keeps its arena page");
             list.page = list.keptPage;
-            list.cursor = list.page.host;
             list.limit = list.keptLimit;
             stampArenaFrame(core, list);
         }
-        uint64_t offset = list.page.host == nullptr ? 0 : (pageUsedBytes(list) + alignment - 1) & ~(uint64_t{ alignment } - 1);
-        if (list.page.host == nullptr || offset + size > static_cast<uint64_t>(list.limit - list.page.host))
+        if (list.page.host == nullptr || offset + size > list.limit)
         {
-            // A new page's offset zero satisfies every alignment.
-            claimArenaPage(core, list, size, source, context);
-            offset = 0;
+            // Reserve the worst-case padding when it fits. The page's address may require less.
+            const uint64_t padding = alignment > kArenaPageAlignment ? alignment - kArenaPageAlignment : 0;
+            const uint64_t maxBufferSize = core.capabilities().limits.maxBufferSize;
+            const bool fitsWithPadding = size <= maxBufferSize && padding <= maxBufferSize - size;
+            claimArenaPage(core, list, fitsWithPadding ? size + padding : size, source, context);
+            offset = ((list.page.address + mask) & ~mask) - list.page.address;
+            if (offset > list.page.size || size > list.page.size - offset)
+            {
+                const uint64_t pageAddress = list.page.address;
+                const uint64_t pageSize = list.page.size;
+                base::emitFatal(std::format("frame arena page at {:#x} ({} bytes) cannot hold {} bytes aligned to {}", pageAddress, pageSize, size, alignment));
+                std::abort();
+            }
+            const uint64_t reach = core.capabilities().limits.maxAddrOffset;
+            if (size <= reach && offset + size > reach)
+            {
+                const uint64_t pageAddress = list.page.address;
+                const uint64_t end = offset + size;
+                base::emitFatal(std::format("frame arena page at {:#x}: padded upload ends at {}, beyond its address's reach ({})", pageAddress, end, reach));
+                std::abort();
+            }
         }
-        list.cursor = list.page.host + offset + size;
+        list.pageUsedBytes = offset + size;
         return ArenaAllocation{ list.page.buffer, offset, list.page.host + offset, list.page.address + offset };
     }
 } // namespace rojoRHI::core

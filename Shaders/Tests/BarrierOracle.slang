@@ -1,9 +1,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file BarrierOracle.slang
-/// @brief Conformance barrier oracle: a compute entry that, in each thread, spins for the root's count of steps and then
-/// stores the root's value into one texel of a 2D storage view, so an earlier, slow dispatch that a barrier fails to wait
-/// for leaves its value behind a later, fast one. The root names the view, the spin count, a mask that is always zero,
-/// the extent in texels and the value.
+/// @brief Barrier oracles delayedFillMain and delayedBufferFillMain spin before writing a storage texel or a buffer word.
+/// The delayed writes can outlast later work if a barrier fails to wait for them.
 //----------------------------------------------------------------------------------------------------------------------
 
 import RojoRHI;
@@ -40,4 +38,32 @@ void delayedFillMain(uint3 id : SV_DispatchThreadID)
     float4 value = root.value;
     value.x = asfloat(asuint(value.x) | (state & root.mask));
     rojoRHI::wTexture2D(root.view).Store(id.xy, value);
+}
+
+struct DelayBufferRoot
+{
+    rojoRHI::Addr target;
+    uint spins;
+    uint mask;
+    uint words;
+    uint value;
+    uint pad0;
+    uint pad1;
+};
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void delayedBufferFillMain(uint3 id : SV_DispatchThreadID)
+{
+    DelayBufferRoot root = rojoRHI::root<DelayBufferRoot>();
+    if (id.x >= root.words)
+    {
+        return;
+    }
+    uint state = id.x * 7919u + id.y;
+    for (uint step = 0; step < root.spins; ++step)
+    {
+        state = state * 1664525u + 1013904223u;
+    }
+    rojoRHI::store<uint>(root.target, id.x, root.value | (state & root.mask));
 }

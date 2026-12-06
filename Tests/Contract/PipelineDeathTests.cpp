@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <string_view>
 #include <vector>
 
 using namespace rojoRHI;
@@ -254,4 +255,34 @@ TEST_CASE("VU-rojo-format-0003 a pipeline uses a depth format the device cannot 
         core::coreOf(device).setFormatCapabilities(Format::D32Float, capabilities);
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .depthFormat = Format::D32Float });
     });
+}
+
+namespace {
+    void createRgb9e5Pipeline(ColorWriteMask mask)
+    {
+        if (const std::string_view pending = test::formatPending(Format::RGB9E5Float); !pending.empty())
+        {
+            SKIP(pending);
+        }
+        Device device = *createDevice({ .pipelineCacheData = false });
+        if (!device.formatCapabilities(Format::RGB9E5Float).colorAttachment)
+        {
+            destroyDevice(device);
+            SKIP("the device does not report colorAttachment for RGB9E5Float");
+        }
+        const std::vector<std::byte> blob = test::standardLibrary();
+        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGB9E5Float, .writeMask = mask } };
+        (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors });
+    }
+} // namespace
+
+TEST_CASE("VU-rojo-format-0006 an RGB9E5Float write mask lacks some of R, G and B (R only)", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0006", [] { createRgb9e5Pipeline(ColorWriteMask::R); });
+}
+
+TEST_CASE("VU-rojo-format-0006 an RGB9E5Float write mask lacks some of R, G and B (None)", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0006", [] { createRgb9e5Pipeline(ColorWriteMask::None); });
 }

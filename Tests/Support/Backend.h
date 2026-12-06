@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
+#include <rojoRHI/RHI.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -36,6 +38,11 @@ namespace rojoRHI::test {
     // True where `Device::wait` blocks until its value or its timeout; false on Null, whose work completes at submission.
     bool hostWaitsBlock();
 
+    // True where chapter 11 lets `Device::createSwapchain` refuse a color space the surface or display does not present
+    // (D3D12 after `CheckColorSpaceSupport`, Vulkan from the surface's formats). False where every `ColorSpace` must be
+    // created (Null, Metal 4).
+    bool colorSpaceMayBeRefused();
+
     // Why the runtime ends the process at the clear of a texture that an earlier barrier in the same list moved to a layout
     // other than `CopyDst`, before the tracker judges the list at submission; empty when it lets the tracker judge it. A
     // death case that records such a clear skips with the reason.
@@ -52,4 +59,8 @@ namespace rojoRHI::test {
     // Why the device is known to fuse a precise file's multiply and add, or empty when it is not: the precision case then
     // accepts the fused result as well as the exact one, and skips with the reason on the fused one.
     std::string_view fusesPreciseArithmetic();
+
+    // Why the backend does not implement `format` yet, or empty when it does: a case that tests or iterates over `format`
+    // skips with the reason.
+    std::string_view formatPending(Format format);
 } // namespace rojoRHI::test

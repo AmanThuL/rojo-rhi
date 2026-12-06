@@ -584,6 +584,10 @@ namespace rojoRHI {
     Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
+        if (Result<void> checked = core::checkWindowSystem(desc, "Null"); !checked)
+        {
+            return std::unexpected(std::move(checked.error()));
+        }
         // A Null swapchain reads nothing from its surface: the core only compares it with the surfaces of live swapchains.
         auto swapchain = std::make_unique<SwapchainImpl>();
         core::DeviceCounts::add(impl.core.counts().cpuAllocations);

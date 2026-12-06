@@ -36,6 +36,29 @@ namespace rojoRHI::core {
         return index;
     }
 
+    uint64_t SlotAllocator::owner(uint32_t index)
+    {
+        std::lock_guard lock(m_mutex);
+        ROJORHI_INTERNAL_ASSERT(
+            index < m_slots.size() && m_slots[index].state == SlotState::Assigned && m_slots[index].rangeCount == 0 && !m_slots[index].inRange,
+            "a slot owner was queried for a slot that is not assigned singly"
+        );
+        return m_slots[index].owner;
+    }
+
+    void SlotAllocator::abandon(uint32_t index, [[maybe_unused]] uint64_t owner)
+    {
+        std::lock_guard lock(m_mutex);
+        ROJORHI_INTERNAL_ASSERT(
+            index < m_slots.size() && m_slots[index].state == SlotState::Assigned && m_slots[index].rangeCount == 0 && !m_slots[index].inRange,
+            "an abandoned slot is not assigned singly"
+        );
+        ROJORHI_INTERNAL_ASSERT(m_slots[index].owner == owner, "an abandoned slot belongs to a different owner");
+        ROJORHI_INTERNAL_ASSERT(m_slots[index].native == nullptr, "an abandoned slot must hold no payload");
+        m_slots[index] = Slot{};
+        m_free.push_back(index);
+    }
+
     std::optional<uint32_t> SlotAllocator::allocateRange(uint32_t capacity, uint32_t count, uint64_t owner)
     {
         std::lock_guard lock(m_mutex);

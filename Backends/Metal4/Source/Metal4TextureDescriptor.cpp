@@ -62,6 +62,14 @@ namespace rojoRHI::metal4 {
         return MTL::TextureType2D;
     }
 
+    bool createsTexture(const TextureDesc& desc)
+    {
+        // This predicate covers Metal's descriptor validation beyond the core checks. A missed rule still aborts in Metal.
+        // The Metal Shading Language Specification, section 2.9, defines depth textures for 2D and cube types.
+        const bool oneOrThreeDimensional = desc.type == TextureType::Tex1D || desc.type == TextureType::Tex1DArray || desc.type == TextureType::Tex3D;
+        return !oneOrThreeDimensional || !core::isDepthFormat(desc.format);
+    }
+
     MTL::TextureDescriptor* textureDescriptor(const TextureDesc& desc, bool placed)
     {
         MTL::TextureDescriptor* descriptor = MTL::TextureDescriptor::alloc()->init();

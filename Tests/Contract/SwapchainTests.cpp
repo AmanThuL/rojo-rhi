@@ -45,6 +45,28 @@ namespace {
         list.barrier({}, {}, barriers);
     }
 
+    bool namesIdentifier(std::string_view text, std::string_view name)
+    {
+        if (name.empty())
+        {
+            return false;
+        }
+
+        const auto isIdentifierCharacter = [](char character) {
+            return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') ||
+                   character == '_';
+        };
+        for (auto start = text.find(name); start != std::string_view::npos; start = text.find(name, start + 1))
+        {
+            const auto end = start + name.size();
+            if ((start == 0 || !isIdentifierCharacter(text[start - 1])) && (end == text.size() || !isIdentifierCharacter(text[end])))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // One frame in chapter 11's order: acquire, render, present.
     void presentFrame(Device device, Swapchain swapchain)
     {
@@ -70,6 +92,26 @@ TEST_CASE("a swapchain is created from a description with every default", "[cont
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0) }).has_value());
+    destroyDevice(device);
+}
+
+TEST_CASE("a swapchain for an unsupported window system returns Unsupported and creates nothing", "[contract]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    int display = 0;
+    void* surface = test::surface(0);
+    const uint64_t createsBefore = device.counters().nativeCreateCalls;
+    const uint64_t allocationsBefore = device.counters().cpuAllocations;
+    for (const WindowSystem system : { WindowSystem::Xlib, WindowSystem::Xcb, WindowSystem::Wayland })
+    {
+        const Result<Swapchain> created =
+            device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .label = "test.swapchain", .nativeDisplay = &display, .windowSystem = system });
+        REQUIRE_FALSE(created.has_value());
+        CHECK(created.error().category == ErrorCategory::Unsupported);
+        CHECK_FALSE(created.error().message.empty());
+        CHECK(device.counters().nativeCreateCalls == createsBefore);
+        CHECK(device.counters().cpuAllocations == allocationsBefore);
+    }
     destroyDevice(device);
 }
 
@@ -114,6 +156,76 @@ TEST_CASE("a swapchain presents frame after frame", "[contract]")
         presentFrame(device, swapchain);
     }
     destroyDevice(device);
+}
+
+TEST_CASE("a refusal names its color space as a whole identifier", "[contract]")
+{
+    CHECK(namesIdentifier("ColorSpace::HDR10 (DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) is not supported for presentation", "HDR10"));
+    CHECK(namesIdentifier("the surface format and color space RGB10A2Unorm/HDR10", "HDR10"));
+    CHECK(namesIdentifier("RGBA16Float/ExtendedLinear", "ExtendedLinear"));
+    CHECK(namesIdentifier("HDR10", "HDR10"));
+    CHECK(namesIdentifier("VK_COLOR_SPACE_HDR10_HLG_EXT, not HDR10", "HDR10"));
+
+    CHECK_FALSE(namesIdentifier("surface offers only VK_COLOR_SPACE_HDR10_HLG_EXT", "HDR10"));
+    CHECK_FALSE(namesIdentifier("prefix_HDR10", "HDR10"));
+    CHECK_FALSE(namesIdentifier("HDR100", "HDR10"));
+    CHECK_FALSE(namesIdentifier("HDR10Plus", "HDR10"));
+    CHECK_FALSE(namesIdentifier("ExtendedLinearSRGB", "ExtendedLinear"));
+    CHECK_FALSE(namesIdentifier("", "HDR10"));
+    CHECK_FALSE(namesIdentifier("HDR10", ""));
+}
+
+// The color space creation case never acquires or presents an HDR image. This case exercises presentation for each pair
+// and checks that a backend allowed to refuse a pair names its color space.
+TEST_CASE("each HDR color space presents frame after frame", "[contract]")
+{
+    struct HdrPair
+    {
+        Format format;
+        ColorSpace colorSpace;
+        uint32_t surfaceIndex;
+        std::string_view formatName;
+        std::string_view colorSpaceName;
+    };
+    constexpr std::array kHdrPairs{
+        HdrPair{ Format::RGBA16Float, ColorSpace::ExtendedLinear, 1, "RGBA16Float", "ExtendedLinear" },
+        HdrPair{ Format::RGB10A2Unorm, ColorSpace::HDR10, 2, "RGB10A2Unorm", "HDR10" },
+    };
+
+    Device device = *createDevice({ .pipelineCacheData = false });
+    int presentedPairs = 0;
+    for (const HdrPair& pair : kHdrPairs)
+    {
+        INFO(pair.formatName << " / " << pair.colorSpaceName);
+        const Result<Swapchain> created = device.createSwapchain(
+            SwapchainDesc{ .nativeSurface = test::surface(pair.surfaceIndex), .format = pair.format, .colorSpace = pair.colorSpace, .label = "test.swapchain" }
+        );
+        if (!created.has_value())
+        {
+            const Error& error = created.error();
+            if (!test::colorSpaceMayBeRefused())
+            {
+                destroyDevice(device);
+                FAIL(error.message);
+            }
+
+            CHECK(error.category == ErrorCategory::Unsupported);
+            CHECK(namesIdentifier(error.message, pair.colorSpaceName));
+            WARN(pair.formatName << " / " << pair.colorSpaceName << " was refused: " << error.message);
+            continue;
+        }
+
+        for (int frame = 0; frame < 8; ++frame)
+        {
+            presentFrame(device, *created);
+        }
+        ++presentedPairs;
+    }
+    destroyDevice(device);
+    if (presentedPairs == 0)
+    {
+        SKIP("Neither HDR pair is presentable on this output");
+    }
 }
 
 TEST_CASE("an acquired image is a new texture in each frame", "[contract]")

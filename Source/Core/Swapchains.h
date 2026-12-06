@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rojoRHI::core {
@@ -34,6 +35,7 @@ namespace rojoRHI::core {
         DeviceCore* device = nullptr;
         std::string label;
         void* surface = nullptr; // The consumer's; the core only compares it.
+        void* display = nullptr; // The consumer's; null for Platform, compared beside `surface`.
         Format format = Format::BGRA8Unorm;
         ColorSpace colorSpace = ColorSpace::SRGB;
         PresentMode mode = PresentMode::Fifo;
@@ -47,6 +49,11 @@ namespace rojoRHI::core {
 
     // Each backend defines it.
     SwapchainCore& coreOf(Swapchain swapchain);
+
+    // Checks VU-rojo-present-0020 and whether the backend presents to `desc.windowSystem`. Called first in every
+    // backend's `Device::createSwapchain`, before `nativeSurface` is read or `prepareSwapchain` runs. `supported`
+    // defaults to accepting `WindowSystem::Platform` only; a backend presenting elsewhere supplies its own predicate.
+    Result<void> checkWindowSystem(const SwapchainDesc& desc, std::string_view backend, bool (*supported)(WindowSystem) = nullptr);
 
     // The backend calls `DeviceCore::addSwapchain` once the record is at its final address.
     SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent);

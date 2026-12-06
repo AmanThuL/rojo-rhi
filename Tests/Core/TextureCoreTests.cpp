@@ -157,6 +157,8 @@ TEST_CASE("sRGB counterparts pair up and other formats have none", "[core]")
     CHECK(core::srgbCounterpart(Format::BC1Unorm_sRGB) == Format::BC1Unorm);
     CHECK(core::srgbCounterpart(Format::BGRA8Unorm) == Format::Undefined);
     CHECK(core::isDepthFormat(Format::D32FloatS8));
+    CHECK(core::isDepthFormat(Format::D16Unorm));
+    CHECK_FALSE(core::hasStencilPlane(Format::D16Unorm));
     CHECK_FALSE(core::isDepthFormat(Format::R32Float));
     CHECK(core::isBlockCompressed(Format::BC1Unorm_sRGB));
 }
@@ -188,10 +190,109 @@ TEST_CASE("each unsigned-integer format names its channels and their largest val
         CHECK(core::uintChannels(row.format).max == row.max);
         CHECK(core::formatLayout(row.format).blockBytes == row.bytes);
     }
-    for (uint32_t value = 0; value < core::kVersion10FormatCount; ++value)
+    for (uint32_t value = 0; value < core::kFormatCount; ++value)
     {
+        const auto format = static_cast<Format>(value);
+        if (value >= static_cast<uint32_t>(Format::R8Uint) && value <= static_cast<uint32_t>(Format::RGBA32Uint))
+        {
+            continue;
+        }
         CAPTURE(value);
-        CHECK_FALSE(core::isUnsignedInteger(static_cast<Format>(value)));
-        CHECK(core::uintChannels(static_cast<Format>(value)).count == 0);
+        CHECK_FALSE(core::isUnsignedInteger(format));
+        CHECK(core::uintChannels(format).count == 0);
+    }
+}
+
+TEST_CASE("each 1.2 normalized, float and depth format has its class, ceiling and layout", "[core]")
+{
+    struct Row
+    {
+        Format format;
+        uint32_t bytes;
+        bool storageRead;
+        bool storageWrite;
+        bool color;
+        bool depth;
+    };
+    constexpr std::array<Row, 9> rows{ {
+        { Format::RG8Unorm, 2, true, true, true, false },
+        { Format::R16Unorm, 2, true, true, true, false },
+        { Format::RG16Unorm, 4, true, true, true, false },
+        { Format::RGBA16Unorm, 8, true, true, true, false },
+        { Format::RG32Float, 8, true, true, true, false },
+        { Format::RGBA32Float, 16, true, true, true, false },
+        { Format::RG11B10Float, 4, true, true, true, false },
+        { Format::RGB9E5Float, 4, false, true, true, false },
+        { Format::D16Unorm, 2, false, false, false, true },
+    } };
+    for (const Row& row : rows)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        const core::FormatLayout layout = core::formatLayout(row.format);
+        CHECK(layout.blockWidth == 1);
+        CHECK(layout.blockHeight == 1);
+        CHECK(layout.blockBytes == row.bytes);
+        CHECK(core::isDepthFormat(row.format) == row.depth);
+        CHECK_FALSE(core::hasStencilPlane(row.format));
+        CHECK_FALSE(core::isBlockCompressed(row.format));
+        CHECK_FALSE(core::isUnsignedInteger(row.format));
+        CHECK(core::srgbCounterpart(row.format) == Format::Undefined);
+
+        const FormatCapabilities ceiling = core::formatCeiling(row.format);
+        CHECK(ceiling.sampled);
+        CHECK(ceiling.filterLinear);
+        CHECK(ceiling.storageRead == row.storageRead);
+        CHECK(ceiling.storageWrite == row.storageWrite);
+        CHECK(ceiling.colorAttachment == row.color);
+        CHECK(ceiling.blend == row.color);
+        CHECK(ceiling.resolve == row.color);
+        CHECK(ceiling.depthAttachment == row.depth);
+        CHECK(ceiling.sparse);
+        CHECK(ceiling.sampleCounts == 0b1111);
+    }
+}
+
+TEST_CASE("each 1.2 block-compressed format has its class, ceiling, layout and sRGB counterpart", "[core]")
+{
+    struct Row
+    {
+        Format format;
+        uint32_t bytes;
+        Format counterpart;
+    };
+    constexpr std::array<Row, 8> rows{ {
+        { Format::BC3Unorm, 16, Format::BC3Unorm_sRGB },
+        { Format::BC3Unorm_sRGB, 16, Format::BC3Unorm },
+        { Format::BC4Unorm, 8, Format::Undefined },
+        { Format::BC5Unorm, 16, Format::Undefined },
+        { Format::BC6HUfloat, 16, Format::Undefined },
+        { Format::BC6HFloat, 16, Format::Undefined },
+        { Format::BC7Unorm, 16, Format::BC7Unorm_sRGB },
+        { Format::BC7Unorm_sRGB, 16, Format::BC7Unorm },
+    } };
+    for (const Row& row : rows)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        const core::FormatLayout layout = core::formatLayout(row.format);
+        CHECK(layout.blockWidth == 4);
+        CHECK(layout.blockHeight == 4);
+        CHECK(layout.blockBytes == row.bytes);
+        CHECK(core::isBlockCompressed(row.format));
+        CHECK_FALSE(core::isDepthFormat(row.format));
+        CHECK_FALSE(core::hasStencilPlane(row.format));
+        CHECK_FALSE(core::isUnsignedInteger(row.format));
+        CHECK(core::srgbCounterpart(row.format) == row.counterpart);
+
+        const FormatCapabilities ceiling = core::formatCeiling(row.format);
+        CHECK(ceiling.sampled);
+        CHECK(ceiling.filterLinear);
+        CHECK_FALSE(ceiling.storageRead);
+        CHECK_FALSE(ceiling.storageWrite);
+        CHECK_FALSE(ceiling.colorAttachment);
+        CHECK_FALSE(ceiling.blend);
+        CHECK_FALSE(ceiling.resolve);
+        CHECK_FALSE(ceiling.depthAttachment);
+        CHECK(ceiling.sparse);
+        CHECK(ceiling.sampleCounts == 1);
     }
 }

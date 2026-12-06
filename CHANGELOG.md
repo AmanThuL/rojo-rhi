@@ -1,5 +1,134 @@
 # Changelog
 
+## 1.2.0 (2026-12-06)
+
+- `ROJORHI_VERSION_*` is 1.2.0. `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.1.0: no binding or
+  built-in value changed, so no consumer packages a shader library again for the ABI. The pins of
+  Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- Performance: [`docs/performance.md`](docs/performance.md) carries D3D12's fifth round against
+  native code. D3D12's round missed one budget that was not predicted: a counted indirect draw's
+  fixed cost per command list, 510.4 and 506.4 ns above native in the two sessions against budgets
+  of 415.8 and 420.9, of which the core's list begin accounts for 81.6 ns. It is the miss 1.1.0
+  published, and no bound was registered for it this round, because one of its configurations could
+  not be timed in the round's profile, where the processor's clock fell below its floor. 1.2 is
+  published with it stated, by the owner's decision (ADR
+  0042), and it is tracked for a future release. Every
+  other miss was predicted before timing and came in within its bound: the fixed cost of a draw with
+  a root block (491.6 and 491.7 ns, at most 850), of an indexed draw (491.4 and 590.7, at most
+  1,100) and of a render pass (453.7 and 453.6, at most 900), and a render pass's cost per pass
+  (45.53 and 44.86 against 35.00, at most 48). The causes placed before timing cover each of these
+  but the indexed draw's, where 47 ns of the 176 above its budget are not placed. The fixed costs of
+  a pipeline switch and draw (519.4 and 495.4 ns against 450.5) and of a dispatch with a root block
+  (391.6 and 392.8 against 360.7 and 358.2) are not settled, and neither is counted as met: each
+  reads about 100 ns, one tick of the machine's clock, above 1.1.0's own build timed in the check
+  that opens each session, which the rule does not resolve. A check of the two changes made since
+  1.1.0 to what a command list runs once, its opening and its first claim of frame data, timed both
+  versions in an instrumented build and read them the same to about 1 ns. So the difference is not
+  placed in those changes, and the check does not say where it is or whether it is real. Three costs
+  per operation, a pipeline switch and draw's, a dispatch and global barrier's and a counted
+  indirect draw's per draw, are within their budgets in both sessions and not settled, because the
+  sessions differ by more than the registered spread. The composed frame's GPU time meets its
+  budget, +284 ns [−236, 1,356], +0.04%, and every allocation, native-call and pipeline budget is
+  met.
+- Metal 4: 1.2.0 carries no Metal 4 round. Metal 4's figures are its seventh round's, at 1.1.0's
+  tree. Its round for 1.2 stopped at the test machine's own check, before anything of the release
+  was timed: the check, extended for this round, compared its readings with references taken from a
+  run of a different composition, and it needs a new form before the round can run. Two changes
+  since 1.1.0 reach a timed path on Metal 4, both in the first allocation from a command list's
+  frame-data page, and their cost is not measured: frame data aligned by its offset from the page's
+  start, and the alignment fix below. Metal 4's round for 1.2 is planned for a patch release.
+- A Vulkan backend is in development and is not part of this release. It has not passed the
+  conformance suite, and it will be published in the release that does.
+- New rule: `VU-rojo-cmd-0076`, a non-null `ColorAttachment::resolve` is not a 3D texture. The
+  reference already said that 3D textures are not attachments, and the rules did not check the
+  resolve target.
+- New, additive: eight block-compressed formats, appended to `Format` after `D16Unorm`:
+  `BC3Unorm`, `BC3Unorm_sRGB`, `BC4Unorm`, `BC5Unorm`, `BC6HUfloat`, `BC6HFloat`,
+  `BC7Unorm` and `BC7Unorm_sRGB`. All use 4×4 texel blocks, with 8 bytes for BC4 and
+  16 bytes for BC3, BC5, BC6H and BC7. BC3 and BC7 pair their linear and sRGB forms.
+  Null reports their ceilings. D3D12 maps them to DXGI formats and reports what the
+  device supports. Metal 4 maps all eight to their native pixel formats and reports sampling and
+  linear filtering for each, with sparse residency reported per device.
+- New, additive: nine normalized, float and depth formats, appended to `Format` after `RGBA32Uint`:
+  `RG8Unorm`, `R16Unorm`, `RG16Unorm`, `RGBA16Unorm`, `RG32Float`, `RGBA32Float`, `RG11B10Float`,
+  `RGB9E5Float` and `D16Unorm`. The seven uncompressed color formats share the float color class,
+  `RGB9E5Float` takes a shared-exponent class that never allows storage reads, and `D16Unorm`
+  shares the depth class with `D32Float` and has no stencil plane; none is an upscaler format
+  (`VU-rojo-upscale-0003`). The Null backend reports their ceilings, and Metal 4 and D3D12 map them
+  to native formats and report what the device supports. On D3D12 an `RGB9E5Float` color target sets
+  all four write-mask bits, whatever the mask's A bit, since D3D12 updates the shared exponent only
+  then.
+- New, additive: `SamplerDesc` gains `magFilter`, `addressV`, `addressW`, `minLod`,
+  `maxLod` and `border`, alongside `SamplerAddress::ClampToBorder` and `SamplerBorder`.
+  `VU-rojo-texture-0043` and `0044` check the magnification filter with anisotropy and the LOD
+  range. Null accepts the new fields, and D3D12 and Metal 4 map every member.
+- New, additive: `WindowSystem` (`Platform`, `Xlib`, `Xcb`, `Wayland`), with
+  `SwapchainDesc::nativeDisplay` and `SwapchainDesc::windowSystem` appended last in that order so an
+  initializer written against 1.0 or 1.1 keeps its meaning (`nativeDisplay` defaults to `nullptr`,
+  `windowSystem` to `WindowSystem::Platform`). New `VU-rojo-present-0020`: `nativeDisplay` is null
+  when `windowSystem` is `WindowSystem::Platform` and not null otherwise. `VU-rojo-present-0006`
+  keys on the pair of surface and display where `windowSystem` is not `Platform`.
+  `Device::createSwapchain` returns `ErrorCategory::Unsupported` and creates nothing when the
+  compiled backend does not present to `desc.windowSystem` (in 1.2.0 Metal 4, D3D12 and Null present
+  to `Platform` only), and a swapchain on a surface with no extent
+  of its own starts with no images until the first `Swapchain::resize`. Chapter 11 states it.
+- **Corrected:** the reference published with 1.1.0 dated to 1.1.0 members that the release did not
+  have. They are the formats `RG8Unorm`, `R16Unorm`, `RG16Unorm`, `RGBA16Unorm`, `RG32Float`,
+  `RGBA32Float`, `RG11B10Float`, `RGB9E5Float`, `D16Unorm`, `BC3Unorm`, `BC3Unorm_sRGB`, `BC4Unorm`,
+  `BC5Unorm`, `BC6HUfloat`, `BC6HFloat`, `BC7Unorm` and `BC7Unorm_sRGB`;
+  `SamplerAddress::ClampToBorder`, `SamplerBorder` and the seven `SamplerDesc` members after
+  `label`; and the shader functions `atomicMin`, `atomicMax`, `atomicAnd`, `atomicOr`,
+  `atomicExchange` and `atomicCompareExchangeWeak`. 1.1.0's header, shader module and changelog were
+  right, and its reference was not. This release's reference dates each member to the release that
+  has it, and no longer describes the six shader functions, which no release has, or the sampler's
+  `lodBias`, which no release has either: Metal offers a sampler's level-of-detail bias from the
+  Apple10 family, above the Apple7 floor. Its rule, `VU-rojo-texture-0045`, stays in the reference
+  as retired.
+- **Corrected in the reference:** the depth bias `clamp` of `CommandList::setDepthBias` bounds the
+  bias from one side by its sign, where the text called it a limit on magnitude; `setViewport`
+  states the bounds D3D12 and Vulkan put on a viewport's rectangle, which no rule checks; and a
+  sampler's `border` gives only the components the view's format has.
+- **Fixed:** on D3D12, a texture descriptor that meets every rule but names a type the device
+  cannot create for its format (for example, a sampled-only `Tex3D` in a format sampled only in
+  2D) no longer aborts. `Device::placementRequirements` returns a size and alignment of 0, and
+  `Device::createTexture` returns `ErrorCategory::Unsupported`. Chapter 03 states the rule.
+- **Fixed:** on Metal 4, a depth format in a `Tex1D`, `Tex1DArray` or `Tex3D` texture no longer
+  aborts in Metal's validation; it is refused as above.
+- **Fixed:** an `uploadFrameData` alignment above 256 bytes now holds in the returned address on
+  every backend. An alignment that a new page cannot meet within `Limits::maxBufferSize`, or that
+  would put part of an upload of at most `Limits::maxAddrOffset` bytes beyond its address's reach,
+  is fatal, as a failure to grow the arena is.
+- **Debug builds:** `VU-rojo-present-0018` no longer requires `Layout::Present` of a swapchain
+  image's subresources that no barrier touched since the acquire. The present's checks and the
+  release of the image now run under one lock, so another queue's submission cannot change the
+  image between them.
+- The build requires xmake 3.0.5 or later; an older xmake stops when it loads the build, standalone
+  or in a host project that includes `xmake/targets.lua`, and asks to be updated. The build passes
+  the `realtime_output` test option, which xmake 3.0.5 is the first release to support. Requiring
+  3.0.5 also covers `os.cp` `copy_if_different` and Visual Studio 2026 detection, which xmake 3.0.0
+  to 3.0.2 lack, so those versions cannot find MSVC on a machine with only Visual Studio 2026.
+- Documentation: the public repository now carries the upscaler runtimes' redistribution duties in
+  [the redistribution guide](docs/guides/upscaler-redistribution.md).
+- Known issue: on D3D12, a Compute-queue barrier on an acquired swapchain image may run before the
+  image is released for rendering. The reference allows a texture barrier on an acquired image on
+  any queue. The D3D12 backend adds no ordering between Compute-queue work and the display's release
+  of the image, and relies on the runtime to order a command list that renders to it. A barrier on a
+  Compute list, submitted before a Graphics list has rendered to that image, may therefore not be
+  ordered after the display's last use of it. This holds in every release so far. A program that
+  records its swapchain-image barriers on Graphics lists is not affected, and since a swapchain
+  image can only be a color attachment, no Compute work needs one. On Metal 4 the question does not
+  arise: a barrier there changes no layout and writes nothing to the image. Workaround: render to
+  the image in a render pass on a Graphics list first, and order the Compute submission after that
+  submission with a fence.
+- Known issue: a swapchain resize past `Limits::maxTextureDimension2D` ends the process on D3D12.
+  DXGI refuses the new buffers, and the backend aborts on the refusal: under the debug layer at its
+  error message, and without it when `ResizeBuffers` fails. The same holds for any resize DXGI
+  refuses. On Metal 4 the layer ignores the resize, and every `Swapchain::acquire` waits its
+  one-second deadline and returns a null `Texture` until a resize back within the limit. Workaround:
+  keep both axes of a resize at or below `Limits::maxTextureDimension2D`. A later release returns a
+  null `Texture` at once, without the waits, for such an extent or one the window system reports it
+  refuses.
+
 ## 1.1.0 (2026-11-30)
 
 - `ROJORHI_VERSION_*` is 1.1.0. `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.0.4: no binding or
@@ -237,8 +366,8 @@
   on the splash screen, in the about box and in a game's credits, each use approved by NVIDIA in
   writing after a sample sent two weeks ahead, and a notice to NVIDIA before a commercial release;
   for XeSS, Intel's copyright notice and terms, and the notices of `third-party-programs.txt`, with
-  the DLL. `xmake setup` prints the path of each licence it fetches,
-  and upscalers lists the terms.
+  the DLL. `xmake setup` prints the path of each licence it fetches, and
+  [the redistribution guide](docs/guides/upscaler-redistribution.md) lists the terms.
 
 ## 1.0.4 (2026-11-26)
 

@@ -350,7 +350,13 @@ namespace rojoRHI::core {
 
     void Tracker::removeTexture(Texture texture)
     {
-        const std::lock_guard held(m_mutex);
+        const TrackerLock held = lock();
+        removeTexture(held, texture);
+    }
+
+    void Tracker::removeTexture([[maybe_unused]] const TrackerLock& held, Texture texture)
+    {
+        ROJORHI_INTERNAL_ASSERT(held.owns_lock() && held.mutex() == &m_mutex, "a texture was removed without the tracker's lock");
         const auto found = m_textures.find(texture.bits);
         if (found == m_textures.end())
         {
@@ -1066,7 +1072,7 @@ namespace rojoRHI::core {
         {
             [[maybe_unused]] const LayoutEvent& event = texture->layouts[index];
             ROJORHI_VU(
-                event.layout == Layout::Present && layoutOn(event, QueueType::Graphics, ordered).has_value(),
+                !event.queue.has_value() || (event.layout == Layout::Present && layoutOn(event, QueueType::Graphics, ordered).has_value()),
                 "VU-rojo-present-0018",
                 "the swapchain image \"{}\" is presented with subresource {} in layout {}{}, not Present",
                 texture->label,
@@ -1948,12 +1954,14 @@ namespace rojoRHI::core {
         }
     }
 
-    void checkPresentLayoutChecked(DeviceCore& core, Texture image)
+    void checkPresentLayoutAndForgetChecked(DeviceCore& core, Texture image)
     {
         if (core.validation())
         {
-            const TrackerLock held = core.tracker().lock();
-            core.tracker().checkPresent(held, image);
+            Tracker& tracker = core.tracker();
+            const TrackerLock held = tracker.lock();
+            tracker.checkPresent(held, image);
+            tracker.removeTexture(held, image);
         }
     }
 

@@ -4,8 +4,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Core/Buffers.h"
 #include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
+#include "Support/Death.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -13,6 +15,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <vector>
 
 using namespace rojoRHI;
@@ -23,6 +27,84 @@ namespace {
         list.end();
         const std::array<CommandList, 1> lists{ list };
         device.queue(type).submit(lists);
+    }
+
+    struct MisalignedArenaRecording
+    {
+        static constexpr size_t kHostOffset = 64;
+
+        struct PageStorage
+        {
+            alignas(256) std::array<std::byte, core::kFrameArenaPageBytes + kHostOffset> bytes;
+        };
+
+        const uint64_t pageAddress;
+        std::unique_ptr<PageStorage> storage;
+        core::DeviceCore device{ DeviceDesc{ .pipelineCacheData = false }, 4 };
+        core::CommandListCore list;
+
+        explicit MisalignedArenaRecording(uint64_t address = 0x1100) : pageAddress(address)
+        {
+            device.capabilities().limits.maxBufferSize = core::kFrameArenaPageBytes;
+            device.capabilities().limits.maxAddrOffset = core::kFrameArenaPageBytes;
+            device.beginFrame();
+            core::beginList(list, device, QueueType::Graphics, "test.frameArena");
+        }
+
+        ~MisalignedArenaRecording()
+        {
+            core::endList(list);
+#ifndef NDEBUG
+            device.noteListSubmitted();
+#endif
+            device.endFrame();
+            device.beginDestroy();
+        }
+
+        static Result<core::ArenaPage> createPage(void* context, uint64_t size)
+        {
+            auto& recording = *static_cast<MisalignedArenaRecording*>(context);
+            REQUIRE(recording.storage == nullptr);
+            REQUIRE(size <= core::kFrameArenaPageBytes);
+            recording.storage = std::make_unique<PageStorage>();
+            std::byte* const host = recording.storage->bytes.data() + kHostOffset;
+            const Result<Buffer> page = core::addFrameArenaPage(
+                recording.device,
+                { .label = "rojorhi.frameArena.page", .size = size, .memory = Memory::Upload, .usage = BufferUsage::IndirectArgs, .native = host }
+            );
+            if (!page)
+            {
+                return std::unexpected(page.error());
+            }
+            return core::ArenaPage{ .buffer = *page, .host = host, .size = size, .address = recording.pageAddress };
+        }
+    };
+
+    struct FrameDataUpload
+    {
+        size_t size;
+        uint32_t alignment;
+        uint64_t expectedOffset;
+    };
+
+    void checkFrameDataAlignments(std::span<const FrameDataUpload> uploads)
+    {
+        MisalignedArenaRecording recording;
+        const std::array<std::byte, 10> bytes = {};
+        uint64_t previousEnd = 0;
+        for (const FrameDataUpload& upload : uploads)
+        {
+            const core::ArenaAllocation place = core::allocateFrameData(
+                recording.device, recording.list, std::span{ bytes }.first(upload.size), upload.alignment, MisalignedArenaRecording::createPage, &recording
+            );
+            CHECK(place.offset == upload.expectedOffset);
+            CHECK(place.address % upload.alignment == 0);
+            CHECK(place.address == recording.pageAddress + place.offset);
+            CHECK(place.offset >= previousEnd);
+            REQUIRE(place.offset < recording.list.page.size);
+            CHECK(place.memory == recording.list.page.host + place.offset);
+            previousEnd = place.offset + upload.size;
+        }
     }
 } // namespace
 
@@ -175,8 +257,8 @@ TEST_CASE("a reused list resets every field it recorded and keeps its containers
 #endif
             CHECK(state.passScopeBase == 0);
             CHECK(state.page.host == nullptr);
-            CHECK(state.cursor == nullptr);
-            CHECK(state.limit == nullptr);
+            CHECK(state.pageUsedBytes == 0);
+            CHECK(state.limit == 0);
             CHECK(state.scopes.empty());
             CHECK(state.scopeLog.empty());
             CHECK(state.scopeLog.capacity() == logCapacity);
@@ -222,6 +304,33 @@ TEST_CASE("the frame arena counts its pages", "[core]")
     destroyDevice(device);
 }
 
+TEST_CASE("frame data aligns within a page whose host mapping is off the page boundary", "[core]")
+{
+    constexpr std::array<FrameDataUpload, 5> uploads{ { { 3, 1, 0 }, { 10, 256, 256 }, { 5, 16, 272 }, { 7, 64, 320 }, { 1, 256, 512 } } };
+    checkFrameDataAlignments(uploads);
+}
+
+TEST_CASE("frame data rounds offsets beyond the page alignment in the slow path", "[core]")
+{
+    constexpr std::array<FrameDataUpload, 3> uploads{ { { 3, 1, 0 }, { 5, 1024, 768 }, { 1, 256, 1024 } } };
+    checkFrameDataAlignments(uploads);
+}
+
+TEST_CASE("the first frame data upload on a new page can request alignment beyond the page alignment", "[core]")
+{
+    constexpr std::array<FrameDataUpload, 2> uploads{ { { 5, 1024, 768 }, { 3, 16, 784 } } };
+    checkFrameDataAlignments(uploads);
+}
+
+TEST_CASE("a frame data upload at maxBufferSize fits on a fresh page at address zero with alignment 512", "[core]")
+{
+    MisalignedArenaRecording recording(0);
+    const std::vector<std::byte> bytes(core::kFrameArenaPageBytes);
+    const core::ArenaAllocation place = core::allocateFrameData(recording.device, recording.list, bytes, 512, MisalignedArenaRecording::createPage, &recording);
+    CHECK(place.offset == 0);
+    CHECK(place.address == 0);
+}
+
 TEST_CASE("a list bumps an arena page only as far as maxAddrOffset and claims a new page beyond it", "[core]")
 {
     // The reach is lowered below the standard 1 MiB page, so every page is larger than the reach, as a page made for an
@@ -263,6 +372,44 @@ TEST_CASE("a list bumps an arena page only as far as maxAddrOffset and claims a 
     submit(device, list);
     device.endFrame();
     destroyDevice(device);
+}
+
+TEST_CASE("a frame data upload whose alignment padding does not fit maxBufferSize on a fresh page is fatal", "[core][death]")
+{
+    test::expectAbort("cannot hold 1048576 bytes aligned to 1024", [] {
+        MisalignedArenaRecording recording;
+        const std::vector<std::byte> bytes(core::kFrameArenaPageBytes);
+        (void)core::allocateFrameData(recording.device, recording.list, bytes, 1024, MisalignedArenaRecording::createPage, &recording);
+    });
+}
+
+TEST_CASE("a frame data upload whose alignment padding puts its end beyond maxAddrOffset on a fresh page is fatal", "[core][death]")
+{
+    test::expectAbort("beyond its address's reach", [] {
+        constexpr uint64_t kReach = 4096;
+        MisalignedArenaRecording recording;
+        recording.device.capabilities().limits.maxAddrOffset = kReach;
+        const std::vector<std::byte> bytes(kReach - 100);
+        (void)core::allocateFrameData(recording.device, recording.list, bytes, 1024, MisalignedArenaRecording::createPage, &recording);
+    });
+}
+
+TEST_CASE("a frame data upload larger than maxAddrOffset at alignment 1024 lands on a page of its own", "[core]")
+{
+    constexpr uint64_t kReach = 4096;
+    MisalignedArenaRecording recording;
+    recording.device.capabilities().limits.maxAddrOffset = kReach;
+    const std::vector<std::byte> bytes(kReach + 100);
+    const core::ArenaAllocation place =
+        core::allocateFrameData(recording.device, recording.list, bytes, 1024, MisalignedArenaRecording::createPage, &recording);
+    CHECK(place.offset == 768);
+    CHECK(place.address == recording.pageAddress + place.offset);
+    CHECK(place.address % 1024 == 0);
+    CHECK(place.memory == recording.list.page.host + place.offset);
+    CHECK(recording.list.limit == kReach);
+    CHECK(recording.list.pageUsedBytes == place.offset + bytes.size());
+    CHECK(recording.list.pageUsedBytes > recording.list.limit);
+    CHECK(recording.device.arena().growths() == 1);
 }
 
 TEST_CASE("a render pass records its state and a pipeline its fields in Debug, and both clear when the pass ends", "[core]")

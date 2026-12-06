@@ -72,6 +72,44 @@ TEST_CASE("createSampler accepts the defaults, a comparison sampler and the anis
     destroyDevice(device);
 }
 
+TEST_CASE("a SamplerDesc that sets none of the 1.2.0 members takes their defaults and creates and writes a sampler", "[contract]")
+{
+    const SamplerDesc desc{ .filter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge };
+    CHECK_FALSE(desc.magFilter.has_value());
+    CHECK_FALSE(desc.addressV.has_value());
+    CHECK_FALSE(desc.addressW.has_value());
+    CHECK(desc.minLod == 0.0f);
+    CHECK(desc.maxLod == 1000.0f);
+    CHECK(desc.border == SamplerBorder::TransparentBlack);
+
+    Device device = makeDevice();
+    CHECK(device.createSampler(desc).has_value());
+    const IndexRange range = reserveSamplers(device, 1);
+    device.writeSampler(range, 0, desc);
+    destroyDevice(device);
+}
+
+TEST_CASE("samplers can be created and written with explicit magnification, border and LOD settings", "[contract]")
+{
+    constexpr SamplerAddress clamp = SamplerAddress::ClampToBorder;
+    const SamplerDesc descriptors[] = {
+        { .maxAnisotropy = 2, .magFilter = SamplerFilter::Linear },
+        { .magFilter = SamplerFilter::Nearest, .minLod = 2.0f, .maxLod = 2.0f },
+        { .maxLod = 1200.0f },
+        { .address = clamp, .addressV = clamp, .addressW = clamp, .border = SamplerBorder::TransparentBlack },
+        { .address = clamp, .addressV = clamp, .addressW = clamp, .border = SamplerBorder::OpaqueBlack },
+        { .address = clamp, .addressV = clamp, .addressW = clamp, .border = SamplerBorder::OpaqueWhite },
+    };
+    Device device = makeDevice();
+    const IndexRange range = reserveSamplers(device, 1);
+    for (const SamplerDesc& desc : descriptors)
+    {
+        CHECK(device.createSampler(desc).has_value());
+        device.writeSampler(range, 0, desc);
+    }
+    destroyDevice(device);
+}
+
 TEST_CASE("a full sampler heap is an error result and a destroyed slot returns after its frame retires", "[contract]")
 {
     Device device = makeDevice();

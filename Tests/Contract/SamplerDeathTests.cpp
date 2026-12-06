@@ -8,6 +8,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <limits>
+
 using namespace rojoRHI;
 
 namespace {
@@ -46,6 +48,46 @@ TEST_CASE("VU-rojo-texture-0030 an anisotropic sampler has a Nearest mip filter"
     ROJORHI_EXPECT_DEATH("VU-rojo-texture-0030", [] {
         Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.createSampler({ .mipFilter = SamplerFilter::Nearest, .maxAnisotropy = 2 });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0043 an anisotropic sampler has a Nearest magnification filter", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0043", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createSampler({ .maxAnisotropy = 2, .magFilter = SamplerFilter::Nearest });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0044 a sampler has minLod above maxLod", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0044", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createSampler({ .minLod = 2.0f, .maxLod = 1.0f });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0044 a sampler has negative minLod", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0044", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createSampler({ .minLod = -1.0f });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0044 a sampler's minLod is NaN", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0044", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createSampler({ .minLod = std::numeric_limits<float>::quiet_NaN() });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0044 a sampler's maxLod is NaN", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0044", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createSampler({ .maxLod = std::numeric_limits<float>::quiet_NaN() });
     });
 }
 
@@ -128,6 +170,24 @@ TEST_CASE("VU-rojo-texture-0037 a sampler is written with anisotropy and a Neare
         Device device = *createDevice({ .pipelineCacheData = false });
         const IndexRange range = *device.reserveSamplers(1);
         device.writeSampler(range, 0, { .filter = SamplerFilter::Nearest, .maxAnisotropy = 2 });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0037 a sampler is written with anisotropy and a Nearest magnification filter", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0037", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const IndexRange range = *device.reserveSamplers(1);
+        device.writeSampler(range, 0, { .maxAnisotropy = 2, .magFilter = SamplerFilter::Nearest });
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0037 a sampler is written with minLod above maxLod", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0037", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const IndexRange range = *device.reserveSamplers(1);
+        device.writeSampler(range, 0, { .minLod = 2.0f, .maxLod = 1.0f });
     });
 }
 

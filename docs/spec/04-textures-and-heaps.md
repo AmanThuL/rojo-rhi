@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md). Placement is
@@ -145,8 +145,8 @@ overflow in the implied size violates `VU-rojo-texture-0015`.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Strides | `sourceBytesPerRow` and `sourceBytesPerImage` arguments of the staged `MTL4::ComputeCommandEncoder::copyFromBuffer` | `D3D12_SUBRESOURCE_FOOTPRINT::RowPitch`; staging repacks rows to `D3D12_TEXTURE_DATA_PITCH_ALIGNMENT` | `VkBufferImageCopy2::bufferRowLength` and `bufferImageHeight` in texels |
-| Cost | native | cheap: rows are repacked to a 256-byte pitch | native |
+| Strides | `sourceBytesPerRow` and `sourceBytesPerImage` arguments of the staged `MTL4::ComputeCommandEncoder::copyFromBuffer` | `D3D12_SUBRESOURCE_FOOTPRINT::RowPitch`; staging repacks rows to `D3D12_TEXTURE_DATA_PITCH_ALIGNMENT` | staging repacks rows and images tightly; `VkDeviceMemoryImageCopyKHR::addressRowLength` and `addressImageHeight` are 0 |
+| Cost | native | cheap: rows are repacked to a 256-byte pitch | cheap: rows are repacked tightly |
 
 ### `SubresourceRange`
 ```cpp
@@ -197,7 +197,7 @@ format and a native refusal are error results.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Allocation | `MTL::Device::newTexture(descriptor)`; placed: `MTL::Heap::newTexture(descriptor, offset)` | `ID3D12Device10::CreateCommittedResource3` with `D3D12_BARRIER_LAYOUT_COMMON`, the one layout a copy queue accesses, or `D3D12_BARRIER_LAYOUT_COPY_DEST` when `initial` is not empty; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateImage` with `VK_IMAGE_LAYOUT_UNDEFINED`, `vkAllocateMemory`, `vkBindImageMemory`; a texture without initial data that is neither placed nor sparse is then moved from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_GENERAL` by a staged barrier, the layout a Copy list finds it in |
-| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer` into the texture; no layout | created in `D3D12_BARRIER_LAYOUT_COPY_DEST`; `GetCopyableFootprints`, staged `CopyTextureRegion`, then a texture barrier from `D3D12_BARRIER_LAYOUT_COPY_DEST` to the generic `D3D12_BARRIER_LAYOUT_SHADER_RESOURCE`, which direct and compute queues both accept | staged `vkCmdCopyBufferToImage2`, then `VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL` to `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` |
+| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer` into the texture; no layout | created in `D3D12_BARRIER_LAYOUT_COPY_DEST`; `GetCopyableFootprints`, staged `CopyTextureRegion`, then a texture barrier from `D3D12_BARRIER_LAYOUT_COPY_DEST` to the generic `D3D12_BARRIER_LAYOUT_SHADER_RESOURCE`, which direct and compute queues both accept | a staged barrier from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_GENERAL`, then staged `vkCmdCopyMemoryToImageKHR`; the image stays in `GENERAL`, the layout of `Layout::ShaderRead`; depth data as [`copyBufferToTexture`](07-command-recording-part3.md#commandlistcopybuffertotexture) has it |
 | Cost | native | native | native |
 
 ### `TextureViewDesc`
@@ -264,7 +264,7 @@ read it. A full view heap is an error result.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Texture::newTextureView(format, type, levels, slices)` or the texture itself, its `MTL::Texture::gpuResourceID()` written into the ID table | `ID3D12Device::CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle in the shader-visible `CBV_SRV_UAV` heap | `vkCreateImageView`, `vkWriteResourceDescriptorsEXT` into the resource heap |
+| Call | `MTL::Texture::newTextureView(format, type, levels, slices)` or the texture itself, its `MTL::Texture::gpuResourceID()` written into the ID table | `ID3D12Device::CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle in the shader-visible `CBV_SRV_UAV` heap | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL` (ADR 0051); no `VkImageView` is created |
 | Cost | cheap: one view object and one 8-byte table write | native | native |
 
 ### `ViewIndex`

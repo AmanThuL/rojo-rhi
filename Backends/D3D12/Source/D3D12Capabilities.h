@@ -7,6 +7,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "D3D12Common.h"
+#include "D3D12Formats.h"
 
 #include <cstdint>
 
@@ -23,6 +24,8 @@ namespace rojoRHI::d3d12 {
         uint32_t tiledResourcesTier = 0;
         uint32_t conservativeRasterTier = 0;
         bool copyQueueTimestamps = false;
+        // Bitmask of `kTextureDim*` per `(format, sampled)`, filled once at creation and read-only after.
+        TextureDimensionTable textureDimensions = {};
     };
 
     // Checks, in order: Shader Model 6.6, resource binding tier 3, TypedUAVLoadAdditionalFormats, resource heap tier 2,

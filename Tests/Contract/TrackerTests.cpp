@@ -152,8 +152,9 @@ TEST_CASE("each acquire of a swapchain image starts a chain from Undefined", "[c
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
+    void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .imageCount = 2, .label = "test.swapchain" });
+    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .imageCount = 2, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     // Three frames reuse an image of two: its second acquire starts from Undefined again, though it was left in Present.
     for (int frame = 0; frame < 3; ++frame)
@@ -344,8 +345,9 @@ TEST_CASE("a declared read passes in each layout a read through any view permits
 TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present is presented", "[contract]")
 {
 #ifndef NDEBUG
+    void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -353,6 +355,79 @@ TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present i
     move(list, image, Layout::ColorAttachment, Layout::Present);
     submit(device, list);
     device.queue(QueueType::Graphics).present(swapchain);
+    device.endFrame();
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("the validation tracker accepts an image acquired and presented without work", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    void* const nativeSurface = test::surface();
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    if (!created.has_value())
+    {
+        destroyDevice(device);
+    }
+    REQUIRE(created.has_value());
+    Swapchain swapchain = *created;
+    Queue queue = device.queue(QueueType::Graphics);
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        device.beginFrame();
+        const Texture image = swapchain.acquire();
+        CHECK(image.bits != 0);
+        if (image.bits != 0)
+        {
+            queue.present(swapchain);
+        }
+        device.endFrame();
+    }
+    destroyDevice(device);
+#endif
+}
+
+TEST_CASE("the validation tracker accepts a rendered present after a present without work", "[contract]")
+{
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
+    void* const nativeSurface = test::surface();
+    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    if (!created.has_value())
+    {
+        destroyDevice(device);
+    }
+    REQUIRE(created.has_value());
+    Swapchain swapchain = *created;
+    Queue queue = device.queue(QueueType::Graphics);
+    device.beginFrame();
+    const Texture first = swapchain.acquire();
+    CHECK(first.bits != 0);
+    if (first.bits != 0)
+    {
+        queue.present(swapchain);
+    }
+    device.endFrame();
+
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    CHECK(image.bits != 0);
+    if (image.bits != 0)
+    {
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        test::transition(list, image, Layout::Undefined, Layout::ColorAttachment);
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 1, 1 } });
+        list.endRenderPass();
+        test::transition(list, image, Layout::ColorAttachment, Layout::Present);
+        submit(device, list);
+        queue.present(swapchain);
+    }
     device.endFrame();
     destroyDevice(device);
 #endif
@@ -400,9 +475,16 @@ TEST_CASE("a pass with color, depth and resolve attachments in the layouts they 
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Texture multisampled = kit.target(Format::RGBA8Unorm, 4);
+    const uint32_t depthCounts = kit.device.formatCapabilities(Format::D32Float).sampleCounts;
+    const uint32_t samples = test::smallestMultisampledCount(kit.device, Format::RGBA8Unorm, depthCounts, /*requireResolve=*/true);
+    if (samples == 0)
+    {
+        kit.finish();
+        SKIP("the device lacks RGBA8Unorm resolve or a common multisampled count for RGBA8Unorm and D32Float");
+    }
+    const Texture multisampled = kit.target(Format::RGBA8Unorm, samples);
     const Texture resolve = kit.target();
-    const Texture depth = kit.depthTarget(Format::D32Float, 4);
+    const Texture depth = kit.depthTarget(Format::D32Float, samples);
     test::transition(kit.list, multisampled, Layout::Undefined, Layout::ColorAttachment);
     test::transition(kit.list, resolve, Layout::Undefined, Layout::ColorAttachment);
     test::transition(kit.list, depth, Layout::Undefined, Layout::DepthStencilWrite);

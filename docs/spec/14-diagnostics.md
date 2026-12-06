@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -165,12 +165,12 @@ non-portable.
 | `frameArenaGrowths` | Frame-arena growth events |
 | `descriptorWrites` | Heap-slot writes: Metal 4 ID-table entries, descriptors on the D3D12 backend |
 | `globalBarriers`, `bufferBarriers`, `textureBarriers` | Barrier records passed to `CommandList::barrier`, by kind |
-| `nativeBarriers` | Native barrier commands emitted after batching |
+| `nativeBarriers` | Native barrier commands a list records: those `CommandList::barrier` emits after batching and those other commands record; a barrier that creation stages for initial data is not counted |
 | `pipelinesCreated` | Pipelines created, including any variant a backend creates on its own |
 | `pipelineCacheHits`, `pipelineCacheMisses` | Pipeline creations served, or not, by the pipeline cache |
 | `pipelineCompileNanoseconds` | CPU time spent in pipeline creation; the one timed field, not exact |
 | `encodersOpened` | Native encoders on Metal 4; render passes begun elsewhere |
-| `deferredDestructionsRetired` | Deferred destructions whose native release has run |
+| `deferredDestructionsRetired` | Deferred destructions that have completed: the native release has run or, where a view or a sampler has no native object, its slot has returned to its heap |
 
 `nativeCreateCalls` is not yet counted alike on every backend. Each backend counts the creations a
 caller asks for and the releases a retiring frame makes; a backend's internal objects, and releases

@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file FenceCoreTests.cpp
-/// @brief Tests the pin a host wait or query holds on a fence through a destroy on another thread (#576).
+/// @brief Tests the pin a host wait or query holds on a fence through a destroy on another thread.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 

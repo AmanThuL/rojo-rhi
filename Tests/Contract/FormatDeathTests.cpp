@@ -5,9 +5,12 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/Backend.h"
 #include "Support/Death.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <string_view>
 
 using namespace rojoRHI;
 
@@ -15,7 +18,7 @@ TEST_CASE("VU-rojo-format-0001 a Format value is not an enumerator", "[contract]
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0001", [] {
         Device device = *createDevice({ .pipelineCacheData = false });
-        (void)device.formatCapabilities(static_cast<Format>(static_cast<uint32_t>(Format::RGBA32Uint) + 1));
+        (void)device.formatCapabilities(static_cast<Format>(static_cast<uint32_t>(Format::BC7Unorm_sRGB) + 1));
     });
 }
 
@@ -47,10 +50,48 @@ TEST_CASE("VU-rojo-format-0003 a Storage view reinterprets the format as one wit
     });
 }
 
+TEST_CASE("VU-rojo-format-0003 a Storage view is made of RGB9E5Float without storage write", "[contract][death]")
+{
+    if (const std::string_view pending = test::formatPending(Format::RGB9E5Float); !pending.empty())
+    {
+        SKIP(pending);
+    }
+    {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const bool writable = device.formatCapabilities(Format::RGB9E5Float).storageWrite;
+        destroyDevice(device);
+        if (!writable)
+        {
+            SKIP("the device does not report storageWrite for RGB9E5Float");
+        }
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const Texture texture = *device.createTexture({ .format = Format::RGB9E5Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::Storage });
+        // RGB9E5Float never reports storageRead, so dropping storageWrite leaves no storage access for a Storage view.
+        FormatCapabilities capabilities = device.formatCapabilities(Format::RGB9E5Float);
+        capabilities.storageWrite = false;
+        core::coreOf(device).setFormatCapabilities(Format::RGB9E5Float, capabilities);
+        (void)device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    });
+}
+
 TEST_CASE("VU-rojo-format-0004 a block-compressed texture is not a multiple of 4 wide", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
         Device device = *createDevice({ .pipelineCacheData = false });
         (void)device.createTexture({ .format = Format::BC1Unorm, .extent = { 6, 8, 1 }, .usage = TextureUsage::Sampled });
+    });
+}
+
+TEST_CASE("VU-rojo-format-0004 a BC7Unorm texture is not a multiple of 4 high", "[contract][death]")
+{
+    if (const std::string_view pending = test::formatPending(Format::BC7Unorm); !pending.empty())
+    {
+        SKIP(pending);
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        (void)device.createTexture({ .format = Format::BC7Unorm, .extent = { 8, 6, 1 }, .usage = TextureUsage::Sampled });
     });
 }

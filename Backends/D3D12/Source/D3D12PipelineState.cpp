@@ -225,7 +225,8 @@ namespace rojoRHI::d3d12 {
             target.SrcBlendAlpha = alphaBlend(color.blend.srcAlpha);
             target.DestBlendAlpha = alphaBlend(color.blend.dstAlpha);
             target.BlendOpAlpha = blendOp(color.blend.alphaOp);
-            target.RenderTargetWriteMask = writeMask(color.writeMask);
+            // D3D12 requires the alpha write bit to update the shared exponent of RGB9E5Float.
+            target.RenderTargetWriteMask = color.format == Format::RGB9E5Float ? static_cast<UINT8>(D3D12_COLOR_WRITE_ENABLE_ALL) : writeMask(color.writeMask);
         }
         return native;
     }

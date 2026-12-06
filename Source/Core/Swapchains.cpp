@@ -14,10 +14,25 @@
 #include "Core/Tracker/Tracker.h"
 
 #include <cstdlib>
+#include <format>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace rojoRHI::core {
     namespace {
+        std::string windowSystemName(WindowSystem system)
+        {
+            switch (system)
+            {
+            case WindowSystem::Platform: return "WindowSystem::Platform";
+            case WindowSystem::Xlib: return "WindowSystem::Xlib";
+            case WindowSystem::Xcb: return "WindowSystem::Xcb";
+            case WindowSystem::Wayland: return "WindowSystem::Wayland";
+            }
+            return std::format("WindowSystem({})", static_cast<int>(system));
+        }
+
         // The one format chapter 11 lists for each color space.
         [[maybe_unused]] Format formatOf(ColorSpace colorSpace)
         {
@@ -34,11 +49,29 @@ namespace rojoRHI::core {
         {
             SwapchainImage& image = swapchain.images[swapchain.acquired];
             core.pool<Texture>().release(image.texture, core.releaseFrame());
-            forgetTexture(core, image.texture);
             image = SwapchainImage{};
             swapchain.acquired = SwapchainCore::kNoImage;
         }
     } // namespace
+
+    Result<void> checkWindowSystem(const SwapchainDesc& desc, std::string_view backend, bool (*supported)(WindowSystem))
+    {
+        ROJORHI_VU(
+            (desc.windowSystem == WindowSystem::Platform) == (desc.nativeDisplay == nullptr),
+            "VU-rojo-present-0020",
+            "nativeDisplay {} does not match windowSystem {} (nativeDisplay must be null for WindowSystem::Platform and not null otherwise)",
+            desc.nativeDisplay,
+            windowSystemName(desc.windowSystem)
+        );
+        const bool accepted = supported != nullptr ? supported(desc.windowSystem) : desc.windowSystem == WindowSystem::Platform;
+        if (!accepted)
+        {
+            return std::unexpected(
+                Error{ ErrorCategory::Unsupported, std::format("the {} backend does not present to {}", backend, windowSystemName(desc.windowSystem)) }
+            );
+        }
+        return {};
+    }
 
     SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent)
     {
@@ -63,6 +96,7 @@ namespace rojoRHI::core {
         swapchain.device = &core;
         swapchain.label = resolveLabel(desc.label, "rojorhi.swapchain.unnamed");
         swapchain.surface = desc.nativeSurface;
+        swapchain.display = desc.nativeDisplay;
         swapchain.format = desc.format;
         swapchain.colorSpace = desc.colorSpace;
         swapchain.mode = desc.mode;
@@ -150,8 +184,8 @@ namespace rojoRHI::core {
             swapchain.label,
             swapchain.acquiredFrame
         );
-        // The image is judged before its release stops the tracker following it.
-        checkPresentLayout(core, swapchain.images[swapchain.acquired].texture);
+        // The tracker checks the image's layout and removes it under one lock so another queue cannot replay work on it between those steps.
+        checkPresentLayoutAndForget(core, swapchain.images[swapchain.acquired].texture);
         // With VU-rojo-present-0016 compiled out, presenting with no acquired image is undefined in Release, as misuse is elsewhere in the core.
         // The image's texture retires through the frame, so a backend's native present may still read it after this returns.
         releaseAcquired(core, swapchain);
@@ -175,6 +209,7 @@ namespace rojoRHI::core {
         checkSameDevice(core, *swapchain.device, "Swapchain");
         if (swapchain.acquired != SwapchainCore::kNoImage)
         {
+            forgetTexture(core, swapchain.images[swapchain.acquired].texture);
             releaseAcquired(core, swapchain);
         }
         core.removeSwapchain(swapchain);

@@ -132,6 +132,8 @@ namespace rojoRHI::core {
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil face operation is not `Keep`.
         bool readsDrawId = false;  // The vertex, task or mesh entry may read the draw identifier; never a compute pipeline.
+        // The mesh entry alone may: Vulkan refuses a task stage over a mesh entry that reads it (ADR 0051).
+        bool meshReadsDrawId = false;
         ListReferences refs = {};
         void* native = nullptr;
     };
@@ -246,6 +248,8 @@ namespace rojoRHI::core {
         void (*view)(void* context, void* native) = nullptr;
         // As `view`, for sampler slots.
         void (*sampler)(void* context, void* native) = nullptr;
+        // Whether retiring an individually destroyed descriptor counts as a native release.
+        bool countDescriptorSlotReleases = true;
         // Blocks until frame `frame`'s work is complete; `beginFrame` calls it, with the frame whose slot it reuses,
         // before it retires anything. Null when the backend completes work at submission.
         void (*waitFrame)(void* context, uint64_t frame) = nullptr;

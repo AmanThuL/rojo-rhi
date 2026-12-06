@@ -445,12 +445,12 @@ TEST_CASE("the packaged mesh entries declare triangles and the amplification ent
         INFO(entry.name);
         if (entry.name == "meshMain" || entry.name == "meshPortableMain")
         {
-            CHECK(d3d12::meshOutputTopology(entry.dxil) == d3d12::MeshTopology::Triangle);
+            CHECK(d3d12::meshOutputTopology(entry.code) == d3d12::MeshTopology::Triangle);
             ++checked;
         }
         else if (entry.name == "taskMain")
         {
-            CHECK(d3d12::meshOutputTopology(entry.dxil) == d3d12::MeshTopology::Unknown);
+            CHECK(d3d12::meshOutputTopology(entry.code) == d3d12::MeshTopology::Unknown);
             ++checked;
         }
     }

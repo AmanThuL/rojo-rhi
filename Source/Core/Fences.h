@@ -32,7 +32,7 @@ namespace rojoRHI::core {
 
     // A host wait's or query's hold on a fence's slot. While it is held, retirement keeps the fence's record and native
     // payload, so a destroy on another thread, which chapter 01's free-threaded class allows, releases neither under the
-    // call (#576). Move-only; it unpins when it ends.
+    // call. Move-only; it unpins when it ends.
     class FencePin
     {
       public:

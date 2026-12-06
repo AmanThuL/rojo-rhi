@@ -136,8 +136,8 @@ namespace rojoRHI {
     uint64_t Device::completedValue(Fence fence) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        // The handle rules fire before the payload is read; the pin keeps the event through a destroy on another thread
-        // (#576).
+        // The handle rules fire before the payload is read; the pin keeps the event through a destroy on
+        // another thread.
         const core::FencePin pin = core::admitQuery(impl.core, fence);
         if (!pin)
         {
@@ -151,7 +151,7 @@ namespace rojoRHI {
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         // VU-rojo-queue-0008; a value the core already saw reached needs no native wait. The pin keeps the event through
-        // a destroy on another thread, and the wait closes through it, never through the handle (#576).
+        // a destroy on another thread, and the wait closes through it, never through the handle.
         core::AdmittedWait admitted = core::admitWait(impl.core, value, timeoutNs);
         if (admitted.reached || !admitted.pin)
         {

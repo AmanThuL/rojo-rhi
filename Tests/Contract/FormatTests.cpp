@@ -5,8 +5,11 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Backend.h"
+#include "Support/FormatFloor.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,47 +19,26 @@
 using namespace rojoRHI;
 
 namespace {
-    // A cell of chapter 15's guaranteed-capabilities table: required, forbidden, or left to the device to report.
-    enum class Cell
-    {
-        Yes,
-        No,
-        Reported
-    };
-
-    struct FloorRow
-    {
-        Format format;
-        Cell sampled;
-        Cell filterLinear;
-        Cell storageRead;
-        Cell storageWrite;
-        Cell color; // The "color attachment and blend" column: both members, unless `blend` says otherwise.
-        Cell depth;
-        Cell blend; // "never blended" in the color column.
-    };
-
-    constexpr Cell Y = Cell::Yes;
-    constexpr Cell N = Cell::No;
-    constexpr Cell R = Cell::Reported;
-
-    // Transcribed from the "Guaranteed capabilities" table of chapter 15. A row whose blend is the color cell repeats it.
-    constexpr std::array<FloorRow, 21> kFloor = { {
-        { Format::BGRA8Unorm, Y, Y, R, R, Y, N, Y },   { Format::RGBA8Unorm, Y, Y, Y, Y, Y, N, Y },    { Format::RGBA8Unorm_sRGB, Y, Y, N, N, Y, N, Y },
-        { Format::RGBA16Float, Y, Y, Y, Y, Y, N, Y },  { Format::RG16Float, Y, Y, R, Y, Y, N, Y },     { Format::R8Unorm, Y, Y, Y, Y, Y, N, Y },
-        { Format::BC1Unorm, Y, Y, N, N, N, N, N },     { Format::BC1Unorm_sRGB, Y, Y, N, N, N, N, N }, { Format::D32Float, Y, R, N, N, N, Y, N },
-        { Format::R16Float, Y, Y, Y, Y, Y, N, Y },     { Format::R32Float, Y, R, Y, Y, R, N, R },      { Format::D32FloatS8, Y, R, N, N, N, Y, N },
-        { Format::RGB10A2Unorm, Y, Y, R, R, Y, N, Y }, { Format::R8Uint, Y, N, Y, Y, Y, N, N },        { Format::R16Uint, Y, N, Y, Y, Y, N, N },
-        { Format::R32Uint, Y, N, Y, Y, Y, N, N },      { Format::RG16Uint, Y, N, R, Y, Y, N, N },      { Format::RG32Uint, Y, N, R, Y, Y, N, N },
-        { Format::RGBA8Uint, Y, N, Y, Y, Y, N, N },    { Format::RGBA16Uint, Y, N, Y, Y, Y, N, N },    { Format::RGBA32Uint, Y, N, Y, Y, Y, N, N },
-    } };
+    using test::Cell;
+    using test::FloorRow;
+    using test::kFloor;
 
     constexpr std::array kUnsignedFormats{ Format::R8Uint,   Format::R16Uint,   Format::R32Uint,    Format::RG16Uint,
                                            Format::RG32Uint, Format::RGBA8Uint, Format::RGBA16Uint, Format::RGBA32Uint };
 
+    constexpr std::array kVersion12Formats{ Format::RG8Unorm,      Format::R16Unorm,     Format::RG16Unorm,   Format::RGBA16Unorm, Format::RG32Float,
+                                            Format::RGBA32Float,   Format::RG11B10Float, Format::RGB9E5Float, Format::D16Unorm,    Format::BC3Unorm,
+                                            Format::BC3Unorm_sRGB, Format::BC4Unorm,     Format::BC5Unorm,    Format::BC6HUfloat,  Format::BC6HFloat,
+                                            Format::BC7Unorm,      Format::BC7Unorm_sRGB };
+
     bool isUnsigned(Format format)
     {
         return std::ranges::find(kUnsignedFormats, format) != kUnsignedFormats.end();
+    }
+
+    bool isVersion12(Format format)
+    {
+        return std::ranges::find(kVersion12Formats, format) != kVersion12Formats.end();
     }
 
     void checkCell(Cell cell, bool reported)
@@ -69,6 +51,19 @@ namespace {
         {
             CHECK_FALSE(reported);
         }
+    }
+
+    void checkNoCapabilityFlags(const FormatCapabilities& caps)
+    {
+        CHECK_FALSE(caps.sampled);
+        CHECK_FALSE(caps.filterLinear);
+        CHECK_FALSE(caps.storageRead);
+        CHECK_FALSE(caps.storageWrite);
+        CHECK_FALSE(caps.colorAttachment);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.depthAttachment);
+        CHECK_FALSE(caps.resolve);
+        CHECK_FALSE(caps.sparse);
     }
 } // namespace
 
@@ -97,43 +92,57 @@ TEST_CASE("Format enumerators keep the values chapter 15 lists", "[contract]")
     CHECK(static_cast<uint32_t>(Format::RGBA8Uint) == 19);
     CHECK(static_cast<uint32_t>(Format::RGBA16Uint) == 20);
     CHECK(static_cast<uint32_t>(Format::RGBA32Uint) == 21);
+    CHECK(static_cast<uint32_t>(Format::RG8Unorm) == 22);
+    CHECK(static_cast<uint32_t>(Format::R16Unorm) == 23);
+    CHECK(static_cast<uint32_t>(Format::RG16Unorm) == 24);
+    CHECK(static_cast<uint32_t>(Format::RGBA16Unorm) == 25);
+    CHECK(static_cast<uint32_t>(Format::RG32Float) == 26);
+    CHECK(static_cast<uint32_t>(Format::RGBA32Float) == 27);
+    CHECK(static_cast<uint32_t>(Format::RG11B10Float) == 28);
+    CHECK(static_cast<uint32_t>(Format::RGB9E5Float) == 29);
+    CHECK(static_cast<uint32_t>(Format::D16Unorm) == 30);
+    CHECK(static_cast<uint32_t>(Format::BC3Unorm) == 31);
+    CHECK(static_cast<uint32_t>(Format::BC3Unorm_sRGB) == 32);
+    CHECK(static_cast<uint32_t>(Format::BC4Unorm) == 33);
+    CHECK(static_cast<uint32_t>(Format::BC5Unorm) == 34);
+    CHECK(static_cast<uint32_t>(Format::BC6HUfloat) == 35);
+    CHECK(static_cast<uint32_t>(Format::BC6HFloat) == 36);
+    CHECK(static_cast<uint32_t>(Format::BC7Unorm) == 37);
+    CHECK(static_cast<uint32_t>(Format::BC7Unorm_sRGB) == 38);
 }
 
 TEST_CASE("a default FormatCapabilities supports nothing and one sample", "[contract]")
 {
     const FormatCapabilities caps;
-    CHECK_FALSE(caps.sampled);
-    CHECK_FALSE(caps.filterLinear);
-    CHECK_FALSE(caps.storageRead);
-    CHECK_FALSE(caps.storageWrite);
-    CHECK_FALSE(caps.colorAttachment);
-    CHECK_FALSE(caps.blend);
-    CHECK_FALSE(caps.depthAttachment);
-    CHECK_FALSE(caps.resolve);
-    CHECK_FALSE(caps.sparse);
+    checkNoCapabilityFlags(caps);
     CHECK(caps.sampleCounts == 1);
 }
 
 namespace {
-    // Checks the floor rows of the unsigned-integer formats when `unsigned_` is set, the others when it is not.
+    void checkRow(Device device, const FloorRow& row)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        const FormatCapabilities caps = device.formatCapabilities(row.format);
+        checkCell(row.sampled, caps.sampled);
+        checkCell(row.filterLinear, caps.filterLinear);
+        checkCell(row.storageRead, caps.storageRead);
+        checkCell(row.storageWrite, caps.storageWrite);
+        checkCell(row.color, caps.colorAttachment);
+        checkCell(row.blend, caps.blend);
+        checkCell(row.depth, caps.depthAttachment);
+    }
+
+    // Checks the floor rows of the unsigned-integer formats when `unsigned_` is set, the API version 1.0 ones when it is not.
     void checkFloor(bool unsigned_)
     {
         Device device = *createDevice({ .pipelineCacheData = false });
         for (const FloorRow& row : kFloor)
         {
-            if (isUnsigned(row.format) != unsigned_)
+            if (isVersion12(row.format) || isUnsigned(row.format) != unsigned_)
             {
                 continue;
             }
-            CAPTURE(static_cast<uint32_t>(row.format));
-            const FormatCapabilities caps = device.formatCapabilities(row.format);
-            checkCell(row.sampled, caps.sampled);
-            checkCell(row.filterLinear, caps.filterLinear);
-            checkCell(row.storageRead, caps.storageRead);
-            checkCell(row.storageWrite, caps.storageWrite);
-            checkCell(row.color, caps.colorAttachment);
-            checkCell(row.blend, caps.blend);
-            checkCell(row.depth, caps.depthAttachment);
+            checkRow(device, row);
         }
         destroyDevice(device);
     }
@@ -147,6 +156,27 @@ TEST_CASE("every format but the unsigned-integer ones reports at least its guara
 TEST_CASE("every unsigned-integer format reports at least its guaranteed capabilities and none the reference forbids", "[contract]")
 {
     checkFloor(true);
+}
+
+TEST_CASE("every 1.2 format reports at least its guaranteed capabilities and none the reference forbids", "[contract]")
+{
+    const Format format = GENERATE(from_range(kVersion12Formats));
+    const auto row = std::ranges::find(kFloor, format, &FloorRow::format);
+    REQUIRE(row != kFloor.end());
+    Device device = *createDevice({ .pipelineCacheData = false });
+    if (const std::string_view pending = test::formatPending(format); !pending.empty())
+    {
+        CAPTURE(static_cast<uint32_t>(format));
+        INFO(pending);
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        checkNoCapabilityFlags(caps);
+        CHECK(caps.sampleCounts == FormatCapabilities{}.sampleCounts);
+    }
+    else
+    {
+        checkRow(device, *row);
+    }
+    destroyDevice(device);
 }
 
 TEST_CASE("an unsigned-integer format is never filtered, blended or resolved on any device", "[contract]")

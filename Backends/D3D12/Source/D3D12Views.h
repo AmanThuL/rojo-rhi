@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file D3D12Views.h
-/// @brief Declares the D3D12 descriptions of texture views and the retire hook of view slots, which createDevice registers.
+/// @brief Declares the D3D12 descriptions of texture views and samplers and the retire hook of view slots.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
@@ -28,6 +28,8 @@ namespace rojoRHI::d3d12 {
     // `desc` is a `Storage` view of one mip. A UAV has no cube dimension, so a cube view is the 2D array of its faces;
     // an sRGB format is written through its linear partner.
     D3D12_UNORDERED_ACCESS_VIEW_DESC unorderedAccessDesc(const core::TextureRecord& texture, const TextureViewDesc& desc);
+
+    D3D12_SAMPLER_DESC samplerDesc(const SamplerDesc& desc);
 
     // Releases the texture reference a view slot holds; `native` is that `ID3D12Resource`, `context` the DeviceImpl.
     void retireView(void* context, void* native);

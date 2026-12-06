@@ -58,7 +58,7 @@ namespace rojoRHI {
         core::DeviceCore& core = *static_cast<core::DeviceCore*>(context);
         const BufferDesc desc{ .size = size, .memory = Memory::Upload, .usage = BufferUsage::IndirectArgs, .label = "rojorhi.frameArena.page" };
         core::BufferRecord record = core::prepareBuffer(core, desc, {}, {}, {});
-        // A page's host memory is aligned to kArenaPageAlignment, so the cursor rounds like the offset.
+        // Null keeps its host allocation aligned. The core rounds the page-relative offset for each upload.
         std::byte* const host = allocateHostMemory(size);
         if (host == nullptr)
         {

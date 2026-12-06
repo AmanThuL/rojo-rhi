@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -315,34 +317,62 @@ TEST_CASE("copyTexture copies regions between mips and layers of two textures", 
     CHECK(kit.readTexture(source, wholeMip(1, 2, 16, 16), Format::RGBA8Unorm) == layersOf(sourceBytes, 1, 2, 2));
 }
 
+namespace {
+    void checkPartnerCopies(test::GpuKit& kit, Format linearFormat, Format srgbFormat, uint32_t blockBytes, uint32_t blockEdge)
+    {
+        const auto desc = [](Format format) {
+            return TextureDesc{ .format = format, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
+        };
+        Texture srgb;
+        Texture linear;
+        Texture srgbTarget;
+        Texture linearTarget;
+        const std::vector<std::vector<std::byte>> srgbBytes = fillTexture(kit.device, desc(srgbFormat), blockBytes, 70, srgb, blockEdge);
+        const std::vector<std::vector<std::byte>> linearBytes = fillTexture(kit.device, desc(linearFormat), blockBytes, 80, linear, blockEdge);
+        fillTexture(kit.device, desc(linearFormat), blockBytes, 90, linearTarget, blockEdge);
+        fillTexture(kit.device, desc(srgbFormat), blockBytes, 100, srgbTarget, blockEdge);
+        CommandList list = kit.list(QueueType::Graphics, "test.copy");
+        const TextureRegion whole{ .extent = { 8, 8, 1 } };
+        move(list, srgb, Layout::ShaderRead, Layout::CopySrc);
+        move(list, linear, Layout::ShaderRead, Layout::CopySrc);
+        move(list, linearTarget, Layout::ShaderRead, Layout::CopyDst);
+        move(list, srgbTarget, Layout::ShaderRead, Layout::CopyDst);
+        list.copyTexture(srgb, whole, linearTarget, whole);
+        list.copyTexture(linear, whole, srgbTarget, whole);
+        move(list, linearTarget, Layout::CopyDst, Layout::CopySrc);
+        move(list, srgbTarget, Layout::CopyDst, Layout::CopySrc);
+        kit.run(std::array{ list });
+        CHECK(kit.readTexture(linearTarget, whole, linearFormat) == srgbBytes[0]);
+        CHECK(kit.readTexture(srgbTarget, whole, srgbFormat) == linearBytes[0]);
+    }
+} // namespace
+
 TEST_CASE("copyTexture copies between an sRGB format and its linear partner bit for bit", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    const auto desc = [](Format format) {
-        return TextureDesc{ .format = format, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
-    };
-    Texture srgb;
-    Texture linear;
-    Texture srgbTarget;
-    Texture linearTarget;
-    const std::vector<std::vector<std::byte>> srgbBytes = fillTexture(kit.device, desc(Format::RGBA8Unorm_sRGB), 4, 70, srgb);
-    const std::vector<std::vector<std::byte>> linearBytes = fillTexture(kit.device, desc(Format::RGBA8Unorm), 4, 80, linear);
-    fillTexture(kit.device, desc(Format::RGBA8Unorm), 4, 90, linearTarget);
-    fillTexture(kit.device, desc(Format::RGBA8Unorm_sRGB), 4, 100, srgbTarget);
-    CommandList list = kit.list(QueueType::Graphics, "test.copy");
-    const TextureRegion whole{ .extent = { 8, 8, 1 } };
-    move(list, srgb, Layout::ShaderRead, Layout::CopySrc);
-    move(list, linear, Layout::ShaderRead, Layout::CopySrc);
-    move(list, linearTarget, Layout::ShaderRead, Layout::CopyDst);
-    move(list, srgbTarget, Layout::ShaderRead, Layout::CopyDst);
-    list.copyTexture(srgb, whole, linearTarget, whole);
-    list.copyTexture(linear, whole, srgbTarget, whole);
-    move(list, linearTarget, Layout::CopyDst, Layout::CopySrc);
-    move(list, srgbTarget, Layout::CopyDst, Layout::CopySrc);
-    kit.run(std::array{ list });
-    CHECK(kit.readTexture(linearTarget, whole, Format::RGBA8Unorm) == srgbBytes[0]);
-    CHECK(kit.readTexture(srgbTarget, whole, Format::RGBA8Unorm_sRGB) == linearBytes[0]);
+    checkPartnerCopies(kit, Format::RGBA8Unorm, Format::RGBA8Unorm_sRGB, 4, 1);
+}
+
+TEST_CASE("a block-compressed sRGB format and its linear partner copy bit for bit in both directions", "[conformance]")
+{
+    test::requireGpu();
+    const auto [linearFormat, srgbFormat] =
+        GENERATE(std::pair{ Format::BC3Unorm, Format::BC3Unorm_sRGB }, std::pair{ Format::BC7Unorm, Format::BC7Unorm_sRGB });
+    CAPTURE(linearFormat, srgbFormat);
+    for (const Format format : { linearFormat, srgbFormat })
+    {
+        if (const std::string_view pending = test::formatPending(format); !pending.empty())
+        {
+            SKIP(pending);
+        }
+    }
+    test::GpuKit kit;
+    if (!kit.device.formatCapabilities(linearFormat).sampled || !kit.device.formatCapabilities(srgbFormat).sampled)
+    {
+        SKIP("the device does not sample both block-compressed partner formats");
+    }
+    checkPartnerCopies(kit, linearFormat, srgbFormat, 16, 4);
 }
 
 namespace {

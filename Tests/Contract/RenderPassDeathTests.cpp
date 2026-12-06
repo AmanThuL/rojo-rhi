@@ -89,41 +89,52 @@ TEST_CASE("VU-rojo-cmd-0071 a resolve target is given for a single-sample attach
 
 TEST_CASE("VU-rojo-cmd-0071 a resolve target has another format", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0071", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0071", [samples] {
         PassKit kit;
-        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, 4),
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, samples),
                                                                       .resolve = kit.target(Format::BGRA8Unorm) } };
+        kit.list.beginRenderPass(test::fullPass(colors));
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0076 a resolve target is a 3D texture", "[contract][death]")
+{
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0076", [samples] {
+        PassKit kit;
+        constexpr Format kFormat = Format::RGBA8Unorm;
+        const Result<Texture> resolve = kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex3D,
+                         .format = kFormat,
+                         .extent = { PassKit::kSize, PassKit::kSize, 1 },
+                         .samples = 1,
+                         .usage = TextureUsage::RenderTarget,
+                         .label = "test.resolve3D" }
+        );
+        REQUIRE(resolve.has_value());
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(kFormat, samples), .resolve = *resolve } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
 }
 
 TEST_CASE("VU-rojo-format-0003 a resolve target's format cannot resolve", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [samples] {
         PassKit kit;
         // The Null backend resolves every color format, so the test withdraws the capability through the core.
         FormatCapabilities capabilities = kit.device.formatCapabilities(Format::RGBA8Unorm);
         capabilities.resolve = false;
         core::coreOf(kit.device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
-        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, 4), .resolve = kit.target() } };
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, samples), .resolve = kit.target() } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
 }
 
 TEST_CASE("VU-rojo-format-0003 a resolve target has an unsigned-integer format", "[contract][death]")
 {
-    // Sample counts are reported per device: the attachment takes the smallest multisampled count the format has.
-    uint32_t samples = 0;
-    {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        const uint32_t counts = device.formatCapabilities(Format::R32Uint).sampleCounts & ~1u;
-        samples = counts & (0u - counts);
-        destroyDevice(device);
-    }
-    if (samples == 0)
-    {
-        SKIP("the device reports no multisampled count for R32Uint");
-    }
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::R32Uint, "R32Uint");
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [samples] {
         PassKit kit;
         // Chapter 15 never resolves an unsigned-integer format, so no capability is withdrawn here.
@@ -204,10 +215,11 @@ TEST_CASE("VU-rojo-cmd-0012 attachments differ in extent", "[contract][death]")
 
 TEST_CASE("VU-rojo-cmd-0012 attachments differ in sample count", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0012", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(Format::RGBA8Unorm, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0012", [samples] {
         PassKit kit;
         const std::array<ColorAttachment, 2> colors{ ColorAttachment{ .texture = kit.target() },
-                                                     ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, 4) } };
+                                                     ColorAttachment{ .texture = kit.target(Format::RGBA8Unorm, samples) } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
 }
@@ -264,8 +276,10 @@ TEST_CASE("VU-rojo-cmd-0016 a render pass begins inside a render pass", "[contra
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0016", [] {
         PassKit kit;
-        kit.beginSimplePass();
-        kit.beginSimplePass();
+        const std::array colors{ ColorAttachment{ .texture = kit.target() } };
+        const RenderPassDesc pass = test::fullPass(colors);
+        kit.list.beginRenderPass(pass);
+        kit.list.beginRenderPass(pass);
     });
 }
 
@@ -334,10 +348,11 @@ TEST_CASE("VU-rojo-cmd-0021 a graphics pipeline with another depth format is bou
 
 TEST_CASE("VU-rojo-cmd-0021 a graphics pipeline with another sample count is bound", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0021", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(kRgba8.front(), "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0021", [samples] {
         PassKit kit;
         kit.beginSimplePass();
-        kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 4));
+        kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, samples));
     });
 }
 

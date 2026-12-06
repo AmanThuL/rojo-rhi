@@ -18,7 +18,14 @@ TEST_CASE("the Null device reports every capability the reference allows a color
                                  Format::R8Unorm,
                                  Format::R16Float,
                                  Format::R32Float,
-                                 Format::RGB10A2Unorm })
+                                 Format::RGB10A2Unorm,
+                                 Format::RG8Unorm,
+                                 Format::R16Unorm,
+                                 Format::RG16Unorm,
+                                 Format::RGBA16Unorm,
+                                 Format::RG32Float,
+                                 Format::RGBA32Float,
+                                 Format::RG11B10Float })
     {
         CAPTURE(static_cast<uint32_t>(format));
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -51,8 +58,18 @@ TEST_CASE("the Null device reports no storage for an sRGB format", "[null]")
 TEST_CASE("the Null device reports a block-compressed format as sampled only", "[null]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
-    for (const Format format : { Format::BC1Unorm, Format::BC1Unorm_sRGB })
+    for (const Format format : { Format::BC1Unorm,
+                                 Format::BC1Unorm_sRGB,
+                                 Format::BC3Unorm,
+                                 Format::BC3Unorm_sRGB,
+                                 Format::BC4Unorm,
+                                 Format::BC5Unorm,
+                                 Format::BC6HUfloat,
+                                 Format::BC6HFloat,
+                                 Format::BC7Unorm,
+                                 Format::BC7Unorm_sRGB })
     {
+        CAPTURE(static_cast<uint32_t>(format));
         const FormatCapabilities caps = device.formatCapabilities(format);
         CHECK(caps.sampled);
         CHECK(caps.filterLinear);
@@ -71,7 +88,7 @@ TEST_CASE("the Null device reports a block-compressed format as sampled only", "
 TEST_CASE("the Null device reports a depth format as a depth attachment without storage or color use", "[null]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
-    for (const Format format : { Format::D32Float, Format::D32FloatS8 })
+    for (const Format format : { Format::D32Float, Format::D32FloatS8, Format::D16Unorm })
     {
         const FormatCapabilities caps = device.formatCapabilities(format);
         CHECK(caps.sampled);
@@ -85,6 +102,23 @@ TEST_CASE("the Null device reports a depth format as a depth attachment without 
         CHECK_FALSE(caps.blend);
         CHECK_FALSE(caps.resolve);
     }
+    destroyDevice(device);
+}
+
+TEST_CASE("the Null device reports RGB9E5Float with storage writes and attachment roles but never storage reads", "[null]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const FormatCapabilities caps = device.formatCapabilities(Format::RGB9E5Float);
+    CHECK(caps.sampled);
+    CHECK(caps.filterLinear);
+    CHECK_FALSE(caps.storageRead);
+    CHECK(caps.storageWrite);
+    CHECK(caps.colorAttachment);
+    CHECK(caps.blend);
+    CHECK(caps.resolve);
+    CHECK(caps.sparse);
+    CHECK_FALSE(caps.depthAttachment);
+    CHECK(caps.sampleCounts == 0b1111);
     destroyDevice(device);
 }
 

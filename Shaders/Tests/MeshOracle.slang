@@ -27,8 +27,8 @@ struct OracleMeshVertex
 };
 
 // The fragment entry decodes what the position carries. A user-defined per-primitive output read by a fragment stage
-// is not part of the ABI (ADR 0051), and a per-vertex one loses its user semantic in MSL under the pinned Slang
-// (#61). So the triangle's placement is the data: the fragment takes its cell from `floor(SV_Position.xy)`, which
+// is not part of the ABI (ADR 0051), and a per-vertex one loses its user semantic in MSL under the pinned Slang.
+// So the triangle's placement is the data: the fragment takes its cell from `floor(SV_Position.xy)`, which
 // `cellOf` decodes uniquely within the bounds above.
 struct OracleFragmentInput
 {

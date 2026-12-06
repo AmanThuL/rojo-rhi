@@ -255,10 +255,17 @@ TEST_CASE("VU-rojo-cmd-0027 drawMeshTasks is recorded before a viewport and scis
 
 TEST_CASE("VU-rojo-cmd-0028 drawMeshTasks launches more groups than a dimension allows", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0028", [] {
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const uint32_t limit = device.capabilities().limits.maxMeshTaskGroups;
+    destroyDevice(device);
+    if (limit == UINT32_MAX)
+    {
+        SKIP("maxMeshTaskGroups is UINT32_MAX, so no uint32_t group count exceeds it");
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0028", [limit] {
         PassKit kit;
         kit.readyToDraw(true);
-        kit.list.drawMeshTasks(1, 1, kit.device.capabilities().limits.maxMeshTaskGroups + 1);
+        kit.list.drawMeshTasks(1, 1, limit + 1);
     });
 }
 
@@ -310,10 +317,17 @@ TEST_CASE("VU-rojo-cmd-0030 dispatch is recorded after a render pass unbound the
 
 TEST_CASE("VU-rojo-cmd-0031 dispatch launches more groups than a dimension allows", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0031", [] {
+    Device device = *createDevice({ .pipelineCacheData = false });
+    const uint32_t limit = device.capabilities().limits.maxDispatchGroups;
+    destroyDevice(device);
+    if (limit == UINT32_MAX)
+    {
+        SKIP("maxDispatchGroups is UINT32_MAX, so no uint32_t group count exceeds it");
+    }
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0031", [limit] {
         PassKit kit;
         kit.list.setPipeline(kit.compute());
-        kit.list.dispatch(1, kit.device.capabilities().limits.maxDispatchGroups + 1, 1);
+        kit.list.dispatch(1, limit + 1, 1);
     });
 }
 

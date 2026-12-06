@@ -120,7 +120,7 @@ TEST_CASE("a compute pipeline's record is compute with only the compute stage an
     destroyDevice(device);
 }
 
-TEST_CASE("a pipeline reads the draw identifier when its vertex, task or mesh entry is named", "[core]")
+TEST_CASE("a pipeline reads the draw identifier when its vertex, task or mesh entry is named, and records the mesh entry's own", "[core]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     const ShaderLibrary vertexNamed = *device.loadShaderLibrary(library("drawid vsMain\n"), "core.vertexNamed");
@@ -140,6 +140,12 @@ TEST_CASE("a pipeline reads the draw identifier when its vertex, task or mesh en
     CHECK(pipelineReads(device, mesh(meshNamed)));
     CHECK_FALSE(pipelineReads(device, mesh(vertexNamed)));
     CHECK_FALSE(pipelineReads(device, mesh(none)));
+    // The mesh entry's own fact, which Vulkan's refusal reads, is set only where the mesh entry is named.
+    CHECK(recordOf(device, mesh(meshNamed)).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, mesh(taskNamed)).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, mesh(none)).meshReadsDrawId);
+    CHECK(recordOf(device, mesh(old)).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, vertex(vertexNamed)).meshReadsDrawId);
     // A library without the line takes every entry to read.
     CHECK(pipelineReads(device, vertex(old)));
     CHECK(pipelineReads(device, mesh(old)));

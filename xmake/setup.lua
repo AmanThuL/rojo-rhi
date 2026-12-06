@@ -267,12 +267,12 @@ task("setup")
                                  .. "xmake setup again", headers))
         end
 
+        local has_vulkan = os.isdir(path.join(os.projectdir(), "Backends/Vulkan"))
         if is_host("windows") then
             -- Slang and the D3D12 runtime are fetched on Windows: the shader checks need Slang and
             -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP. A vulkan
             -- build compiles against the Vulkan headers, fetched only where the tree has that backend: the public
-            -- export leaves it out (#431).
-            local has_vulkan = os.isdir(path.join(os.projectdir(), "Backends/Vulkan"))
+            -- export leaves it out.
             if has_vulkan then
                 fetch_vulkan_headers()
             end
@@ -384,7 +384,10 @@ task("setup")
             return
         end
         if is_host("linux") and os.arch() == "x86_64" then
-            -- Slang alone, from the x86-64 archive; the system unzip keeps slangc's executable bit, as on macOS.
+            if has_vulkan then
+                fetch_vulkan_headers()
+            end
+            -- The system unzip keeps slangc's executable bit, as on macOS.
             local slang = path.join(thirdparty, "slang")
             local slangc = path.join(slang, "bin", "slangc")
             local slang_zip = format("slang-%s-linux-x86_64.zip", slang_pin:sub(2))
@@ -427,7 +430,8 @@ task("setup")
             end
             local fault = slang_fault()
             assert(not fault, fault)
-            print("setup done: slang %s, imgui %s", slang_pin, imgui_pin:sub(1, 8))
+            print("setup done: slang %s, imgui %s%s", slang_pin, imgui_pin:sub(1, 8),
+                  has_vulkan and format(", vulkan-headers %s", vulkan_headers_tag) or "")
             return
         end
         if is_host("linux") then

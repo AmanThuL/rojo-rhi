@@ -12,12 +12,16 @@
 #include "D3D12Textures.h"
 #include "D3D12Views.h"
 #include "Support/D3D12/D3D12Readback.h"
+#include "Support/Death.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <string>
@@ -470,6 +474,95 @@ TEST_CASE("a view holds its texture's resource until the view retires", "[d3d12]
     destroyDevice(device);
 }
 
+TEST_CASE("sampler defaults and overrides map to D3D12 descriptors", "[d3d12]")
+{
+    constexpr std::array<float, 4> kTransparentBlack = {};
+
+    SECTION("1.0 defaults")
+    {
+        const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc(SamplerDesc{});
+        CHECK(sampler.Filter == D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+        CHECK(sampler.AddressU == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+        CHECK(sampler.AddressV == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+        CHECK(sampler.AddressW == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+        CHECK(sampler.MipLODBias == 0.0f);
+        CHECK(sampler.MinLOD == 0.0f);
+        CHECK(sampler.MaxLOD == D3D12_FLOAT32_MAX);
+        CHECK(std::to_array(sampler.BorderColor) == kTransparentBlack);
+        CHECK(sampler.ComparisonFunc == D3D12_COMPARISON_FUNC_NEVER);
+        CHECK(sampler.MaxAnisotropy == 1u);
+    }
+
+    SECTION("magnification overrides or inherits the minification filter")
+    {
+        const D3D12_SAMPLER_DESC mixed =
+            d3d12::samplerDesc({ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .magFilter = SamplerFilter::Linear });
+        CHECK(mixed.Filter == D3D12_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT);
+        CHECK(d3d12::samplerDesc({ .filter = SamplerFilter::Linear }).Filter == D3D12_FILTER_MIN_MAG_MIP_LINEAR);
+        CHECK(d3d12::samplerDesc({ .filter = SamplerFilter::Nearest }).Filter == D3D12_FILTER_MIN_MAG_POINT_MIP_LINEAR);
+    }
+
+    SECTION("V and W override or inherit the U address mode")
+    {
+        const D3D12_SAMPLER_DESC mixed =
+            d3d12::samplerDesc({ .address = SamplerAddress::Repeat, .addressV = SamplerAddress::MirrorRepeat, .addressW = SamplerAddress::ClampToEdge });
+        CHECK(mixed.AddressU == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+        CHECK(mixed.AddressV == D3D12_TEXTURE_ADDRESS_MODE_MIRROR);
+        CHECK(mixed.AddressW == D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+
+        const D3D12_SAMPLER_DESC clamped = d3d12::samplerDesc({ .address = SamplerAddress::ClampToEdge });
+        CHECK(clamped.AddressU == D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+        CHECK(clamped.AddressV == D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+        CHECK(clamped.AddressW == D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+    }
+
+    SECTION("level clamps")
+    {
+        const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc({ .minLod = 1.0f, .maxLod = 3.0f });
+        CHECK(sampler.MipLODBias == 0.0f);
+        CHECK(sampler.MinLOD == 1.0f);
+        CHECK(sampler.MaxLOD == 3.0f);
+        CHECK(d3d12::samplerDesc({ .maxLod = 1000.0f }).MaxLOD == D3D12_FLOAT32_MAX);
+        CHECK(d3d12::samplerDesc({ .maxLod = 5000.0f }).MaxLOD == D3D12_FLOAT32_MAX);
+
+        constexpr float kInfinity = std::numeric_limits<float>::infinity();
+        const D3D12_SAMPLER_DESC infinite = d3d12::samplerDesc({ .minLod = kInfinity, .maxLod = kInfinity });
+        CHECK(infinite.MinLOD == D3D12_FLOAT32_MAX);
+        CHECK(infinite.MaxLOD == D3D12_FLOAT32_MAX);
+
+        const D3D12_SAMPLER_DESC finite = d3d12::samplerDesc({ .minLod = 2000.0f, .maxLod = 5000.0f });
+        CHECK(finite.MinLOD == 2000.0f);
+        CHECK(finite.MaxLOD == D3D12_FLOAT32_MAX);
+    }
+
+    SECTION("border color applies when only W clamps to the border")
+    {
+        constexpr std::pair<SamplerBorder, std::array<float, 4>> kColors[] = {
+            { SamplerBorder::TransparentBlack, kTransparentBlack },
+            { SamplerBorder::OpaqueBlack, { 0.0f, 0.0f, 0.0f, 1.0f } },
+            { SamplerBorder::OpaqueWhite, { 1.0f, 1.0f, 1.0f, 1.0f } },
+        };
+        for (const auto& [border, color] : kColors)
+        {
+            CAPTURE(border);
+            const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc({ .addressW = SamplerAddress::ClampToBorder, .border = border });
+            CHECK(sampler.AddressU == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+            CHECK(sampler.AddressV == D3D12_TEXTURE_ADDRESS_MODE_WRAP);
+            CHECK(sampler.AddressW == D3D12_TEXTURE_ADDRESS_MODE_BORDER);
+            CHECK(std::to_array(sampler.BorderColor) == color);
+        }
+    }
+
+    SECTION("comparison filtering keeps independent minification and magnification")
+    {
+        const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc(
+            { .filter = SamplerFilter::Linear, .compareEnable = true, .compare = CompareOp::GreaterOrEqual, .magFilter = SamplerFilter::Nearest }
+        );
+        CHECK(sampler.Filter == D3D12_FILTER_COMPARISON_MIN_LINEAR_MAG_POINT_MIP_LINEAR);
+        CHECK(sampler.ComparisonFunc == D3D12_COMPARISON_FUNC_GREATER_EQUAL);
+    }
+}
+
 TEST_CASE("a sampler is written at its sampler-heap index", "[d3d12]")
 {
     Device device = makeDevice();
@@ -514,5 +607,103 @@ TEST_CASE("views of a reserved range are written at the range's indices", "[d3d1
     CHECK(messages.count() == 0u);
     device.release(*range);
     device.destroy(texture);
+    destroyDevice(device);
+}
+
+TEST_CASE("a texture type the format cannot have returns no placement and an Unsupported error", "[d3d12]")
+{
+    Device device = makeDevice();
+    const MessageCollection messages;
+    // R32G8X24_TYPELESS, the D3D12 resource format of a Sampled D32FloatS8 texture, lacks TEXTURE3D.
+    const TextureDesc unsupported{
+        .type = TextureType::Tex3D,
+        .format = Format::D32FloatS8,
+        .extent = { 8, 8, 8 },
+        .mips = 1,
+        .layers = 1,
+        .usage = TextureUsage::Sampled,
+        .label = "test.refused",
+    };
+    const PlacementRequirements none = device.placementRequirements(unsupported);
+    CHECK(none.size == 0u);
+    CHECK(none.alignment == 0u);
+    TextureDesc labelled = unsupported;
+    labelled.label = "test.refused.query";
+    const PlacementRequirements labelledNone = device.placementRequirements(labelled);
+    CHECK(labelledNone.size == 0u);
+    CHECK(labelledNone.alignment == 0u);
+    const Result<Texture> dedicated = device.createTexture(unsupported);
+    REQUIRE(!dedicated.has_value());
+    CHECK(dedicated.error().category == ErrorCategory::Unsupported);
+    CHECK(dedicated.error().message.find("test.refused") != std::string::npos);
+
+    const TextureDesc supported2D{
+        .type = TextureType::Tex2D, .format = Format::D32Float, .extent = { 8, 8, 1 }, .mips = 1, .layers = 1, .usage = TextureUsage::DepthStencil
+    };
+    const PlacementRequirements heapReq = device.placementRequirements(supported2D);
+    REQUIRE(heapReq.size > 0u);
+    const Result<Heap> heap = device.createHeap({ .size = heapReq.size, .memory = Memory::Gpu, .label = "test.heap" });
+    REQUIRE(heap.has_value());
+    const Result<Texture> placed = device.createTexture(unsupported, {}, Placement{ .heap = *heap, .offset = 0 });
+    REQUIRE(!placed.has_value());
+    CHECK(placed.error().category == ErrorCategory::Unsupported);
+
+    if (device.capabilities().placementSparse && device.formatCapabilities(Format::D32Float).sparse)
+    {
+        // A non-sampled Sparse D32Float texture maps to DXGI_FORMAT_D32_FLOAT, which also lacks TEXTURE3D.
+        const TextureDesc sparse{
+            .type = TextureType::Tex3D, .format = Format::D32Float, .extent = { 8, 8, 8 }, .mips = 1, .layers = 1, .usage = TextureUsage::Sparse
+        };
+        const Result<Texture> reserved = device.createTexture(sparse);
+        REQUIRE(!reserved.has_value());
+        CHECK(reserved.error().category == ErrorCategory::Unsupported);
+    }
+
+    CHECK(messages.count() == 0u);
+    device.destroy(*heap);
+    destroyDevice(device);
+}
+
+TEST_CASE("VU-rojo-heap-0003 a refused texture is placed past the end of its heap", "[d3d12][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-heap-0003", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        const Heap heap = *device.createHeap({ .size = 65536, .memory = Memory::Gpu });
+        const TextureDesc desc{ .type = TextureType::Tex3D, .format = Format::D32FloatS8, .extent = { 8, 8, 8 }, .usage = TextureUsage::Sampled };
+        // A backend may round the heap up, so the offset is an aligned one far past any rounding.
+        (void)device.createTexture(desc, {}, { heap, 1ull << 40 });
+    });
+}
+
+TEST_CASE("the same format in a type it supports places and creates", "[d3d12]")
+{
+    Device device = makeDevice();
+    const MessageCollection messages;
+    const TextureDesc supported[] = {
+        { .type = TextureType::Tex2D,
+          .format = Format::D32FloatS8,
+          .extent = { 8, 8, 1 },
+          .mips = 1,
+          .layers = 1,
+          .usage = TextureUsage::Sampled | TextureUsage::DepthStencil },
+        { .type = TextureType::Tex2D, .format = Format::D32Float, .extent = { 8, 8, 1 }, .mips = 1, .layers = 1, .usage = TextureUsage::DepthStencil },
+        { .type = TextureType::Tex3D, .format = Format::D32Float, .extent = { 8, 8, 8 }, .mips = 1, .layers = 1, .usage = TextureUsage::Sampled },
+    };
+    for (const TextureDesc& desc : supported)
+    {
+        const PlacementRequirements req = device.placementRequirements(desc);
+        REQUIRE(req.size > 0u);
+        CHECK(std::has_single_bit(req.alignment));
+        const Texture texture = makeTexture(device, desc);
+        device.destroy(texture);
+
+        const Result<Heap> heap = device.createHeap({ .size = req.size, .memory = Memory::Gpu, .label = "test.heap" });
+        REQUIRE(heap.has_value());
+        const Result<Texture> placed = device.createTexture(desc, {}, Placement{ .heap = *heap, .offset = 0 });
+        REQUIRE(placed.has_value());
+        device.destroy(*placed);
+        device.destroy(*heap);
+    }
+    CHECK(messages.count() == 0u);
     destroyDevice(device);
 }

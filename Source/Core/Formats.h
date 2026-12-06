@@ -10,7 +10,7 @@
 #include <cstdint>
 
 namespace rojoRHI::core {
-    inline constexpr uint32_t kFormatCount = static_cast<uint32_t>(Format::RGBA32Uint) + 1;
+    inline constexpr uint32_t kFormatCount = static_cast<uint32_t>(Format::BC7Unorm_sRGB) + 1;
 
     // The formats of API version 1.0, `Undefined` to `RGB10A2Unorm`; the formats later versions append follow them.
     inline constexpr uint32_t kVersion10FormatCount = static_cast<uint32_t>(Format::RGB10A2Unorm) + 1;

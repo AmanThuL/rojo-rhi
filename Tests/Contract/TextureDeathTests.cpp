@@ -6,11 +6,13 @@
 
 #include "Core/DeviceCore.h"
 #include "Support/Death.h"
+#include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cstddef>
+#include <string_view>
 
 using namespace rojoRHI;
 
@@ -134,10 +136,11 @@ TEST_CASE("VU-rojo-texture-0007 a texture has three samples", "[contract][death]
 
 TEST_CASE("VU-rojo-texture-0008 a multisampled texture has two mips", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0008", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(validDesc().format, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0008", [samples] {
         Device device = *createDevice({ .pipelineCacheData = false });
         TextureDesc desc = validDesc();
-        desc.samples = 4;
+        desc.samples = samples;
         desc.mips = 2;
         desc.usage = TextureUsage::RenderTarget;
         (void)device.createTexture(desc);
@@ -311,10 +314,11 @@ TEST_CASE("VU-rojo-texture-0020 initial data is given for a texture without Samp
 
 TEST_CASE("VU-rojo-texture-0021 initial data is given for a multisampled texture", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0021", [] {
+    const uint32_t samples = test::requireDeathTestMultisampledCount(validDesc().format, "RGBA8Unorm");
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0021", [samples] {
         Device device = *createDevice({ .pipelineCacheData = false });
         TextureDesc desc = validDesc();
-        desc.samples = 4;
+        desc.samples = samples;
         desc.usage = TextureUsage::Sampled | TextureUsage::RenderTarget;
         const std::array<TextureData, 1> data = {};
         (void)device.createTexture(desc, data);
@@ -329,6 +333,71 @@ TEST_CASE("VU-rojo-texture-0040 initial data is given for D32FloatS8", "[contrac
         desc.format = Format::D32FloatS8;
         const std::array<TextureData, 1> data = {};
         (void)device.createTexture(desc, data);
+    });
+}
+
+TEST_CASE("VU-rojo-texture-0040 initial data is given for a Tex3D D32FloatS8 texture", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-texture-0040", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        TextureDesc desc = validDesc();
+        desc.type = TextureType::Tex3D;
+        desc.format = Format::D32FloatS8;
+        desc.extent = { 8, 8, 8 };
+        const std::array<TextureData, 1> data = {};
+        (void)device.createTexture(desc, data);
+    });
+}
+
+TEST_CASE("VU-rojo-core-0006 a refused texture's label is not valid UTF-8", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-core-0006", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        TextureDesc desc = validDesc();
+        desc.type = TextureType::Tex3D;
+        desc.format = Format::D32FloatS8;
+        desc.extent = { 8, 8, 8 };
+        desc.label = "bad\xFF";
+        (void)device.createTexture(desc);
+    });
+}
+
+TEST_CASE("VU-rojo-core-0007 a refused texture's label contains a NUL character", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-core-0007", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        TextureDesc desc = validDesc();
+        desc.type = TextureType::Tex3D;
+        desc.format = Format::D32FloatS8;
+        desc.extent = { 8, 8, 8 };
+        desc.label = std::string_view("a\0b", 3);
+        (void)device.createTexture(desc);
+    });
+}
+
+TEST_CASE("VU-rojo-core-0006 a placement query's label is not valid UTF-8", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-core-0006", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        TextureDesc desc = validDesc();
+        desc.type = TextureType::Tex3D;
+        desc.format = Format::D32FloatS8;
+        desc.extent = { 8, 8, 8 };
+        desc.label = "bad\xFF";
+        (void)device.placementRequirements(desc);
+    });
+}
+
+TEST_CASE("VU-rojo-core-0007 a placement query's label contains a NUL character", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-core-0007", [] {
+        Device device = *createDevice({ .pipelineCacheData = false });
+        TextureDesc desc = validDesc();
+        desc.type = TextureType::Tex3D;
+        desc.format = Format::D32FloatS8;
+        desc.extent = { 8, 8, 8 };
+        desc.label = std::string_view("a\0b", 3);
+        (void)device.placementRequirements(desc);
     });
 }
 

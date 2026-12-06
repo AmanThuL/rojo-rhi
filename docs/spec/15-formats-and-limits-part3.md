@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in
@@ -72,12 +72,15 @@ the other five in tier 2), and "reported" for `RG16Uint` and `RG32Uint`, which D
 by one and Metal's tiers leave out. These rows are checked on hardware by
 `Tests/Conformance/FormatConformanceTests.cpp` when a backend first reports the formats. On Vulkan
 `R8Uint`, `R16Uint` and `RG16Uint` storage needs `shaderStorageImageExtendedFormats`.
-The normalized, float and depth rows of 1.1.0 come from those tables too (Apple's pages 11 to 15).
+The normalized, float and depth rows of 1.2.0 come from those tables too (Apple's pages 11 to 15).
 `RG32Float` and `RGBA32Float` filter where `R32Float` does. Of their storage reads only
 `RGBA32Float`'s is "yes", being in both sets; D3D12 queries the others one by one and Metal's tiers
-leave them out. `RGB9E5Float` is written and rendered to on Metal 4 and on no D3D12 device, where
-it is sampled and nothing else. `D16Unorm` filters on both, unlike `D32Float`: Apple's table gives
-`Depth16Unorm` Filter in every column, and D3D12 samples it through an `R16_UNORM` view. Vulkan
+leave them out.
+`RGB9E5Float` is written and rendered to on Metal 4. On D3D12 a driver reports its render target
+and its typed unordered access together or not at all, so both cells are "reported"; the NVIDIA
+GeForce RTX 3080 Ti on driver 621.14 reports neither.
+`D16Unorm` filters on both, unlike `D32Float`: Apple's table gives `Depth16Unorm` Filter in every
+column, and D3D12 samples it through an `R16_UNORM` view. Vulkan
 1.4.368 requires less: no image feature of its three 16-bit normalized formats, no color attachment
 of `B10G11R11_UFLOAT_PACK32`, no blending of the two 32-bit float formats and no linear filter of a
 depth format, so the Vulkan floor is what would guarantee those cells there.

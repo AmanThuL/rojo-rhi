@@ -104,6 +104,16 @@ TEST_CASE("VU-rojo-upscale-0003 the motion format has four channels", "[contract
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.motion = Format::RGBA16Float; }); });
 }
 
+TEST_CASE("VU-rojo-upscale-0003 the motion format is RG32Float, added after API version 1.0", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.motion = Format::RG32Float; }); });
+}
+
+TEST_CASE("VU-rojo-upscale-0003 the depth format is D16Unorm, added after API version 1.0", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0003", [] { createWith([](UpscalerDesc& desc) { desc.depth = Format::D16Unorm; }); });
+}
+
 TEST_CASE("VU-rojo-upscale-0004 preExposure is zero", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0004", [] {

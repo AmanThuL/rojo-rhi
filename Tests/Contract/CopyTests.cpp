@@ -4,12 +4,17 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
+#include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <vector>
 
 using namespace rojoRHI;
 using test::PassKit;
@@ -28,6 +33,57 @@ namespace {
     {
         transition(kit.list, texture, Layout::Undefined, Layout::CopyDst);
         return texture;
+    }
+
+    void checkBufferTextureRoundTrip(TextureType type, Extent3D extent, uint32_t layers, const BufferTextureLayout& layout)
+    {
+        const uint64_t rows = extent.height;
+        const uint64_t rowBytes = uint64_t{ extent.width } * 4;
+        const uint64_t images = uint64_t{ extent.depth } * layers;
+        const uint64_t rowsPerImage = layout.rowsPerImage != 0 ? layout.rowsPerImage : rows;
+        const uint64_t imageBytes = layout.rowPitch * rowsPerImage;
+        const uint64_t size = layout.offset + (images - 1) * imageBytes + (rows - 1) * layout.rowPitch + rowBytes;
+        const auto rowOffset = [&](uint64_t row) { return layout.offset + row / rows * imageBytes + row % rows * layout.rowPitch; };
+
+        const std::vector<std::byte> texels = test::pattern(images * rows * rowBytes, 1);
+        std::vector<std::byte> source(size);
+        for (uint64_t row = 0; row < images * rows; ++row)
+        {
+            std::memcpy(source.data() + rowOffset(row), texels.data() + row * rowBytes, rowBytes);
+        }
+
+        test::GpuKit kit;
+        const Buffer upload = kit.buffer(size, Memory::Upload, BufferUsage::None, source);
+        const Buffer readback = kit.buffer(size, Memory::Readback);
+        const Result<Texture> texture = kit.device.createTexture(
+            { .type = type, .format = Format::RGBA8Unorm, .extent = extent, .layers = layers, .usage = TextureUsage::Sampled, .label = "test.texture" }
+        );
+        REQUIRE(texture.has_value());
+        const TextureRegion region{ .layers = layers, .extent = extent };
+
+        CommandList write = kit.list(QueueType::Graphics, "test.write");
+        transition(write, *texture, Layout::Undefined, Layout::CopyDst);
+        write.copyBufferToTexture(upload, layout, *texture, region);
+        kit.run(std::array{ write });
+
+        CommandList read = kit.list(QueueType::Graphics, "test.read");
+        transition(read, *texture, Layout::CopyDst, Layout::CopySrc);
+        read.copyTextureToBuffer(*texture, region, readback, layout);
+        kit.run(std::array{ read });
+
+        const std::byte* result = kit.device.cpuPointer(readback);
+        REQUIRE(result != nullptr);
+        // Only backends that execute the copies produce texels in readback memory.
+        if (!test::runsOnGpu())
+        {
+            return;
+        }
+        for (uint64_t row = 0; row < images * rows; ++row)
+        {
+            const uint64_t offset = rowOffset(row);
+            CAPTURE(offset);
+            CHECK(std::memcmp(result + offset, texels.data() + row * rowBytes, rowBytes) == 0);
+        }
     }
 } // namespace
 
@@ -96,6 +152,30 @@ TEST_CASE("a layout reaching exactly the end of the buffer is accepted", "[contr
     kit.finish();
 }
 
+TEST_CASE("two array layers round trip at consecutive image offsets", "[contract][copy-round-trip]")
+{
+    // The second layer starts four rows after the first, with 256 bytes between texel rows.
+    checkBufferTextureRoundTrip(TextureType::Tex2DArray, { 4, 4, 1 }, 2, { .rowPitch = 256, .rowsPerImage = 4 });
+}
+
+TEST_CASE("a padded 3D region round trips with its last slice ending at the buffer's end", "[contract][copy-round-trip]")
+{
+    // Four padding rows separate the texel rows of the first slice from the start of the last slice.
+    checkBufferTextureRoundTrip(TextureType::Tex3D, { 4, 4, 2 }, 1, { .rowPitch = 256, .rowsPerImage = 8 });
+}
+
+TEST_CASE("a 3D region round trips two padded slices and a short last slice at a 2048-row stride", "[contract][copy-round-trip]")
+{
+    // The first two slices each have a stride of 2048 texel rows. The buffer ends at the last texel of the third slice.
+    checkBufferTextureRoundTrip(TextureType::Tex3D, { 4, 4, 3 }, 1, { .rowPitch = 512, .rowsPerImage = 2048 });
+}
+
+TEST_CASE("a 3D region with a 2049-row stride round trips each depth slice", "[contract][copy-round-trip]")
+{
+    // Each depth slice starts 2049 texel rows after the previous one. A 512-byte row pitch keeps each start aligned.
+    checkBufferTextureRoundTrip(TextureType::Tex3D, { 4, 4, 3 }, 1, { .rowPitch = 512, .rowsPerImage = 2049 });
+}
+
 TEST_CASE("a block-compressed region follows blocks and may end at the mip's edge", "[contract]")
 {
     PassKit kit;
@@ -114,6 +194,7 @@ TEST_CASE("copyTexture copies between textures of one format or of sRGB partners
     const Texture srgb = kit.texture(Format::RGBA8Unorm_sRGB);
     const Texture layered = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 1, 4);
     kit.list.copyTexture(linear, box(64, 64), srgb, box(64, 64));
+    kit.list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::Copy, Access::CopyWrite, Stage::Copy, Access::CopyRead | Access::CopyWrite } });
     kit.list.copyTexture(srgb, box(16, 16), linear, box(16, 16));
     kit.list.copyTexture(
         layered, TextureRegion{ .layers = 2, .extent = { 8, 8, 1 } }, layered, TextureRegion{ .layer = 2, .layers = 2, .extent = { 8, 8, 1 } }

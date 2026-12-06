@@ -82,9 +82,9 @@ TEST_CASE("parseShaderLibrary reads entries, stages, sizes and each entry's DXIL
     CHECK(result->entries[1].stage == core::ShaderStage::Compute);
     CHECK(result->entries[1].size == std::array<uint32_t, 3>{ 8, 4, 1 });
     const auto text = [](std::span<const std::byte> bytes) { return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()); };
-    CHECK(text(result->entries[0].dxil) == vertex);
-    CHECK(text(result->entries[1].dxil) == compute);
-    CHECK(result->entries[0].dxil.data() == blob.data() + blob.size() - 20);
+    CHECK(text(result->entries[0].code) == vertex);
+    CHECK(text(result->entries[1].code) == compute);
+    CHECK(result->entries[0].code.data() == blob.data() + blob.size() - 20);
 }
 
 TEST_CASE("a library stamped with another ABI is ShaderAbiMismatch before a malformed entry line", "[d3d12]")
@@ -286,10 +286,10 @@ TEST_CASE("loadShaderLibrary keeps each entry's DXIL from Standard.d3d12lib and 
         CHECK(record->entries[i].name == header->entries[i].name);
         CHECK(record->entries[i].stage == header->entries[i].stage);
         const std::span<const std::byte> bytecode = payload->bytecode(i);
-        REQUIRE(bytecode.size() == header->entries[i].dxil.size());
-        CHECK(std::equal(bytecode.begin(), bytecode.end(), header->entries[i].dxil.begin()));
+        REQUIRE(bytecode.size() == header->entries[i].code.size());
+        CHECK(std::equal(bytecode.begin(), bytecode.end(), header->entries[i].code.begin()));
         // The payload is its own copy: the blob the caller passes is not referenced after the call.
-        CHECK(bytecode.data() != header->entries[i].dxil.data());
+        CHECK(bytecode.data() != header->entries[i].code.data());
     }
     const uint64_t retired = created->counters().deferredDestructionsRetired;
     created->destroy(*library);

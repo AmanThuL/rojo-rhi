@@ -330,7 +330,7 @@ TEST_CASE("frame data addresses name the arena page's raw view", "[d3d12]")
 }
 
 // The benchmark harness sees R only through the interface, so it ties N's frame data to R's through this capability; this
-// case ties the capability to the page itself (#457).
+// case ties the capability to the page itself.
 TEST_CASE("a frame-arena page is in the GPU upload heap exactly when upload memory is device-local", "[d3d12]")
 {
     Result<Device> created = createDevice();

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,7 +16,7 @@
 
 // Version
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 1
+#define ROJORHI_VERSION_MINOR 2
 #define ROJORHI_VERSION_PATCH 0
 
 namespace rojoRHI {
@@ -236,6 +237,23 @@ namespace rojoRHI {
         RGBA8Uint,
         RGBA16Uint,
         RGBA32Uint,
+        RG8Unorm,
+        R16Unorm,
+        RG16Unorm,
+        RGBA16Unorm,
+        RG32Float,
+        RGBA32Float,
+        RG11B10Float,
+        RGB9E5Float,
+        D16Unorm,
+        BC3Unorm,
+        BC3Unorm_sRGB,
+        BC4Unorm,
+        BC5Unorm,
+        BC6HUfloat,
+        BC6HFloat,
+        BC7Unorm,
+        BC7Unorm_sRGB,
     };
 
     // Compare operations
@@ -345,17 +363,31 @@ namespace rojoRHI {
         Repeat,
         MirrorRepeat,
         ClampToEdge,
+        ClampToBorder,
+    };
+
+    enum class SamplerBorder : uint8_t
+    {
+        TransparentBlack,
+        OpaqueBlack,
+        OpaqueWhite,
     };
 
     struct SamplerDesc
     {
-        SamplerFilter filter = SamplerFilter::Linear; ///< Minification and magnification.
+        SamplerFilter filter = SamplerFilter::Linear; ///< Minification. Magnification uses magFilter.
         SamplerFilter mipFilter = SamplerFilter::Linear;
-        SamplerAddress address = SamplerAddress::Repeat; ///< Every axis.
+        SamplerAddress address = SamplerAddress::Repeat; ///< First axis. See addressV and addressW for the others.
         uint32_t maxAnisotropy = 1;                      ///< 1 disables anisotropic filtering.
         bool compareEnable = false;
         CompareOp compare = CompareOp::LessOrEqual; ///< Used only when compareEnable is true.
         std::string_view label;
+        std::optional<SamplerFilter> magFilter;                 ///< Magnification. Empty uses filter.
+        std::optional<SamplerAddress> addressV;                 ///< Second axis. Empty uses address.
+        std::optional<SamplerAddress> addressW;                 ///< Third axis. Empty uses address.
+        float minLod = 0.0f;                                    ///< Lower level clamp.
+        float maxLod = 1000.0f;                                 ///< Upper level clamp. 1,000 or more means no upper clamp.
+        SamplerBorder border = SamplerBorder::TransparentBlack; ///< Read by ClampToBorder axes.
     };
 
     enum class SamplerIndex : uint32_t
@@ -825,15 +857,25 @@ namespace rojoRHI {
         Immediate, ///< May tear.
     };
 
+    enum class WindowSystem : uint8_t
+    {
+        Platform, ///< The backend's one surface type: a CA::MetalLayer*, or an HWND on Windows.
+        Xlib,     ///< nativeDisplay is a Display*; nativeSurface holds the Window by value.
+        Xcb,      ///< nativeDisplay is an xcb_connection_t*; nativeSurface holds the window.
+        Wayland,  ///< nativeDisplay is a wl_display*; nativeSurface is a wl_surface*.
+    };
+
     struct SwapchainDesc
     {
-        void* nativeSurface = nullptr; ///< A CA::MetalLayer* on Metal 4, an HWND on D3D12.
+        void* nativeSurface = nullptr; ///< The surface windowSystem names: for Platform, a CA::MetalLayer* on Metal 4, an HWND on Windows.
         Format format = Format::BGRA8Unorm;
         ColorSpace colorSpace = ColorSpace::SRGB;
         uint32_t imageCount = 3;
         PresentMode mode = PresentMode::Fifo;
         uint32_t maxLatency = 2; ///< Queued presents at which acquire waits.
         std::string_view label;
+        void* nativeDisplay = nullptr;                      ///< Window-system connection that nativeSurface belongs to; null for Platform. Since 1.2.0.
+        WindowSystem windowSystem = WindowSystem::Platform; ///< Which window system nativeSurface and nativeDisplay name. Since 1.2.0.
     };
 
     // Upscaling

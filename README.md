@@ -198,8 +198,11 @@ the interface does not name is not offered on any backend.
 
 ## Building
 
-RojoRHI builds with [xmake](https://xmake.io). On macOS, with the Metal toolchain installed
-(`xcrun metal --version`):
+[The getting-started guide](docs/guides/getting-started.md) takes a clean clone to a passing test
+suite, a running example and a project of your own; the short form follows.
+
+RojoRHI builds with [xmake](https://xmake.io) 3.0.5 or later. On macOS, with the Metal toolchain
+installed (`xcrun metal --version`):
 
 ```
 xmake setup                  # fetches metal-cpp and Slang

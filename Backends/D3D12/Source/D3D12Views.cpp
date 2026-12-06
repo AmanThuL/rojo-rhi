@@ -18,6 +18,7 @@
 #include "D3D12Formats.h"
 #include "D3D12Textures.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 
@@ -79,6 +80,7 @@ namespace rojoRHI {
             case SamplerAddress::Repeat: return D3D12_TEXTURE_ADDRESS_MODE_WRAP;
             case SamplerAddress::MirrorRepeat: return D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
             case SamplerAddress::ClampToEdge: return D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            case SamplerAddress::ClampToBorder: return D3D12_TEXTURE_ADDRESS_MODE_BORDER;
             }
             return D3D12_TEXTURE_ADDRESS_MODE_WRAP;
         }
@@ -97,30 +99,6 @@ namespace rojoRHI {
             case CompareOp::Always: return D3D12_COMPARISON_FUNC_ALWAYS;
             }
             return D3D12_COMPARISON_FUNC_NEVER;
-        }
-
-        D3D12_SAMPLER_DESC samplerDesc(const SamplerDesc& desc)
-        {
-            const D3D12_FILTER_REDUCTION_TYPE reduction = desc.compareEnable ? D3D12_FILTER_REDUCTION_TYPE_COMPARISON : D3D12_FILTER_REDUCTION_TYPE_STANDARD;
-            D3D12_SAMPLER_DESC sampler = {};
-            // The core requires Linear filters with anisotropy (VU-rojo-texture-0030).
-            sampler.Filter = desc.maxAnisotropy > 1
-                                 ? D3D12_ENCODE_ANISOTROPIC_FILTER(reduction)
-                                 : D3D12_ENCODE_BASIC_FILTER(filterType(desc.filter), filterType(desc.filter), filterType(desc.mipFilter), reduction);
-            sampler.AddressU = addressMode(desc.address);
-            sampler.AddressV = addressMode(desc.address);
-            sampler.AddressW = addressMode(desc.address);
-            sampler.MipLODBias = 0.0f;
-            sampler.MaxAnisotropy = desc.maxAnisotropy;
-            // A sampler that compares nothing ignores the function; NEVER is the conventional value there.
-            sampler.ComparisonFunc = desc.compareEnable ? comparisonFunc(desc.compare) : D3D12_COMPARISON_FUNC_NEVER;
-            sampler.BorderColor[0] = 0.0f;
-            sampler.BorderColor[1] = 0.0f;
-            sampler.BorderColor[2] = 0.0f;
-            sampler.BorderColor[3] = 0.0f;
-            sampler.MinLOD = 0.0f;
-            sampler.MaxLOD = D3D12_FLOAT32_MAX;
-            return sampler;
         }
 
         ID3D12Resource* resourceOf(const core::TextureRecord& texture)
@@ -274,6 +252,43 @@ namespace rojoRHI {
             return view;
         }
 
+        D3D12_SAMPLER_DESC samplerDesc(const SamplerDesc& desc)
+        {
+            const D3D12_FILTER_REDUCTION_TYPE reduction = desc.compareEnable ? D3D12_FILTER_REDUCTION_TYPE_COMPARISON : D3D12_FILTER_REDUCTION_TYPE_STANDARD;
+            D3D12_SAMPLER_DESC sampler = {};
+            // The core requires Linear filters with anisotropy (VU-rojo-texture-0030 and VU-rojo-texture-0043).
+            sampler.Filter =
+                desc.maxAnisotropy > 1
+                    ? D3D12_ENCODE_ANISOTROPIC_FILTER(reduction)
+                    : D3D12_ENCODE_BASIC_FILTER(filterType(desc.filter), filterType(core::samplerMagFilter(desc)), filterType(desc.mipFilter), reduction);
+            sampler.AddressU = addressMode(desc.address);
+            sampler.AddressV = addressMode(core::samplerAddressV(desc));
+            sampler.AddressW = addressMode(core::samplerAddressW(desc));
+            // 1.2.0 has no sampler level-of-detail bias, so the bias stays 0.
+            sampler.MipLODBias = 0.0f;
+            sampler.MaxAnisotropy = desc.maxAnisotropy;
+            // A sampler that compares nothing ignores the function; NEVER is the conventional value there.
+            sampler.ComparisonFunc = desc.compareEnable ? comparisonFunc(desc.compare) : D3D12_COMPARISON_FUNC_NEVER;
+            if (sampler.AddressU == D3D12_TEXTURE_ADDRESS_MODE_BORDER || sampler.AddressV == D3D12_TEXTURE_ADDRESS_MODE_BORDER ||
+                sampler.AddressW == D3D12_TEXTURE_ADDRESS_MODE_BORDER)
+            {
+                switch (desc.border)
+                {
+                case SamplerBorder::TransparentBlack: break;
+                case SamplerBorder::OpaqueBlack: sampler.BorderColor[3] = 1.0f; break;
+                case SamplerBorder::OpaqueWhite:
+                    sampler.BorderColor[0] = 1.0f;
+                    sampler.BorderColor[1] = 1.0f;
+                    sampler.BorderColor[2] = 1.0f;
+                    sampler.BorderColor[3] = 1.0f;
+                    break;
+                }
+            }
+            sampler.MaxLOD = desc.maxLod >= 1000.0f ? D3D12_FLOAT32_MAX : desc.maxLod;
+            sampler.MinLOD = std::min(desc.minLod, sampler.MaxLOD);
+            return sampler;
+        }
+
         void retireView([[maybe_unused]] void* context, void* native)
         {
             if (native == nullptr)
@@ -336,7 +351,7 @@ namespace rojoRHI {
         {
             return index;
         }
-        const D3D12_SAMPLER_DESC sampler = samplerDesc(desc);
+        const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc(desc);
         impl.device()->CreateSampler(&sampler, impl.descriptors.samplerCpu(std::to_underlying(*index)));
         return index;
     }
@@ -350,7 +365,7 @@ namespace rojoRHI {
             // A racing release took the range after the check; the slot is not written.
             return;
         }
-        const D3D12_SAMPLER_DESC sampler = samplerDesc(desc);
+        const D3D12_SAMPLER_DESC sampler = d3d12::samplerDesc(desc);
         impl.device()->CreateSampler(&sampler, impl.descriptors.samplerCpu(range.base + index));
     }
 

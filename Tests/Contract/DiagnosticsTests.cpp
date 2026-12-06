@@ -286,20 +286,24 @@ TEST_CASE("every render pass forms a scope labeled with the pass label, defaulte
 
 TEST_CASE("an empty render pass, an empty scope inside it and an empty scope outside a pass report a time and no warning", "[contract]")
 {
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
     Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
     // A cleared target of many tiles: Metal 4 left unwritten a fragment-stage timestamp on an encoder that draws nothing
     // for such a target.
     const Texture target = *device.createTexture(
         TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEmptyEdge, kEmptyEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
     );
+    g_warnings.clear();
+    setMessageCallback(collectWarning, nullptr);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
     const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kEmptyEdge, kEmptyEdge }, .label = "empty.pass" });
     list.endRenderPass();
+    list.barrier(
+        std::array<GlobalBarrier, 1>{
+            GlobalBarrier{ Stage::ColorAttachment, Access::ColorAttachmentWrite, Stage::ColorAttachment, Access::ColorAttachmentWrite } }
+    );
     list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kEmptyEdge, kEmptyEdge }, .label = "holding.pass" });
     list.beginScope("empty.inside");
     list.endScope();

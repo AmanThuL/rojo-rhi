@@ -1,7 +1,7 @@
 # 12. Upscaling
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 An upscaler reconstructs a high-resolution image from a jittered low-resolution frame, its depth,
 its motion and the upscaler's private history. The interface mirrors the former v1 temporal scaler
@@ -86,8 +86,10 @@ wants a per-frame content's aspect ratio close to the output's, a note and not a
 enum class UpscalerFlags : uint32_t {
     None = 0, HDR = 1u << 0, ReversedDepth = 1u << 1, AutoExposure = 1u << 2,
 };
+constexpr UpscalerFlags operator|(UpscalerFlags, UpscalerFlags) noexcept;
+constexpr UpscalerFlags operator&(UpscalerFlags, UpscalerFlags) noexcept;
 ```
-A bit set fixed at creation; the usual bitwise operators apply.
+A bit set fixed at creation.
 
 | Flag | Meaning |
 |---|---|

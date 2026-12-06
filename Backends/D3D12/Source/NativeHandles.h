@@ -5,7 +5,7 @@
 #pragma once
 
 // Not part of RojoRHI's interface: no public header declares these, nothing under Include/, Examples/ or Adapters/ may
-// include this file (the policy check), and its only user is the benchmark harness's parity recorder (#457), which
+// include this file (the policy check), and its only user is the benchmark harness's parity recorder, which
 // runs in correctness mode only and never in a timed span. The header is self-contained, the interface and forward
 // declarations of the native types, so the harness reaches nothing else of the backend through it.
 

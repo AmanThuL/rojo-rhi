@@ -627,7 +627,7 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
     const std::array<BufferBarrier, 1> fillAfterFill{ BufferBarrier{
         .buffer = produced, .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } };
     // Frame 1 fills a buffer for a while and then draws a pass whose fragment stage waits for the fill at its barrier, as
-    // Luminex's display pass does (#220). Frame 2 first waits for all of frame 1 at a barrier, which orders every command
+    // Luminex's display pass does. Frame 2 first waits for all of frame 1 at a barrier, which orders every command
     // earlier on the queue (chapter 09), then times a small fill, then draws the same pass with nothing to wait for and
     // nothing of frame 1 to overlap.
     const auto record = [&](bool produce) {
@@ -782,7 +782,7 @@ TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier th
         const std::array<FenceValue, 1> signal{ FenceValue{ .fence = done, .value = frame + 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
     };
-    // Frame 1 completes, then the host waits with nothing submitted, so the GPU idles before frame 2 (#220): without a
+    // Frame 1 completes, then the host waits with nothing submitted, so the GPU idles before frame 2: without a
     // stable power state, D3D12 promises no comparison of timestamps across such a gap.
     device.beginFrame();
     record(0);

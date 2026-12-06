@@ -162,7 +162,10 @@ namespace rojoRHI::core {
             const uint64_t heapReleases = m_views.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.view, m_hooks.context, native); }) +
                                           m_samplers.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
             DeviceCounts::add(m_counts.deferredRetired, heapReleases);
-            DeviceCounts::add(m_counts.nativeCreateCalls, heapReleases);
+            if (m_hooks.countDescriptorSlotReleases)
+            {
+                DeviceCounts::add(m_counts.nativeCreateCalls, heapReleases);
+            }
 #ifndef NDEBUG
             forgetRetiredFences(retired);
 #endif
@@ -377,7 +380,11 @@ namespace rojoRHI::core {
     {
         std::lock_guard lock(m_swapchainMutex);
         ROJORHI_VU(
-            std::none_of(m_swapchains.begin(), m_swapchains.end(), [&](const SwapchainCore* live) { return live->surface == swapchain.surface; }),
+            std::none_of(
+                m_swapchains.begin(),
+                m_swapchains.end(),
+                [&](const SwapchainCore* live) { return live->surface == swapchain.surface && live->display == swapchain.display; }
+            ),
             "VU-rojo-present-0006",
             "the surface of the swapchain \"{}\" is the surface of another swapchain of the device that was not destroyed",
             swapchain.label

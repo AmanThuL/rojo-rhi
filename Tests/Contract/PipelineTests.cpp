@@ -8,6 +8,7 @@
 #include "Core/Pipelines.h"
 #include "EmbeddedShaders.h"
 #include "Support/Backend.h"
+#include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -26,9 +27,14 @@ namespace {
     };
     std::vector<Message> gMessages;
 
+    // The messages about the pipeline cache; the Vulkan loader's own, such as a driver it skipped on the machine, are
+    // about the machine and are left out.
     void collectMessage(MessageSeverity severity, std::string_view message, void*)
     {
-        gMessages.push_back({ severity, std::string(message) });
+        if (!message.starts_with("Vulkan Loader Message"))
+        {
+            gMessages.push_back({ severity, std::string(message) });
+        }
     }
 
     ShaderLibrary loadStandard(Device device)
@@ -90,6 +96,35 @@ TEST_CASE("createPipeline creates a vertex pipeline with a fragment stage", "[co
     destroyDevice(device);
 }
 
+TEST_CASE("createPipeline accepts RGB9E5Float with R|G|B and All write masks", "[contract]")
+{
+    if (const std::string_view pending = test::formatPending(Format::RGB9E5Float); !pending.empty())
+    {
+        SKIP(pending);
+    }
+    Device device = *createDevice({ .pipelineCacheData = false });
+    if (!device.formatCapabilities(Format::RGB9E5Float).colorAttachment)
+    {
+        destroyDevice(device);
+        SKIP("the device does not report colorAttachment for RGB9E5Float");
+    }
+    const ShaderLibrary library = loadStandard(device);
+    constexpr std::array masks{
+        ColorWriteMask::R | ColorWriteMask::G | ColorWriteMask::B,
+        ColorWriteMask::All,
+    };
+    for (const ColorWriteMask mask : masks)
+    {
+        const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGB9E5Float, .writeMask = mask } };
+        const Result<Pipeline> pipeline =
+            device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors });
+        REQUIRE(pipeline.has_value());
+        device.destroy(*pipeline);
+    }
+    device.destroy(library);
+    destroyDevice(device);
+}
+
 TEST_CASE("createPipeline creates a depth-only pipeline", "[contract]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
@@ -114,10 +149,17 @@ TEST_CASE("createPipeline creates a mesh pipeline with and without a task stage"
 TEST_CASE("createPipeline creates a multisampled pipeline with depth and stencil", "[contract]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
+    const uint32_t compatibleCounts = device.formatCapabilities(Format::R8Unorm).sampleCounts & device.formatCapabilities(Format::D32FloatS8).sampleCounts;
+    const uint32_t samples = test::smallestMultisampledCount(device, Format::RGBA16Float, compatibleCounts);
+    if (samples == 0)
+    {
+        destroyDevice(device);
+        SKIP("the device reports no common multisampled count for RGBA16Float, R8Unorm and D32FloatS8");
+    }
     const ShaderLibrary library = loadStandard(device);
     const std::array<ColorTarget, 2> colors{ ColorTarget{ .format = Format::RGBA16Float }, ColorTarget{ .format = Format::R8Unorm } };
     GraphicsPipelineDesc desc{
-        .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .depthFormat = Format::D32FloatS8, .samples = 4
+        .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .depthFormat = Format::D32FloatS8, .samples = samples
     };
     desc.depthStencil.depthTest = true;
     desc.depthStencil.stencilTest = true;

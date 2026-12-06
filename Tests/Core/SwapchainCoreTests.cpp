@@ -198,11 +198,39 @@ TEST_CASE("checkAcquireImage refuses no valid acquire and leaves the swapchain u
     destroyDevice(device);
 }
 
+TEST_CASE("one surface registers under two distinct non-null displays and re-registers after removal", "[core]")
+{
+    core::DeviceCore core{ DeviceDesc{ .pipelineCacheData = false } };
+    std::array<int, 2> displays = {};
+    core::SwapchainCore first{ .device = &core, .label = "core.swapchain.a", .surface = &g_surfaces[0], .display = &displays[0] };
+    core::SwapchainCore second{ .device = &core, .label = "core.swapchain.b", .surface = &g_surfaces[0], .display = &displays[1] };
+    core::SwapchainCore replacement{ .device = &core, .label = "core.swapchain.c", .surface = &g_surfaces[0], .display = &displays[0] };
+    core.addSwapchain(first);
+    core.addSwapchain(second);
+    core.removeSwapchain(first);
+    core.addSwapchain(replacement);
+    core.removeSwapchain(replacement);
+    core.removeSwapchain(second);
+    core.beginDestroy();
+}
+
 TEST_CASE("VU-rojo-present-0002 a surface the backend's predicate rejects creates a swapchain", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0002", [] {
         Device device = *createDevice({ .pipelineCacheData = false });
         core::coreOf(device).setSurfaceCheck([](const void*) { return false; });
         (void)makeSwapchain(device);
+    });
+}
+
+TEST_CASE("VU-rojo-present-0006 a surface and non-null display of a live swapchain register twice", "[core][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
+        core::DeviceCore core{ DeviceDesc{ .pipelineCacheData = false } };
+        int display = 0;
+        core::SwapchainCore first{ .device = &core, .label = "core.swapchain.a", .surface = &g_surfaces[0], .display = &display };
+        core::SwapchainCore second{ .device = &core, .label = "core.swapchain.b", .surface = &g_surfaces[0], .display = &display };
+        core.addSwapchain(first);
+        core.addSwapchain(second);
     });
 }

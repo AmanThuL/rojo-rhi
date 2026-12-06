@@ -21,6 +21,7 @@
 
 #include <format>
 #include <span>
+#include <string>
 #include <utility>
 
 namespace rojoRHI {
@@ -58,6 +59,17 @@ namespace rojoRHI {
             }
             return "unknown";
         }
+
+        const char* depthFormatName(Format format)
+        {
+            switch (format)
+            {
+            case Format::D16Unorm: return "D16Unorm";
+            case Format::D32Float: return "D32Float";
+            case Format::D32FloatS8: return "D32FloatS8";
+            default: return "unknown";
+            }
+        }
     } // namespace
 
     namespace metal4 {
@@ -85,6 +97,10 @@ namespace rojoRHI {
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
         core::checkTextureRequirementsQuery(impl.core, desc);
+        if (!metal4::createsTexture(desc))
+        {
+            return PlacementRequirements{};
+        }
         const metal4::AutoreleasePool pool;
         return placedRequirements(impl.device, desc);
     }
@@ -92,17 +108,26 @@ namespace rojoRHI {
     Result<Texture> Device::createTexture(const TextureDesc& desc, std::span<const TextureData> initial, Placement placement) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
+        std::string label = core::checkTextureCreation(impl.core, desc, initial, placement);
+        if (!metal4::createsTexture(desc))
+        {
+            return std::unexpected(
+                Error{
+                    ErrorCategory::Unsupported,
+                    std::format(
+                        "the device cannot create the texture \"{}\" with format {} and type {}", label, depthFormatName(desc.format), typeName(desc.type)
+                    ),
+                }
+            );
+        }
         const bool placed = placement.heap.bits != 0;
         const metal4::AutoreleasePool pool;
         PlacementRequirements requirements;
         if (placed)
         {
-            // Metal never sees a descriptor the core rejects: a size query of an invalid texture could abort inside Metal
-            // before the violation is reported.
-            core::checkTextureDesc(impl.core, desc);
             requirements = placedRequirements(impl.device, desc);
         }
-        core::TextureRecord record = core::prepareTexture(impl.core, desc, initial, placement, requirements);
+        core::TextureRecord record = core::prepareCheckedTexture(impl.core, desc, initial, placement, requirements, std::move(label));
         const bool sparse = (desc.usage & TextureUsage::Sparse) != TextureUsage::None;
         // A type Metal does not tile has no tile shape, so it is refused before a native texture exists.
         if (sparse && metal4::sparseTileExtent(impl.device, metal4::textureType(desc.type, desc.samples), metal4::pixelFormat(desc.format)).width == 0)

@@ -95,6 +95,7 @@ namespace rojoRHI::core {
                 return texture->format;
             }
             const TextureRecord* resolve = core.pool<Texture>().checked(attachment.resolve, false);
+            ROJORHI_VU(resolve->type != TextureType::Tex3D, "VU-rojo-cmd-0076", "a resolve target must not be a 3D texture");
             ROJORHI_VU(
                 texture->samples > 1 && resolve->samples == 1 && hasUsage(resolve->usage, TextureUsage::RenderTarget) && resolve->format == texture->format &&
                     sameExtent(extentAt(*resolve, 0), extentAt(*texture, attachment.mip)),

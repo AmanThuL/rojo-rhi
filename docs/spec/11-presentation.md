@@ -1,13 +1,18 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
 acquired, an image is an ordinary `Texture` handle, ordered by the barriers of
 [synchronization](09-synchronization.md) and submitted through the queues of
 [queues and frames](10-queues-and-frames.md).
+
+In 1.2.0 the Vulkan backend does not present: its `Device::createSwapchain` returns
+`ErrorCategory::Unsupported`, and this chapter's Vulkan column and its sentences on Vulkan are a
+designed mapping (ADR
+0066).
 
 One frame of presentation runs in this order:
 
@@ -25,8 +30,15 @@ backend), and only `Swapchain::resize` changes it afterwards; `acquire` never re
 swapchain owns the extent, the consumer does not set the layer's `drawableSize` itself once the
 swapchain exists. A swapchain is released with `Device::destroy` ([device](02-device.md)),
 deferred like a resource; its native presentation objects go once its last present retires. The
-native surface must outlive the swapchain: it may be destroyed only after `Device::destroy` on
-the swapchain and the retirement of every frame in flight at that call.
+native surface, and the native display where one is named, must outlive the swapchain: each may be
+destroyed only after `Device::destroy` on the swapchain and the retirement of every frame in flight
+at that call. On Vulkan under Win32 a presentation call made off the window's thread can wait on
+that thread: swapchain creation and destruction, acquire and present may send the window a message
+and block until its thread has processed it (Vulkan 1.4.368, `vkCreateWin32SurfaceKHR`). A consumer
+that presents from another thread keeps the window's message loop running, and never has the
+window's thread wait on the presenting thread. DXGI's overview warns of such a wait for a
+full-screen swap chain during a mode change (multithread considerations), which the D3D12 backend
+never creates.
 
 ### `ColorSpace`
 ```cpp
@@ -76,16 +88,49 @@ A mode the surface or display cannot provide makes `Device::createSwapchain` ret
 | `Immediate` | `CA::MetalLayer::setDisplaySyncEnabled(false)` | `Present(0, DXGI_PRESENT_ALLOW_TEARING)`, swapchain created with `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` | `VK_PRESENT_MODE_IMMEDIATE_KHR` |
 | Cost | native: `Mailbox` and `Immediate` share one setting, and a layer presented direct to the display can tear in `Mailbox` | native: `Immediate` needs `DXGI_FEATURE_PRESENT_ALLOW_TEARING` from `IDXGIFactory5::CheckFeatureSupport`; without it creation returns `Unsupported` | native: `Mailbox` and `Immediate` are optional per surface |
 
+### `WindowSystem`
+```cpp
+enum class WindowSystem : uint8_t { Platform, Xlib, Xcb, Wayland };  // since 1.2.0
+```
+Which window system `SwapchainDesc::nativeSurface` and `SwapchainDesc::nativeDisplay` name. No
+windowing type enters `<rojoRHI/RHI.h>`; an X11 window identifier is held in `nativeSurface` by
+value, as an `HWND` is.
+
+| Enumerator | `nativeDisplay` | `nativeSurface` |
+|---|---|---|
+| `Platform` | null | `CA::MetalLayer*` on Metal 4; `HWND` on D3D12 and on Vulkan under Windows |
+| `Xlib` | `Display*` | X11 `Window`, held by value |
+| `Xcb` | `xcb_connection_t*` | `xcb_window_t`, held by value |
+| `Wayland` | `wl_display*` | `wl_surface*` |
+
+In API version 1.2.0 Metal 4, D3D12 and Null present to `Platform` only, and their
+`Device::createSwapchain` refuses the other three with `ErrorCategory::Unsupported`; the Vulkan
+backend refuses all four. The Vulkan cells below name what each lowers to in a release that presents
+to it.
+
+#### Valid usage
+- None.
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| `Platform` | `Platform` only (`CA::MetalLayer*`) | `Platform` only (`HWND`) | `VkWin32SurfaceCreateInfoKHR` under Windows |
+| `Xlib` | refused | refused | `VkXlibSurfaceCreateInfoKHR` |
+| `Xcb` | refused | refused | `VkXcbSurfaceCreateInfoKHR` |
+| `Wayland` | refused | refused | `VkWaylandSurfaceCreateInfoKHR` |
+| Cost | native: `Platform` only | native: `Platform` only | native |
+
 ### `SwapchainDesc`
 ```cpp
 struct SwapchainDesc {
-    void* nativeSurface = nullptr;            // CA::MetalLayer* on Metal 4, HWND on D3D12
+    void* nativeSurface = nullptr;                       // surface named by windowSystem
     Format format = Format::BGRA8Unorm;
     ColorSpace colorSpace = ColorSpace::SRGB;
     uint32_t imageCount = 3;
     PresentMode mode = PresentMode::Fifo;
     uint32_t maxLatency = 2;
     std::string_view label;
+    void* nativeDisplay = nullptr;                       // since 1.2.0
+    WindowSystem windowSystem = WindowSystem::Platform;  // since 1.2.0
 };
 ```
 
@@ -94,24 +139,29 @@ struct SwapchainDesc {
 | `nativeSurface` | The consumer-owned surface the images are displayed on |
 | `format` | Format of every image; forms a pair with `colorSpace` |
 | `colorSpace` | How the display interprets image values |
-| `imageCount` | Images the swapchain rotates through |
+| `imageCount` | Images the swapchain asks for. It rotates through exactly that many on D3D12, at most that many on Metal 4, where the count is the layer's maximum, and at least that many on Vulkan, where it is the swapchain's `minImageCount` |
 | `mode` | When a presented image reaches the display |
 | `maxLatency` | Most presents of this swapchain that may be queued and not yet displayed; `acquire` waits while the limit is reached |
 | `label` | Diagnostic label, copied at creation; defaults to `rojorhi.swapchain.unnamed` |
+| `nativeDisplay` | The window system's connection that `nativeSurface` belongs to; null for `WindowSystem::Platform`; since 1.2.0 |
+| `windowSystem` | Which window system `nativeSurface` and `nativeDisplay` name; since 1.2.0 |
 
 #### Valid usage
 - `VU-rojo-present-0001` `nativeSurface` is not null.
-- `VU-rojo-present-0002` `nativeSurface` is the surface type of the compiled backend: a
-  `CA::MetalLayer*` on Metal 4, an `HWND` on D3D12.
+- `VU-rojo-present-0002` `nativeSurface` is the surface that `windowSystem` names for the compiled
+  backend: for `Platform`, a `CA::MetalLayer*` on Metal 4 and an `HWND` on D3D12 and on Vulkan under
+  Windows.
 - `VU-rojo-present-0003` `format` is the format `ColorSpace` lists for `colorSpace`.
 - `VU-rojo-present-0004` `imageCount` is 2 or 3.
 - `VU-rojo-present-0005` `maxLatency` is at least 1 and at most `imageCount`.
+- `VU-rojo-present-0020` `nativeDisplay` is null when `windowSystem` is `WindowSystem::Platform`
+  and not null otherwise.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Surface | `CA::MetalLayer` | `HWND` | `VkSurfaceKHR` |
 | Image count | `CA::MetalLayer::setMaximumDrawableCount` | `BufferCount` | `minImageCount` |
-| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first (the extensions' class is decided with the backend's device change) |
+| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first; creation refuses a device or a surface without them (ADR 0065) |
 | Cost | cheap: `maxLatency` is enforced by the backend, since a layer has no latency setting | native | cheap: `maxLatency` is enforced by the backend through present waits |
 
 ### `Device::createSwapchain`
@@ -119,15 +169,23 @@ struct SwapchainDesc {
 Result<Swapchain> Device::createSwapchain(const SwapchainDesc& desc) noexcept;
 ```
 Binds a swapchain to `desc.nativeSurface` for the graphics queue, at the surface's current extent.
-Creation returns an error when the color space or present mode is unavailable for the surface or
-display, or when the platform refuses the surface. Creation is presentation setup and may wait:
-when the surface's previous swapchain was destroyed but its last present has not retired, the call
-waits for that retirement, because neither DXGI nor Vulkan binds two swapchains to one window.
-Creation is free-threaded.
+Where the surface reports no extent of its own, as a Wayland surface does, the swapchain is created
+with no images: `Swapchain::acquire` returns a null `Texture` until the first `Swapchain::resize`.
+Creation returns `ErrorCategory::Unsupported` when the compiled backend, on its platform, does not
+present to `desc.windowSystem`. Creation returns an error when the color space or present mode is
+unavailable for the surface or display, or when the platform refuses the surface. On Vulkan it
+also returns `ErrorCategory::Unsupported`, naming what is missing, when the instance has no surface
+extension for the window system, when the device does not report `VK_KHR_swapchain`,
+`VK_KHR_present_id2`, `VK_KHR_present_wait2` and `VK_KHR_swapchain_maintenance1`, or when the
+surface reports no present-wait capability: a Vulkan device at the floor may be unable to present.
+Creation is presentation setup and may wait: when the surface's previous swapchain was destroyed but
+its last present has not retired, the call waits for that retirement, because neither DXGI nor
+Vulkan binds two swapchains to one window. Creation is free-threaded.
 
 #### Valid usage
-- `VU-rojo-present-0006` `desc.nativeSurface` is not the surface of another swapchain of this
-  device that has not been destroyed.
+- `VU-rojo-present-0006` `desc.nativeSurface`, with `desc.nativeDisplay` where `windowSystem` is
+  not `WindowSystem::Platform`, is not the surface of another swapchain of this device that has not
+  been destroyed.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
@@ -164,8 +222,11 @@ Returns the next image of the swapchain, labelled after the swapchain, with unde
 call first waits while `maxLatency` presents of this swapchain are pending, then until an image is
 free. These are the only waits inside the frame loop besides frame pacing in `Device::beginFrame`
 ([device](02-device.md)). It returns a null `Texture` when no image became free within one second,
-and when the swapchain can no longer present to its surface, which lasts until `Swapchain::resize`;
-a null result means the frame presents nothing to this swapchain. The call never changes the extent.
+and when the swapchain has no images yet or can no longer present to its surface, each of which
+lasts until `Swapchain::resize`. Where the platform has lost the surface itself, as Vulkan reports
+with `VK_ERROR_SURFACE_LOST_KHR`, `resize` does not recover it, and the null results last until the
+caller destroys the swapchain and creates another. A null result means the frame presents nothing
+to this swapchain. The call never changes the extent.
 
 The caller's first barrier on the image names `Layout::Undefined` as its old layout, on the first
 acquire of an image and on every later one. That is the one rule every backend can honour: a
@@ -200,8 +261,9 @@ void Queue::present(Swapchain swapchain) noexcept;
 ```
 Hands the swapchain's acquired image to the display once all work submitted earlier to this queue
 completes, following the swapchain's `PresentMode`. The call does not wait. The caller transitions
-the image back to `Layout::Present` first, in work submitted to this queue before the call.
-Presentation is serialized with submission on the queue.
+the image back to `Layout::Present` first, in work submitted to this queue before the call. An
+image that no barrier has touched since its acquire needs none: it is presented as acquired, with
+undefined contents. Presentation is serialized with submission on the queue.
 
 #### Valid usage
 - `VU-rojo-present-0015` The queue is the graphics queue.

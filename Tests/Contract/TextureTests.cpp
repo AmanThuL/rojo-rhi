@@ -4,8 +4,11 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/PassKit.h"
+
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <set>
@@ -96,11 +99,12 @@ TEST_CASE("a texture takes a full mip chain and every attachment usage", "[contr
     Device device = makeDevice();
     CHECK(device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .mips = 7, .usage = TextureUsage::Sampled | TextureUsage::Storage })
               .has_value());
-    CHECK(device
-              .createTexture(
-                  { .format = Format::RGBA16Float, .extent = { 64, 64, 1 }, .samples = 4, .usage = TextureUsage::RenderTarget | TextureUsage::Sampled }
-              )
-              .has_value());
+    // A device without a multisampled count for the format still takes the single-sample target.
+    const uint32_t samples = std::max(test::smallestMultisampledCount(device, Format::RGBA16Float), 1u);
+    const TextureDesc desc{
+        .format = Format::RGBA16Float, .extent = { 64, 64, 1 }, .samples = samples, .usage = TextureUsage::RenderTarget | TextureUsage::Sampled
+    };
+    CHECK(device.createTexture(desc).has_value());
     CHECK(
         device.createTexture({ .format = Format::D32FloatS8, .extent = { 64, 64, 1 }, .usage = TextureUsage::DepthStencil | TextureUsage::Sampled }).has_value()
     );

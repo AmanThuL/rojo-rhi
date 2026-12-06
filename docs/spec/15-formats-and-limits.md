@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.1.0
+**API version**: 1.2.0
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -39,7 +39,7 @@ enum class Format : uint32_t {
     RGBA8Uint,        // 8-bit unsigned integer RGBA
     RGBA16Uint,       // 16-bit unsigned integer RGBA
     RGBA32Uint,       // 32-bit unsigned integer RGBA
-    RG8Unorm,         // 8-bit normalized, two channels; since 1.1.0, as are the eight below
+    RG8Unorm,         // 8-bit normalized, two channels; since 1.2.0, as are the eight below
     R16Unorm,         // 16-bit normalized single channel
     RG16Unorm,        // 16-bit normalized, two channels
     RGBA16Unorm,      // 16-bit normalized RGBA
@@ -48,7 +48,7 @@ enum class Format : uint32_t {
     RG11B10Float,     // packed unsigned float RGB, 11, 11 and 10 bits; no alpha
     RGB9E5Float,      // packed unsigned float RGB, 9-bit mantissas with a shared exponent; no alpha
     D16Unorm,         // 16-bit normalized depth
-    BC3Unorm,         // BC3 block-compressed color; since 1.1.0, as are the seven below
+    BC3Unorm,         // BC3 block-compressed color; since 1.2.0, as are the seven below
     BC3Unorm_sRGB,    // BC3 block-compressed color, sRGB transfer
     BC4Unorm,         // BC4 block-compressed single channel
     BC5Unorm,         // BC5 block-compressed two channels
@@ -64,9 +64,10 @@ or a pipeline target. The set is the one the former v1 interface named, with its
 `Undefined`, plus `D32FloatS8` so that the stencil state and operations of the interface have a
 format to act on, and `RGB10A2Unorm` so that the `HDR10` color space of
 [presentation](11-presentation.md) has a format. API version 1.1.0 appends the eight
-unsigned-integer formats, the nine normalized, float and depth formats and the eight
-block-compressed formats of BC3 to BC7, in that order, the formats that
-interface coverage adds. New formats are
+unsigned-integer formats, and API version 1.2.0 the nine normalized, float and depth formats and
+the eight block-compressed formats of BC3 to BC7, in that order: the formats that
+interface coverage adds. The reference published with 1.1.0
+dated all twenty-five to 1.1.0, and that release had only the first eight. New formats are
 appended in later API versions; existing enumerator values never change
 (ADR 0022,
 ADR 0045).
@@ -196,8 +197,11 @@ An unsigned-integer format differs from a float-class format in five ways:
 red, 11 for green and 10 for blue, and `RGB9E5Float` holds three 9-bit mantissas that share one
 5-bit exponent. Neither has a sign bit or an alpha channel, so neither holds a negative value.
 `RG11B10Float` is a color attachment and blends on every device. `RGB9E5Float` is a color
-attachment and a storage write only where a device reports it, which Metal 4 does and D3D12 never
-does: a renderer that runs on both treats it as a sampled format, filled by upload or copy.
+attachment and a storage write only where a device reports it. Metal 4 does. On D3D12 the support
+is optional and a driver reports all of it or none, so a renderer that must run on every device
+treats it as a sampled format, filled by upload or copy. Its three mantissas share the exponent,
+so a color target of it writes `R`, `G` and `B` together (`VU-rojo-format-0006`): D3D12 accepts no
+other mask of it, an empty one included. `A` names no channel of it and changes nothing.
 
 **Block-compressed formats.** Every BC format stores 4x4 texel blocks, of 8 bytes for BC1 and BC4
 and of 16 for BC3, BC5, BC6H and BC7. BC1 holds color with one bit of alpha; Metal's `BC1_RGBA`
@@ -229,6 +233,8 @@ the table of [part 3](15-formats-and-limits-part3.md#guaranteed-capabilities), w
   residency) only when `Device::formatCapabilities` reports that capability for it.
 - `VU-rojo-format-0004` A texture with a block-compressed format has a level-0 width and height
   that are multiples of 4.
+- `VU-rojo-format-0006` A `ColorTarget` whose `format` is `Format::RGB9E5Float` has a `writeMask`
+  that includes all of `R`, `G` and `B`.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
