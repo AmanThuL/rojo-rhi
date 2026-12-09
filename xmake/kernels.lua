@@ -218,3 +218,60 @@ rule("rojorhi.d3d12_kernels")
             end
         end
     end)
+
+-- The benchmark's hand-written Slang uses its own file rule so rojorhi.slang only sees the RojoRHI entries.
+-- Publish raw modules beside the executable, where the native arm already looks for them.
+rule("rojorhi.vulkan_kernels")
+    before_build(function (target)
+        import("core.project.config")
+        local batch = target:sourcebatches()["rojorhi.vulkan_kernels"]
+        local sources = table.unique(table.wrap(batch and batch.sourcefiles))
+        table.sort(sources)
+        if #sources == 0 then
+            os.raise("rojorhi.vulkan_kernels: target '%s' has no .slang kernel files", target:name())
+        end
+        local slangc = target:values("rojorhi.vulkan_slangc")
+        if not slangc or not os.isfile(slangc) then
+            os.raise("rojorhi.vulkan_kernels: missing the fetched slangc (%s); run `xmake setup`", slangc or "path unset")
+        end
+
+        local rulefile = path.join(os.scriptdir(), "kernels.lua")
+        local outdir = path.join(config.builddir(), "rojorhi", "VulkanKernels")
+        local partial = path.join(outdir, ".partial")
+        local shaders = path.join(target:targetdir(), "Shaders")
+        os.mkdir(partial)
+        os.mkdir(shaders)
+
+        local owners = {}
+        for _, source in ipairs(sources) do
+            local name = path.basename(source)
+            local key = name:lower()
+            if owners[key] then
+                os.raise("rojorhi.vulkan_kernels: '%s' and '%s' share output basename '%s'", owners[key], source, name)
+            end
+            owners[key] = source
+        end
+
+        -- Slang infers these additional capabilities for the sampled-texture kernels.
+        local sampling_capabilities = "spvDescriptorHeapEXT+SPV_KHR_non_semantic_info+SPV_GOOGLE_user_type"
+                                   .. "+spvDerivativeControl+spvImageQuery+spvImageGatherExtended"
+                                   .. "+spvSparseResidency+spvMinLod+spvFragmentFullyCoveredEXT"
+        for _, source in ipairs(sources) do
+            local name = path.basename(source) .. ".spv"
+            local output = path.join(outdir, name)
+            local mtime = os.isfile(output) and os.mtime(output) or nil
+            if not mtime or mtime < os.mtime(source) or mtime < os.mtime(rulefile) or mtime < os.mtime(slangc) then
+                local staging = path.join(partial, name)
+                local samples = name == "BenchSamplesFixed.spv" or name == "BenchSamplesTable.spv"
+                local capabilities = samples and sampling_capabilities or "spvDescriptorHeapEXT"
+                os.rm(staging)
+                cprint("${color.build.object}slangc %s", source)
+                os.vrunv(slangc, {source, "-target", "spirv", "-profile", "spirv_1_6", "-entry", "main", "-stage", "compute",
+                                  "-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-capability", capabilities,
+                                  "-warnings-as-errors", "all", "-o", staging})
+                os.rm(output)
+                os.mv(staging, output)
+            end
+            os.cp(output, path.join(shaders, name), {copy_if_different = true})
+        end
+    end)

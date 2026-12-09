@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -33,6 +34,12 @@ namespace rojoRHI::test {
     // Distinct for each `index` below 8 and alive for the process.
     void* surface(uint32_t index = 0);
 
+    // Reads an acquired image before present, from the native texture where there is one.
+    Extent2D swapchainImageExtent(Device device, Texture image);
+
+    // Reads the native swapchain extent where the test backend exposes one.
+    std::optional<Extent2D> nativeSwapchainExtent(Swapchain swapchain);
+
     bool runsOnGpu();
 
     // True where `Device::wait` blocks until its value or its timeout; false on Null, whose work completes at submission.
@@ -41,7 +48,17 @@ namespace rojoRHI::test {
     // True where chapter 11 lets `Device::createSwapchain` refuse a color space the surface or display does not present
     // (D3D12 after `CheckColorSpaceSupport`, Vulkan from the surface's formats). False where every `ColorSpace` must be
     // created (Null, Metal 4).
-    bool colorSpaceMayBeRefused();
+    bool colorSpaceMayBeRefused(Device device, void* surface, Format format, ColorSpace colorSpace);
+
+    // True where chapter 11 lets swapchain creation refuse a non-Fifo mode unavailable on the surface or display.
+    bool presentModeMayBeRefused(Device device, void* surface, PresentMode mode);
+
+    // True when the requested image count exceeds the surface's maximum.
+    bool imageCountMayBeRefused(Device device, void* surface, uint32_t imageCount);
+
+    // True when the requested extent is outside the surface's Fifo bounds. With stretch scaling, each concrete scaled
+    // endpoint applies independently. Without stretch, the unscaled bounds apply.
+    bool resizeExtentMayBeRefused(Device device, Swapchain swapchain, Extent2D extent);
 
     // Why the runtime ends the process at the clear of a texture that an earlier barrier in the same list moved to a layout
     // other than `CopyDst`, before the tracker judges the list at submission; empty when it lets the tracker judge it. A

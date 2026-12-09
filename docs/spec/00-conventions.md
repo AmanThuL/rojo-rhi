@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -17,15 +17,15 @@ usage bind every backend; its mapping table records how each backend lowers it.
 Metal 4, through metal-cpp, is the backend RojoRHI implements and verifies on hardware. The D3D12
 column of every mapping table describes the D3D12 backend, which is implemented and conformant (T1)
 on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver 621.14, with its overhead budgets not yet met
-and other vendors unverified (ADR 0031), and the
-Vulkan column describes the Vulkan backend, which in 1.2.0 has not passed T1, does not present and
-is left out of the published release (ADR
-0066): [chapter
-11](11-presentation.md)'s Vulkan column is a designed mapping, and upscalers, sparse resources,
-capture and conservative rasterization are capabilities the backend reports absent on every device.
+and other vendors unverified (ADR 0031). The
+Vulkan column describes the Vulkan backend, which presents on Windows from 1.2.1 and is conformant
+(T1) on that same GPU and driver, with its overhead budgets not yet met and other vendors and Linux
+unverified (ADR 0077).
+The backend reports upscalers, sparse resources, capture and conservative rasterization absent on
+every device.
 A backend is a capability only where its T1 conformance cases pass on hardware (ADR
-0009): the D3D12 column states one on that GPU
-alone, and the Vulkan column none. Until the Metal 4 backend implements the API version a chapter
+0009): the D3D12 and Vulkan columns each state
+one on that GPU alone. Until the Metal 4 backend implements the API version a chapter
 describes, its Metal 4 column is also a designed mapping, checked against the native API rather than
 against shipped code.
 
@@ -40,7 +40,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.2.0
+**API version**: 1.2.1
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.

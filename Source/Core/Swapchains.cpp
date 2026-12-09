@@ -73,7 +73,7 @@ namespace rojoRHI::core {
         return {};
     }
 
-    SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent)
+    SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent, bool countCreateCall)
     {
         ROJORHI_VU(desc.nativeSurface != nullptr, "VU-rojo-present-0001", "a swapchain is created with a null nativeSurface");
         checkSurface(core, desc.nativeSurface);
@@ -103,7 +103,10 @@ namespace rojoRHI::core {
         swapchain.maxLatency = desc.maxLatency;
         swapchain.extent = extent;
         swapchain.images.resize(desc.imageCount);
-        DeviceCounts::add(core.counts().nativeCreateCalls);
+        if (countCreateCall)
+        {
+            DeviceCounts::add(core.counts().nativeCreateCalls);
+        }
         return swapchain;
     }
 
@@ -129,10 +132,19 @@ namespace rojoRHI::core {
         );
     }
 
+    bool hasSwapchainImages(const SwapchainCore& swapchain)
+    {
+        return !swapchain.noImages && swapchain.extent.width != 0 && swapchain.extent.height != 0;
+    }
+
     Texture acquireImage(SwapchainCore& swapchain, void* native)
     {
-        DeviceCore& core = *swapchain.device;
         checkAcquireImage(swapchain);
+        if (!hasSwapchainImages(swapchain))
+        {
+            return {};
+        }
+        DeviceCore& core = *swapchain.device;
         const uint32_t index = swapchain.next;
         SwapchainImage& image = swapchain.images[index];
         ROJORHI_INTERNAL_ASSERT(image.state == ImageState::Available, "a swapchain with no image acquired holds an image that is not available");
@@ -145,7 +157,7 @@ namespace rojoRHI::core {
         record.swapchainImage = true;
         // The pool publishes the payload before the handle exists, so a lock-free `native` read never sees it change.
         record.native = native;
-        // The image is a native memory object for the counters but no native creation, so the pool does not count it itself.
+        // The window system creates the image, so its texture record is uncounted.
         image.texture = core.pool<Texture>().allocate(std::move(record), false);
         if (image.texture.bits == 0)
         {
@@ -157,7 +169,6 @@ namespace rojoRHI::core {
         }
         // Every acquire hands out an image with undefined contents, whose first barrier starts from Undefined (chapter 11).
         trackTexture(core, image.texture, swapchain.label, 1, 1, Layout::Undefined, true, Heap{}, 0, 0, false);
-        DeviceCounts::add(core.counts().gpuAllocations);
         image.state = ImageState::Acquired;
         swapchain.acquired = index;
         swapchain.acquiredFrame = core.frameNumber();
@@ -202,6 +213,8 @@ namespace rojoRHI::core {
         );
         ROJORHI_VU(extent.width > 0 && extent.height > 0, "VU-rojo-present-0009", "resize was called with the extent {} by {}", extent.width, extent.height);
         swapchain.extent = extent;
+        const uint32_t limit = swapchain.device->capabilities().limits.maxTextureDimension2D;
+        swapchain.noImages = extent.width > limit || extent.height > limit;
     }
 
     void destroySwapchain(DeviceCore& core, SwapchainCore& swapchain)

@@ -41,6 +41,7 @@ namespace rojoRHI::core {
         PresentMode mode = PresentMode::Fifo;
         uint32_t maxLatency = 2;
         Extent2D extent = {};
+        bool noImages = false;
         std::vector<SwapchainImage> images;
         uint32_t next = 0;
         uint32_t acquired = kNoImage;
@@ -56,13 +57,15 @@ namespace rojoRHI::core {
     Result<void> checkWindowSystem(const SwapchainDesc& desc, std::string_view backend, bool (*supported)(WindowSystem) = nullptr);
 
     // The backend calls `DeviceCore::addSwapchain` once the record is at its final address.
-    SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent);
+    SwapchainCore prepareSwapchain(DeviceCore& core, const SwapchainDesc& desc, Extent2D extent, bool countCreateCall = true);
 
     // Asks the predicate registered with `DeviceCore::setSurfaceCheck`; with none, every surface passes.
     void checkSurface(const DeviceCore& core, const void* surface);
 
     // Changes nothing.
     void checkAcquireImage(const SwapchainCore& swapchain);
+
+    bool hasSwapchainImages(const SwapchainCore& swapchain);
 
     // `native` is published with the handle, before the handle exists, and never changes while it is live. A backend whose
     // native acquire can fail calls `checkAcquireImage`, then its native acquire, then this.

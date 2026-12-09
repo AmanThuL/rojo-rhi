@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <format>
 
 using namespace rojoRHI;
 
@@ -22,7 +23,24 @@ namespace {
 
     Swapchain makeSwapchain(Device device, uint32_t surface = 0)
     {
-        return *device.createSwapchain(described(surface));
+        const Result<Swapchain> created = device.createSwapchain(described(surface));
+        if (!created)
+        {
+            test::failDeathSetup(
+                std::format("swapchain creation failed with error category {}: {}", static_cast<int>(created.error().category), created.error().message)
+            );
+        }
+        return *created;
+    }
+
+    Texture acquireImage(Swapchain swapchain)
+    {
+        const Texture image = swapchain.acquire();
+        if (image == Texture{})
+        {
+            test::failDeathSetup("swapchain acquire returned a null texture");
+        }
+        return image;
     }
 
     TextureBarrier barrierOf(Texture texture, Layout oldLayout, Layout newLayout)
@@ -51,7 +69,7 @@ namespace {
         kit.device = *createDevice({ .pipelineCacheData = false });
         kit.swapchain = makeSwapchain(kit.device);
         kit.device.beginFrame();
-        kit.image = kit.swapchain.acquire();
+        kit.image = acquireImage(kit.swapchain);
         kit.list = kit.device.acquireCommandList(QueueType::Graphics, "test.list");
         kit.buffer = *kit.device.createBuffer(BufferDesc{ .size = 4096, .memory = Memory::Gpu, .usage = BufferUsage::None, .label = "test.buffer" });
         kit.texture = *kit.device.createTexture(
@@ -190,7 +208,7 @@ TEST_CASE("VU-rojo-present-0008 a swapchain is resized with an image acquired", 
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         device.endFrame();
         swapchain.resize({ 64, 64 });
     });
@@ -229,7 +247,7 @@ TEST_CASE("VU-rojo-present-0011 a second image is acquired before the first is p
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         (void)swapchain.acquire();
     });
 }
@@ -240,7 +258,7 @@ TEST_CASE("VU-rojo-present-0012 an acquired image gets a view", "[contract][deat
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        const Texture image = swapchain.acquire();
+        const Texture image = acquireImage(swapchain);
         (void)device.createView(image, TextureViewDesc{ .usage = TextureUsage::Sampled });
     });
 }
@@ -300,7 +318,7 @@ TEST_CASE("VU-rojo-present-0013 an acquired image is destroyed", "[contract][dea
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        device.destroy(swapchain.acquire());
+        device.destroy(acquireImage(swapchain));
     });
 }
 
@@ -310,7 +328,7 @@ TEST_CASE("VU-rojo-present-0015 an image is presented on the compute queue", "[c
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         device.queue(QueueType::Compute).present(swapchain);
     });
 }
@@ -331,7 +349,7 @@ TEST_CASE("VU-rojo-present-0016 an image is presented twice", "[contract][death]
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         Queue queue = device.queue(QueueType::Graphics);
         queue.present(swapchain);
         queue.present(swapchain);
@@ -344,7 +362,7 @@ TEST_CASE("VU-rojo-present-0017 an image is presented after the frame of its acq
         Device device = *createDevice({ .pipelineCacheData = false });
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         device.endFrame();
         device.queue(QueueType::Graphics).present(swapchain);
     });
@@ -394,7 +412,7 @@ TEST_CASE("VU-rojo-core-0005 a swapchain of another device is presented", "[cont
         Swapchain swapchain = makeSwapchain(first);
         first.beginFrame();
         second.beginFrame();
-        (void)swapchain.acquire();
+        (void)acquireImage(swapchain);
         second.queue(QueueType::Graphics).present(swapchain);
     });
 }

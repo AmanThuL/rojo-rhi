@@ -1,0 +1,201 @@
+//----------------------------------------------------------------------------------------------------------------------
+/// @file VulkanShaderLibraryTests.cpp
+/// @brief Tests parsing RojoRHI shader libraries for the Vulkan backend: the container rules and each entry's SPIR-V.
+//----------------------------------------------------------------------------------------------------------------------
+
+#include <rojoRHI/RHI.h>
+
+#include "Core/Pipelines.h"
+#include "Support/Backend.h"
+#include "VulkanShaderLibrary.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace rojoRHI;
+
+namespace {
+    // The execution models of SPIR-V 1.6.
+    constexpr uint32_t kVertex = 0;
+    constexpr uint32_t kGLCompute = 5;
+
+    void appendWord(std::string& bytes, uint32_t word)
+    {
+        char raw[4];
+        std::memcpy(raw, &word, sizeof(raw));
+        bytes.append(raw, sizeof(raw));
+    }
+
+    // A SPIR-V header, then one `OpEntryPoint` of `model` and `name` for each pair, and nothing else.
+    std::string spirv(std::initializer_list<std::pair<uint32_t, std::string_view>> entryPoints)
+    {
+        std::string bytes;
+        for (const uint32_t word : { 0x07230203u, 0x00010600u, 0u, 16u, 0u })
+        {
+            appendWord(bytes, word);
+        }
+        for (const auto& [model, name] : entryPoints)
+        {
+            // The name and its NUL, padded to whole words.
+            std::string literal(name);
+            literal.resize((name.size() / 4 + 1) * 4, '\0');
+            const uint32_t count = 3 + static_cast<uint32_t>(literal.size() / 4);
+            appendWord(bytes, count << 16 | 15);
+            appendWord(bytes, model);
+            appendWord(bytes, 1);
+            bytes += literal;
+        }
+        return bytes;
+    }
+
+    std::vector<std::byte> bytesOf(std::string_view text)
+    {
+        const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
+        return { bytes, bytes + text.size() };
+    }
+
+    // A vertex entry `vsMain` and a compute entry `csMain` of 8 x 1 x 1, each given `vertex` and `compute` as its SPIR-V.
+    std::vector<std::byte> blobOf(std::string_view vertex, std::string_view compute, std::string_view drawid = "drawid vsMain\n")
+    {
+        return bytesOf(
+            std::format(
+                "rojorhi.vulkan.shaderlibrary\nabi {}\nentry vsMain vertex 0 0 0 {}\nentry csMain compute 8 1 1 {}\n{}spirv {}\n{}{}",
+                core::kShaderAbiVersion,
+                vertex.size(),
+                compute.size(),
+                drawid,
+                vertex.size() + compute.size(),
+                vertex,
+                compute
+            )
+        );
+    }
+
+    void checkRefused(const std::vector<std::byte>& blob, ErrorCategory category, std::string_view text)
+    {
+        const Result<core::LibraryHeader> result = vulkan::parseShaderLibrary(blob);
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().category == category);
+        CHECK_THAT(result.error().message, Catch::Matchers::ContainsSubstring(std::string(text)));
+    }
+
+    const std::string kVertexModule = spirv({ { kVertex, "vsMain" } });
+    const std::string kComputeModule = spirv({ { kGLCompute, "csMain" } });
+} // namespace
+
+TEST_CASE("the Vulkan library reader reads entries, stages, sizes, the drawid line and each entry's SPIR-V", "[vulkan]")
+{
+    const std::vector<std::byte> blob = blobOf(kVertexModule, kComputeModule);
+    const Result<core::LibraryHeader> header = vulkan::parseShaderLibrary(blob);
+    REQUIRE(header.has_value());
+    REQUIRE(header->entries.size() == 2);
+    CHECK(header->entries[0].stage == core::ShaderStage::Vertex);
+    CHECK(header->entries[0].readsDrawId);
+    CHECK(header->entries[1].stage == core::ShaderStage::Compute);
+    CHECK(header->entries[1].size == std::array<uint32_t, 3>{ 8, 1, 1 });
+    CHECK_FALSE(header->entries[1].readsDrawId);
+    CHECK(header->entries[1].code.size() == kComputeModule.size());
+    CHECK(header->entries[1].code.data() == blob.data() + blob.size() - kComputeModule.size());
+}
+
+TEST_CASE("every packaged .vklib parses, each of its entries a module of its own", "[vulkan]")
+{
+    const std::vector<std::byte> standard = test::standardLibrary();
+    const Result<core::LibraryHeader> header = vulkan::parseShaderLibrary(standard);
+    REQUIRE(header.has_value());
+    CHECK(header->entries.size() == 6);
+    size_t libraries = 0;
+    for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator("Shaders"))
+    {
+        if (file.path().extension() != ".vklib")
+        {
+            continue;
+        }
+        const std::string name = file.path().stem().string();
+        INFO(name);
+        const std::vector<std::byte> blob = test::shaderLibraryFile(name);
+        const Result<core::LibraryHeader> parsed = vulkan::parseShaderLibrary(blob);
+        CHECK(parsed.has_value());
+        if (!parsed)
+        {
+            UNSCOPED_INFO(parsed.error().message);
+        }
+        ++libraries;
+    }
+    CHECK(libraries > 1);
+}
+
+TEST_CASE("a Vulkan library without the drawid line is DriverFailure", "[vulkan]")
+{
+    checkRefused(blobOf(kVertexModule, kComputeModule, ""), ErrorCategory::DriverFailure, "which a Vulkan library requires");
+}
+
+TEST_CASE("a D3D12 library, a Null library and a bare SPIR-V module are DriverFailure, not built for the Vulkan backend", "[vulkan]")
+{
+    for (const std::string& text : { std::string("rojorhi.d3d12.shaderlibrary\nabi 3\n"), std::string("rojorhi.null.shaderlibrary\nabi 3\n"), kVertexModule })
+    {
+        checkRefused(bytesOf(text), ErrorCategory::DriverFailure, "not built for the Vulkan backend");
+    }
+}
+
+TEST_CASE("a Vulkan library stamped with another ABI is ShaderAbiMismatch", "[vulkan]")
+{
+    checkRefused(bytesOf("rojorhi.vulkan.shaderlibrary\nabi 99\nentry broken\n"), ErrorCategory::ShaderAbiMismatch, "ABI version 99");
+}
+
+TEST_CASE("an entry whose SPIR-V is not whole words, or does not start with SPIR-V's magic, is DriverFailure naming its line", "[vulkan]")
+{
+    checkRefused(
+        blobOf(kVertexModule, kComputeModule + "ab"),
+        ErrorCategory::DriverFailure,
+        "line 4: gives \"csMain\" 42 bytes, which is not a whole number of SPIR-V words"
+    );
+    std::string swapped = kComputeModule;
+    swapped[0] = '\x07';
+    checkRefused(blobOf(kVertexModule, swapped), ErrorCategory::DriverFailure, "line 4: gives \"csMain\" bytes that do not start with SPIR-V's magic number");
+}
+
+TEST_CASE("an entry whose module's entry point has another name or execution model is DriverFailure naming both", "[vulkan]")
+{
+    checkRefused(
+        blobOf(spirv({ { kVertex, "otherMain" } }), kComputeModule),
+        ErrorCategory::DriverFailure,
+        "line 3: gives \"vsMain\" a SPIR-V module whose entry point is \"otherMain\" of Vertex, not \"vsMain\" of Vertex"
+    );
+    checkRefused(
+        blobOf(kVertexModule, spirv({ { kVertex, "csMain" } })),
+        ErrorCategory::DriverFailure,
+        "line 4: gives \"csMain\" a SPIR-V module whose entry point is \"csMain\" of Vertex, not \"csMain\" of GLCompute"
+    );
+}
+
+TEST_CASE("an entry whose module holds no entry point, or two, is DriverFailure", "[vulkan]")
+{
+    checkRefused(blobOf(spirv({}), kComputeModule), ErrorCategory::DriverFailure, "gives \"vsMain\" a SPIR-V module of 0 entry points, not one");
+    checkRefused(
+        blobOf(spirv({ { kVertex, "vsMain" }, { kVertex, "other" } }), kComputeModule),
+        ErrorCategory::DriverFailure,
+        "gives \"vsMain\" a SPIR-V module of 2 entry points, not one"
+    );
+}
+
+TEST_CASE("an entry whose module's last instruction runs past its end is DriverFailure", "[vulkan]")
+{
+    std::string truncated = kComputeModule;
+    truncated.resize(truncated.size() - 4);
+    checkRefused(
+        blobOf(kVertexModule, truncated), ErrorCategory::DriverFailure, "gives \"csMain\" a SPIR-V module whose instruction at word 5 runs past its end"
+    );
+}

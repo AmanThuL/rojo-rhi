@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <format>
 
 using namespace rojoRHI;
 using rojoRHI::test::SparseKit;
@@ -25,6 +26,28 @@ namespace {
     Texture oneTileTexture(Device device)
     {
         return *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 128, 128, 1 }, .usage = TextureUsage::Sparse });
+    }
+
+    Swapchain makeSwapchain(Device device)
+    {
+        const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        if (!created)
+        {
+            test::failDeathSetup(
+                std::format("swapchain creation failed with error category {}: {}", static_cast<int>(created.error().category), created.error().message)
+            );
+        }
+        return *created;
+    }
+
+    Texture acquireImage(Swapchain swapchain)
+    {
+        const Texture image = swapchain.acquire();
+        if (image == Texture{})
+        {
+            test::failDeathSetup("swapchain acquire returned a null texture");
+        }
+        return image;
     }
 
     void mapOne(SparseKit& kit, const TileMapping& mapping)
@@ -53,9 +76,9 @@ TEST_CASE("VU-rojo-present-0012 the tile shape of a swapchain image is asked", "
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
         Device device = *createDevice({ .pipelineCacheData = false });
-        Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
-        (void)device.tileShape(swapchain.acquire());
+        (void)device.tileShape(acquireImage(swapchain));
     });
 }
 
@@ -63,10 +86,10 @@ TEST_CASE("VU-rojo-present-0012 a swapchain image is mapped", "[contract][death]
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
         SparseKit kit;
-        Swapchain swapchain = *kit.device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        Swapchain swapchain = makeSwapchain(kit.device);
         kit.device.beginFrame();
         TileMapping mapping = kit.firstTile();
-        mapping.texture = swapchain.acquire();
+        mapping.texture = acquireImage(swapchain);
         mapOne(kit, mapping);
     });
 }

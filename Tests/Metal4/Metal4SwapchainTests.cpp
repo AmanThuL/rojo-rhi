@@ -12,6 +12,7 @@
 #include "Metal4Device.h"
 #include "Metal4Formats.h"
 #include "Metal4Presentation.h"
+#include "Support/Backend.h"
 #include "Support/Death.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -166,6 +167,18 @@ TEST_CASE("each color space with every image count and present mode configures t
     }
     destroyDevice(device);
     releaseLayer(layer);
+}
+
+TEST_CASE("each color space is created with its format on a metal layer", "[metal4]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB }).has_value());
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1), .format = Format::RGBA16Float, .colorSpace = ColorSpace::ExtendedLinear })
+              .has_value());
+    CHECK(
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2), .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10 }).has_value()
+    );
+    destroyDevice(device);
 }
 
 TEST_CASE("a swapchain takes its extent from the layer's drawable size", "[metal4]")
@@ -336,9 +349,9 @@ TEST_CASE("an acquired image carries the drawable's texture at the swapchain's e
     const Counters before = device.counters();
     const Texture image = swapchain.acquire();
     REQUIRE(image != Texture{});
-    // One nextDrawable is one native host call; the image is a memory object the backend did not create.
+    // One nextDrawable is one native host call. The window system creates the drawable's texture.
     CHECK(device.counters().nativeHostCalls == before.nativeHostCalls + 1);
-    CHECK(device.counters().gpuAllocations == before.gpuAllocations + 1);
+    CHECK(device.counters().gpuAllocations == before.gpuAllocations);
     CHECK(device.counters().nativeSubmitCalls == before.nativeSubmitCalls);
     MTL::Texture* texture = nativeTexture(device, image);
     REQUIRE(texture != nullptr);
@@ -434,6 +447,52 @@ TEST_CASE("acquire returns null after about one second while maxLatency presents
     graphics.present(swapchain);
     CHECK(settledPresents(swapchain) == 0);
     device.endFrame();
+    device.destroy(swapchain);
+    destroyDevice(device);
+    releaseLayer(layer);
+}
+
+TEST_CASE("acquire after an over-limit resize returns null immediately while maxLatency presents are pending", "[metal4]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    Queue graphics = device.queue(QueueType::Graphics);
+    CA::MetalLayer* layer = newLayer(256, 256);
+    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .imageCount = 2, .maxLatency = 1 });
+    graphics.submit({});
+    metal4::PresentLatency& latency = *SwapchainImpl::of(swapchain).native.latency;
+    const core::SwapchainCore& state = core::coreOf(swapchain);
+    const uint32_t limit = device.capabilities().limits.maxTextureDimension2D;
+    latency.count.store(1);
+    swapchain.resize({ limit + 1, 256 });
+
+    device.beginFrame();
+    CHECK(latency.count.load() == 1);
+    const Counters before = device.counters();
+    const auto start = std::chrono::steady_clock::now();
+    const Texture none = swapchain.acquire();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    CHECK(none == Texture{});
+    CHECK(elapsed < std::chrono::milliseconds(250));
+    CHECK(device.counters().nativeHostCalls == before.nativeHostCalls);
+    CHECK(state.acquired == core::SwapchainCore::kNoImage);
+    device.endFrame();
+
+    CHECK(latency.count.load() == 1);
+    latency.count.store(0);
+    swapchain.resize({ 256, 256 });
+    bool recovered = false;
+    for (int frame = 0; frame < 10 && !recovered; ++frame)
+    {
+        device.beginFrame();
+        if (swapchain.acquire() != Texture{})
+        {
+            graphics.present(swapchain);
+            CHECK(settledPresents(swapchain) == 0);
+            recovered = true;
+        }
+        device.endFrame();
+    }
+    CHECK(recovered);
     device.destroy(swapchain);
     destroyDevice(device);
     releaseLayer(layer);

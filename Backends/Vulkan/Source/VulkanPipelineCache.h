@@ -1,0 +1,58 @@
+//----------------------------------------------------------------------------------------------------------------------
+/// @file VulkanPipelineCache.h
+/// @brief Declares the Vulkan pipeline cache: a `VkPipelineCache` over the caller's blob, and the blob's RojoRHI header.
+//----------------------------------------------------------------------------------------------------------------------
+#pragma once
+
+#include <rojoRHI/RHI.h>
+
+#include "VulkanApi.h"
+
+#include <cstddef>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rojoRHI {
+    struct DeviceImpl;
+}
+
+namespace rojoRHI::vulkan {
+    // The lines `rojorhi.vulkan.pipelinecache`, `version 1`, `rojorhi <major>.<minor>.<patch>` and `cache <cacheBytes>`,
+    // each ended by one line feed; the bytes of `vkGetPipelineCacheData` follow it.
+    std::string cacheBlobHeader(size_t cacheBytes);
+
+    // The cache bytes of `blob`, none for `cache 0`, when its header is this version's and the Vulkan header that starts
+    // them names `properties`' vendor, device and `pipelineCacheUUID`, which a driver changes whenever its cache would not
+    // serve. The reason is a phrase that completes "the pipeline cache blob ...".
+    std::expected<std::span<const std::byte>, std::string_view> cacheBytesOf(std::span<const std::byte> blob, const VkPhysicalDeviceProperties& properties);
+
+    // A `VkPipelineCache`, internally synchronized, so creations and `data` run side by side with no lock of RojoRHI's.
+    // A device created with `DeviceDesc::pipelineCacheData` cleared and no blob has none; with a blob it has one made
+    // from it, which serves hits while misses compile outside it, and `data` returns an empty blob (chapter 06).
+    class PipelineCache
+    {
+      public:
+        // An empty blob reports nothing. A blob `cacheBytesOf` refuses is one warning and an empty cache, as is one
+        // `vkCreatePipelineCache` refuses; a cache that cannot be made even empty is one warning and none.
+        void open(DeviceImpl& impl, std::span<const std::byte> blob);
+
+        // `VK_NULL_HANDLE` when the device has none, so every creation compiles.
+        VkPipelineCache handle() const
+        {
+            return m_cache;
+        }
+
+        // The header and the cache's bytes, or an empty blob on a device that records no pipelines.
+        Result<std::vector<std::byte>> data(DeviceImpl& impl) const;
+
+        // Only once every pipeline of the device has retired.
+        void destroy(DeviceImpl& impl);
+
+      private:
+        VkPipelineCache m_cache = VK_NULL_HANDLE;
+        VkResult m_refused = VK_SUCCESS; // What vkCreatePipelineCache returned when a recording device has no cache.
+    };
+} // namespace rojoRHI::vulkan

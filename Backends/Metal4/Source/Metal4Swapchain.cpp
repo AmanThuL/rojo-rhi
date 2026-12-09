@@ -229,6 +229,10 @@ namespace rojoRHI {
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::resizeSwapchain(impl.core, extent);
+        if (!core::hasSwapchainImages(impl.core))
+        {
+            return;
+        }
         DeviceImpl& device = deviceOf(impl);
         // Freeing the layer's queued drawables of the old size inside `setDrawableSize` leaves an autoreleased device behind,
         // which this pool collects on the caller's thread.
@@ -247,9 +251,7 @@ namespace rojoRHI {
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::checkAcquireImage(impl.core);
-        // A swapchain made on a layer with no drawable size has no image to hand out until it is resized; the layer would
-        // vend drawables of another extent.
-        if (impl.core.extent.width == 0 || impl.core.extent.height == 0)
+        if (!core::hasSwapchainImages(impl.core))
         {
             return {};
         }

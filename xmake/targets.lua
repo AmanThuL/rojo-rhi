@@ -107,12 +107,17 @@ local function warn_unreachable()
     add_cxxflags("-Wunreachable-code", "-Wunreachable-code-return", {tools = "clang"})
 end
 
--- The Vulkan backend opens a device, signals fences, paces frames and creates buffers and heaps, and every other entry aborts until implemented.
+-- Vulkan has abort paths in CommandList::upscale, both Device::tileShape overloads and Queue::mapTiles for non-empty
+-- batches. Valid calls require upscalers or sparse resources, which Vulkan cannot create. Device::endCapture also has
+-- an abort path, and no valid call can reach it because beginCapture returns Unsupported. On Linux, the swapchain
+-- lookup core::coreOf(Swapchain), Swapchain::resize, Swapchain::acquire, Queue::present and Device::destroy(Swapchain)
+-- have abort stubs. Linux device creation returns Unsupported, so valid programs cannot reach those stubs.
 -- Release link-time code generation sees through the aborts, so in an executable that calls the library it finds the
 -- code after each such call unreachable (C4702) and a destructor that calls one never returning (C4722), which /WX
--- makes errors. Link-time code generation compiles each object with its own target's flags, so every target whose
--- objects a Release executable links calls this, the library and the ImGui adapter included, to turn those two warnings
--- off on a vulkan Release build; every other warning still fails it.
+-- makes errors. Link-time code generation compiles each object with its own target's flags, so RojoRHI, RojoRHIImGui,
+-- RojoRHITests and the development-only RojoRHILtoProbe call this to turn those two warnings off on a vulkan Release
+-- build. Every other warning still fails it. RojoRHIDearImGui needs no suppression because it calls no RojoRHI entry
+-- that link-time code generation can trace to a stub.
 local function unreachable_after_stubs()
     if has_vulkan and is_config("rojorhi_backend", "vulkan") and is_plat("windows") and is_mode("release") then
         add_cxflags("/wd4702", "/wd4722")
@@ -292,6 +297,7 @@ target("RojoRHI")
         vulkan_selection()
         if is_plat("windows") then
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+            add_syslinks("user32", {public = true})
         elseif is_plat("linux") then
             add_syslinks("dl", {public = true})
         end
@@ -392,26 +398,6 @@ target("RojoRHITests")
                 assert(os.isfile(file), format("the d3d12 build leaves out %s, which does not exist; remove or rename the entry", file))
             end
         end)
-    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
-        -- These remaining contract files need presentation, sparse resources or upscalers, which the Vulkan backend
-        -- lacks in 1.2.0 (ADR 0066).
-        local vulkan_pending = {
-            "SparseDeathTests.cpp", "SparseOrderDeathTests.cpp", "SparseOrderTests.cpp", "SparseTests.cpp",
-            "SwapchainDeathTests.cpp", "SwapchainTests.cpp", "UpscaleDeathTests.cpp", "UpscalerTests.cpp",
-        }
-        -- A renamed or deleted contract file must leave the list too, so on_config fails on a name that matches no file.
-        -- The check runs in script scope, the only scope that can fail a configuration, so the values travel absolute.
-        local pending = {}
-        for _, name in ipairs(vulkan_pending) do
-            table.insert(contract_left_out, name)
-            table.insert(pending, path.join(component_dir, "Tests/Contract", name))
-        end
-        set_values("rojorhi.vulkan_pending", pending)
-        on_config(function (target)
-            for _, file in ipairs(table.wrap(target:values("rojorhi.vulkan_pending"))) do
-                assert(os.isfile(file), format("vulkan_pending names %s, which does not exist; remove or rename the entry", file))
-            end
-        end)
     end
     for _, file in ipairs(os.files(path.join(component_dir, "Tests/Contract/*.cpp"))) do
         if not table.contains(contract_left_out, path.filename(file)) then
@@ -460,6 +446,7 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/D3D12/*.cpp"))
         end
         add_files(path.join(component, "Tests/Support/D3D12/*.cpp"))
+        add_files(path.join(component, "Tests/Support/Windows/WindowsSurface.cpp"))
         add_includedirs(path.join(component, "Backends/D3D12/Source"))
         add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         d3d12_selection()
@@ -470,6 +457,7 @@ target("RojoRHITests")
     -- Vulkan cases may reach the backend's private headers and the pinned Vulkan headers. An abort ends the process
     -- with a message on stderr, never a modal dialog, as on d3d12.
     if has_vulkan and is_config("rojorhi_backend", "vulkan") then
+        -- VulkanSwapchainTests.cpp and VulkanNativeHandlesTests.cpp register their cases on Windows only.
         if #os.files(path.join(component_dir, "Tests/Vulkan/*.cpp")) > 0 then
             add_files(path.join(component, "Tests/Vulkan/*.cpp"), vulkan_fileconfig)
         end
@@ -477,6 +465,7 @@ target("RojoRHITests")
         add_includedirs(path.join(component, "Backends/Vulkan/Source"))
         if is_plat("windows") then
             add_files(path.join(component, "Tests/Support/D3D12/D3D12NoDialog.cpp"))
+            add_files(path.join(component, "Tests/Support/Windows/WindowsSurface.cpp"))
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         end
         add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
@@ -542,61 +531,21 @@ target("RojoRHITests")
             "Vulkan maps every direct draw topology and index type",
             "Vulkan moves the viewport origin to the bottom and flips its height",
             "Vulkan attachment views name one mip and one layer with the attachment aspects",
+            "the Vulkan debug messenger skips formatting and emission for a dropped loader message",
         }, ",")
         add_tests("nodevice", {runargs = {"-#", vulkan_nodevice}, realtime_output = true})
     elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
-        -- The other backends register the full [imgui] suite when a host ImGui target exists. On Vulkan the suite's
-        -- platform viewport cases need swapchains and presentation, so there is no imgui entry.
-        -- conformance selects whole files by tag and individual cases by name for the implemented
-        -- synchronization, scope, draw, shader ABI and format paths. A name containing a comma uses a wildcard prefix
-        -- because Catch2 splits this filter on commas.
-        local vulkan_conformance = table.concat({
-            "[#BufferConformanceTests]", "[#FillConformanceTests]", "[#CopyConformanceTests]",
-            "[#InitialDataConformanceTests]", "[#ClearConformanceTests]", "[#DispatchConformanceTests]",
-            "[#AtomicConformanceTests]", "[#PrecisionConformanceTests]",
-            "[#RenderPassConformanceTests]", "[#SamplerConformanceTests]",
-            "a block-compressed format round-trips two distinct block rows through pitched buffer copies",
-            "[#DrawConformanceTests]", "[#IndirectConformanceTests]", "[#DrawIdConformanceTests]", "[#MeshConformanceTests]",
-            "[#GraphicsBarrierConformanceTests]", "[#ScopeConformanceTests]",
-            -- Vulkan refuses a mesh entry that reads drawId under a task stage (VUID-VkGraphicsPipelineCreateInfo-pStages-09631),
-            -- so the deprecated AbiMesh case is left out; its portable form runs.
-            "[#AbiGraphicsConformanceTests]~AbiMesh's deprecated mesh entry runs directly and indirectly under the validation layer",
-            "a texture barrier orders a buffer-to-texture copy before a texture-to-buffer copy",
-            "a barrier from Undefined waits for the writes of its source stage before a later write",
-            "AbiCompute loads*", "AbiNonUniform loadMain*",
-            "AbiNonUniform storeMain*", "AbiNonUniform atomicMain*",
-            "AbiTextures texture1D*", "AbiTextures texture2DMain*", "AbiTextures texture2DArrayMain*",
-            "AbiTextures texture3DMain*", "AbiTextures textureCube*", "AbiTextures compareMain*",
-            "AbiTextures texture2DMSMain reads a cleared multisample texture",
-            "AbiTextures texture2DMSArrayMain reads a cleared multisample array",
-            "AbiTextures texture2DMSSizeMain and texture2DMSArraySizeMain read a multisample view's size",
-            "AbiTextures rwTexture*", "AbiTextures reads a Storage-only texture*",
-            "AbiNonUniform textureMain*", "AbiNonUniform wTextureMain*", "AbiNonUniform samplerMain*",
-            "every format with a packed size round-trips its texels through buffer copies",
-            "an unsigned-integer format returns each texel through Load of a sampled view",
-            "a sampled format returns each texel through a nearest sampler",
-            "a linearly filtered format returns the mean of the two texels a sample falls between",
-            "a color-attachment format keeps the clear color and stores a drawn color",
-            "an R32Uint target keeps the identity each fragment writes beside its integer clear",
-            "clearTexture writes a color-attachment format's clear exactly through its load actions",
-            "a blendable format adds a drawn color to the cleared destination",
-            "a resolvable format receives the mean of a multisampled pass's samples",
-            "each reported sample count of a format holds the clear and the drawn value*",
-            "readSample reads the layer and the sample it names from a multisample array",
-            "a depth format keeps a cleared and a drawn depth for copies and sampling",
-            "a storage-readable format loads each texel through rwTexture2D",
-            "a storage-readable and -writable format stores each texel through rwTexture2D",
-            "a format with storage writes but no storage reads stores each texel through wTexture2D",
-            "clearTexture writes a storage-only format's clear exactly through its storage view",
-            "each write-only form stores one texel of an RGBA16Float view and leaves the rest",
-        }, ",")
         add_tests("contract", {runargs = {"[contract]~[death]~[capture],[vulkan]~[death]~[capture]"}, realtime_output = true})
         -- The Vulkan [capture] case checks the scope markers enabled by DeviceDesc::enableCapture.
         add_tests("capture", {runargs = {"[capture]"}, realtime_output = true})
         add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 300000})
-        add_tests("conformance", {runargs = {"-#", vulkan_conformance}, realtime_output = true})
-        -- The same cases with every queue on the graphics queue, the path a device with one queue takes.
-        add_tests("conformance-shared", {runargs = {"-#", vulkan_conformance}, runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
+        add_tests("conformance", {runargs = {"[conformance]"}, realtime_output = true})
+        -- Shared queues exercise the single-queue graphics path, which refuses presentation.
+        add_tests("conformance-shared", {runargs = {"-#", "[conformance]~[#PresentationConformanceTests]"}, runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
+        -- The imgui entry runs where a host ImGui target exists, as on the other backends.
+        if imgui_target then
+            add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
+        end
     else
         add_tests("contract", {runargs = {"[contract]~[death],[core]~[death],[null]~[death]"}, realtime_output = true})
         -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang.

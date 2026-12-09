@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in

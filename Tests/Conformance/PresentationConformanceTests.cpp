@@ -17,13 +17,48 @@
 using namespace rojoRHI;
 
 namespace {
+    struct DeviceGuard
+    {
+        Device device;
+
+        ~DeviceGuard()
+        {
+            destroyDevice(device);
+        }
+    };
+
+    struct Frame
+    {
+        explicit Frame(Device device) : device(device)
+        {
+            device.beginFrame();
+        }
+
+        ~Frame()
+        {
+            device.endFrame();
+        }
+
+        Device device;
+    };
+
+    Swapchain requireCreatedSwapchain(const Result<Swapchain>& created)
+    {
+        if (!created)
+        {
+            INFO("swapchain creation failed with error category " << static_cast<int>(created.error().category) << " and message " << created.error().message);
+            REQUIRE(created.has_value());
+        }
+        return *created;
+    }
+
     void presentFrames(Device device, Swapchain swapchain, uint32_t frames, bool submit)
     {
         Queue graphics = device.queue(QueueType::Graphics);
         for (uint32_t frame = 1; frame <= frames; ++frame)
         {
             CAPTURE(frame);
-            device.beginFrame();
+            const Frame openFrame(device);
             const Texture image = swapchain.acquire();
             REQUIRE(image != Texture{});
             if (submit)
@@ -31,7 +66,6 @@ namespace {
                 graphics.submit({});
             }
             graphics.present(swapchain);
-            device.endFrame();
         }
     }
 } // namespace
@@ -47,38 +81,50 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
     const bool submit = GENERATE(false, true);
     CAPTURE(imageCount, maxLatency, framesInFlight, submit);
     Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = imageCount, .maxLatency = maxLatency });
+    const DeviceGuard guard{ device };
+    Swapchain swapchain =
+        requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = imageCount, .maxLatency = maxLatency }));
     presentFrames(device, swapchain, 3 * framesInFlight, submit);
     device.destroy(swapchain);
-    destroyDevice(device);
 }
 
 TEST_CASE("a swapchain resized between frames goes on acquiring and presenting", "[conformance]")
 {
     test::requireGpu();
     Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1) });
+    const DeviceGuard guard{ device };
+    Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1) }));
     presentFrames(device, swapchain, 6, true);
-    swapchain.resize({ 128, 96 });
-    presentFrames(device, swapchain, 6, true);
+    constexpr Extent2D kResized{ 128, 96 };
+    const bool mayBeRefused = test::resizeExtentMayBeRefused(device, swapchain, kResized);
+    swapchain.resize(kResized);
+    if (mayBeRefused)
+    {
+        const Frame openFrame(device);
+        REQUIRE(swapchain.acquire() == Texture{});
+    }
+    else
+    {
+        presentFrames(device, swapchain, 6, true);
+    }
     // The test surfaces are shared by the process, so the surface gets back the extent it started with.
     swapchain.resize({ 256, 256 });
     presentFrames(device, swapchain, 2, true);
     device.destroy(swapchain);
-    destroyDevice(device);
 }
 
 TEST_CASE("two swapchains acquire and present in the same frames", "[conformance]")
 {
     test::requireGpu();
     Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    const DeviceGuard guard{ device };
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain first = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2) });
-    Swapchain second = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(3), .imageCount = 2, .maxLatency = 1 });
+    Swapchain first = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2) }));
+    Swapchain second = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(3), .imageCount = 2, .maxLatency = 1 }));
     for (uint32_t frame = 1; frame <= 6; ++frame)
     {
         CAPTURE(frame);
-        device.beginFrame();
+        const Frame openFrame(device);
         const Texture a = first.acquire();
         const Texture b = second.acquire();
         REQUIRE(a != Texture{});
@@ -86,11 +132,9 @@ TEST_CASE("two swapchains acquire and present in the same frames", "[conformance
         graphics.submit({});
         graphics.present(first);
         graphics.present(second);
-        device.endFrame();
     }
     device.destroy(first);
     device.destroy(second);
-    destroyDevice(device);
 }
 
 TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents in every frame", "[conformance]")
@@ -105,14 +149,15 @@ TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents
     constexpr bool kValidation = true;
 #endif
     Device device = *createDevice({ .validation = kValidation, .framesInFlight = 2, .pipelineCacheData = false });
+    const DeviceGuard guard{ device };
     Queue graphics = device.queue(QueueType::Graphics);
     // The test surfaces start at 256 by 256, the extent a new swapchain takes (chapter 11).
     constexpr uint32_t kExtent = 256;
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(4) });
+    Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(4) }));
     for (uint32_t frame = 1; frame <= 6; ++frame)
     {
         CAPTURE(frame);
-        device.beginFrame();
+        const Frame openFrame(device);
         const Texture image = swapchain.acquire();
         REQUIRE(image != Texture{});
         // Chapter 11's frame: from Undefined to ColorAttachment, render, then to Present before the present.
@@ -125,8 +170,6 @@ TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents
         list.end();
         graphics.submit(std::array{ list });
         graphics.present(swapchain);
-        device.endFrame();
     }
     device.destroy(swapchain);
-    destroyDevice(device);
 }

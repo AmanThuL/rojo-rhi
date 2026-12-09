@@ -429,14 +429,29 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
         SKIP("the device does not report meshTasksIndirect, so drawMeshTasksIndirect cannot be recorded");
     }
     const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");
-    // `meshMain` calls `rojoRHI::drawId` under a task stage, the form ADR 0051 deprecates: Metal 4 and D3D12 run it, and
-    // the Vulkan backend's case that refuses it belongs to that backend. No fragment entry and no depth format:
-    // rasterization is off, so the entries store nothing observable, and the case checks that every form runs to
-    // completion with no validation error.
+    // `meshMain` calls `rojoRHI::drawId` under a task stage, the form ADR 0051 deprecates. On Vulkan the case checks
+    // the refusal chapter 05 specifies. Elsewhere the form runs with rasterization off (no fragment entry or depth
+    // format), and the case checks that the draws complete without validation errors.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *kit.device.createPipeline(
+    const Result<Pipeline> created = kit.device.createPipeline(
         GraphicsPipelineDesc{ .task = { library, "taskMain" }, .mesh = { library, "meshMain" }, .colors = targets, .label = "test.abiMesh" }
     );
+#if defined(ROJORHI_TEST_BACKEND_VULKAN)
+    REQUIRE(!created.has_value());
+    const Error& error = created.error();
+    INFO(error.message);
+    CHECK(error.category == ErrorCategory::Unsupported);
+    CHECK(error.message.contains("rojoRHI::drawId()"));
+    CHECK(error.message.contains("call it in the task entry \"taskMain\""));
+    return;
+#else
+    if (!created)
+    {
+        const Error& error = created.error();
+        INFO("pipeline creation failed with error category " << static_cast<int>(error.category) << " and message " << error.message);
+        REQUIRE(created.has_value());
+    }
+    const Pipeline pipeline = *created;
     const Texture target = *kit.device.createTexture(
         TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
     );
@@ -468,4 +483,5 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
     const Fence fence = *kit.device.createFence(0, "test.abiMesh");
     kit.device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(kit.device.wait({ fence, 1 }, UINT64_MAX));
+#endif
 }

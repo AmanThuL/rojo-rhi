@@ -23,8 +23,16 @@ TEST_CASE("an upscaler is created from the default description with Auto", "[con
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 } });
-    REQUIRE(upscaler.has_value());
-    device.destroy(*upscaler);
+    if (std::ranges::any_of(device.capabilities().upscalers, [](const UpscalerSupport& support) { return support.kind != UpscalerKind::XeSS; }))
+    {
+        REQUIRE(upscaler.has_value());
+        device.destroy(*upscaler);
+    }
+    else
+    {
+        REQUIRE_FALSE(upscaler.has_value());
+        CHECK(upscaler.error().category == ErrorCategory::Unsupported);
+    }
     destroyDevice(device);
 }
 

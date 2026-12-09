@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 
 This part defines the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer
 atomically through an `Addr`. The model, the layout rules and the root block are in

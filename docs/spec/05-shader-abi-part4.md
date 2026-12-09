@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages and its per-file

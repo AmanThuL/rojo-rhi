@@ -94,6 +94,7 @@ namespace rojoRHI::test {
         // What a child writes to standard error, on a line of its own, when its setup skips the case. The parent looks for it
         // without the line's end, which a Windows child writes as \r\n.
         constexpr std::string_view kChildSkipped = "rojorhi.death.child-skipped";
+        constexpr int kChildSetupFailed = 100;
 
         // Whether `text` holds the marker as a whole line, its end being \n or \r\n.
         bool childSkipped(std::string_view text)
@@ -124,6 +125,7 @@ namespace rojoRHI::test {
         {
             bool launched = false;
             bool died = false;
+            bool setupFailed = false;
             std::string status;
         };
 
@@ -299,6 +301,7 @@ namespace rojoRHI::test {
 
             result.launched = true;
             result.died = code != 0;
+            result.setupFailed = code == kChildSetupFailed;
             result.status = "exit code " + std::to_string(code);
             return result;
 #else
@@ -373,8 +376,10 @@ namespace rojoRHI::test {
             }
             else
             {
-                result.died = WEXITSTATUS(status) != 0;
-                result.status = "exit code " + std::to_string(WEXITSTATUS(status));
+                const int code = WEXITSTATUS(status);
+                result.died = code != 0;
+                result.setupFailed = code == kChildSetupFailed;
+                result.status = "exit code " + std::to_string(code);
             }
             return result;
 #endif
@@ -466,6 +471,10 @@ namespace rojoRHI::test {
 
             INFO("child: " << child.status << "\ncaptured:\n" << text);
             REQUIRE(child.launched);
+            if (child.setupFailed)
+            {
+                FAIL("the child's setup failed");
+            }
             if (!child.died && childSkipped(text))
             {
                 SKIP("the child's setup skipped, as the device refuses what the case needs");
@@ -474,6 +483,13 @@ namespace rojoRHI::test {
             REQUIRE(matches(text));
         }
     } // namespace
+
+    [[noreturn]] void failDeathSetup(std::string_view message)
+    {
+        std::fprintf(stderr, "%.*s\n", static_cast<int>(message.size()), message.data());
+        std::fflush(stderr);
+        std::exit(kChildSetupFailed);
+    }
 
     void expectDeath(std::string_view id, const std::function<void()>& body)
     {

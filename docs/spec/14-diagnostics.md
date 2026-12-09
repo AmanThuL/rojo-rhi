@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -159,7 +159,7 @@ non-portable.
 | `nativeSubmitCalls` | Native queue calls: submission, presentation, tile mapping, fence signals and waits |
 | `nativeHostCalls` | Other native calls on the CPU: residency commits, fence queries, timestamp reads |
 | `cpuAllocations` | CPU heap allocations RojoRHI makes |
-| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages; on Vulkan, `VkDeviceMemory` objects, which suballocated buffers and textures share |
+| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages; on Vulkan, `VkDeviceMemory` objects, which suballocated buffers and textures share. A swapchain's images are not counted: the window system creates them. |
 | `frameDataUploads` | `CommandList::uploadFrameData` calls |
 | `frameArenaBytes` | Bytes those calls copied, excluding alignment padding |
 | `frameArenaGrowths` | Frame-arena growth events |

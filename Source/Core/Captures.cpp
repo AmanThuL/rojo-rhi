@@ -7,6 +7,7 @@
 
 #include "Base/Assert.h"
 
+#include <format>
 #include <string>
 
 namespace rojoRHI::core {
@@ -15,7 +16,7 @@ namespace rojoRHI::core {
         ROJORHI_VU(!path.empty(), "VU-rojo-diag-0009", "beginCapture was given an empty path");
         if (core.captureAvailable() == nullptr)
         {
-            return std::unexpected(Error{ ErrorCategory::Unsupported, "this backend has no capture tool" });
+            return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("this backend has no capture tool for the device \"{}\"", core.label()) });
         }
         // Claiming the in-progress state and checking it are one step, so two concurrent calls cannot both pass.
         [[maybe_unused]] const bool wasCapturing = core.exchangeCapturing(true);
@@ -24,6 +25,7 @@ namespace rojoRHI::core {
         if (!started.has_value())
         {
             core.exchangeCapturing(false);
+            started.error().message = std::format("beginCapture of the device \"{}\": {}", core.label(), started.error().message);
         }
         return started;
     }

@@ -1,34 +1,28 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file D3D12Backend.cpp
-/// @brief Implements the D3D12 test support: hidden windows as surfaces and the packaged libraries.
+/// @brief Implements the D3D12 test support: packaged shader libraries and backend queries.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Support/Backend.h"
 
+#include "Core/DeviceCore.h"
+#include "D3D12Device.h"
+#include "D3D12Textures.h"
+
 #include <catch2/catch_test_macros.hpp>
 
-#include <windows.h>
-
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace rojoRHI::test {
     namespace {
-        constexpr uint32_t kSurfaceCount = 8;
-
-        constexpr int kSurfaceSize = 256;
-
-        // Registered once for the process.
-        constexpr const wchar_t* kSurfaceClass = L"RojoRHITestSurface";
         // Fails the running case when the file is missing or empty.
         std::vector<std::byte> readLibrary(const std::filesystem::path& path)
         {
@@ -99,60 +93,18 @@ namespace rojoRHI::test {
         return readLibrary(path);
     }
 
-    // Each surface is a hidden window whose client area is 256 x 256, the extent a new swapchain takes, never shown, created
-    // on first use and alive for the process.
-    void* surface(uint32_t index)
+    Extent2D swapchainImageExtent(Device device, Texture image)
     {
-        if (index >= kSurfaceCount)
-        {
-            FAIL("the D3D12 test support has surfaces 0 to 7, and the case asked for surface " << index);
-        }
-        static std::mutex mutex;
-        static bool registered = false;
-        static std::array<HWND, kSurfaceCount> windows = {};
-        const std::lock_guard lock(mutex);
-        const HINSTANCE instance = GetModuleHandleW(nullptr);
-        if (!registered)
-        {
-            WNDCLASSEXW windowClass = {};
-            windowClass.cbSize = static_cast<UINT>(sizeof(windowClass));
-            windowClass.lpfnWndProc = DefWindowProcW;
-            windowClass.hInstance = instance;
-            windowClass.lpszClassName = kSurfaceClass;
-            if (RegisterClassExW(&windowClass) == 0)
-            {
-                FAIL("RegisterClassExW for the test surfaces failed with error " << GetLastError());
-            }
-            registered = true;
-        }
-        if (windows[index] == nullptr)
-        {
-            // The window's size includes its frame, so it is grown by the frame the style adds around the client area.
-            RECT frame{ 0, 0, kSurfaceSize, kSurfaceSize };
-            if (AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0) == 0)
-            {
-                FAIL("AdjustWindowRectEx for the test surfaces failed with error " << GetLastError());
-            }
-            windows[index] = CreateWindowExW(
-                0,
-                kSurfaceClass,
-                L"RojoRHI test surface",
-                WS_OVERLAPPEDWINDOW,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                frame.right - frame.left,
-                frame.bottom - frame.top,
-                nullptr,
-                nullptr,
-                instance,
-                nullptr
-            );
-            if (windows[index] == nullptr)
-            {
-                FAIL("CreateWindowExW for test surface " << index << " failed with error " << GetLastError());
-            }
-        }
-        return windows[index];
+        const auto* payload = static_cast<const d3d12::TexturePayload*>(core::coreOf(device).pool<Texture>().native(image));
+        const D3D12_RESOURCE_DESC desc = payload->resource->GetDesc();
+        return { static_cast<uint32_t>(desc.Width), desc.Height };
+    }
+
+    std::optional<Extent2D> nativeSwapchainExtent(Swapchain swapchain)
+    {
+        DXGI_SWAP_CHAIN_DESC1 desc = {};
+        REQUIRE(SUCCEEDED(SwapchainImpl::of(swapchain).native.swapchain->GetDesc1(&desc)));
+        return Extent2D{ desc.Width, desc.Height };
     }
 
     bool runsOnGpu()
@@ -165,9 +117,24 @@ namespace rojoRHI::test {
         return true;
     }
 
-    bool colorSpaceMayBeRefused()
+    bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace)
     {
         return true;
+    }
+
+    bool presentModeMayBeRefused(Device, void*, PresentMode mode)
+    {
+        return mode == PresentMode::Immediate;
+    }
+
+    bool imageCountMayBeRefused(Device, void*, uint32_t)
+    {
+        return false;
+    }
+
+    bool resizeExtentMayBeRefused(Device, Swapchain, Extent2D)
+    {
+        return false;
     }
 
     std::string_view misplacedClearEndsRecording()

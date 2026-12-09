@@ -31,6 +31,56 @@ namespace rojoRHI::core {
         {
             return value <= record.submitted;
         }
+
+#ifndef NDEBUG
+        void validateSubmitRecords(DeviceCore& core, std::span<const FenceValue> wait, std::span<const FenceValue> signal)
+        {
+            // The records are read only for the checks, which Release leaves out, so Release takes no pool lock here (ADR 0041).
+            for (const FenceValue& entry : wait)
+            {
+                [[maybe_unused]] const FenceRecord record = snapshot(core, entry.fence);
+                ROJORHI_VU(
+                    reachable(record, entry.value),
+                    "VU-rojo-queue-0007",
+                    "the wait on fence \"{}\" names value {}, above its initial value {} and every value submitted for signal ({})",
+                    record.label,
+                    entry.value,
+                    record.initial,
+                    record.submitted
+                );
+            }
+            for (size_t i = 0; i < signal.size(); ++i)
+            {
+                [[maybe_unused]] const FenceRecord record = snapshot(core, signal[i].fence);
+                ROJORHI_VU(
+                    std::none_of(
+                        signal.begin(),
+                        signal.begin() + static_cast<std::ptrdiff_t>(i),
+                        [&](const FenceValue& earlier) { return earlier.fence == signal[i].fence; }
+                    ),
+                    "VU-rojo-queue-0003",
+                    "fence \"{}\" appears more than once in the signal list",
+                    record.label
+                );
+                ROJORHI_VU(
+                    signal[i].value > record.initial,
+                    "VU-rojo-queue-0003",
+                    "the signal of fence \"{}\" is value {}, not above its initial value {}",
+                    record.label,
+                    signal[i].value,
+                    record.initial
+                );
+                ROJORHI_VU(
+                    signal[i].value > record.submitted,
+                    "VU-rojo-queue-0003",
+                    "the signal of fence \"{}\" is value {}, not above the greatest value {} already submitted for signal on it",
+                    record.label,
+                    signal[i].value,
+                    record.submitted
+                );
+            }
+        }
+#endif
     } // namespace
 
     FenceRecord prepareFence(uint64_t initial, std::string_view label)
@@ -47,48 +97,16 @@ namespace rojoRHI::core {
     {
         DeviceCounts::add(core.counts().nativeSubmitCalls, wait.size() + signal.size());
 #ifndef NDEBUG
-        // The records are read only for the checks, which Release leaves out, so Release takes no pool lock here (ADR 0041).
-        for (const FenceValue& entry : wait)
-        {
-            [[maybe_unused]] const FenceRecord record = snapshot(core, entry.fence);
-            ROJORHI_VU(
-                reachable(record, entry.value),
-                "VU-rojo-queue-0007",
-                "the wait on fence \"{}\" names value {}, above its initial value {} and every value submitted for signal ({})",
-                record.label,
-                entry.value,
-                record.initial,
-                record.submitted
-            );
-        }
-        for (size_t i = 0; i < signal.size(); ++i)
-        {
-            [[maybe_unused]] const FenceRecord record = snapshot(core, signal[i].fence);
-            ROJORHI_VU(
-                std::none_of(
-                    signal.begin(), signal.begin() + static_cast<std::ptrdiff_t>(i), [&](const FenceValue& earlier) { return earlier.fence == signal[i].fence; }
-                ),
-                "VU-rojo-queue-0003",
-                "fence \"{}\" appears more than once in the signal list",
-                record.label
-            );
-            ROJORHI_VU(
-                signal[i].value > record.initial,
-                "VU-rojo-queue-0003",
-                "the signal of fence \"{}\" is value {}, not above its initial value {}",
-                record.label,
-                signal[i].value,
-                record.initial
-            );
-            ROJORHI_VU(
-                signal[i].value > record.submitted,
-                "VU-rojo-queue-0003",
-                "the signal of fence \"{}\" is value {}, not above the greatest value {} already submitted for signal on it",
-                record.label,
-                signal[i].value,
-                record.submitted
-            );
-        }
+        validateSubmitRecords(core, wait, signal);
+#endif
+    }
+
+    void checkSubmitRecords(
+        [[maybe_unused]] DeviceCore& core, [[maybe_unused]] std::span<const FenceValue> wait, [[maybe_unused]] std::span<const FenceValue> signal
+    )
+    {
+#ifndef NDEBUG
+        validateSubmitRecords(core, wait, signal);
 #endif
     }
 

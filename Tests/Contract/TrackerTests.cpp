@@ -21,6 +21,18 @@ using test::PassKit;
 using test::UpscaleKit;
 
 namespace {
+    [[maybe_unused]] Swapchain requireCreatedSwapchain(Device device, const SwapchainDesc& desc)
+    {
+        const Result<Swapchain> created = device.createSwapchain(desc);
+        if (!created)
+        {
+            INFO("swapchain creation failed with error category " << static_cast<int>(created.error().category) << " and message " << created.error().message);
+            destroyDevice(device);
+            REQUIRE(created.has_value());
+        }
+        return *created;
+    }
+
     // No access on either side: the barrier orders the transitions of a chain, and no use.
     [[maybe_unused]] void move(CommandList list, Texture texture, Layout oldLayout, Layout newLayout)
     {
@@ -154,13 +166,14 @@ TEST_CASE("each acquire of a swapchain image starts a chain from Undefined", "[c
 #else
     void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .imageCount = 2, .label = "test.swapchain" });
+    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .imageCount = 2, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
-    // Three frames reuse an image of two: its second acquire starts from Undefined again, though it was left in Present.
+    // Each frame starts from Undefined, even if the backend returns an image that an earlier frame left in Present.
     for (int frame = 0; frame < 3; ++frame)
     {
         device.beginFrame();
         const Texture image = swapchain.acquire();
+        REQUIRE(image != Texture{});
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         test::transition(list, image, Layout::Undefined, Layout::ColorAttachment);
         const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image } };
@@ -347,9 +360,10 @@ TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present i
 #ifndef NDEBUG
     void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();
+    REQUIRE(image != Texture{});
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     move(list, image, Layout::Undefined, Layout::ColorAttachment);
     move(list, image, Layout::ColorAttachment, Layout::Present);
@@ -367,13 +381,7 @@ TEST_CASE("the validation tracker accepts an image acquired and presented withou
 #else
     void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
-    if (!created.has_value())
-    {
-        destroyDevice(device);
-    }
-    REQUIRE(created.has_value());
-    Swapchain swapchain = *created;
+    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     for (int frame = 0; frame < 4; ++frame)
     {
@@ -397,13 +405,7 @@ TEST_CASE("the validation tracker accepts a rendered present after a present wit
 #else
     void* const nativeSurface = test::surface();
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
-    if (!created.has_value())
-    {
-        destroyDevice(device);
-    }
-    REQUIRE(created.has_value());
-    Swapchain swapchain = *created;
+    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     device.beginFrame();
     const Texture first = swapchain.acquire();
@@ -416,18 +418,15 @@ TEST_CASE("the validation tracker accepts a rendered present after a present wit
 
     device.beginFrame();
     const Texture image = swapchain.acquire();
-    CHECK(image.bits != 0);
-    if (image.bits != 0)
-    {
-        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
-        test::transition(list, image, Layout::Undefined, Layout::ColorAttachment);
-        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
-        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 1, 1 } });
-        list.endRenderPass();
-        test::transition(list, image, Layout::ColorAttachment, Layout::Present);
-        submit(device, list);
-        queue.present(swapchain);
-    }
+    REQUIRE(image != Texture{});
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::transition(list, image, Layout::Undefined, Layout::ColorAttachment);
+    const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 1, 1 } });
+    list.endRenderPass();
+    test::transition(list, image, Layout::ColorAttachment, Layout::Present);
+    submit(device, list);
+    queue.present(swapchain);
     device.endFrame();
     destroyDevice(device);
 #endif

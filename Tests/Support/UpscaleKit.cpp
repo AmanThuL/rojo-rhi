@@ -25,7 +25,14 @@ namespace rojoRHI::test {
         if (!created)
         {
             // The device, its frame and its list end here, as a finished case's would.
-            kit.finish();
+            kit.list.end();
+            kit.device.queue(kit.type).submit(std::array{ kit.list });
+            if (validation || kit.type != QueueType::Graphics)
+            {
+                kit.joinQueues();
+            }
+            kit.device.endFrame();
+            destroyDevice(kit.device);
             SKIP("the device refuses the upscaler: " << created.error().message);
         }
         upscaler = *created;

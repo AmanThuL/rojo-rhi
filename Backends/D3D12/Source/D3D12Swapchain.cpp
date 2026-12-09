@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
 #include <format>
 #include <memory>
 #include <mutex>
@@ -51,6 +52,24 @@ namespace rojoRHI {
             }
         }
 
+        void reportResizeFailure(DeviceImpl& device, core::SwapchainCore& swapchain, HRESULT result, std::string_view call)
+        {
+            if (d3d12::deviceRemoved(result))
+            {
+                d3d12::failRequired(device, result, call);
+            }
+            abortIfRemoved(device, "Swapchain::resize");
+            swapchain.noImages = true;
+            ROJORHI_LOG_WARN(
+                "Swapchain::resize of \"{}\" to {} x {}: {} failed with HRESULT 0x{:08X}",
+                swapchain.label,
+                swapchain.extent.width,
+                swapchain.extent.height,
+                call,
+                d3d12::hresultBits(result)
+            );
+        }
+
         std::string_view colorSpaceName(ColorSpace colorSpace)
         {
             switch (colorSpace)
@@ -71,10 +90,16 @@ namespace rojoRHI {
             return impl.core.frameNumber();
         }
 
+        struct GetBufferFailure
+        {
+            size_t index;
+            HRESULT result;
+        };
+
         // Fetches each back buffer and writes its render-target view; each image's payload then holds the one reference
         // to its back buffer and the core's extent, which render passes read. Each view write is one
         // `descriptorWrites`. The caller holds `native.mutex`.
-        Result<void> fetchImages(DeviceImpl& impl, d3d12::SwapchainNative& native, const core::SwapchainCore& state)
+        std::expected<void, GetBufferFailure> fetchImages(DeviceImpl& impl, d3d12::SwapchainNative& native, const core::SwapchainCore& state)
         {
             const std::string& label = state.label;
             for (size_t i = 0; i < native.images.size(); ++i)
@@ -85,7 +110,7 @@ namespace rojoRHI {
                 ID3D12Resource* buffer = nullptr;
                 if (const HRESULT got = native.swapchain->GetBuffer(static_cast<UINT>(i), IID_PPV_ARGS(&buffer)); FAILED(got))
                 {
-                    return std::unexpected(d3d12::failure(impl, got, std::format("IDXGISwapChain::GetBuffer for image {} of swapchain \"{}\"", i, label)));
+                    return std::unexpected(GetBufferFailure{ i, got });
                 }
                 image.resource = buffer;
                 d3d12::setName(buffer, std::format("{}.image{}", label, i));
@@ -330,7 +355,12 @@ namespace rojoRHI {
                 image->targetIncrement = increment;
                 native.images.push_back(std::move(image));
             }
-            return fetchImages(impl, native, swapchain.core);
+            if (const auto fetched = fetchImages(impl, native, swapchain.core); !fetched)
+            {
+                const auto [index, result] = fetched.error();
+                return std::unexpected(d3d12::failure(impl, result, std::format("IDXGISwapChain::GetBuffer for image {} of swapchain \"{}\"", index, label)));
+            }
+            return {};
         }
 
         void retireSwapchain(DeviceImpl& impl, SwapchainImpl& swapchain)
@@ -476,6 +506,10 @@ namespace rojoRHI {
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::resizeSwapchain(impl.core, extent);
+        if (!core::hasSwapchainImages(impl.core))
+        {
+            return;
+        }
         DeviceImpl& device = deviceOf(impl);
         // Every list that used the images was submitted before the last ended frame's fence signal on the graphics queue, and
         // every present of the swapchain came before it, so once the fence reaches that frame no work references the back
@@ -491,22 +525,35 @@ namespace rojoRHI {
             }
         }
         d3d12::SwapchainNative& native = impl.native;
-        // ResizeBuffers fails while any reference to a back buffer is held.
+        // dropImages releases every back-buffer reference before ResizeBuffers. The texture records only borrow them.
         {
             std::lock_guard lock(native.mutex);
             dropImages(native);
         }
         const auto count = static_cast<UINT>(native.images.size());
-        d3d12::requireSucceeded(
-            device,
-            native.swapchain->ResizeBuffers(count, extent.width, extent.height, native.format, native.present.swapchainFlags),
-            "IDXGISwapChain::ResizeBuffers in Swapchain::resize"
-        );
-        std::lock_guard lock(native.mutex);
-        if (Result<void> fetched = fetchImages(device, native, impl.core); !fetched)
+        const HRESULT resized = native.swapchain->ResizeBuffers(count, extent.width, extent.height, native.format, native.present.swapchainFlags);
+        if (FAILED(resized))
         {
-            ROJORHI_LOG_ERROR("Swapchain::resize of \"{}\": {}", impl.core.label, fetched.error().message);
-            std::abort();
+            reportResizeFailure(device, impl.core, resized, "IDXGISwapChain::ResizeBuffers");
+            return;
+        }
+        std::expected<void, GetBufferFailure> fetched;
+        {
+            std::lock_guard lock(native.mutex);
+            fetched = fetchImages(device, native, impl.core);
+            if (!fetched)
+            {
+                dropImages(native);
+            }
+        }
+        if (!fetched)
+        {
+            const auto [index, result] = fetched.error();
+            if (d3d12::deviceRemoved(result))
+            {
+                d3d12::failRequired(device, result, std::format("IDXGISwapChain::GetBuffer for image {} of swapchain \"{}\"", index, impl.core.label));
+            }
+            reportResizeFailure(device, impl.core, result, std::format("IDXGISwapChain::GetBuffer for image {}", index));
         }
     }
 
@@ -514,6 +561,10 @@ namespace rojoRHI {
     {
         SwapchainImpl& impl = SwapchainImpl::of(*this);
         core::checkAcquireImage(impl.core);
+        if (!core::hasSwapchainImages(impl.core))
+        {
+            return {};
+        }
         DeviceImpl& device = deviceOf(impl);
         d3d12::SwapchainNative& native = impl.native;
         // The object is signalled while fewer than maxLatency presents are queued; a timeout changes no state.

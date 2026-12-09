@@ -5,15 +5,19 @@
 
 #include "Support/Backend.h"
 
+#include "Core/DeviceCore.h"
 #include "Metal4Common.h"
+#include "Metal4Device.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <Foundation/Foundation.hpp>
+#include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -126,6 +130,18 @@ namespace rojoRHI::test {
         return g_layers[index];
     }
 
+    Extent2D swapchainImageExtent(Device device, Texture image)
+    {
+        const auto* texture = static_cast<const MTL::Texture*>(core::coreOf(device).pool<Texture>().native(image));
+        return { static_cast<uint32_t>(texture->width()), static_cast<uint32_t>(texture->height()) };
+    }
+
+    std::optional<Extent2D> nativeSwapchainExtent(Swapchain swapchain)
+    {
+        const CGSize size = SwapchainImpl::of(swapchain).native.layer->drawableSize();
+        return Extent2D{ static_cast<uint32_t>(std::lround(size.width)), static_cast<uint32_t>(std::lround(size.height)) };
+    }
+
     bool runsOnGpu()
     {
         return true;
@@ -136,7 +152,22 @@ namespace rojoRHI::test {
         return true;
     }
 
-    bool colorSpaceMayBeRefused()
+    bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace)
+    {
+        return false;
+    }
+
+    bool presentModeMayBeRefused(Device, void*, PresentMode)
+    {
+        return false;
+    }
+
+    bool imageCountMayBeRefused(Device, void*, uint32_t)
+    {
+        return false;
+    }
+
+    bool resizeExtentMayBeRefused(Device, Swapchain, Extent2D)
     {
         return false;
     }

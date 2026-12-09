@@ -16,9 +16,16 @@
 namespace rojoRHI::core {
     FenceRecord prepareFence(uint64_t initial, std::string_view label);
 
+    // The D3D12, Metal 4 and Null backends call this from `Queue::submit`.
     // Counts one `nativeSubmitCalls` per wait and signal. Called after `submitLists`. Release reads no record, so it takes
     // no lock.
     void checkSubmit(DeviceCore& core, std::span<const FenceValue> wait, std::span<const FenceValue> signal);
+
+    // The Vulkan backend calls this from `Queue::submit` instead. Vulkan batches the waits and signals into its native
+    // submissions and counts one `nativeSubmitCalls` for each native submission it makes, regardless of how many waits
+    // and signals it contains. This function runs the same Debug checks and counts nothing. Release reads no record and
+    // takes no lock.
+    void checkSubmitRecords(DeviceCore& core, std::span<const FenceValue> wait, std::span<const FenceValue> signal);
 
     enum class SignalCompletion
     {

@@ -150,7 +150,10 @@ namespace rojoRHI::core {
             const auto chosen = std::ranges::find_if(offered, [](const UpscalerSupport& support) { return support.kind != UpscalerKind::XeSS; });
             if (chosen == offered.end())
             {
-                return std::unexpected(Error{ ErrorCategory::Unsupported, "the device lists no upscaler kind for Auto to select; Auto never selects XeSS" });
+                return std::unexpected(
+                    Error{ ErrorCategory::Unsupported,
+                           std::format("the device lists no upscaler kind for Auto to select for the upscaler \"{}\"; Auto never selects XeSS", record.label) }
+                );
             }
             record.kind = chosen->kind;
         }
@@ -160,7 +163,9 @@ namespace rojoRHI::core {
         }
         else
         {
-            return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("the device cannot create a {} upscaler", kindName(desc.kind)) });
+            return std::unexpected(
+                Error{ ErrorCategory::Unsupported, std::format("the device cannot create a {} upscaler \"{}\"", kindName(desc.kind), record.label) }
+            );
         }
         if (record.kind == UpscalerKind::XeSS)
         {

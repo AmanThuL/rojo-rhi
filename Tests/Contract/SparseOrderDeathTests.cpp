@@ -28,6 +28,14 @@ namespace {
 
     SparseSet sparse(PassKit& kit)
     {
+        const char* missing = !kit.device.capabilities().placementSparse                  ? "the device reports no placement sparse resources"
+                              : !kit.device.formatCapabilities(Format::RGBA8Unorm).sparse ? "the device reports no sparse RGBA8Unorm textures"
+                                                                                          : nullptr;
+        if (missing)
+        {
+            kit.finish();
+            SKIP(missing);
+        }
         SparseSet set;
         set.heap = *kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.sparse.heap" });
         set.buffer =
@@ -250,6 +258,14 @@ namespace {
     bool packsMipTail()
     {
         Device device = *createDevice({ .pipelineCacheData = false });
+        const char* missing = !device.capabilities().placementSparse                  ? "the device reports no placement sparse resources"
+                              : !device.formatCapabilities(Format::RGBA8Unorm).sparse ? "the device reports no sparse RGBA8Unorm textures"
+                                                                                      : nullptr;
+        if (missing)
+        {
+            destroyDevice(device);
+            SKIP(missing);
+        }
         const Texture texture = *device.createTexture(
             TextureDesc{ .type = TextureType::Tex2DArray,
                          .format = Format::RGBA8Unorm,

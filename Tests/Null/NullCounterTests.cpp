@@ -196,7 +196,7 @@ TEST_CASE("a Null device without scope timings counts no timestamp read after a 
     destroyDevice(device);
 }
 
-TEST_CASE("a Null swapchain counts its creation, each image acquire, each present and its deferred release", "[null]")
+TEST_CASE("a Null swapchain counts its creation, each present and its deferred release", "[null]")
 {
     Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
     const Counters start = device.counters();
@@ -207,7 +207,7 @@ TEST_CASE("a Null swapchain counts its creation, each image acquire, each presen
     device.beginFrame();
     (void)swapchain.acquire();
     const Counters acquired = device.counters();
-    CHECK(delta(created, acquired).gpuAllocations == 1);
+    CHECK(delta(created, acquired).gpuAllocations == 0);
     CHECK(delta(created, acquired).nativeCreateCalls == 0);
     device.queue(QueueType::Graphics).present(swapchain);
     CHECK(delta(acquired, device.counters()).nativeSubmitCalls == 1);

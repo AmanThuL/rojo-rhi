@@ -9,7 +9,8 @@
 #include <cstdint>
 
 namespace rojoRHI::test {
-    // The mappings it returns are valid. It never destroys anything, so a death test can abort at any point.
+    // If the device lacks placement sparse resources or sparse RGBA8Unorm textures, the constructor destroys the device it created and skips.
+    // Once constructed, the kit returns valid mappings and leaves all teardown to the caller, so a death test can abort at any point.
     class SparseKit
     {
       public:

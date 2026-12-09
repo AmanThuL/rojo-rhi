@@ -1,0 +1,179 @@
+//----------------------------------------------------------------------------------------------------------------------
+/// @file VulkanDeviceTests.cpp
+/// @brief Tests a Vulkan device against what it opened: the device chosen, its queues, its reports and its debug features.
+//----------------------------------------------------------------------------------------------------------------------
+#include <rojoRHI/RHI.h>
+
+#include "VulkanCapabilities.h"
+#include "VulkanDebug.h"
+#include "VulkanDevice.h"
+#include "VulkanFloor.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace rojoRHI;
+
+namespace {
+    std::vector<VkPhysicalDevice> physicalDevices(const DeviceImpl& impl)
+    {
+        uint32_t count = 0;
+        REQUIRE(impl.vki.vkEnumeratePhysicalDevices(impl.instance, &count, nullptr) == VK_SUCCESS);
+        std::vector<VkPhysicalDevice> physicals(count);
+        REQUIRE(impl.vki.vkEnumeratePhysicalDevices(impl.instance, &count, physicals.data()) == VK_SUCCESS);
+        physicals.resize(count);
+        return physicals;
+    }
+} // namespace
+
+TEST_CASE("a Vulkan device is created on the first discrete GPU that meets the floor", "[vulkan]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    const DeviceImpl& impl = DeviceImpl::of(*created);
+    CHECK(impl.device != VK_NULL_HANDLE);
+    CHECK(vulkan::checkFloor(impl.floor.properties.core.properties.deviceName, impl.floor).has_value());
+
+    const std::vector<VkPhysicalDevice> physicals = physicalDevices(impl);
+    if (physicals.size() < 2)
+    {
+        destroyDevice(*created);
+        SKIP("one Vulkan physical device: no choice to check");
+    }
+    std::vector<vulkan::PhysicalDeviceReport> reports;
+    std::vector<vulkan::DeviceCandidate> candidates;
+    reports.reserve(physicals.size());
+    for (VkPhysicalDevice physical : physicals)
+    {
+        reports.push_back(vulkan::queryPhysicalDevice(impl.vki, physical));
+    }
+    for (const vulkan::PhysicalDeviceReport& report : reports)
+    {
+        // Each device's answer, a device below 1.4 queried for its version alone.
+        INFO(report.name << ": " << (vulkan::floorOf(report) ? std::string("meets the floor") : vulkan::floorOf(report).error().message));
+        CHECK(report.queried.has_value());
+        candidates.push_back({ report.name, report.type, vulkan::floorOf(report) });
+    }
+    const Result<size_t> expected = vulkan::chooseDevice(candidates);
+    REQUIRE(expected.has_value());
+    INFO("chosen: " << reports[*expected].name);
+    CHECK(impl.physical == physicals[*expected]);
+    destroyDevice(*created);
+}
+
+TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' slots", "[vulkan]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    const DeviceImpl& impl = DeviceImpl::of(*created);
+    const Capabilities& capabilities = created->capabilities();
+    CHECK(capabilities.adapterName == std::string_view(impl.floor.properties.core.properties.deviceName));
+    CHECK(capabilities.floorName.starts_with("Vulkan 1."));
+    const vulkan::HeapSlots slots = vulkan::heapSlots(impl.floor.properties.descriptorHeap);
+    CHECK(capabilities.maxViews == slots.views);
+    CHECK(capabilities.maxSamplers == slots.samplers);
+    CHECK(capabilities.limits.maxViews == slots.views);
+    CHECK(capabilities.maxViews >= 996'926);
+    CHECK(capabilities.maxSamplers >= 996);
+    CHECK(capabilities.meshTasksIndirect);
+    CHECK(capabilities.upscalers.empty());
+    CHECK(capabilities.limits.maxDrawIndirectCount == 16'777'216);
+    const VkPhysicalDeviceLimits& nativeLimits = impl.floor.properties.core.properties.limits;
+    CHECK(nativeLimits.maxDrawIndirectCount == UINT32_MAX);
+    CHECK(capabilities.limits.maxStorageClearsPerFrame == UINT32_MAX);
+    CHECK(capabilities.limits.maxAddrOffset == capabilities.limits.maxBufferSize - 1);
+    // A guaranteed cell, and one the core's ceiling clears whatever the device says.
+    CHECK(created->formatCapabilities(Format::BC1Unorm).sampled);
+    CHECK_FALSE(created->formatCapabilities(Format::R32Uint).blend);
+    CHECK_FALSE(created->formatCapabilities(Format::RGBA8Unorm).sparse);
+    destroyDevice(*created);
+}
+
+TEST_CASE("each queue type of a Vulkan device has a native queue", "[vulkan]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    for (const QueueType type : { QueueType::Graphics, QueueType::Compute, QueueType::Copy })
+    {
+        const QueueImpl& queue = QueueImpl::of(created->queue(type));
+        INFO("queue type " << static_cast<int>(type));
+        CHECK(queue.native != VK_NULL_HANDLE);
+        CHECK(queue.type == type);
+    }
+    destroyDevice(*created);
+}
+
+TEST_CASE("two Vulkan devices coexist and are destroyed in either order", "[vulkan]")
+{
+    Result<Device> first = createDevice({ .label = "first" });
+    Result<Device> second = createDevice({ .label = "second" });
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(DeviceImpl::of(*first).device != DeviceImpl::of(*second).device);
+    CHECK(DeviceImpl::of(*first).instance != DeviceImpl::of(*second).instance);
+    destroyDevice(*first);
+    CHECK(second->capabilities().maxViews > 0);
+    destroyDevice(*second);
+}
+
+TEST_CASE("a Vulkan device has VK_EXT_debug_utils in Debug and the layer its build selects", "[vulkan]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    const DeviceImpl& impl = DeviceImpl::of(*created);
+    const vulkan::DebugSelection selection = vulkan::debugSelection();
+    // The instance was created with the layer exactly when the build selects it: vkCreateInstance fails rather than
+    // drop a layer it was given.
+    CHECK(impl.validationLayer == selection.validationLayer);
+    if (selection.debugUtilsRequired || selection.validationLayer)
+    {
+        CHECK(impl.vki.vkCreateDebugUtilsMessengerEXT != nullptr);
+        CHECK(impl.vki.vkSetDebugUtilsObjectNameEXT != nullptr);
+    }
+    destroyDevice(*created);
+}
+
+TEST_CASE("the loader's warnings about a layer are not forwarded, every other message is with its own severity", "[vulkan]")
+{
+    constexpr auto kGeneral = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
+    constexpr auto kValidation = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    constexpr auto kWarning = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+    constexpr auto kError = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+    // A machine's overlay layers, as the loader reports them on the PC.
+    constexpr std::string_view kOld = "Layer VK_LAYER_RTSS uses API version 1.3 which is older than the application specified API version of 1.4.";
+    constexpr std::string_view kDuplicate = "Removing layer VK_LAYER_EOS_Overlay (a.json) because it is a duplicate of VK_LAYER_EOS_Overlay (b.json)";
+    CHECK_FALSE(vulkan::forwardedSeverity(kWarning, kGeneral, "Loader Message", kOld).has_value());
+    CHECK_FALSE(vulkan::forwardedSeverity(kWarning, kGeneral, "Loader Message", kDuplicate).has_value());
+    // A driver the loader skipped, and any loader error, are the device's business.
+    CHECK(vulkan::forwardedSeverity(kWarning, kGeneral, "Loader Message", "loader_scanned_icd_add: skipping driver") == MessageSeverity::Warning);
+    CHECK(vulkan::forwardedSeverity(kError, kGeneral, "Loader Message", kOld) == MessageSeverity::Error);
+    CHECK(vulkan::forwardedSeverity(kWarning, kGeneral, "WARNING-CreateInstance-status-message", kOld) == MessageSeverity::Warning);
+    CHECK(vulkan::forwardedSeverity(kWarning, kValidation, "Loader Message", kOld) == MessageSeverity::Warning);
+    CHECK(vulkan::forwardedSeverity(kError, kValidation, "VUID-vkCmdDispatch-None-11308", "") == MessageSeverity::Error);
+}
+
+TEST_CASE("the Vulkan debug messenger skips formatting and emission for a dropped loader message", "[vulkan]")
+{
+    VkDebugUtilsMessengerCallbackDataEXT data{ VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT };
+    data.pMessageIdName = "Loader Message";
+    data.pMessage = "Removing layer VK_LAYER_EOS_Overlay (a.json) because it is a duplicate of VK_LAYER_EOS_Overlay (b.json)";
+
+    static uint32_t formatCalls;
+    formatCalls = 0;
+    uint32_t sinkCalls = 0;
+    setMessageCallback([](MessageSeverity, std::string_view, void* user) { ++*static_cast<uint32_t*>(user); }, &sinkCalls);
+    vulkan::forwardDebugMessage(
+        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, data, [](std::string_view, std::string_view) {
+            ++formatCalls;
+            return std::string{};
+        }
+    );
+    setMessageCallback(nullptr, nullptr);
+
+    CHECK(formatCalls == 0);
+    CHECK(sinkCalls == 0);
+}

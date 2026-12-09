@@ -34,12 +34,16 @@ TEST_CASE("Null reports every scope with a duration of zero", "[null]")
 
 TEST_CASE("Null has no capture tool: beginCapture is Unsupported and starts nothing", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    CHECK_FALSE(device.capabilities().capture);
-    const Result<void> first = device.beginCapture("capture.gputrace");
-    REQUIRE_FALSE(first.has_value());
-    CHECK(first.error().category == ErrorCategory::Unsupported);
-    // Nothing started, so a second call is an error result again, not a misuse.
-    CHECK_FALSE(device.beginCapture("capture.gputrace").has_value());
-    destroyDevice(device);
+    for (const char* label : { "null.capture.first", "null.capture.second" })
+    {
+        Device device = *createDevice({ .label = label, .pipelineCacheData = false });
+        CHECK_FALSE(device.capabilities().capture);
+        const Result<void> first = device.beginCapture("capture.gputrace");
+        REQUIRE_FALSE(first.has_value());
+        CHECK(first.error().category == ErrorCategory::Unsupported);
+        CHECK(first.error().message.contains(label));
+        // Nothing started, so a second call is an error result again, not a misuse.
+        CHECK_FALSE(device.beginCapture("capture.gputrace").has_value());
+        destroyDevice(device);
+    }
 }

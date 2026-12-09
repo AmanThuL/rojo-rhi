@@ -11,13 +11,18 @@
 #include "D3D12Swapchain.h"
 #include "D3D12Textures.h"
 #include "Support/Backend.h"
+#include "Support/D3D12/D3D12SwapchainProxy.h"
+#include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -27,10 +32,23 @@
 using namespace rojoRHI;
 
 namespace {
+    // `layer` and `gbv` always select the debug layer, `mode` in Debug builds only.
+#if defined(ROJORHI_D3D12_DEBUG_LAYER) || defined(ROJORHI_D3D12_DEBUG_GBV) || (defined(ROJORHI_D3D12_DEBUG_MODE) && !defined(NDEBUG))
+    constexpr bool kDebugLayer = true;
+#else
+    constexpr bool kDebugLayer = false;
+#endif
+
     // The message callback may fill `g_messages` from any thread.
     std::mutex g_messagesMutex;
 
-    std::vector<std::string> g_messages;
+    struct Message
+    {
+        MessageSeverity severity;
+        std::string text;
+    };
+
+    std::vector<Message> g_messages;
 
     void collectMessage(MessageSeverity severity, std::string_view message, void*)
     {
@@ -39,30 +57,51 @@ namespace {
             return;
         }
         const std::lock_guard lock(g_messagesMutex);
-        g_messages.emplace_back(message);
+        g_messages.push_back({ severity, std::string(message) });
+    }
+
+    void collectDebugLayerMessage(MessageSeverity severity, std::string_view message, void* user)
+    {
+        constexpr std::string_view kPrefix = "D3D12 ";
+        if (!message.starts_with(kPrefix))
+        {
+            return;
+        }
+        // The relay puts a numeric message ID between the category and the colon.
+        const size_t categoryEnd = message.find(' ', kPrefix.size());
+        if (categoryEnd == std::string_view::npos)
+        {
+            return;
+        }
+        int id = 0;
+        const char* end = message.data() + message.size();
+        const auto [next, error] = std::from_chars(message.data() + categoryEnd + 1, end, id);
+        if (error == std::errc() && std::string_view(next, end).starts_with(": "))
+        {
+            collectMessage(severity, message, user);
+        }
     }
 
     // Removes the callback when it goes, however the case ends.
     class MessageCollection
     {
       public:
-        MessageCollection();
+        explicit MessageCollection(MessageCallback callback = collectMessage);
         ~MessageCollection();
 
         MessageCollection(const MessageCollection&) = delete;
 
         MessageCollection& operator=(const MessageCollection&) = delete;
 
+        void clear();
         size_t count() const;
+        std::vector<Message> entries() const;
     };
 
-    MessageCollection::MessageCollection()
+    MessageCollection::MessageCollection(MessageCallback callback)
     {
-        {
-            const std::lock_guard lock(g_messagesMutex);
-            g_messages.clear();
-        }
-        setMessageCallback(collectMessage, nullptr);
+        clear();
+        setMessageCallback(callback, nullptr);
     }
 
     MessageCollection::~MessageCollection()
@@ -70,19 +109,31 @@ namespace {
         setMessageCallback(nullptr, nullptr);
     }
 
+    void MessageCollection::clear()
+    {
+        const std::lock_guard lock(g_messagesMutex);
+        g_messages.clear();
+    }
+
     size_t MessageCollection::count() const
     {
         const std::lock_guard lock(g_messagesMutex);
-        for (const std::string& message : g_messages)
+        for (const Message& message : g_messages)
         {
-            UNSCOPED_INFO("message: " << message);
+            UNSCOPED_INFO("message: " << message.text);
         }
         return g_messages.size();
     }
 
-    Device makeDevice()
+    std::vector<Message> MessageCollection::entries() const
     {
-        Result<Device> created = createDevice();
+        const std::lock_guard lock(g_messagesMutex);
+        return g_messages;
+    }
+
+    Device makeDevice(const DeviceDesc& desc = {})
+    {
+        Result<Device> created = createDevice(desc);
         REQUIRE(created.has_value());
         return *created;
     }
@@ -136,6 +187,27 @@ namespace {
         REQUIRE(swapchain.acquire().bits != 0);
         device.queue(QueueType::Graphics).present(swapchain);
         device.endFrame();
+    }
+
+    void checkPresentAtExtent(Device device, Swapchain swapchain, Extent2D expected)
+    {
+        INFO("Expected a present at " << expected.width << " x " << expected.height << " within ten recovery frames");
+        for (int frame = 0; frame < 10; ++frame)
+        {
+            device.beginFrame();
+            const Texture image = swapchain.acquire();
+            if (image.bits != 0)
+            {
+                const Extent2D extent = test::swapchainImageExtent(device, image);
+                device.queue(QueueType::Graphics).present(swapchain);
+                device.endFrame();
+                CHECK(extent.width == expected.width);
+                CHECK(extent.height == expected.height);
+                return;
+            }
+            device.endFrame();
+        }
+        FAIL_CHECK("No swapchain image was acquired");
     }
 } // namespace
 
@@ -275,6 +347,77 @@ TEST_CASE("acquire returns the current back buffer and present counts one submit
     CHECK(messages.count() == 0);
 }
 
+TEST_CASE("a compute barrier on an acquired image presents with no reported warning or error", "[d3d12]")
+{
+    if (!kDebugLayer)
+    {
+        SKIP("the build selects no debug layer");
+    }
+    constexpr uint32_t kFramesPerOrder = 3;
+    constexpr uint64_t kFillSize = 256;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const MessageCollection messages(collectDebugLayerMessage);
+    std::unique_ptr<Device, void (*)(Device*)> ownedDevice(&device, [](Device* held) { destroyDevice(*held); });
+    const Result<Fence> computeDone = device.createFence(0, "test.computeDone");
+    REQUIRE(computeDone.has_value());
+    const Result<Buffer> scratch =
+        device.createBuffer(BufferDesc{ .size = kFramesPerOrder * kFillSize, .usage = BufferUsage::ShaderWrite, .label = "test.scratch" });
+    REQUIRE(scratch.has_value());
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+    uint64_t fenceValue = 0;
+    for (const uint32_t order : { 1u, 2u })
+    {
+        Swapchain swapchain =
+            makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(order - 1), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+        const Extent2D extent = SwapchainImpl::of(swapchain).core.extent;
+        for (uint32_t frame = 0; frame < kFramesPerOrder; ++frame)
+        {
+            device.beginFrame();
+            const Texture image = swapchain.acquire();
+            if (image.bits == 0)
+            {
+                device.endFrame();
+                ownedDevice.reset();
+                CHECK(messages.count() == 0);
+                FAIL("swapchain acquire timed out in order " << order << ", frame " << frame + 1);
+            }
+            if (order == 2)
+            {
+                CommandList fill = device.acquireCommandList(QueueType::Graphics, "test.fill");
+                // Each frame fills its own range so the scratch work needs no barrier between frames.
+                fill.fillBuffer(*scratch, frame * kFillSize, kFillSize, 0);
+                fill.end();
+                graphics.submit(std::array{ fill });
+            }
+
+            CommandList barrier = device.acquireCommandList(QueueType::Compute, "test.compute");
+            const uint64_t barriers = device.counters().nativeBarriers;
+            barrier.barrier({}, {}, std::array{ TextureBarrier{ .texture = image, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+            barrier.end();
+            const std::array done{ FenceValue{ *computeDone, ++fenceValue } };
+            compute.submit(std::array{ barrier }, {}, done);
+            // Submission folds the list's recording counts into the device counters.
+            CHECK(device.counters().nativeBarriers - barriers == 1u);
+
+            CommandList render = device.acquireCommandList(QueueType::Graphics, "test.graphics");
+            test::transition(render, image, Layout::General, Layout::ColorAttachment);
+            const std::array colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
+            render.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, extent.width, extent.height }, .label = "test.clear" });
+            render.endRenderPass();
+            test::transition(render, image, Layout::ColorAttachment, Layout::Present);
+            render.end();
+            graphics.submit(std::array{ render }, done);
+            graphics.present(swapchain);
+            device.endFrame();
+        }
+    }
+    ownedDevice.reset();
+    // This checks warnings and errors relayed from the debug layer, including GPU-based validation when enabled.
+    // It excludes informational messages and the IDs filtered by the relay.
+    CHECK(messages.count() == 0);
+}
+
 TEST_CASE("an occluded present succeeds", "[d3d12]")
 {
     CHECK(d3d12::presentSucceeded(S_OK));
@@ -365,6 +508,85 @@ TEST_CASE("resize drops every back-buffer reference before ResizeBuffers", "[d3d
     // In a Debug build destroyDevice aborts when any reference to the device, a back buffer's among them, outlives it.
     destroyDevice(device);
     CHECK(messages.count() == 0);
+}
+
+TEST_CASE("an oversized swapchain resize makes no DXGI resize call", "[d3d12]")
+{
+    Device device = makeDevice();
+    Swapchain swapchain = makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(4), .label = "test.oversizedResize" });
+    const uint32_t overLimit = device.capabilities().limits.maxTextureDimension2D + 1;
+    constexpr Extent2D kExtent{ 320, 200 };
+    {
+        const test::D3D12SwapchainProxy proxy(nativeOf(swapchain));
+        swapchain.resize({ overLimit, kExtent.height });
+        CHECK(proxy.resizeCalls() == 0);
+        swapchain.resize({ kExtent.width, overLimit });
+        CHECK(proxy.resizeCalls() == 0);
+
+        swapchain.resize(kExtent);
+        CHECK(proxy.resizeCalls() == 1);
+        checkPresentAtExtent(device, swapchain, kExtent);
+    }
+    device.destroy(swapchain);
+    destroyDevice(device);
+}
+
+TEST_CASE("a DXGI resize or back-buffer fetch failure warns once and the next resize recovers", "[d3d12]")
+{
+    using Failure = test::D3D12SwapchainProxy::Failure;
+    const Failure failure = GENERATE(Failure::ResizeBuffers, Failure::GetBuffer);
+    const bool partialFetch = failure == Failure::GetBuffer;
+    const std::string_view failedCall = partialFetch ? "GetBuffer for image 1" : "ResizeBuffers";
+    CAPTURE(failedCall);
+
+    MessageCollection messages;
+    Device device = makeDevice();
+    Swapchain swapchain = makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(4), .label = "test.refusedResize" });
+    constexpr Extent2D kExtent{ 320, 200 };
+    {
+        d3d12::SwapchainNative& native = nativeOf(swapchain);
+        test::D3D12SwapchainProxy proxy(native);
+        presentFrame(device, swapchain);
+        proxy.setFailure(failure);
+        messages.clear();
+        swapchain.resize(kExtent);
+        const std::vector<Message> reported = messages.entries();
+        CHECK(proxy.resizeCalls() == 1);
+        if (partialFetch)
+        {
+            CHECK(native.images.front()->resource == nullptr);
+        }
+
+        device.beginFrame();
+        const uint64_t before = device.counters().nativeHostCalls;
+        const Texture refused = swapchain.acquire();
+        CHECK(refused.bits == 0);
+        CHECK(device.counters().nativeHostCalls == before);
+        if (refused.bits != 0)
+        {
+            device.queue(QueueType::Graphics).present(swapchain);
+        }
+        device.endFrame();
+
+        CHECK(reported.size() == 1);
+        if (!reported.empty())
+        {
+            const Message& warning = reported.front();
+            INFO(warning.text);
+            CHECK(warning.severity == MessageSeverity::Warning);
+            CHECK(warning.text.find(failedCall) != std::string::npos);
+            CHECK(warning.text.find("0x887A0001") != std::string::npos);
+            CHECK(warning.text.find("320 x 200") != std::string::npos);
+            CHECK(warning.text.find("test.refusedResize") != std::string::npos);
+        }
+
+        proxy.setFailure(Failure::None);
+        swapchain.resize(kExtent);
+        CHECK(proxy.resizeCalls() == 2);
+        checkPresentAtExtent(device, swapchain, kExtent);
+    }
+    device.destroy(swapchain);
+    destroyDevice(device);
 }
 
 TEST_CASE("a swapchain destroyed between frames stays until its last frame is waited for", "[d3d12]")

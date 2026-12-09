@@ -27,6 +27,9 @@ namespace rojoRHI::test {
     // As `expectAbort`, and `forbidden` appears nowhere in the captured text.
     void expectAbortWithout(std::string_view marker, std::string_view forbidden, const std::function<void()>& body);
 
+    // Reports a fixture failure from inside a death-test child.
+    [[noreturn]] void failDeathSetup(std::string_view message);
+
     // No variable is a parent, exactly "1" is a child and any other value is invalid, because a child spawned from such a
     // parent could not tell itself apart.
     enum class DeathRole

@@ -151,6 +151,36 @@ TEST_CASE("resize changes the extent the next image has", "[core]")
     destroyDevice(device);
 }
 
+TEST_CASE("the core keeps the requested extent and gates images at the texture limit", "[core]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    Swapchain swapchain = makeSwapchain(device);
+    const core::SwapchainCore& record = core::coreOf(swapchain);
+    const Extent2D startExtent = record.extent;
+    const uint32_t limit = device.capabilities().limits.maxTextureDimension2D;
+    CHECK(core::hasSwapchainImages(record));
+
+    const std::array<Extent2D, 2> oversizedExtents{ { { limit + 1, 64 }, { 64, limit + 1 } } };
+    for (const Extent2D extent : oversizedExtents)
+    {
+        swapchain.resize(extent);
+        CHECK_FALSE(core::hasSwapchainImages(record));
+        CHECK(record.extent.width == extent.width);
+        CHECK(record.extent.height == extent.height);
+
+        swapchain.resize({ limit, 64 });
+        CHECK(core::hasSwapchainImages(record));
+        CHECK(record.extent.width == limit);
+        CHECK(record.extent.height == 64);
+    }
+
+    swapchain.resize(startExtent);
+    CHECK(core::hasSwapchainImages(record));
+    CHECK(record.extent.width == startExtent.width);
+    CHECK(record.extent.height == startExtent.height);
+    destroyDevice(device);
+}
+
 TEST_CASE("an image acquired again after a present is a different texture of the same swapchain", "[core]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });

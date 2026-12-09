@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.2.0
+**API version**: 1.2.1
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -59,9 +59,9 @@ and it is never destroyed separately.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Graphics` | an `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_DIRECT` | index 0 of the first family with `VK_QUEUE_GRAPHICS_BIT` and `VK_QUEUE_COMPUTE_BIT`, the graphics family; every RojoRHI queue is a queue of it; the family's indices go to graphics, compute, copy and then the backend's upload queue, in that order, while it has them |
-| `Compute` | a second `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COMPUTE` | a queue of the graphics family: its own index where the family has one free, else the graphics `VkQueue` |
-| `Copy` | a third `MTL4::CommandQueue`; copies record on its compute encoder | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COPY` | a queue of the graphics family: its own index where the family has one free, else the graphics `VkQueue` |
+| `Graphics` | an `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_DIRECT` | index 0 of the first family with `VK_QUEUE_GRAPHICS_BIT` and `VK_QUEUE_COMPUTE_BIT`, the graphics family; every RojoRHI queue is a queue of it; the family's indices go to graphics, then to a spare queue where the device enables the presentation extensions and the family has two or more, then to compute, copy and the backend's upload queue, in that order, while it has them. The spare takes the hand-over of an acquired image to a Compute submission ([presentation](11-presentation.md)) and the place of each later queue the family has no index for, so that none of them waits behind a present |
+| `Compute` | a second `MTL4::CommandQueue` | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COMPUTE` | a queue of the graphics family: its own index where the family has one free, else the spare where one is reserved, else the graphics `VkQueue` |
+| `Copy` | a third `MTL4::CommandQueue`; copies record on its compute encoder | `ID3D12CommandQueue`, `D3D12_COMMAND_LIST_TYPE_COPY` | a queue of the graphics family: its own index where the family has one free, else the spare where one is reserved, else the graphics `VkQueue` |
 | Cost | native | native | native |
 
 ### `FenceValue`

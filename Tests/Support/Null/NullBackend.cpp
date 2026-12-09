@@ -5,6 +5,8 @@
 
 #include "Support/Backend.h"
 
+#include "Core/DeviceCore.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -103,6 +105,17 @@ namespace rojoRHI::test {
         return &g_surfaces[index];
     }
 
+    Extent2D swapchainImageExtent(Device device, Texture image)
+    {
+        const Extent3D extent = core::coreOf(device).pool<Texture>().lookup(image).record->extent;
+        return { extent.width, extent.height };
+    }
+
+    std::optional<Extent2D> nativeSwapchainExtent(Swapchain)
+    {
+        return std::nullopt;
+    }
+
     bool runsOnGpu()
     {
         return false;
@@ -113,7 +126,22 @@ namespace rojoRHI::test {
         return false;
     }
 
-    bool colorSpaceMayBeRefused()
+    bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace)
+    {
+        return false;
+    }
+
+    bool presentModeMayBeRefused(Device, void*, PresentMode)
+    {
+        return false;
+    }
+
+    bool imageCountMayBeRefused(Device, void*, uint32_t)
+    {
+        return false;
+    }
+
+    bool resizeExtentMayBeRefused(Device, Swapchain, Extent2D)
     {
         return false;
     }

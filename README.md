@@ -1,7 +1,7 @@
 # RojoRHI
 
-RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-Metal 4 and native Direct3D 12 behind one Slang shader ABI.
+RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with
+native Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI.
 
 [![Build and GPU-free checks](https://img.shields.io/github/actions/workflow/status/AmanThuL/rojo-rhi/ci.yml?label=build%20and%20GPU-free%20checks)](https://github.com/AmanThuL/rojo-rhi/actions/workflows/ci.yml)
 ![Latest release](https://img.shields.io/github/v/release/AmanThuL/rojo-rhi)
@@ -9,6 +9,7 @@ Metal 4 and native Direct3D 12 behind one Slang shader ABI.
 ![C++23](https://img.shields.io/badge/C%2B%2B-23-blue)
 ![Metal 4: conformance passing on 1 GPU](https://img.shields.io/badge/Metal%204-conformance%20passing%20(1%20GPU)-brightgreen)
 ![Direct3D 12: conformance passing on 1 GPU](https://img.shields.io/badge/Direct3D%2012-conformance%20passing%20(1%20GPU)-brightgreen)
+![Vulkan: conformance passing on 1 GPU](https://img.shields.io/badge/Vulkan-conformance%20passing%20(1%20GPU)-brightgreen)
 
 ## What it is, and who it is for
 
@@ -28,8 +29,8 @@ What it is not:
 - **Not a backend for an existing engine.** It has no binding slots and no vertex-input state, so
   shaders written against slots or vertex layouts do not port onto it; every shader imports the
   `RojoRHI` module and pulls its own vertices.
-- **Not a mobile or web interface.** The backends are Metal 4 on Apple silicon Macs and Direct3D 12
-  on Windows 11.
+- **Not a mobile or web interface.** The backends are Metal 4 on Apple silicon Macs, and
+  Direct3D 12 and Vulkan on Windows 11.
 - **Not a wide-compatibility layer.** Each backend has one hardware floor, checked when a device
   is created; below it creation fails, and there is no reduced mode.
 
@@ -57,11 +58,11 @@ summary](docs/spec/A-cost-summary.md) gives every entry's cost class on each bac
 
 ## What the shader ABI checks for you
 
-The same Slang source compiles to a Metal library and to DXIL. Every struct shared between C++ and
-Slang is checked at build time against Slang reflection, and the build fails when the layouts
-drift apart. The build writes the shader ABI version, `ROJORHI_SHADER_ABI_VERSION` (now 3), into
-each compiled library, and `Device::loadShaderLibrary` refuses a library built for another version
-with `ShaderAbiMismatch` instead of running a stale shader.
+The same Slang source compiles to a Metal library, to DXIL and to SPIR-V. Every struct shared
+between C++ and Slang is checked at build time against Slang reflection, and the build fails when
+the layouts drift apart. The build writes the shader ABI version, `ROJORHI_SHADER_ABI_VERSION` (now
+3), into each compiled library, and `Device::loadShaderLibrary` refuses a library built for another
+version with `ShaderAbiMismatch` instead of running a stale shader.
 
 ## Validation in Debug, nothing in Release
 
@@ -138,25 +139,10 @@ the program with the valid-usage identifier it breaks.
 
 ## Performance against native code
 
-Each workload is written twice, once with RojoRHI and once directly in Metal 4 doing the same GPU
-work, and both run on an Apple M4 Pro under macOS 27.2.1 in Release builds with validation off.
-Budgets and statistics are fixed before anything is timed; each configuration runs as 20
-processes, each arm's figure is the median of its process medians, and the difference is the
-median of the paired differences.
-
-| Workload | RojoRHI | Native Metal 4 | Difference |
-|---|---:|---:|---:|
-| Per draw: a 64-byte root block and a draw, 1,000 a list | 67.79 ns | 65.99 ns | +2.64% |
-| Per pipeline switch and draw, 100 a list | 119.79 ns | 116.04 ns | +3.23% |
-
-The composed frame's GPU time, 2,130.39 µs against 2,145.70 µs, meets its budget of at most 1%
-above native. RojoRHI itself makes no heap allocation per frame in any workload, and creates no
-pipeline or native object after warm-up. The same round missed its budgets in three places, each
-predicted with its cause before it was timed: a render pass at 10,000 a list, the fixed cost per
-list in one workload, and the composed frame's allocations: it makes one more a frame than native
-code, inside Metal, in a fence wait the barrier design keeps.
-[`docs/performance.md`](docs/performance.md) has every budget of each backend's latest round, the
-missed ones included.
+Each workload runs through RojoRHI and directly against the backend's native interface, doing the
+same GPU work; a round times both in Release with validation off on the backend's tested machine,
+budgets and statistics fixed first. [`docs/performance.md`](docs/performance.md) summarizes the
+latest judged round of each backend that has one, every missed budget included.
 
 Other properties that keep the cost visible: one backend per build, chosen when xmake configures,
 with no virtual calls, and link-time optimization inlines small calls such as
@@ -167,8 +153,9 @@ Release with native validation off, except when a command list claims a new fram
 
 | Backend | OS | Minimum hardware | Tested on | Conformance | CPU cost against native |
 |---|---|---|---|---|---|
-| Metal 4 | macOS 26 or later | Apple silicon, GPU family Apple7 or newer | Apple M4 Pro, macOS 27.2.1 | passes, under Metal's validation layer | per operation within budget but for a render pass at 10,000 a list; fixed cost per list above budget in one workload; one more allocation a frame than native, inside Metal; [full results](docs/performance.md) |
+| Metal 4 | macOS 26 or later | Apple silicon, GPU family Apple7 or newer | Apple M4 Pro, macOS 27.2.1 | passes, under Metal's validation layer | [full results](docs/performance.md) |
 | Direct3D 12 | Windows 11 x64 | Feature level 12_2 (NVIDIA RTX 20 series, AMD RDNA 2, Intel Arc or newer) | NVIDIA GeForce RTX 3080 Ti, driver 621.14; other vendors' GPUs not tested | passes on that one GPU, under GPU-based validation | above the project's budgets when last measured; [full results](docs/performance.md) |
+| Vulkan | Windows 11 x64 | Vulkan 1.4 and a driver that reports `VK_EXT_descriptor_heap`, `VK_KHR_shader_untyped_pointers`, `VK_KHR_device_address_commands`, `VK_EXT_mesh_shader`, `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` and `VK_KHR_calibrated_timestamps` (or its EXT spelling); the hardware class is Direct3D 12's, and a GPU of it qualifies only on such a driver | NVIDIA GeForce RTX 3080 Ti, driver 621.14, presenting to Win32 windows; other vendors' GPUs and Linux not tested | passes on that one GPU, under the Khronos validation layer | [full results](docs/performance.md) |
 
 Minimum hardware is checked when a device is created, failing creation below it with no reduced
 mode; see [the device specification](docs/spec/02-device.md). Public headers live under
@@ -196,6 +183,9 @@ verification status is under [Platforms](#platforms).
 each device, true where the condition holds. A number is the value the backend reports. A feature
 the interface does not name is not offered on any backend.
 
+The Vulkan backend's devices report upscalers, placement sparse resources, conservative
+rasterization and GPU capture absent.
+
 ## Building
 
 [The getting-started guide](docs/guides/getting-started.md) takes a clean clone to a passing test
@@ -220,6 +210,10 @@ xmake
 xmake test RojoRHITests/contract
 ```
 
+The same `xmake setup` also fetches the Vulkan headers, and `--rojorhi_backend=vulkan` in place of
+`d3d12` builds the Vulkan backend. Its Debug build loads the Khronos validation layer, which the
+Vulkan SDK installs; without it, configure `--rojorhi_vulkan_debug=off`.
+
 On any host, without a GPU, the Null backend builds and runs the contract suite:
 
 ```
@@ -231,7 +225,7 @@ A consumer's own CMake project can add RojoRHI from a release tree instead, with
 `add_subdirectory` or FetchContent. The CMake build compiles the library alone, on the Null
 backend so far; [the CMake guide](docs/guides/cmake-consumer.md) gives both forms and the options.
 
-Examples fetch GLFW, so they are opt-in: `xmake f --rojorhi_examples=y`, then
+Examples run on Metal 4 and Direct3D 12 and fetch GLFW, so they are opt-in: `xmake f --rojorhi_examples=y`, then
 `xmake run 01_HelloCompute`. See [`Examples/README.md`](Examples/README.md).
 
 ## Documentation

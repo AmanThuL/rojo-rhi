@@ -4,12 +4,18 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Core/DeviceCore.h"
 #include "Support/Backend.h"
+#include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <format>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,14 +23,22 @@
 using namespace rojoRHI;
 
 namespace {
+    std::mutex g_warningsMutex;
     std::vector<std::string> g_warnings;
 
     [[maybe_unused]] void collectWarning(MessageSeverity severity, std::string_view message, void*)
     {
         if (severity == MessageSeverity::Warning)
         {
+            const std::lock_guard lock(g_warningsMutex);
             g_warnings.emplace_back(message);
         }
+    }
+
+    void clearWarnings()
+    {
+        const std::lock_guard lock(g_warningsMutex);
+        g_warnings.clear();
     }
 
     Swapchain makeSwapchain(Device device, uint32_t index = 0)
@@ -36,10 +50,14 @@ namespace {
 
     void moveImage(CommandList list, Texture image, Layout oldLayout, Layout newLayout)
     {
+        const Access srcAccess = oldLayout == Layout::ColorAttachment ? Access::ColorAttachmentWrite : Access::None;
+        const Access dstAccess = newLayout == Layout::ColorAttachment ? Access::ColorAttachmentWrite : Access::None;
         const std::array<TextureBarrier, 1> barriers{ TextureBarrier{ .texture = image,
                                                                       .range = { .mipCount = kAllMips },
                                                                       .srcStage = Stage::All,
+                                                                      .srcAccess = srcAccess,
                                                                       .dstStage = Stage::All,
+                                                                      .dstAccess = dstAccess,
                                                                       .oldLayout = oldLayout,
                                                                       .newLayout = newLayout } };
         list.barrier({}, {}, barriers);
@@ -68,14 +86,17 @@ namespace {
     }
 
     // One frame in chapter 11's order: acquire, render, present.
-    void presentFrame(Device device, Swapchain swapchain)
+    Extent2D presentFrame(Device device, Swapchain swapchain)
     {
         device.beginFrame();
         const Texture image = swapchain.acquire();
         REQUIRE(image.bits != 0);
+        const core::TextureRecord* desc = core::coreOf(device).pool<Texture>().checked(image, false);
+        REQUIRE(desc != nullptr);
+        const Extent2D extent{ desc->extent.width, desc->extent.height };
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         moveImage(list, image, Layout::Undefined, Layout::ColorAttachment);
-        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image } };
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
         list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 1, 1 } });
         list.endRenderPass();
         moveImage(list, image, Layout::ColorAttachment, Layout::Present);
@@ -85,6 +106,22 @@ namespace {
         queue.submit(lists);
         queue.present(swapchain);
         device.endFrame();
+        return extent;
+    }
+
+    void clearAndPresentImage(Device device, Swapchain swapchain, Texture image)
+    {
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        test::transition(list, image, Layout::Undefined, Layout::ColorAttachment);
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 1, 1 } });
+        list.endRenderPass();
+        test::transition(list, image, Layout::ColorAttachment, Layout::Present);
+        list.end();
+        Queue queue = device.queue(QueueType::Graphics);
+        const std::array<CommandList, 1> lists{ list };
+        queue.submit(lists);
+        queue.present(swapchain);
     }
 } // namespace
 
@@ -118,24 +155,67 @@ TEST_CASE("a swapchain for an unsupported window system returns Unsupported and 
 TEST_CASE("each color space is created with its format", "[contract]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB }).has_value());
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1), .format = Format::RGBA16Float, .colorSpace = ColorSpace::ExtendedLinear })
-              .has_value());
-    CHECK(
-        device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2), .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10 }).has_value()
+    const Result<Swapchain> srgb = device.createSwapchain(
+        { .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB, .imageCount = 2, .maxLatency = 1 }
+    );
+    CHECK(srgb.has_value());
+
+    // Chapter 11 allows creation to fail when the requested color space is unavailable for the surface.
+    const auto checkSurfaceColorSpace = [&device](const SwapchainDesc& desc, std::string_view colorSpaceName) {
+        const Result<Swapchain> created = device.createSwapchain(desc);
+        if (!created.has_value())
+        {
+            CAPTURE(colorSpaceName);
+            INFO(created.error().message);
+            CHECK(test::colorSpaceMayBeRefused(device, desc.nativeSurface, desc.format, desc.colorSpace));
+            CHECK(created.error().category == ErrorCategory::Unsupported);
+            CHECK(created.error().message.contains(colorSpaceName));
+        }
+    };
+    checkSurfaceColorSpace(
+        { .nativeSurface = test::surface(1), .format = Format::RGBA16Float, .colorSpace = ColorSpace::ExtendedLinear, .imageCount = 2, .maxLatency = 1 },
+        "ExtendedLinear"
+    );
+    checkSurfaceColorSpace(
+        { .nativeSurface = test::surface(2), .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10, .imageCount = 2, .maxLatency = 1 }, "HDR10"
     );
     destroyDevice(device);
 }
 
-TEST_CASE("every image count and present mode is accepted", "[contract]")
+TEST_CASE("every image count and available present mode is accepted", "[contract]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
-    CHECK(
-        device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .mode = PresentMode::Mailbox, .maxLatency = 1 }).has_value()
-    );
-    CHECK(
-        device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1), .imageCount = 3, .mode = PresentMode::Immediate, .maxLatency = 3 }).has_value()
-    );
+    struct Mode
+    {
+        PresentMode mode;
+        std::string_view name;
+    };
+    constexpr std::array modes{ Mode{ PresentMode::Fifo, "Fifo" }, Mode{ PresentMode::Mailbox, "Mailbox" }, Mode{ PresentMode::Immediate, "Immediate" } };
+    uint32_t surface = 0;
+    for (const uint32_t imageCount : { 2u, 3u })
+    {
+        for (const auto& [mode, name] : modes)
+        {
+            CAPTURE(imageCount, name);
+            void* window = test::surface(surface++);
+            const Result<Swapchain> created =
+                device.createSwapchain({ .nativeSurface = window, .imageCount = imageCount, .mode = mode, .maxLatency = imageCount == 2 ? 1u : imageCount });
+            if (!created)
+            {
+                INFO(created.error().message);
+                CHECK(created.error().category == ErrorCategory::Unsupported);
+                if (created.error().message.contains("exceeds the surface's maxImageCount"))
+                {
+                    CHECK(test::imageCountMayBeRefused(device, window, imageCount));
+                }
+                else
+                {
+                    CHECK(test::presentModeMayBeRefused(device, window, mode));
+                    CHECK(created.error().message.contains(name));
+                }
+            }
+        }
+    }
     destroyDevice(device);
 }
 
@@ -197,13 +277,14 @@ TEST_CASE("each HDR color space presents frame after frame", "[contract]")
     for (const HdrPair& pair : kHdrPairs)
     {
         INFO(pair.formatName << " / " << pair.colorSpaceName);
+        void* window = test::surface(pair.surfaceIndex);
         const Result<Swapchain> created = device.createSwapchain(
-            SwapchainDesc{ .nativeSurface = test::surface(pair.surfaceIndex), .format = pair.format, .colorSpace = pair.colorSpace, .label = "test.swapchain" }
+            { .nativeSurface = window, .format = pair.format, .colorSpace = pair.colorSpace, .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" }
         );
         if (!created.has_value())
         {
             const Error& error = created.error();
-            if (!test::colorSpaceMayBeRefused())
+            if (!test::colorSpaceMayBeRefused(device, window, pair.format, pair.colorSpace))
             {
                 destroyDevice(device);
                 FAIL(error.message);
@@ -259,12 +340,219 @@ TEST_CASE("resize outside a frame lets the next acquire and present proceed", "[
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
-    presentFrame(device, swapchain);
-    swapchain.resize({ 640, 480 });
-    presentFrame(device, swapchain);
-    swapchain.resize({ 1, 1 });
+    const Extent2D extent = presentFrame(device, swapchain);
+    swapchain.resize(extent);
     presentFrame(device, swapchain);
     destroyDevice(device);
+}
+
+TEST_CASE("a swapchain resized to an extent other than its window's presents or has no images until resized back", "[contract]")
+{
+    Device device = *createDevice({ .pipelineCacheData = false });
+    Swapchain swapchain = makeSwapchain(device);
+    const Extent2D window = presentFrame(device, swapchain);
+    const Extent2D resized{ std::max(1u, window.width * 3 / 4), std::max(1u, window.height * 3 / 4) };
+    REQUIRE((resized.width != window.width || resized.height != window.height));
+    const bool mayBeRefused = test::resizeExtentMayBeRefused(device, swapchain, resized);
+    swapchain.resize(resized);
+    if (mayBeRefused)
+    {
+        device.beginFrame();
+        REQUIRE(swapchain.acquire() == Texture{});
+        device.endFrame();
+    }
+    else
+    {
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            const Extent2D image = presentFrame(device, swapchain);
+            CHECK(image.width == resized.width);
+            CHECK(image.height == resized.height);
+        }
+    }
+    swapchain.resize(window);
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        const Extent2D recovered = presentFrame(device, swapchain);
+        CHECK(recovered.width == window.width);
+        CHECK(recovered.height == window.height);
+    }
+    device.destroy(swapchain);
+    destroyDevice(device);
+}
+
+TEST_CASE("a resize past the texture limit acquires null immediately and recovers", "[contract]")
+{
+    void* surface = test::surface(0);
+    DeviceDesc desc{ .pipelineCacheData = false };
+#ifndef NDEBUG
+    desc.validation = true;
+#endif
+    const Result<Device> createdDevice = createDevice(desc);
+    REQUIRE(createdDevice.has_value());
+    Device device = *createdDevice;
+    const Result<Swapchain> createdSwapchain = device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .label = "test.swapchain" });
+    if (!createdSwapchain.has_value())
+    {
+        destroyDevice(device);
+        FAIL(createdSwapchain.error().message);
+    }
+    Swapchain swapchain = *createdSwapchain;
+    const uint32_t limit = device.capabilities().limits.maxTextureDimension2D;
+
+    Extent2D startExtent;
+    bool baselineAcquired = false;
+    for (int frame = 0; frame < 3 && !baselineAcquired; ++frame)
+    {
+        device.beginFrame();
+        const Texture image = swapchain.acquire();
+        if (image.bits != 0)
+        {
+            startExtent = test::swapchainImageExtent(device, image);
+            clearAndPresentImage(device, swapchain, image);
+            baselineAcquired = true;
+        }
+        device.endFrame();
+    }
+
+    if (baselineAcquired)
+    {
+        const uint32_t recoveryWidth = startExtent.width > 16 ? startExtent.width - 16 : startExtent.width + 16;
+        const uint32_t recoveryHeight = startExtent.height > 16 ? startExtent.height - 16 : startExtent.height + 16;
+        struct ResizeExtents
+        {
+            Extent2D oversized;
+            Extent2D recovery;
+        };
+        const std::array resizeExtents{
+            ResizeExtents{ { limit + 1, startExtent.height }, { recoveryWidth, startExtent.height } },
+            ResizeExtents{ { startExtent.width, limit + 1 }, { startExtent.width, recoveryHeight } },
+        };
+        for (const auto& [oversizedExtent, recoveryExtent] : resizeExtents)
+        {
+            INFO("Oversized extent " << oversizedExtent.width << " x " << oversizedExtent.height);
+            const auto nativeBefore = test::nativeSwapchainExtent(swapchain);
+            const uint64_t hostCallsBeforeResize = device.counters().nativeHostCalls;
+            swapchain.resize(oversizedExtent);
+            CHECK(device.counters().nativeHostCalls == hostCallsBeforeResize);
+            const auto nativeAfter = test::nativeSwapchainExtent(swapchain);
+            CHECK(nativeAfter.has_value() == nativeBefore.has_value());
+            if (nativeBefore && nativeAfter)
+            {
+                CHECK(nativeAfter->width == nativeBefore->width);
+                CHECK(nativeAfter->height == nativeBefore->height);
+            }
+
+            device.beginFrame();
+            const uint64_t hostCallsBeforeAcquire = device.counters().nativeHostCalls;
+            const auto start = std::chrono::steady_clock::now();
+            const Texture oversized = swapchain.acquire();
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            CHECK(oversized.bits == 0);
+            CHECK(elapsed < std::chrono::milliseconds(250));
+            CHECK(device.counters().nativeHostCalls == hostCallsBeforeAcquire);
+            if (oversized.bits != 0)
+            {
+                clearAndPresentImage(device, swapchain, oversized);
+            }
+            device.endFrame();
+
+            swapchain.resize(recoveryExtent);
+            const auto nativeRecovered = test::nativeSwapchainExtent(swapchain);
+            CHECK(nativeRecovered.has_value() == nativeBefore.has_value());
+            if (nativeRecovered)
+            {
+                CHECK(nativeRecovered->width == recoveryExtent.width);
+                CHECK(nativeRecovered->height == recoveryExtent.height);
+            }
+            int recoveryPresents = 0;
+            for (int frame = 0; frame < 10 && recoveryPresents < 3; ++frame)
+            {
+                INFO("Recovery frame " << frame + 1);
+                device.beginFrame();
+                const Texture image = swapchain.acquire();
+                if (image.bits != 0)
+                {
+                    const Extent2D extent = test::swapchainImageExtent(device, image);
+                    CHECK(extent.width == recoveryExtent.width);
+                    CHECK(extent.height == recoveryExtent.height);
+                    clearAndPresentImage(device, swapchain, image);
+                    if (extent.width == recoveryExtent.width && extent.height == recoveryExtent.height)
+                    {
+                        ++recoveryPresents;
+                    }
+                }
+                device.endFrame();
+            }
+            INFO("Expected three presents at " << recoveryExtent.width << " x " << recoveryExtent.height << " within ten recovery frames");
+            CHECK(recoveryPresents == 3);
+        }
+
+        const Extent2D maxExtent{ limit, 64 };
+        clearWarnings();
+        setMessageCallback(collectWarning, nullptr);
+        swapchain.resize(maxExtent);
+        setMessageCallback(nullptr, nullptr);
+        bool presentedAtLimit = false;
+        bool allAcquiresNull = true;
+        for (int frame = 0; frame < 10 && !presentedAtLimit; ++frame)
+        {
+            device.beginFrame();
+            const Texture image = swapchain.acquire();
+            if (image.bits != 0)
+            {
+                allAcquiresNull = false;
+                const Extent2D extent = test::swapchainImageExtent(device, image);
+                CHECK(extent.width == maxExtent.width);
+                CHECK(extent.height == maxExtent.height);
+                clearAndPresentImage(device, swapchain, image);
+                presentedAtLimit = extent.width == maxExtent.width && extent.height == maxExtent.height;
+            }
+            device.endFrame();
+        }
+        {
+            const std::string refusalPrefix = std::format("Swapchain::resize of \"test.swapchain\" to {} x {}: ", maxExtent.width, maxExtent.height);
+            const std::lock_guard lock(g_warningsMutex);
+            const bool refusedAtLimit =
+                std::ranges::any_of(g_warnings, [&refusalPrefix](std::string_view warning) { return warning.starts_with(refusalPrefix); });
+            INFO("Resize at the texture limit presented at the requested extent = " << presentedAtLimit << ", reported a refusal = " << refusedAtLimit);
+            INFO("All acquires were null = " << allAcquiresNull);
+            CHECK((presentedAtLimit || (refusedAtLimit && allAcquiresNull)));
+            CHECK((!refusedAtLimit || allAcquiresNull));
+        }
+
+        swapchain.resize(startExtent);
+        bool restored = false;
+        for (int frame = 0; frame < 10 && !restored; ++frame)
+        {
+            INFO("Recovery frame " << frame + 1);
+            device.beginFrame();
+            const Texture image = swapchain.acquire();
+            if (image.bits != 0)
+            {
+                const Extent2D extent = test::swapchainImageExtent(device, image);
+                CHECK(extent.width == startExtent.width);
+                CHECK(extent.height == startExtent.height);
+                clearAndPresentImage(device, swapchain, image);
+                restored = extent.width == startExtent.width && extent.height == startExtent.height;
+            }
+            device.endFrame();
+        }
+        INFO("Expected a present at " << startExtent.width << " x " << startExtent.height << " within ten recovery frames");
+        CHECK(restored);
+    }
+
+    clearWarnings();
+    setMessageCallback(collectWarning, nullptr);
+    device.destroy(swapchain);
+    destroyDevice(device);
+    setMessageCallback(nullptr, nullptr);
+    const std::lock_guard lock(g_warningsMutex);
+    CHECK(g_warnings.empty());
+    if (!baselineAcquired)
+    {
+        FAIL("No swapchain image was acquired in three baseline frames");
+    }
 }
 
 TEST_CASE("a destroyed swapchain's surface takes a new swapchain", "[contract]")
@@ -324,8 +612,15 @@ TEST_CASE("destroyDevice warns of a live swapchain once, not again for its acqui
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    g_warnings.clear();
+    clearWarnings();
     setMessageCallback(collectWarning, nullptr);
+    const struct ResetCallback
+    {
+        ~ResetCallback()
+        {
+            setMessageCallback(nullptr, nullptr);
+        }
+    } resetCallback;
     Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
@@ -333,6 +628,7 @@ TEST_CASE("destroyDevice warns of a live swapchain once, not again for its acqui
     device.endFrame();
     destroyDevice(device);
     setMessageCallback(nullptr, nullptr);
+    const std::lock_guard lock(g_warningsMutex);
     CHECK(g_warnings.size() == 1);
 #endif
 }

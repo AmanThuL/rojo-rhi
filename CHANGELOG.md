@@ -1,5 +1,107 @@
 # Changelog
 
+## 1.2.1 (2026-12-09)
+
+- `ROJORHI_VERSION_*` is 1.2.1. The public headers gain no entries, and `ROJORHI_SHADER_ABI_VERSION`
+  stays 3, as in 1.2.0: no binding or built-in value changed, so no consumer packages a shader
+  library again for the ABI. The pins of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK
+  (1.619.6) have not moved.
+- The Vulkan backend is published. It implements every entry of the interface, and refuses with
+  `Unsupported` only what the reference lets it refuse. It is conformant (T1) on one GPU, an NVIDIA
+  GeForce RTX 3080 Ti on driver 621.14 under Windows 11, presenting to Win32 windows, with other
+  vendors, Linux and the other window systems unverified: T1 ran in Debug under the Khronos
+  validation layer, in Release, and in Debug under synchronization validation, 237 cases in each
+  run, 207 pass, 30 skip, 0 fail, with no validation message in either Debug run. The device reports
+  absent, and the suite skips, placement sparse resources, the upscalers, conservative rasterization
+  and some format capabilities, each refused with `Unsupported` as the reference allows. The Windows
+  default backend stays `null`, so `--rojorhi_backend=vulkan` selects it; under Linux `createDevice`
+  refuses, since the floor is Windows 11 x64.
+- Not on Vulkan: a mesh stage under a task stage that reads `drawId()`. `Device::createPipeline`
+  returns `Unsupported` for it and names the portable form: the task entry calls `drawId()` and
+  passes the value in its payload ([chapter 05](docs/spec/05-shader-abi-part3.md)). The rule is
+  Vulkan's own; a mesh stage with no task stage is unaffected.
+- Vulkan presents to Win32 windows through `Device::createSwapchain`, `Swapchain::resize` and
+  `acquire`, `Queue::present` and destroying a swapchain. Presentation runs on the graphics queue,
+  and frames are paced by present waits. A device whose graphics family has a single queue refuses
+  presentation with `Unsupported`.
+- T1 of the other backends, at the freeze tree: Metal 4 on an Apple M4 Pro under
+  `MTL_DEBUG_LAYER=1`, in Debug and Release, 226 of 237 conformance cases pass, 11 skip, 0 fail;
+  D3D12 on the RTX 3080 Ti in Debug under GPU-based validation and in Release, 226 pass, 11 skip, 0
+  fail in each build. The release commit differs from the freeze tree at the measured paths by its
+  version number alone, and conformance ran again at the release commit in Debug on each backend
+  (release guide).
+- Fixed: a swapchain resize past `Limits::maxTextureDimension2D` no longer ends the process on
+  D3D12, and no longer makes each `Swapchain::acquire` wait a second on Metal 4. The resize is not
+  taken: the swapchain is left with no images, with no native call and no wait, and `acquire`
+  returns a null `Texture` at once until a resize back within the limit. This was 1.2.0's second
+  known issue.
+- Fixed: acquiring a swapchain image no longer counts a GPU allocation. `gpuAllocations` counts the
+  native memory objects the library creates, and the window system creates a swapchain's images.
+- Fixed: the two `Unsupported` refusals of an upscaler's creation and the refusal to begin a capture
+  now name the object's label, as chapter 01 says every error's message does.
+- Corrected: the README published with 1.1.0 and 1.2.0 stated Metal 4's sixth round's results, where
+  the performance page carried the seventh's. Its Metal 4 row now links the performance page and
+  states no figure or verdict, so the two cannot disagree.
+- Known issue, carried from 1.2.0: on D3D12 a Compute-queue barrier on an acquired swapchain image
+  may run before the image is released for rendering. A program that records its swapchain-image
+  barriers on Graphics lists is not affected. Workaround: render to the image in a render pass on a
+  Graphics list first, and order the Compute submission after that submission with a fence.
+- Known issue, new: on Vulkan each command list carries GPU time that hand-written code does not.
+  The backend ends every list with a memory barrier to the host, so that GPU writes to `Readback`
+  memory are visible to the CPU once a fence the submission signals is observed, as [chapter
+  10](docs/spec/10-queues-and-frames.md) promises. The interface cannot know which list wrote such
+  memory, so the backend pays in every list what native code pays once. In Vulkan's first overhead
+  round the composed frame's GPU time read 2.17% (about 18.7 µs) above native code on the test GPU,
+  against a 1% budget; in an untimed build without the barrier it read 0.34% above. It is tracked
+  for a future release.
+- Performance: [`docs/performance.md`](docs/performance.md) carries Metal 4's round for 1.2 and
+  Vulkan's first round, each at the freeze tree, and D3D12's fifth, measured at 1.2.0. 1.2.1 carries
+  no D3D12 round: no change in 1.2.1 reaches code a D3D12 round times in a Release build. The
+  backend's one changed file is the swapchain's, which the rounds do not use, and the shared code's
+  other changes are the swapchain's, Debug-only checks and the text of refusals.
+- Metal 4, the round 1.2.0 did not carry, at the freeze tree on an Apple M4 Pro under macOS 27.2.1,
+  in two sessions. The round ran clean, and nothing in it shows 1.2.1's code slower than 1.1.0's.
+  One miss was not predicted: a render pass's fixed cost per command list, timed as a batch of 64
+  lists, reads 193 and 104 ns above native code against a budget of 10. Its cause is not known. In
+  one of the two sessions it meets its budget when RojoRHI is timed first and misses when native
+  code is, so the reading rests on the order of the two as well as on the subtraction. It is the
+  first Metal round in which that cost could be judged. 1.2.1 is published with it stated, by the
+  owner's decision (ADR 0042), and it is tracked for a
+  future release. The composed frame makes 146 heap allocations a frame on the threads the harness
+  owns, against native code's 145, the predicted count: the wait on the queue's carry fence;
+  RojoRHI's own are 0. The composed frame's GPU time is 0.57% below native code, and native calls
+  and pipelines meet their budgets.
+- Metal 4, fixed costs: those of a draw with a root block, an indexed draw, a pipeline switch and
+  draw, a dispatch with a root block, a dispatch and a global barrier, and a counted indirect draw
+  each read over budget against native code in at least one session, and none reads above the
+  control, an earlier round's build of RojoRHI rebuilt and timed in the same session; that is not
+  counted as meeting the budget. A 256-byte buffer copy's fixed cost is not settled: it misses by
+  7.02 ns in one session and is not above the control in the other. Every cost per operation meets
+  its budget in both sessions, a render pass's against its own native cost (15.43 and 63.94 ns
+  against 157.88 and 155.81).
+- Vulkan, its first round, with an Intel Core i9-14900K under Windows 11 build 26300 on the RTX 3080
+  Ti, in two sessions: its budgets are missed, two of them as the round's registration predicted. A
+  backend's first round holds no release for CPU time (ADR
+  0059); each CPU miss
+  is reported with what it costs a frame and is judged again from the next round. Predicted: the
+  composed frame's GPU time, 2.17% [2.10%, 2.20%] above native code against a 1% budget and a
+  predicted at most 4.3%, from the barrier to the host that ends every list; and a render pass's
+  15.016 native calls against a budget of 15, in both sessions, from the timestamp query pools'
+  reset and readback (native code makes 8).
+- Vulkan, CPU time per operation, missed and not predicted (ns above native code against the budget,
+  in the two sessions; with what it adds to one composed frame): a render pass, 327.97 and 329.25
+  against 35, about 2.9 µs; a pipeline switch and draw, 81.64 and 80.72 against 10, about 0.43 µs; a
+  counted indirect draw, 5.97 against 5 in one session and within budget in the other, about 4 ns.
+  Together about 3.4 µs of CPU time a frame. Each is tracked for a future release. An indexed draw's
+  and a 256-byte upload's cost per operation are within budget in both sessions, but the sessions
+  lie further apart than the registered spread, so the round calls neither a pass.
+- Vulkan met: every fixed cost per command list, in both sessions; the cost per operation of a draw
+  with a root block, a dispatch with a root block, a dispatch and a global barrier, and a 256-byte
+  buffer copy; zero allocations in every frame, RojoRHI's own included; no pipeline created after
+  warm-up; and the submission, judged at 100 a list. The fixed costs' two sessions lie further apart
+  than the registered spread in 8 of 9 workloads, which the round does not explain, and a 256-byte
+  buffer copy's passes in one session on an interval that includes zero.
+
 ## 1.2.0 (2026-12-06)
 
 - `ROJORHI_VERSION_*` is 1.2.0. `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.1.0: no binding or

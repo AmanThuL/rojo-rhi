@@ -27,7 +27,7 @@ namespace rojoRHI::core {
     struct DeviceCounts
     {
         std::atomic<uint64_t> nativeCreateCalls = 0; // Native objects created or released: pool records, swapchains, releases.
-        std::atomic<uint64_t> gpuAllocations = 0;    // Buffers, textures (swapchain images included), heaps; arena pages are buffers.
+        std::atomic<uint64_t> gpuAllocations = 0;    // Buffers, textures and heaps. Arena pages are buffers. Swapchain images are not counted.
         std::atomic<uint64_t> pipelinesCreated = 0;
         std::atomic<uint64_t> pipelineCacheHits = 0; // Pipelines created that the backend's pipeline cache served; never on Null.
         std::atomic<uint64_t> deferredRetired = 0;

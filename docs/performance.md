@@ -22,49 +22,28 @@ until the project's owner decides, and is published here with what is known of i
 This page holds the latest judged round of each backend, with every budget it missed.
 
 
-## Metal 4: round 7, at 1.1.0's tree
+## Metal 4: round 9, at 1.2.1's tree
 
-Metal 4 was last measured at the tree v1.1.0 was cut from, in the round below; 1.2.0 carries no
-Metal 4 round. Its round for 1.2 stopped on 2026-12-05 at the test machine's own check, before
-anything of the release was timed: the check, extended for this round, compared its readings with
-references taken from a run of a different composition, and it needs a new form before the round
-can run. Two changes since 1.1.0 reach code a Metal 4 command list runs in a timed span, both
-in the first allocation from a list's frame-data page: frame data aligned by its offset from the
-page's start, and a check that refuses padding that would end an upload beyond its address's reach
-(the alignment fix of 1.2.0). Their cost is not measured. Metal 4's round for 1.2 is planned for a
-patch release, at that patch's tree.
-
-Measured on 2026-11-30 on an Apple M4 Pro under macOS 27.2.1 (26B131), at the tree v1.1.0 was cut
-from, in two sessions. The seven fixed-cost misses below were not predicted before the round was
-timed. Round 6's own binary, timed in turn with this round's on the same boot, read the same costs
-(the table below), so the round shows no change in them from round 6's code to 1.1's. What changed
-is the state of the test machine, by a mechanism not yet found, and round 6's lower readings of
-2026-11-19 are not claimed for this machine today. The allocation miss was predicted.
+Measured on 2026-12-08 on an Apple M4 Pro under macOS 27.2.1 (26B131), at v1.2.1's freeze tree,
+which the release differs from in measured code by its version number alone, in two sessions; 1.2.0
+carried no Metal 4 round. Since 2026-11-30 this machine reads a command list's fixed cost higher
+than it did when round 6 was judged on 2026-11-19, in round 6's own binary too, by a mechanism not
+yet found. So this round times round 6's build again in the check that opens each session, as a
+control. A fixed cost that misses its budget against native code in a session where the control
+misses it too is read against the control: "not above the control" says the rule sees nothing the
+release adds to that build's cost, and it is not counted as meeting the budget. Nothing in the round
+shows 1.2.1's code slower than 1.1.0's. One miss was not predicted, a render pass's fixed cost per
+command list, and 1.2.1 is published with it stated and its cause unknown, by the owner's decision.
+The allocation miss was predicted.
 
 | Budget | Result | Measured |
 |---|---|---|
-| CPU, per operation | met | every workload in both sessions, at most 8.55 ns above native; a render pass, judged at each batch size, meets at 100, 1,000 and 10,000 a list |
-| CPU, fixed cost per command list | **missed** in 7 of 8 workloads, not predicted | ns above native in the two sessions against the budgets of each: a draw with a root block, 241.9 and 242.5 against 212.6 and 212.1; an indexed draw, 231.3 and 271.8 against 212.0 and 210.0; a pipeline switch and draw, 304.5 and 292.9 against 211.7 and 209.6; a dispatch with a root block, 126.1 and 164.4 against 101.5; a dispatch and a global barrier, 236.6 and 247.7 against 126.1 and 123.0; a 256-byte buffer copy, 123.1 and 123.0 against 117.2 and 116.1; a counted indirect draw, 565.8 and 445.1 against 300.2 and 300.6. A composed frame pays about 719 ns of CPU for the three of these workloads it uses. A 256-byte upload, timed as a batch of 64 lists, passes: 24.1 and 25.0 ns against 17.5 and 17.4, its interval including zero |
-| GPU time, composed frame | met | 2,113.45 µs against 2,125.00 µs, −0.48% |
-| Heap allocations per frame | **missed** in 1 configuration, as predicted | counted on the thread that records and submits: the composed frame, 146 against 145. The cause is the wait on the queue's carry fence in a compute encoder that dispatches, one call and one allocation, which the backend keeps because the fence saves GPU time. Equal to native in every other configuration |
-| Native calls | met | within the limit in every workload |
-| Pipelines and native objects after warm-up | met | none in any workload |
-
-Round 6's binary against this round's, in turn on one boot, as the fixed cost per command list in
-ns above native; it judges nothing:
-
-| Workload | Round 6's binary, 2026-11-30 | This round's binary, 2026-11-30 | Round 6, judged 2026-11-19 |
-|---|---:|---:|---:|
-| A draw with a root block | 249 | 227 | 82 |
-| An indexed draw | 258 | 262 | 81 |
-| A pipeline switch and draw | 292 | 312 | 82 |
-| A dispatch with a root block | 198 | 146 | 20 |
-| A dispatch and a global barrier | 237 | 227 | 91 |
-| A 256-byte buffer copy | 108 | 92 | −53 |
-| A counted indirect draw | 490 | 471 | 135 |
-
-Medians of 20 processes an arm on one boot, each binary's two runs averaged; it judges nothing.
-RojoRHI's side of a list rose by about 150 ns in both binaries, and native code's did not.
+| CPU, per operation | met | every workload in both sessions: at most 9.29 ns above native (a counted indirect draw's cost per draw, against a budget of 18.64), apart from a render pass, whose budget follows its native cost: 15.43 and 63.94 against 157.88 and 155.81. Judged at each batch size, a render pass meets at 100, 1,000 and 10,000 a list in both sessions |
+| CPU, fixed cost per command list | **missed** in 1 of 9 workloads, not predicted; 6 not above the control and 1 not settled, none of them counted as met | not predicted: a render pass, timed as a batch of 64 lists, 193 and 104 ns above native in the two sessions against a budget of 10. This is the first round in which the rule can judge that row, so no bound was registered for it, and its cause is not known; the batch's own time is within 1% of the round before. Over budget against native in at least one session and not above the control in either, as ns above native against the budget, session by session: a draw with a root block, 243 and 201 against 213 and 211; an indexed draw, 282 and 159 against 214 and 216; a pipeline switch and draw, 270 and 210 against 216 and 213; a dispatch with a root block, 167 and 73 against 103; a dispatch and a global barrier, 206 and 205 against 128; a counted indirect draw, 346 and 451 against 304 and 302, for which a composed frame pays about 298 ns of CPU. Not settled: a 256-byte buffer copy, 93 against 117 in the first session, within its budget and not above the control, and 122 against 115 in the second, over by 7 ns, a difference the rule does not resolve. A 256-byte upload, timed as a batch of 64 lists, meets: 56 and 56 against 18 and 17, its interval including zero |
+| GPU time, composed frame | met | 2,119.42 µs against 2,130.71 µs; the paired difference is −12,240 ns [−12,896, −8,865], −0.57% |
+| Heap allocations per frame | **missed** in 1 configuration, as predicted | counted on the threads that record and submit: the composed frame, 146 against 145. The cause is the wait on the queue's carry fence in a compute encoder that dispatches, one call and one allocation, which the backend keeps because the fence saves GPU time. RojoRHI's own allocations are 0 in every frame |
+| Native calls | met | within the limit in every judged workload: equal to native in all but a render pass, 13 against 12 with a limit of 19 |
+| Pipelines and native objects after warm-up | met | none in any configuration |
 
 ## Direct3D 12: round 5
 
@@ -101,4 +80,35 @@ descriptor fetch, the cost the reference states for an `Addr` load on D3D12, not
 size. The last three read the same in 1.1.0's round, to within one step of the timer, and 1.1.0's
 page did not give them. They are tracked for a future release.
 
-Work on the CPU cost of both backends continues, and each backend's next round replaces its table.
+## Vulkan: round 1
+
+The Vulkan backend passes the conformance suite on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver
+621.14; other vendors' GPUs and Linux are not tested. Its overhead budgets are not yet met. This was
+its first round. A first round registers no predicted bound for CPU cost, so its CPU misses are
+stated here with their cost in a composed frame and hold no release.
+
+Measured on 2026-12-09 on the same machine as the Direct3D 12 round: an Intel Core i9-14900K under
+Windows 11 build 26300 with the NVIDIA GeForce RTX 3080 Ti, driver 621.14, at v1.2.1's freeze tree,
+against native Vulkan code written by hand for each workload. Each timed process ran on one logical
+CPU with the processor's clock capped at 5,200 MHz and the GPU's core and memory clocks locked at
+1,920 and 9,501 MHz. Every cost judged at one batch size was timed in two sessions and read in both,
+and in some rows the two sessions lie further apart than the round's rule allows it to call settled.
+
+| Budget | Result | Measured |
+|---|---|---|
+| CPU, per operation | **missed** in 3 of 9 workloads, none predicted, because a first round registers no bound | a render pass: 327.97 and 329.25 ns above native in the two sessions against a budget of 35.00, about 2.9 µs of CPU in a composed frame; a pipeline switch and draw: 81.64 and 80.72 against 10.00, about 430 ns a frame; a counted indirect draw's cost per draw: 5.97 and 4.83 against 5.00, over its budget in the first session only, about 4 ns a frame. Together the three cost about 3.4 µs of CPU in a composed frame. Two costs are not settled, each within its budget in both sessions with the sessions further apart than its spread: an indexed draw, 5.28 and 7.28 against 15.00, and a 256-byte upload, 3.75 and 4.33 against 5.00. Every other workload meets in both sessions, within its spread. The submission meets, judged at 100 a list by its per-call floor: 332.5 and 208.2 ns against 660.4 and 661.4 |
+| CPU, fixed cost per command list | met | in every workload in both sessions. RojoRHI reads below native in 8 of 9 workloads in the first session and in all 9 in the second, by as much as 5,308 ns, and in 8 of 9 workloads the two sessions lie further apart than the 351 ns the round allows, up to 5,131 ns apart; a 256-byte buffer copy reads 1,043 ns above native in the first session against a budget of 118, and meets because its interval, from −649 to 1,477 ns, includes zero. The distance between the sessions is not explained |
+| GPU time, composed frame | **missed**, as predicted | +18,674 ns [18,022, 18,892] above native's 858,696 ns, +2.17% against a budget of 1% (predicted at most 4.3%), read in one session. RojoRHI ends every command list with a barrier that makes the GPU's writes to readback memory visible to the CPU once the list's fence is seen, and native code barriers only before what it reads; how the driver spends that time is not established |
+| Heap allocations per frame | met | counted as C++ `operator new` calls: 0 against 0 in every judged configuration; RojoRHI's own allocations are 0 in every frame |
+| Native calls | **missed** in 1 workload, as predicted | a render pass: 15.016 per repetition against native's 8 and a limit of 15 (predicted at most 15.016), from the query pools a list makes for its timed passes, each costing one reset and one readback a frame. Every other workload is within its limit |
+| Pipelines and native objects after warm-up | met | none created in any configuration |
+
+GPU figures outside the composed frame are reported, not judged, and each is read in one session. At
+the largest batch size of each workload they read within +0.3% of native, except a render pass at
+10,000 a list, +0.72%, about 130 µs, and the submission at 100 a list, +2.98%. The kernel
+workloads read between −4.60% and +15.28%. At one list the differences are 1.7 to 5.4 µs, which are
+large against a span of a few microseconds. A 256-byte upload has no GPU span in native code, and
+reads 2.7 to 3.0 µs in RojoRHI's.
+
+Work on the CPU cost of all three backends continues, and each backend's next round replaces its
+table.

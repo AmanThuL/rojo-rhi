@@ -121,9 +121,14 @@ TEST_CASE("a kind missing from a shorter list is an error and a listed one still
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().upscalers = kShortList;
-    const Result<Upscaler> missing = device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::MetalFX, .input = { 8, 8 }, .output = { 8, 8 } });
-    REQUIRE_FALSE(missing.has_value());
-    CHECK(missing.error().category == ErrorCategory::Unsupported);
+    for (const char* label : { "core.upscaler.first", "core.upscaler.second" })
+    {
+        const Result<Upscaler> missing =
+            device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::MetalFX, .input = { 8, 8 }, .output = { 8, 8 }, .label = label });
+        REQUIRE_FALSE(missing.has_value());
+        CHECK(missing.error().category == ErrorCategory::Unsupported);
+        CHECK(missing.error().message.contains(label));
+    }
     CHECK(core::coreOf(device).pool<Upscaler>().liveCount() == 0);
     CHECK(device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::XeSS, .input = { 8, 8 }, .output = { 8, 8 } }).has_value());
     destroyDevice(device);
@@ -133,9 +138,13 @@ TEST_CASE("Auto on a device that lists no kind is an error", "[core]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
     core::coreOf(device).capabilities().upscalers = {};
-    const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
-    REQUIRE_FALSE(upscaler.has_value());
-    CHECK(upscaler.error().category == ErrorCategory::Unsupported);
+    for (const char* label : { "core.upscaler.first", "core.upscaler.second" })
+    {
+        const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 }, .label = label });
+        REQUIRE_FALSE(upscaler.has_value());
+        CHECK(upscaler.error().category == ErrorCategory::Unsupported);
+        CHECK(upscaler.error().message.contains(label));
+    }
     destroyDevice(device);
 }
 

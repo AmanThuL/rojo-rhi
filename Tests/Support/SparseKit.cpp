@@ -5,10 +5,20 @@
 
 #include "Support/SparseKit.h"
 
+#include <catch2/catch_test_macros.hpp>
+
 namespace rojoRHI::test {
     SparseKit::SparseKit()
     {
         device = *createDevice({ .pipelineCacheData = false });
+        const char* missing = !device.capabilities().placementSparse                  ? "the device reports no placement sparse resources"
+                              : !device.formatCapabilities(Format::RGBA8Unorm).sparse ? "the device reports no sparse RGBA8Unorm textures"
+                                                                                      : nullptr;
+        if (missing)
+        {
+            destroyDevice(device);
+            SKIP(missing);
+        }
         queue = device.queue(QueueType::Graphics);
         // A tile is 64 KiB on every backend that takes this path; the heap and buffer are sized in tiles through the shape.
         buffer =

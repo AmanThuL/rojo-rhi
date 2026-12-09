@@ -21,6 +21,7 @@ body:
       options:
         - Metal 4
         - D3D12
+        - Vulkan
         - Null
     validations:
       required: true

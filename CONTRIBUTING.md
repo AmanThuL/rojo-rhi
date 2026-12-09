@@ -9,7 +9,7 @@ the next release.
 Open an issue with the bug report form. It asks for:
 
 - **The version**: the release tag you build, such as `v1.0.0`.
-- **The backend and build mode**: Metal 4, D3D12 or Null, and Debug or Release.
+- **The backend and build mode**: Metal 4, D3D12, Vulkan or Null, and Debug or Release.
 - **The GPU and its driver**: the GPU model, and the driver version where the platform has one.
 - **The operating system** and its version.
 - **A minimal reproduction**: the smallest program, or the smallest change to one of the programs

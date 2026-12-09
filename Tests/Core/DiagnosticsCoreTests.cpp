@@ -434,6 +434,18 @@ TEST_CASE("a capture the hook refuses returns its error and starts nothing", "[c
     destroyDevice(device);
 }
 
+TEST_CASE("beginCapture names the device when the hook refuses", "[core]")
+{
+    Device device = *createDevice({ .label = "core.capture.device", .pipelineCacheData = false });
+    core::coreOf(device).setCaptureAvailable(captureRefused);
+    const Result<void> result = device.beginCapture("capture.trace");
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().category == ErrorCategory::Unsupported);
+    CHECK(result.error().message.contains("no capture tool"));
+    CHECK(result.error().message.contains("the device \"core.capture.device\""));
+    destroyDevice(device);
+}
+
 TEST_CASE("without a hook beginCapture is unsupported", "[core]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
