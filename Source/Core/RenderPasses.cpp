@@ -3,12 +3,11 @@
 /// @brief Implements the checks of the render pass, scope, pipeline binding and dynamic state rules.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/RenderPasses.h"
+#include "Core/Recording.h"
 
 #include "Base/Assert.h"
 #include "Core/Formats.h"
 #include "Core/Pipelines.h"
-#include "Core/Scopes.h"
 #include "Core/Textures.h"
 #include "Core/Tracker/References.h"
 #include "Core/Tracker/TrackerLog.h"
@@ -200,7 +199,7 @@ namespace rojoRHI::core {
         PassState& pass = list.pass;
         resetPass(pass);
         // The attachments' records feed the Debug-tier checks and the pass state they compare against; reading them takes
-        // the texture pool's lock, which Release recording never does (ADR 0041).
+        // the texture pool's lock, which Release recording never does.
         AttachmentSummary summary;
         for (const ColorAttachment& attachment : desc.colors)
         {
@@ -294,7 +293,7 @@ namespace rojoRHI::core {
         noteCommand(list);
 #ifndef NDEBUG
         // The record feeds the Debug-tier checks and the bound state they compare against; reading it takes the pipeline
-        // pool's lock, which Release recording never does (ADR 0041).
+        // pool's lock, which Release recording never does.
         const LookupResult<PipelineRecord> found = list.device->pool<Pipeline>().lookup(pipeline);
         ROJORHI_VU(found.status == LookupStatus::Ok, "VU-rojo-cmd-0020", "setPipeline was given handle {:#x}, which is not a live pipeline", pipeline.bits);
         const PipelineRecord& record = *found.record;

@@ -4,11 +4,11 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
+#include "Core/Recording.h"
 #include "Support/Backend.h"
-#include "VulkanAddr.h"
 #include "VulkanDevice.h"
-#include "VulkanLists.h"
+#include "VulkanRecording.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

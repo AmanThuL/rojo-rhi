@@ -7,7 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
 #include "D3D12Device.h"
-#include "D3D12Upscaler.h"
+#include "D3D12Presentation.h"
 #include "D3D12Xess.h"
 
 #include <catch2/catch_test_macros.hpp>

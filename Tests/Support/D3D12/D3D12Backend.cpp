@@ -7,7 +7,7 @@
 
 #include "Core/DeviceCore.h"
 #include "D3D12Device.h"
-#include "D3D12Textures.h"
+#include "D3D12Resources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

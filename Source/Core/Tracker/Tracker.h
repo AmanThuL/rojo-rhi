@@ -7,13 +7,9 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Tracker/Advice.h"
-#include "Core/Tracker/Aliasing.h"
-#include "Core/Tracker/ByteSegments.h"
-#include "Core/Tracker/Clocks.h"
-#include "Core/Tracker/FirstUse.h"
 #include "Core/Tracker/Hazards.h"
-#include "Core/Tracker/Tiles.h"
 #include "Core/Tracker/TrackerLog.h"
+#include "Core/Tracker/TrackerState.h"
 
 #include <array>
 #include <cstddef>

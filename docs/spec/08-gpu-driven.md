@@ -1,7 +1,7 @@
 # 08. GPU-driven rendering
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 GPU-driven work reads its arguments from GPU memory when it executes. A shader, usually a culling
 pass, writes argument records and optionally a draw count; a barrier orders those writes before the
@@ -32,8 +32,8 @@ Rules shared by every entry in this chapter:
   [command recording](07-command-recording.md); only the source of its arguments differs.
 
 On Metal 4 a lone record with a null count is a native indirect draw from record offset 4, with the
-record bound at `buffer(3)` for the shader's `drawId` and no kernel (ADR
-0028). Metal 4 has no multi-draw with a
+record bound at `buffer(3)` for the shader's `drawId` and no kernel.
+Metal 4 has no multi-draw with a
 GPU count, so for a count or a `maxCount` above 1 a backend kernel ahead of the render encoder
 encodes the records below `min(count, maxCount)` into an indirect command buffer, each command
 binding the reserved buffers and its own record, and writes the execution range the encoder runs it
@@ -209,7 +209,7 @@ the bound pipeline and root. Draws execute in record order.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawPrimitives` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; otherwise a backend kernel ahead of the render encoder encodes the records below `min(count, maxCount)` into an indirect command buffer, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the vertex and fragment stages, which `MTL4::RenderCommandEncoder::executeCommandsInBuffer` runs with the range the kernel wrote; recorded after the render encoder opened, it splits the pass, which resumes with `Load`; when `maxCount` is 1 with a count, the kernel writes one native record instead, with no instances when `count` is 0, for one indirect `drawPrimitives` with the caller's record bound at `buffer(3)` | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW` in the command signature; `count` as the count buffer; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawIndirect2KHR`, or `vkCmdDrawIndirectCount2KHR` with a count, from `VK_KHR_device_address_commands`, which the floor requires (ADR 0050); each takes its ranges by address with the storage-usage flag |
+| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawPrimitives` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; otherwise a backend kernel ahead of the render encoder encodes the records below `min(count, maxCount)` into an indirect command buffer, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the vertex and fragment stages, which `MTL4::RenderCommandEncoder::executeCommandsInBuffer` runs with the range the kernel wrote; recorded after the render encoder opened, it splits the pass, which resumes with `Load`; when `maxCount` is 1 with a count, the kernel writes one native record instead, with no instances when `count` is 0, for one indirect `drawPrimitives` with the caller's record bound at `buffer(3)` | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW` in the command signature; `count` as the count buffer; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawIndirect2KHR`, or `vkCmdDrawIndirectCount2KHR` with a count, from `VK_KHR_device_address_commands`, which the floor requires; each takes its ranges by address with the storage-usage flag |
 | Cost | costly: two native calls per draw ahead of the execute (none at `maxCount` 1 for consecutive draws of one kind with no frame data between them, whose writers share one dispatch of two to four calls), a compute encoder and a barrier per batch, a store and a load of every attachment per split, about 48 ns of GPU time per drawn record against 9.5 ns native and about 670 bytes of indirect-command-buffer memory per command before the commands bound their own buffers (spike 3); native when `maxCount` is 1 and `count` is null: the indirect draw, after one argument-table write when the record differs from the one bound | cheap: index→resource lookup for `args` and `count` | native |
 
 ### `CommandList::drawIndexedIndirect`

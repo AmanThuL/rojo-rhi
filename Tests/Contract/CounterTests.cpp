@@ -226,7 +226,7 @@ TEST_CASE("the counts of a list that is not yet submitted do not appear in the d
 
 TEST_CASE("a device without debugMarkers sends two native calls fewer for a scope and at least two for a render pass", "[contract]")
 {
-    // Each scope and pass of a device with debug markers pushes and pops a group, two native calls (ADR 0034); a backend may
+    // Each scope and pass of a device with debug markers pushes and pops a group, two native calls; a backend may
     // also label the pass's encoder after it, which only such a device does.
     const auto calls = [](bool markers, bool pass) {
         PassKit kit(QueueType::Graphics, false, false, markers);
@@ -252,7 +252,7 @@ TEST_CASE("a device without debugMarkers sends two native calls fewer for a scop
 
 TEST_CASE("a device created with enableCapture sends a scope's two marker calls, as one with debugMarkers does", "[contract][capture]")
 {
-    // enableCapture implies debug markers (ADR 0034), which the core decides for every backend. The case loads or arms a
+    // enableCapture implies debug markers, which the core decides for every backend. The case loads or arms a
     // capturer, PIX's on D3D12, whose messages every later device of the process reports, so it runs in the capture entry.
     const auto calls = [](DeviceDesc desc) {
         desc.pipelineCacheData = false;

@@ -7,7 +7,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Base/Assert.h"
-#include "Core/NativeTable.h"
+#include "Core/Records.h"
 
 #include <algorithm>
 #include <array>

@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -44,7 +44,7 @@ memory or a shader output first.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none: an `Addr` is a pointer, and under the descriptor heap an index needs no `NonUniform` decoration (VUID-RuntimeSpirv-None-10148, Vulkan 1.4.368; ADR 0051) |
+| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none: an `Addr` is a pointer, and under the descriptor heap an index needs no `NonUniform` decoration (VUID-RuntimeSpirv-None-10148, Vulkan 1.4.368) |
 | Cost | native | native: divergent fetches may serialize in hardware, as in native code | native |
 
 ## Addresses
@@ -62,9 +62,9 @@ is the heap index in `lo` and the 32-bit byte offset in `hi`
 every store's or atomic add's `index + 1`. DXC keeps the qualifier through that function return and
 the `uint2` pack and unpack, so `load`, texture and sampler fetches carry it from the helper, and
 drops it through the addition, so the store or atomic add marks its own index, which is correct for
-a uniform index too (ADR 0023).
+a uniform index too.
 `Tools/check_dxil.py` checks the DXIL handle flag of each fetch kind on hosted Windows CI. Spike 1
-of ADR 0014 measured the fetch as costly (the
+measured the fetch as costly (the
 result): a uniform base is 19%
 over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot data
 belongs in root fields and heap indices, and an `Addr` hop is for bulk and cold data.
@@ -130,7 +130,7 @@ uniform across the wave or marked with `rojoRHI::nonUniform`.
 ## Heap indices
 
 On Metal 4 a heap index reads an 8-byte resource ID from a hidden table the backend binds at a
-reserved slot: one extra load. Spike 2 of ADR 0014
+reserved slot: one extra load. Spike 2
 kept this documented table over the consecutive `base + i` IDs of a texture view pool, which skip
 the load but rest on undocumented ID arithmetic and a handle pun MSL does not define
 (spike 2). The interface would be the same

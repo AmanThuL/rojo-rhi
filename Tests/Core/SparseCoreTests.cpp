@@ -5,8 +5,8 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Core/Memory.h"
 #include "Core/Records.h"
-#include "Core/Sparse.h"
 #include "Support/Death.h"
 #include "Support/SparseKit.h"
 

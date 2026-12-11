@@ -8,7 +8,7 @@
 #include "Core/Pipelines.h"
 #include "Core/Records.h"
 #include "Metal4Device.h"
-#include "Metal4ShaderLibrary.h"
+#include "Metal4Pipelines.h"
 #include "ShaderList.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -163,7 +163,7 @@ TEST_CASE("a library stamped with another ABI version is ShaderAbiMismatch, even
 
 TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the base instance, is ShaderAbiMismatch", "[metal4]")
 {
-    // Version 3 moved the vertex stage's drawId to the bound record (ADR 0028); a library built against 2 would read the
+    // Version 3 moved the vertex stage's drawId to the bound record; a library built against 2 would read the
     // base instance, so it is refused rather than run.
     REQUIRE(kMetalLibrariesBuilt);
     REQUIRE(core::kShaderAbiVersion == 3);

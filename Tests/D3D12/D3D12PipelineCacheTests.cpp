@@ -4,8 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "D3D12PipelineKey.h"
-#include "D3D12ShaderLibrary.h"
+#include "D3D12Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
 

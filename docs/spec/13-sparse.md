@@ -1,7 +1,7 @@
 # 13. Sparse resources
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 A sparse resource reserves address space without backing memory. `BufferUsage::Sparse`
 ([memory and buffers](03-memory-and-buffers.md)) and `TextureUsage::Sparse`

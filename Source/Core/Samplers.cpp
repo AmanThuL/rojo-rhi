@@ -3,10 +3,10 @@
 /// @brief Implements the checks of the sampler rules of chapter 04.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/Samplers.h"
+#include "Core/Textures.h"
 
 #include "Base/Assert.h"
-#include "Core/Label.h"
+#include "Core/DeviceCore.h"
 
 #include <algorithm>
 #include <format>

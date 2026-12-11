@@ -8,8 +8,8 @@
 #include "Core/DeviceCore.h"
 #include "Core/SlotAllocator.h"
 #include "D3D12Common.h"
-#include "D3D12Descriptors.h"
 #include "D3D12Device.h"
+#include "D3D12Resources.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>

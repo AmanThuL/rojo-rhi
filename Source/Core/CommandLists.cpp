@@ -1,18 +1,17 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file CommandLists.cpp
-/// @brief Implements the recording state machine of a command list and the list rules of acquiring, ending and submitting.
+/// @brief Implements the recording state machine of a command list, the rules of acquiring, ending and submitting one, and the scopes it records.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/CommandLists.h"
+#include "Core/Recording.h"
 
 #include "Base/Assert.h"
-#include "Base/Log.h"
-#include "Core/Accesses.h"
-#include "Core/Label.h"
+#include "Core/DeviceCore.h"
 #include "Core/Tracker/References.h"
 
 #include <bit>
 #include <cstdlib>
+#include <cstring>
 #include <format>
 #include <utility>
 
@@ -135,7 +134,7 @@ namespace rojoRHI::core {
         {
 #ifndef NDEBUG
             // Only Debug-tier code reads the claiming frame (VU-rojo-buffer-0020 and the tracker's references), so a Release
-            // claim or adoption takes no buffer-pool lock to write it (ADR 0041).
+            // claim or adoption takes no buffer-pool lock to write it.
             core.pool<Buffer>().update(list.page.buffer, [&](BufferRecord& record) { record.arenaFrame = list.frame; });
 #endif
         }
@@ -207,5 +206,36 @@ namespace rojoRHI::core {
         }
         list.pageUsedBytes = offset + size;
         return ArenaAllocation{ list.page.buffer, offset, list.page.host + offset, list.page.address + offset };
+    }
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    void recordScope(CommandListCore& list, std::string_view label, std::string_view defaultLabel, uint32_t depth)
+    {
+        std::string_view kept = defaultLabel;
+        if (!label.empty())
+        {
+            DeviceCore& core = *list.device;
+            if (!core.timesScopes())
+            {
+                // Without scope timings no record is submitted, so only the backend reads the label, inside the entry that
+                // recorded it, while the caller's text is alive.
+                kept = label;
+            }
+            else if (!list.scopeCopy.empty() && label == list.scopeCopySource)
+            {
+                // The list copied the same text earlier in this frame, and that copy lives until the frame slot is rewound.
+                kept = list.scopeCopy;
+            }
+            else
+            {
+                const ArenaAllocation place = bumpArenaPage(core, list, label.size(), 1, core.arenaSource(), &core);
+                std::memcpy(place.memory, label.data(), label.size());
+                kept = std::string_view(reinterpret_cast<const char*>(place.memory), label.size());
+                list.scopeCopy = kept;
+                list.scopeCopySource.assign(label);
+            }
+        }
+        list.scopeLog.push_back(ScopeRecord{ kept, depth });
     }
 } // namespace rojoRHI::core

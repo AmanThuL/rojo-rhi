@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "D3D12Debug.h"
+#include "D3D12Common.h"
 #include "D3D12Device.h"
 #include "Support/Death.h"
 

@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "VulkanLoader.h"
+#include "VulkanCommon.h"
 
 #include <cstdint>
 

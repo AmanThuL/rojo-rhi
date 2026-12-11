@@ -8,11 +8,8 @@
 #include "Core/Formats.h"
 #include "Core/HandlePool.h"
 #include "Core/Records.h"
-#include "Metal4Buffers.h"
 #include "Metal4Device.h"
-#include "Metal4Formats.h"
-#include "Metal4Sparse.h"
-#include "Metal4TextureDescriptor.h"
+#include "Metal4Resources.h"
 #include "Support/Backend.h"
 #include "Support/SparseKit.h"
 

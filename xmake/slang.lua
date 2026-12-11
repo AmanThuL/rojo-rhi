@@ -40,7 +40,7 @@
 -- alone, with the .vklib's `drawid` line, which the Null backend loads; the .d3d12lib's `drawid` line is read from
 -- each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
 -- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
--- binds through the two descriptor heaps and holds no descriptor set or binding (ADR 0051). Metallibs target the
+-- binds through the two descriptor heaps and holds no descriptor set or binding. Metallibs target the
 -- macOS 26 deployment floor. Requirements: Python 3 on every host (python3, else python, on PATH), the Metal toolchain for
 -- metallibs, a DXC for DXIL.
 --
@@ -287,7 +287,7 @@ rule("rojorhi.slang")
             return result
         end
         -- Vulkan takes each entry compiled alone: in a module of several entries the pinned Slang fills the
-        -- draw index's copy only in the first entry that reads it (ADR 0051, chapter 05).
+        -- draw index's copy only in the first entry that reads it (chapter 05).
         -- A file of one entry compiles to one module, <name>.spv, which is that entry's.
         local function spirv_names(name, entries)
             local result = {}
@@ -428,7 +428,7 @@ rule("rojorhi.slang")
         -- gates.
         local version_out, version_err = os.iorunv(slangc, {"-version"})
         local version = ((version_out or "") .. (version_err or "")):trim()
-        -- The SPIR-V flags bind through the descriptor heaps (ADR 0051); the record names them, so a module built
+        -- The SPIR-V flags bind through the descriptor heaps; the record names them, so a module built
         -- under other bindings is rebuilt, whatever its time.
         local spirv_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name",
                              "-capability", "spvDescriptorHeapEXT"}
@@ -617,7 +617,7 @@ rule("rojorhi.slang")
             end
 
             if has_metal then
-                -- ADR 0010's floor is macOS 26; without the flag the AIR targets the host SDK's version.
+                -- The hardware floor is macOS 26; without the flag the AIR targets the host SDK's version.
                 local lib = path.join(outdir, name .. ".metallib")
                 local lib_built = false
                 if stale(lib) then

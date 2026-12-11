@@ -5,9 +5,9 @@
 
 #include "Support/Metal4/Metal4Timing.h"
 
-#include "Core/CommandLists.h"
 #include "Core/Counters.h"
-#include "Core/ScopeRecord.h"
+#include "Core/Recording.h"
+#include "Core/Records.h"
 #include "Metal4Device.h"
 
 #include <catch2/catch_test_macros.hpp>

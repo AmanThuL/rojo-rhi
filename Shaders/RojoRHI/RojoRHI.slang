@@ -68,7 +68,7 @@
 //                  buffer, which Apple does not document; the firstVertex conformance cases fail if it does not
 //   instanceIndex  Metal, SPIR-V   `instanceId - baseInstance`; HLSL   `instanceId`, which excludes the base
 //   drawId(ids),   Metal   offset 0 of the record at `[[buffer(3)]]`, which the backend binds for each draw: the
-//   drawId()               caller's record for an indirect draw, a zero record for a direct one (ADR 0028)
+//   drawId()               caller's record for an indirect draw, a zero record for a direct one
 //                  HLSL    the root constant `b1`
 //                  SPIR-V  offset 0 of record `DrawIndex`, from the record base and stride in the push data;
 //                          the push data is {root Addr, record Addr, record stride}

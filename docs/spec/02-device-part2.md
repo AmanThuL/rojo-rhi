@@ -1,7 +1,7 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part specifies deferred destruction; the device's creation and teardown, its capabilities and
 the frame calls are in [part 1](02-device.md). Notation and cost classes follow

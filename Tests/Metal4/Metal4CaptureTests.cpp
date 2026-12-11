@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Metal4Common.h"
+#include "Metal4Device.h"
 
 #include <catch2/catch_test_macros.hpp>
 

@@ -4,14 +4,14 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Addresses.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
+#include "Core/Memory.h"
 #include "Core/Records.h"
 #include "Core/SlotAllocator.h"
-#include "D3D12Addr.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
+#include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 
 #include <catch2/catch_test_macros.hpp>

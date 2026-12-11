@@ -2,7 +2,7 @@
 /// @file NativeTableTests.cpp
 /// @brief Tests the lock-free table of native payloads a handle pool keeps per slot.
 //----------------------------------------------------------------------------------------------------------------------
-#include "Core/NativeTable.h"
+#include "Core/Records.h"
 
 #include <catch2/catch_test_macros.hpp>
 

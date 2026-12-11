@@ -4,11 +4,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/Counters.h"
-#include "Metal4Barriers.h"
+#include "Core/Recording.h"
 #include "Metal4Device.h"
-#include "Metal4Encoders.h"
+#include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 
@@ -905,8 +904,8 @@ TEST_CASE("a texture barrier from a pass into CopySrc holds blits alone, so its 
                                     .newLayout = Layout::CopySrc } }
     );
     CHECK(barriersOf(list).pendingSource == MTL::StageFragment);
-    // `CopySrc` is used only by copies, which run as blits: the destination is the blit stage alone (ADR 0022 leaves the
-    // interface as it is).
+    // `CopySrc` is used only by copies, which run as blits: the destination is the blit stage
+    // alone.
     CHECK(barriersOf(list).pendingDestination == MTL::StageBlit);
     CHECK(barriersOf(list).pendingVisibility == MTL4::VisibilityOptionDevice);
     const Buffer readback = kit.buffer(BufferUsage::None, uint64_t{ test::PassKit::kSize } * test::PassKit::kSize * 4, Memory::Readback);

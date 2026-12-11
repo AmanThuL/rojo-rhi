@@ -1,12 +1,11 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file FrameArena.cpp
-/// @brief Implements the frame arena's page claiming and rewinding.
+/// @brief Implements the frame arena's page claiming and rewinding; `DeviceCore.h` declares the arena.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/FrameArena.h"
+#include "Core/DeviceCore.h"
 
 #include "Base/Assert.h"
-#include "Base/Log.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -73,7 +72,7 @@ namespace rojoRHI::core {
         // Kept entries need not be a prefix: a list that grew past its kept page leaves an unkept one before the next
         // list's kept page. Moving them to the front, in their order, keeps the cursor's promise exact, at the cost of a
         // rewind only. One pass of swaps, in place and linear: `std::stable_partition` may allocate, and `beginFrame` makes
-        // no allocation (ADR 0014). The unkept pages may change order, which no claim depends on.
+        // no allocation. The unkept pages may change order, which no claim depends on.
         std::vector<Entry>& entries = owner.entries;
         size_t kept = 0;
         for (size_t index = 0; index < entries.size(); ++index)

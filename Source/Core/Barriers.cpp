@@ -3,7 +3,7 @@
 /// @brief Implements the checks of the barrier rules.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/Barriers.h"
+#include "Core/Recording.h"
 
 #include "Base/Assert.h"
 #include "Core/Textures.h"
@@ -225,7 +225,7 @@ namespace rojoRHI::core {
         }
         ROJORHI_VU(!list.passOpen, "VU-rojo-sync-0019", "a barrier was recorded on the list \"{}\" inside a render pass", list.label);
 #ifndef NDEBUG
-        // The loops only feed Debug-tier checks, and reading a record takes its pool's lock (ADR 0041).
+        // The loops only feed Debug-tier checks, and reading a record takes its pool's lock.
         for (const GlobalBarrier& global : globals)
         {
             checkSide(list, global.srcStage, global.srcAccess, "source");

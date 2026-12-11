@@ -4,14 +4,12 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Addresses.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
+#include "Core/Memory.h"
 #include "Core/Records.h"
-#include "Metal4Buffers.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4Memory.h"
+#include "Metal4Resources.h"
 #include "Support/Metal4/Metal4Readback.h"
 
 #include <catch2/catch_test_macros.hpp>

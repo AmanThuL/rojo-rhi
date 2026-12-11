@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "VulkanPipelineCache.h"
+#include "VulkanPipelines.h"
 
 #include <catch2/catch_test_macros.hpp>
 

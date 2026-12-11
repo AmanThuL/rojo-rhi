@@ -10,7 +10,7 @@ local metalcpp_commit = "c595afef4a5dc388f4047cd0c69f9e7f9468d9ed"
 -- adapter's cases compile its core files, and nothing else links it. Git verifies the commit.
 local imgui_pin = "83f668625ad45364de71d385aeb6a5dd04bee02e"
 -- The Vulkan headers a vulkan build compiles against, fetched on Windows by the commit of tag v1.4.363, the header
--- version of the Vulkan SDK the floor was measured with (ADR 0050). Git verifies the commit. The backend links no Vulkan
+-- version of the Vulkan SDK the floor was measured with. Git verifies the commit. The backend links no Vulkan
 -- library, so a build needs no SDK.
 local vulkan_headers_tag = "v1.4.363"
 local vulkan_headers_pin = "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
@@ -267,7 +267,7 @@ task("setup")
                                  .. "xmake setup again", headers))
         end
 
-        local has_vulkan = os.isdir(path.join(os.projectdir(), "Backends/Vulkan"))
+        local has_vulkan = os.isdir(path.join(os.projectdir(), "Source/Backends/Vulkan"))
         if is_host("windows") then
             -- Slang and the D3D12 runtime are fetched on Windows: the shader checks need Slang and
             -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP. A vulkan

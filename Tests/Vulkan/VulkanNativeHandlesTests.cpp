@@ -6,9 +6,9 @@
 
 #include "NativeHandles.h"
 
-#include "Core/CommandLists.h"
+#include "Core/Recording.h"
 #include "VulkanDevice.h"
-#include "VulkanTextures.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

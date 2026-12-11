@@ -3,7 +3,7 @@
 /// @brief Implements the tile shapes, the tile mapping state and the checks of the sparse rules of chapter 13.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/Sparse.h"
+#include "Core/Memory.h"
 
 #include "Base/Assert.h"
 #include "Core/Textures.h"

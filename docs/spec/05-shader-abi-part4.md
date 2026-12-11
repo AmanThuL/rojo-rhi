@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages and its per-file
@@ -17,7 +17,7 @@ text header, one LF-ended line each, holds the magic `rojorhi.metal4.shaderlibra
 line per entry point and `metallib <bytes>`; exactly that many metallib bytes follow, to the end of
 the file. The threadgroup size is the entry's `[numthreads]` as the compiler resolved it (`0 0 0`
 for vertex and fragment); the rule carries it because no size reaches a metallib. An entry point
-named `main` fails the build, because MSL renames it. The metallib targets macOS 26 (ADR 0010).
+named `main` fails the build, because MSL renames it. The metallib targets macOS 26.
 `Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks the stamp.
 
 A reader takes the header lines up to the `metallib` line and never reads the payload as text. It
@@ -48,8 +48,7 @@ bytes remain, that each count is a multiple of four, that each entry's slice sta
 `OpEntryPoint`, with the entry line's name and its stage word's execution model (`Vertex`,
 `Fragment`, `TaskEXT`, `MeshEXT`, `GLCompute`), else `DriverFailure` naming the line: Vulkan leaves
 a pipeline that names any other entry undefined (VUID-VkPipelineShaderStageCreateInfo-pName-00707,
-Vulkan 1.4.368;
-ADR 0052).
+Vulkan 1.4.368).
 
 A `.d3d12lib` or a `.nulllib` may carry, and a `.vklib` carries, one more header line, `drawid
 <name> ...`, after its last entry line and before its payload line. It names the entries whose
@@ -69,13 +68,12 @@ reads the identifier fails the build, since `rojoRHI::drawId` may not be called 
 judged by static use of `DrawIndex` in the entry's SPIR-V module alone, which every host compiles,
 so a library builds or fails alike on every host. A `.d3d12lib` or `.nulllib` without the line was
 packaged before 1.1, and every vertex, task and mesh entry of it is taken to read the identifier, so
-the line changes no ABI version (ADR 0045). A
+the line changes no ABI version. A
 `.vklib` without the line is malformed: none predates 1.1, and that reading would refuse every
 pipeline with a task stage on Vulkan. Malformed are a `drawid` line with no `entry` line before it,
 a second `drawid` line, an `entry` line after it, and a name on it that repeats, is no entry of the
 library or is a fragment or compute entry. The line changes nothing a shader reads. It is how the
-Vulkan backend finds the mesh entry that
-ADR 0051 has it refuse, and a
+Vulkan backend finds the mesh entry it refuses, and a
 backend may leave out per-draw work that only the identifier needs for a pipeline none of whose
 stages reads it. D3D12 leaves out none: its `b1` root constant is a slot of the root signature, and
 D3D12 requires every slot to be set before a draw, whether or not a shader reads it.

@@ -42,7 +42,7 @@ struct RootMeshVertex
 static const uint kValueScale = 1024;
 
 // The fragment entry decodes what the position carries, as in `MeshOracle.slang`. A user-defined per-primitive output
-// read by a fragment stage is not part of the ABI (ADR 0051), and a per-vertex one loses its user semantic in MSL under
+// read by a fragment stage is not part of the ABI, and a per-vertex one loses its user semantic in MSL under
 // the pinned Slang. The identifier and group come from the pixel, `floor(SV_Position.xy)` less the root's
 // `meshShift`; the task's value from the depth, `round(SV_Position.z * kValueScale)`, which holds only while the pass
 // maps clip-space z to [0, 1] unchanged: a full-range viewport and no depth target.

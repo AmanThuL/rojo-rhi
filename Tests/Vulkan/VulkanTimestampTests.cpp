@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "VulkanTimestamps.h"
+#include "VulkanRecording.h"
 
 #include <catch2/catch_test_macros.hpp>
 

@@ -8,7 +8,7 @@
 #include "Core/HandlePool.h"
 #include "D3D12Device.h"
 #include "D3D12Dlss.h"
-#include "D3D12Upscaler.h"
+#include "D3D12Presentation.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -230,7 +230,7 @@ TEST_CASE("a device created while another holds NGX lists no DLSS, and the holde
     std::atomic<bool> done = false;
     std::atomic<int> listed = 0;
     std::atomic<int> refused = 0;
-    // NGX serves one device of the process at a time (ADR 0056): the other thread's devices call no NGX entry.
+    // NGX serves one device of the process at a time: the other thread's devices call no NGX entry.
     std::thread other([&] {
         for (int round = 0; round < 3; ++round)
         {

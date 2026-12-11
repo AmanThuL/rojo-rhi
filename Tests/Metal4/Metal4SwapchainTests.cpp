@@ -8,10 +8,9 @@
 #include "Core/HandlePool.h"
 #include "Core/Records.h"
 #include "Core/Swapchains.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4Formats.h"
 #include "Metal4Presentation.h"
+#include "Metal4Resources.h"
 #include "Support/Backend.h"
 #include "Support/Death.h"
 

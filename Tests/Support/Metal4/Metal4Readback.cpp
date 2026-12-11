@@ -5,13 +5,12 @@
 
 #include "Support/Metal4/Metal4Readback.h"
 
-#include "Core/Buffers.h"
 #include "Core/Formats.h"
+#include "Core/Memory.h"
 #include "Core/Records.h"
 #include "Core/Textures.h"
-#include "Metal4Buffers.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
+#include "Metal4Resources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

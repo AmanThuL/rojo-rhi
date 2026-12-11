@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part defines the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer
 atomically through an `Addr`. The model, the layout rules and the root block are in
@@ -16,8 +16,8 @@ reference published with 1.1.0 also described six more, a minimum, a maximum, a 
 bitwise or, an exchange and a weak compare-and-exchange, as since 1.1.0. No release has had them:
 the module never defined them, and this version's reference no longer describes them.
 
-A 64-bit atomic maximum is not part of this version. It would be a capability bit
-(ADR 0033): Metal has it only on some Apple silicon GPUs
+A 64-bit atomic maximum is not part of this version. It would be a capability bit:
+Metal has it only on some Apple silicon GPUs
 and only as a function that returns nothing, and D3D12 only behind a device option for resources
 reached through the descriptor heap. A bit is admitted when a consumer needs it, and none does yet.
 

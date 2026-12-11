@@ -5,9 +5,9 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
-#include "Core/Tracker/FirstUse.h"
-#include "Core/Tracker/Tiles.h"
+#include "Core/Tracker/Hazards.h"
 #include "Core/Tracker/Tracker.h"
+#include "Core/Tracker/TrackerState.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>

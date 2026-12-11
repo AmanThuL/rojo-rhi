@@ -1,5 +1,100 @@
 # Changelog
 
+## 1.3.0 (2026-12-11)
+
+- `ROJORHI_VERSION_*` is 1.3.0. The public headers gain no entries and lose none, and
+  `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.2.1: no binding or built-in value changed, so no
+  consumer packages a shader library again for the ABI. The pins of Slang (v2026.14.1), DXC
+  (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- The library's sources moved. The files under `Source/` are regrouped by area: `Source/Base/` and
+  `Source/Core/` hold the shared code, and each backend has its own directory under
+  `Source/Backends/` (`Null`, `Metal4`, `D3D12`, `Vulkan`), with a README in each directory. A
+  release of this kind is published only when a consumer sees no change and each backend's costs are
+  shown unmoved at the release's tree. Nothing a consumer builds against changed: the include root
+  is still `<rojoRHI/...>`, the public headers are the same files under the same paths, and every
+  xmake and CMake target name, option and default is the same. The only differences between 1.2.1
+  and 1.3.0 in the interface files are the version lines and a comment in the shader module. A
+  consumer's build files need no edit, and Luminex, the required consumer, built and ran against the
+  release candidate on Metal 4 and on Null with no file of its own changed.
+- The comments in the library's sources no longer cite private records: where a comment pointed at a
+  decision the published tree does not carry, it now states the rule itself, and the export refuses
+  a reference that would dangle.
+- T1 of Metal 4 on an Apple M4 Pro under `MTL_DEBUG_LAYER=1`, at the release candidate `59e92ccb`,
+  which differs from the tree the rounds timed only by its version number (the release adds
+  documents alone): in Debug, 226 of 237 conformance cases pass, 11 skip, 0 fail. In Release, every
+  case passes or skips as in Debug but one: "a frame after the GPU idled begins on the queue's clock
+  no earlier than the frame before it ended" fails under some orders of the suite's cases, on 1.2.1
+  as on 1.3.0. Its subject, the order of begin times on the queue's clock, holds in every run. What
+  fails is a further check that the same fill takes within three times as long after a 50 ms idle as
+  before it: after some cases the first fill runs fast, and the ratio reads 3.01 to 3.18. The case
+  is unchanged, the owner decided to publish with the failure stated, and 1.3.1 settles it.
+- T1 of D3D12 on the NVIDIA GeForce RTX 3080 Ti, driver 621.14, at the release candidate `59e92ccb`:
+  in Debug under GPU-based validation and in Release, 226 of 237 conformance cases pass, 11 skip, 0
+  fail, as in 1.2.0 and 1.2.1. T1 of Vulkan on the same GPU, in Debug under the Khronos validation
+  layer, in Release, and in Debug under synchronization validation: 237 cases in each run, 207 pass,
+  30 skip, 0 fail, with no validation message in either Debug run, as in 1.2.1.
+- Metal 4, the comparison: the regroup's binary against 1.2.1's, in four sessions on an Apple M4 Pro
+  under macOS 27.2.1. Every judged RojoRHI cell is inside its bound, 54 of them, and no native cell
+  is outside. 28 of the 31 configurations are shown unmoved as the comparison was registered. The
+  other three, a pipeline switch and draw and a 256-byte upload each at `K` 1, and a render pass at
+  100 a list, are not shown by it, because their first-window timings grouped differently in the
+  comparison than in the probe it was read against; read after the data, by order over every
+  grouping, each is unmoved.
+- Metal 4, its tenth round against native code, at the tree 1.3.0 was cut from, in two sessions:
+  budgets are missed. One miss was not predicted: a 256-byte upload's fixed cost per command list,
+  timed as a batch of 64 lists, reads 48.75 and 57.03 ns above native code against a budget of 17.5.
+  Round 9 read the same medians, 56 and 56, and met only because its intervals reached below the
+  budget, and the comparison shows the upload unmoved; 1.3.0 is published with the miss stated, by
+  the owner's decision, and it is tracked for 1.4.0. A render pass's fixed cost, timed as a batch of
+  64 lists, misses as predicted, 75.9 and 82.3 ns against budgets of 12 and 11, within the
+  registered bound of 234. The fixed costs of a draw with a root block, an indexed draw, a pipeline
+  switch and draw, a dispatch with a root block, a dispatch and a global barrier, and a counted
+  indirect draw are not above the control, round 6's build timed in the same session; a dispatch and
+  a global barrier and a counted indirect draw read over budget against native code in both
+  sessions, the other four in one, and none is counted as meeting the budget. A 256-byte buffer
+  copy's fixed cost is not settled. Every cost per operation meets its budget in both sessions but
+  two not settled, a dispatch with a root block and a buffer copy, each within budget in both
+  sessions with the sessions further apart than the rule allows. The composed frame makes 146 heap
+  allocations a frame against native code's 145, round 9's miss unchanged; RojoRHI's own are 0. Its
+  GPU time is 0.43% below native code, and native calls and pipelines meet their budgets.
+- D3D12, the comparison: the regroup's binary against the binary of D3D12's fifth round, built at
+  the tree 1.2.0 was cut from (1.2.1 carried no D3D12 round), in four sessions on the PC, read after
+  a stop at C9-k100 by the owner's decision. That configuration takes two speeds by process, so its
+  cells are not judged, and C10 at `K` 1,000 is not shown, since a CPU clock drop left too few
+  processes in three sessions. Every other judged cell is inside its bound but one: C3-k1000,
+  RojoRHI's arm 3.71% (3.98 ns an operation) slower against a 3% margin, with native code unmoved.
+  The owner accepted it for 1.3.0, and it is tracked for 1.4.0. C3's cost per operation has a budget
+  of 10 ns, and 1.2's round read 5.78 and 4.69, not settled; 1.3.0 does not read it against the
+  budget. A command list's fixed cost at `K` 1 is not shown by the comparison on the PC, by the
+  owner's decision to read the PC by an unmoved comparison. The performance page keeps D3D12's fifth
+  round, measured at the tree 1.2.0 was cut from.
+- Vulkan, the comparison: the regroup's binary against 1.2.1's, in four sessions on the PC, with an
+  Intel Core i9-14900K under Windows 11 build 26300 and the RTX 3080 Ti, driver 621.14. Every judged
+  RojoRHI cell at 100 and 1,000 operations a list is inside its bound, 33 of them. A render pass's
+  cost per operation reads 0.64% to 0.97% slower, inside the 1.0% the owner accepted before the
+  comparison ran, and it is tracked for 1.4.0. A 256-byte buffer copy at 100 a list is not shown by
+  the comparison, since neither of its RojoRHI cells was resolved; at 1,000 a list it reads inside,
+  0.22% and 0.78% slower. One native cell is outside its margin, a 256-byte upload at 100 a list,
+  and is read as the machine, since RojoRHI's cells of that workload are inside. A command list's
+  fixed cost at `K` 1 is not shown by the comparison on the PC, by the owner's decision to read the
+  PC by an unmoved comparison. The performance page keeps Vulkan's first round, measured at the tree
+  1.2.1 was cut from.
+- Performance: [`docs/performance.md`](docs/performance.md) carries Metal 4's tenth round, at the
+  tree 1.3.0 was cut from. 1.3.0 carries no round against native code on the PC, by the owner's
+  decision to release on the unmoved comparison: the figures the page keeps for D3D12 and Vulkan are
+  those of the rounds it already holds, measured at the trees named there, and each backend's
+  regrouped binary was compared with its last round's binary instead: 1.2.1's for Metal 4 and
+  Vulkan, the fifth round's, built at 1.2.0's tree, for D3D12. The release was published with the
+  PC's budget half not run.
+- Known issue, carried from 1.2.0 and 1.2.1: on D3D12 a Compute-queue barrier on an acquired
+  swapchain image may run before the image is released for rendering. A program that records its
+  swapchain-image barriers on Graphics lists is not affected. Workaround: render to the image in a
+  render pass on a Graphics list first, and order the Compute submission after that submission with
+  a fence.
+- Known issue, carried from 1.2.1: on Vulkan each command list carries GPU time that hand-written
+  code does not, from the barrier to the host that ends every list, as [chapter
+  10](docs/spec/10-queues-and-frames.md) promises. It is tracked for a future release.
+
 ## 1.2.1 (2026-12-09)
 
 - `ROJORHI_VERSION_*` is 1.2.1. The public headers gain no entries, and `ROJORHI_SHADER_ABI_VERSION`

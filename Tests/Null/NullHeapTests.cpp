@@ -5,7 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
-#include "Core/Heaps.h"
+#include "Core/Memory.h"
 
 #include <catch2/catch_test_macros.hpp>
 

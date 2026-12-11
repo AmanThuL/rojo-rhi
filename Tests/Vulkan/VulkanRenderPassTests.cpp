@@ -11,8 +11,8 @@
 #include "Support/PassKit.h"
 #include "TestSeams.h"
 #include "VulkanDevice.h"
-#include "VulkanGraphicsState.h"
-#include "VulkanTextures.h"
+#include "VulkanRecording.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>

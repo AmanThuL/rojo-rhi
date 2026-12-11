@@ -6,7 +6,7 @@
 #include "Core/Fences.h"
 
 #include "Base/Assert.h"
-#include "Core/Label.h"
+#include "Core/DeviceCore.h"
 #include "Core/Tracker/Tracker.h"
 
 #include <algorithm>
@@ -35,7 +35,7 @@ namespace rojoRHI::core {
 #ifndef NDEBUG
         void validateSubmitRecords(DeviceCore& core, std::span<const FenceValue> wait, std::span<const FenceValue> signal)
         {
-            // The records are read only for the checks, which Release leaves out, so Release takes no pool lock here (ADR 0041).
+            // The records are read only for the checks, which Release leaves out, so Release takes no pool lock here.
             for (const FenceValue& entry : wait)
             {
                 [[maybe_unused]] const FenceRecord record = snapshot(core, entry.fence);

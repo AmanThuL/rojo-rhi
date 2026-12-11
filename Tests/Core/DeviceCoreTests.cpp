@@ -5,8 +5,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
-#include "Core/Ranges.h"
-#include "Core/Samplers.h"
 #include "Core/Textures.h"
 
 #include <catch2/catch_test_macros.hpp>

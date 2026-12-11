@@ -35,7 +35,7 @@ space 0, the record `rojoRHI::drawId` reads on D3D12.
 
 Where an output cannot tell a vertex, task or mesh entry's fact, the entry is taken to read the draw
 identifier and the tool warns, naming the file, the entry and why, but does not fail: a shader that
-builds at 1.0 builds at 1.1 (ADR 0045), and naming an entry costs only the saving. That is a DXIL
+builds at 1.0 builds at 1.1, and naming an entry costs only the saving. That is a DXIL
 container whose parts do not follow its offset table back to back to its end, as DXC lays them out, or
 without a `PSV0` part, or with one that cannot be parsed or whose runtime info is shorter than
 `PSVRuntimeInfo0`; or an MSL without that entry's function, or whose parameter list does not close.
@@ -52,7 +52,7 @@ module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
 
 Each module holds exactly one OpEntryPoint, with its entry's name, its stage's execution model and,
 for a sized stage, its size. An entry is on the `drawid` line when its module's static call tree
-uses a variable decorated `BuiltIn DrawIndex`: chapter 05's library section and ADR 0051. A fragment
+uses a variable decorated `BuiltIn DrawIndex`: chapter 05's library section. A fragment
 or compute entry that uses one fails, since `rojoRHI::drawId` may not be called there. The file's
 module (--spirv) gives the entries' sizes, as for the other libraries, and may hold no entry the
 reflection lacks.
@@ -64,16 +64,16 @@ The Null library (--format null) is text only:
   entry <name> <stage>                         one line per entry point, in reflection order
   drawid [<name> ...]                          the entries that read the draw index, in entry order
 
-It has no sizes and no payload; the parser of Backends/Null/Source/NullShaderLibrary.cpp reads it. Its
+It has no sizes and no payload; the parser of Source/Backends/Null/NullShaderLibrary.cpp reads it. Its
 `drawid` line is the Vulkan library's, from the same inputs (--spirv and --spirv-entry, checked alike),
 since the Null backend compiles no code of its own and SPIR-V compiles on every host.
 With the MSL of the reflection's compile (--msl), whose packaging runs on every host, it also warns of
 each member of a mesh entry's vertex output that a fragment stage cannot read on Metal 4 under the
-pinned Slang (chapter 05 part 3, ADR 0052), one warning per member, naming the file, the entry, the
+pinned Slang (chapter 05 part 3), one warning per member, naming the file, the entry, the
 member or semantic and the fix: a member of struct type; any other member with no `[[user(...)]]` and
 none of MSL's mesh built-ins, as Slang writes a struct that a fragment entry in the same compile also
 takes as its input; and a user semantic that ends in a digit. It does not fail: such a shader builds
-at 1.0, and a minor release keeps it building (ADR 0045).
+at 1.0, and a minor release keeps it building.
 """
 
 from __future__ import annotations
@@ -600,14 +600,14 @@ MSL_ATTRIBUTE = re.compile(rf"\[\[\s*({MSL_IDENTIFIER})\s*(?:\(\s*({MSL_IDENTIFI
 
 def mesh_output_warnings(msl: str, entries: list[Reflected]) -> list[str]:
     """What each mesh entry's vertex output in `msl` declares that a fragment stage cannot match on Metal 4 under the
-    pinned Slang (ADR 0052, chapter 05 part 3), one warning per member, the most specific first:
+    pinned Slang (chapter 05 part 3), one warning per member, the most specific first:
     - a member whose type is or holds a struct, an array of one included, whose fields Slang writes with no user
       semantic, and which MSL's mesh vertex type does not take, since its other fields are scalars or vectors;
     - any other member that is no built-in of MSL Table 2.11 and carries no [[user(...)]], as Slang writes a struct a
       fragment entry also takes as its input whatever the spelling, and a field declared with no semantic;
     - a user semantic that ends in a digit, which Slang writes as written on the mesh side and otherwise on the
       fragment side (`TEXCOORD0` as `TEXCOORD`, `TEXCOORD1` as `TEXCOORD_1`).
-    Each is a warning, never an error, since such a shader compiles (ADR 0045)."""
+    Each is a warning, never an error, since such a shader compiles."""
     msl = MSL_COMMENT_OR_STRING.sub(" ", msl)
     structs = set(re.findall(rf"\bstruct\s+({MSL_IDENTIFIER})\s*\{{", msl))
     warnings: list[str] = []

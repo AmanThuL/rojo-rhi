@@ -4,15 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
+#include "Core/Recording.h"
 #include "Core/Records.h"
-#include "D3D12Addr.h"
-#include "D3D12Barriers.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12ListState.h"
-#include "D3D12Textures.h"
+#include "D3D12Recording.h"
+#include "D3D12Resources.h"
 #include "Support/Conformance.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/D3D12/D3D12Waits.h"

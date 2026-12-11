@@ -6,7 +6,7 @@
 
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12Stager.h"
+#include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 
 #include <catch2/catch_test_macros.hpp>

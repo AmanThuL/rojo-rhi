@@ -1,20 +1,42 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Records.h
-/// @brief Declares the record each handle type's pool stores and the table of hooks a backend registers to release them.
+/// @brief Declares each handle pool's record and native payload table, the scope record, and the hooks a backend registers to release and time them.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
 #include <rojoRHI/RHI.h>
 
-#include "Core/ScopeRecord.h"
+#include "Base/Assert.h"
 
+#include <array>
 #include <atomic>
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
+
+namespace rojoRHI::core {
+    inline constexpr uint32_t kNoTimestamp = UINT32_MAX;
+
+    // The label views the frame arena or a static default. On a device without scope timings it may be the caller's text,
+    // valid only inside the recording entry; such a record is never submitted.
+    struct ScopeRecord
+    {
+        std::string_view label;
+        uint32_t depth = 0;
+        // The begin timestamp's index in the backend's storage for the frame slot; the end is the next index. A timing backend
+        // sets it right after the core entry that recorded the scope.
+        uint32_t timestamp = kNoTimestamp;
+    };
+
+    // Runs at the frame wait under the scope log's lock, so it must not call the core; both spans are valid only during the
+    // call. `report[i]` is the entry of `records[i]`, with a duration of zero, and the queue is `report[0].queue`.
+    using ScopeTimesFn = void (*)(void* context, uint32_t slot, std::span<const ScopeRecord> records, std::span<ScopeTiming> report);
+} // namespace rojoRHI::core
 
 namespace rojoRHI::core {
     // In tile units. The mip tail of a layer is the key with `mip` set to `kTailMip` and the rest zero; a buffer tile
@@ -81,8 +103,8 @@ namespace rojoRHI::core {
         ListReferences refs = {};
         TileMap mapped = {}; // Sparse textures only.
         // Measured by the backend at creation; `bytes` zero when the core computes it from the registered tile extents.
-        // Set before `allocate` and never changed while the texture lives: Release reads it without the pool's lock
-        // (ADR 0041).
+        // Set before `allocate` and never changed while the texture lives: Release reads it without the pool's
+        // lock.
         TileShape tiles = {};
         void* native = nullptr;
     };
@@ -132,7 +154,7 @@ namespace rojoRHI::core {
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil face operation is not `Keep`.
         bool readsDrawId = false;  // The vertex, task or mesh entry may read the draw identifier; never a compute pipeline.
-        // The mesh entry alone may: Vulkan refuses a task stage over a mesh entry that reads it (ADR 0051).
+        // The mesh entry alone may: Vulkan refuses a task stage over a mesh entry that reads it.
         bool meshReadsDrawId = false;
         ListReferences refs = {};
         void* native = nullptr;
@@ -291,5 +313,70 @@ namespace rojoRHI::core {
                 return upscaler;
             }
         }
+    };
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    // Readable without a lock. A fixed directory of `kChunks` entries points at chunks of `kChunkSlots` atomic
+    // pointers, each allocated zeroed on its first publish and never moved or freed before the table is destroyed, so a
+    // reader holding an index never races a reallocation. Writers are serialised by the owner; readers see a payload
+    // published before the index reached them.
+    class NativeTable
+    {
+      public:
+        static constexpr uint32_t kChunkSlots = 4096;
+        static constexpr uint32_t kChunks = 1024;
+        static constexpr uint32_t kCapacity = kChunkSlots * kChunks; // 2^22.
+        static_assert((kCapacity & (kCapacity - 1)) == 0, "load masks an index with kCapacity - 1");
+
+        // At most `kCapacity`; a smaller value lets a test fill it.
+        explicit NativeTable(uint32_t capacity = kCapacity) : m_capacity(capacity)
+        {
+            ROJORHI_INTERNAL_ASSERT(capacity <= kCapacity, "a native table larger than its directory");
+        }
+
+        ~NativeTable()
+        {
+            for (std::atomic<std::atomic<void*>*>& entry : m_directory)
+            {
+                delete[] entry.load(std::memory_order_relaxed);
+            }
+        }
+
+        NativeTable(const NativeTable&) = delete;
+        NativeTable& operator=(const NativeTable&) = delete;
+
+        // Slot zero included.
+        uint32_t capacity() const
+        {
+            return m_capacity;
+        }
+
+        // Release store, allocating the chunk on first use; callers serialise every publish.
+        void publish(uint32_t index, void* native)
+        {
+            ROJORHI_INTERNAL_ASSERT(index < m_capacity, "a native payload published past the table's capacity");
+            std::atomic<std::atomic<void*>*>& entry = m_directory[index / kChunkSlots];
+            std::atomic<void*>* chunk = entry.load(std::memory_order_relaxed);
+            if (chunk == nullptr)
+            {
+                chunk = new std::atomic<void*>[kChunkSlots]();
+                entry.store(chunk, std::memory_order_release);
+            }
+            chunk[index % kChunkSlots].store(native, std::memory_order_release);
+        }
+
+        // Acquire loads, no lock, no check; null when the chunk was never allocated. An index past `kCapacity` wraps
+        // into the directory rather than reading past it.
+        void* load(uint32_t index) const
+        {
+            index &= kCapacity - 1;
+            const std::atomic<void*>* chunk = m_directory[index / kChunkSlots].load(std::memory_order_acquire);
+            return chunk != nullptr ? chunk[index % kChunkSlots].load(std::memory_order_acquire) : nullptr;
+        }
+
+      private:
+        std::array<std::atomic<std::atomic<void*>*>, kChunks> m_directory = {};
+        uint32_t m_capacity;
     };
 } // namespace rojoRHI::core

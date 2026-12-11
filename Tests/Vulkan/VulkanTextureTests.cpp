@@ -4,13 +4,12 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Heaps.h"
+#include "Core/Memory.h"
 #include "Support/Death.h"
 #include "TestSeams.h"
+#include "VulkanCommon.h"
 #include "VulkanDevice.h"
-#include "VulkanFloor.h"
-#include "VulkanStager.h"
-#include "VulkanTextures.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

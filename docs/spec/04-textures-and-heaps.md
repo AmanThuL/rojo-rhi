@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md). Placement is
@@ -25,8 +25,8 @@ first use or barrier there, when no use or barrier on any queue reached it first
 ([`Layout`](09-synchronization.md#layout)).
 
 On Metal 4 a view index reads a CPU-written table of 8-byte `MTL::ResourceID`s that the backend
-binds at a reserved argument-table slot. Spike 2 of
-ADR 0014 measured it against the contiguous
+binds at a reserved argument-table slot. Spike 2
+measured it against the contiguous
 `base + i` resource IDs of a `MTL::TextureViewPool`, which is faster on the GPU but rests on
 undocumented ID arithmetic, and kept the documented table
 (spike 2).
@@ -264,7 +264,7 @@ read it. A full view heap is an error result.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Texture::newTextureView(format, type, levels, slices)` or the texture itself, its `MTL::Texture::gpuResourceID()` written into the ID table | `ID3D12Device::CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle in the shader-visible `CBV_SRV_UAV` heap | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL` (ADR 0051); no `VkImageView` is created |
+| Call | `MTL::Texture::newTextureView(format, type, levels, slices)` or the texture itself, its `MTL::Texture::gpuResourceID()` written into the ID table | `ID3D12Device::CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle in the shader-visible `CBV_SRV_UAV` heap | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL`; no `VkImageView` is created |
 | Cost | cheap: one view object and one 8-byte table write | native | native |
 
 ### `ViewIndex`

@@ -6,7 +6,7 @@
 
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12RootSignature.h"
+#include "D3D12Pipelines.h"
 
 #include <catch2/catch_test_macros.hpp>
 

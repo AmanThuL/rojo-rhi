@@ -1,9 +1,9 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file AliasTracker.cpp
-/// @brief Implements the tracker of which placed resources share memory.
+/// @brief Implements the tracker of which placed resources share memory; `DeviceCore.h` declares it.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/AliasTracker.h"
+#include "Core/DeviceCore.h"
 
 #include "Base/Assert.h"
 #include "Core/HandlePool.h"

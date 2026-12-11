@@ -1,7 +1,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "Base/Assert.h"
-#include "Base/Log.h"
 
 #include <catch2/catch_test_macros.hpp>
 

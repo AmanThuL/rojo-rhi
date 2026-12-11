@@ -6,9 +6,8 @@
 
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4PipelineState.h"
+#include "Metal4Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
 

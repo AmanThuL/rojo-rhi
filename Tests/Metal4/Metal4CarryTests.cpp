@@ -4,11 +4,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/Counters.h"
-#include "Metal4Barriers.h"
+#include "Core/Recording.h"
 #include "Metal4Device.h"
-#include "Metal4Encoders.h"
+#include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 

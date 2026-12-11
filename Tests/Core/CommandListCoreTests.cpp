@@ -4,9 +4,9 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Buffers.h"
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
+#include "Core/Memory.h"
+#include "Core/Recording.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 
@@ -421,7 +421,7 @@ TEST_CASE("a render pass records its state and a pipeline its fields in Debug, a
     CHECK(state.passOpen);
     constexpr std::array<Format, 1> formats = { Format::RGBA16Float };
 #ifndef NDEBUG
-    // The pass and pipeline state feed the Debug-tier checks only; a Release list holds neither (ADR 0041).
+    // The pass and pipeline state feed the Debug-tier checks only; a Release list holds neither.
     CHECK(state.pass.area.width == test::PassKit::kSize);
     CHECK(state.pass.colors == std::vector<Format>{ Format::RGBA16Float });
     CHECK(state.pass.samples == 4);

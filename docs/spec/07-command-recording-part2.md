@@ -1,7 +1,7 @@
 # 07. Command recording: draws, dispatches and scopes
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 pipeline binding, direct draws and dispatches, and debug scopes. A shader finds its data through
@@ -169,7 +169,7 @@ void CommandList::beginScope(std::string_view label) noexcept;
 
 Opens a scope: on a device created with `DeviceDesc::debugMarkers` or `enableCapture`, a debug group
 in captures, and on a device created with `DeviceDesc::scopeTimings`, the first of a pair of GPU
-timestamps (ADR 0034). Scopes nest, are valid
+timestamps. Scopes nest, are valid
 inside and outside render passes, and every render pass forms its own scope; a scope with neither
 sends the driver nothing. The GPU time of each scope of a timing device is read through
 `Device::scopeTimings` ([diagnostics](14-diagnostics.md)), replacing per-pass timings. The Metal 4

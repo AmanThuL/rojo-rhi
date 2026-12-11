@@ -1,14 +1,14 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
 acquired, an image is an ordinary `Texture` handle, ordered by the barriers of
 [synchronization](09-synchronization.md) and submitted through the queues of
 [queues and frames](10-queues-and-frames.md). Vulkan presents on Windows from 1.2.1, the release
-in which it passed T1 on one GPU (ADR 0077).
+in which it passed T1 on one GPU.
 
 One frame of presentation runs in this order:
 
@@ -159,7 +159,7 @@ struct SwapchainDesc {
 |---|---|---|---|
 | Surface | `CA::MetalLayer` | `HWND` | `VkSurfaceKHR` |
 | Image count | `CA::MetalLayer::setMaximumDrawableCount` | `BufferCount` | `minImageCount`, the larger of `imageCount` and the surface's minimum; the driver may create more. Where `imageCount` is above the surface's `maxImageCount`, creation returns `ErrorCategory::Unsupported` |
-| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first; creation refuses a device or a surface without them (ADR 0065) |
+| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first; creation refuses a device or a surface without them |
 | Cost | cheap: `maxLatency` is enforced by the backend, since a layer has no latency setting | native | cheap: `maxLatency` is enforced by the backend through present waits |
 
 ### `Device::createSwapchain`

@@ -8,10 +8,8 @@
 #include "Core/Formats.h"
 #include "Core/HandlePool.h"
 #include "Core/Records.h"
-#include "D3D12Addr.h"
 #include "D3D12Device.h"
-#include "D3D12Sparse.h"
-#include "D3D12Textures.h"
+#include "D3D12Resources.h"
 #include "Support/SparseKit.h"
 
 #include <catch2/catch_test_macros.hpp>

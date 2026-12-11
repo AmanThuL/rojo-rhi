@@ -36,7 +36,7 @@ Windows included, as in xmake. A configure for a backend of another platform fai
 
 - macOS with Xcode 26 or later, whose macOS SDK declares the Metal 4 interface, and its
   AppleClang. A device is created only on macOS 26 or later on Apple silicon, GPU family Apple7
-  or newer (ADR 0010); elsewhere `createDevice` returns `ErrorCategory::Unsupported`. A
+  or newer; elsewhere `createDevice` returns `ErrorCategory::Unsupported`. A
   `CMAKE_OSX_DEPLOYMENT_TARGET` below 26.0 configures with a warning, since an older macOS is not
   verified.
 - The Metal toolchain, which compiles the backend's own kernels at build time. Xcode 26 installs
@@ -74,7 +74,7 @@ headers stay private to RojoRHI, so the public header remains free of them.
   verified. The Visual Studio generator needs CMake 3.24 or later, the first to mark the third-party
   headers external: with an earlier one the configure warns, and with `ROJORHI_WARNINGS_AS_ERRORS`
   fails. A device is created only on Windows 11 (build 22000) or later, on an adapter that meets the
-  floor of ADR 0010 (feature level 12_2, Shader Model 6.6, resource binding tier 3 and enhanced
+  hardware floor (feature level 12_2, Shader Model 6.6, resource binding tier 3 and enhanced
   barriers among it) or on WARP; elsewhere `createDevice` returns `ErrorCategory::Unsupported`.
 - The Agility SDK (headers and runtime), WARP, the DXC that compiles the backend's kernels, and the
   FidelityFX API headers, with its runtime DLLs. `ROJORHI_D3D12_THIRDPARTY_DIR` names a directory

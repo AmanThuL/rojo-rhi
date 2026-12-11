@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Advice.cpp
-/// @brief Implements the validation tracker's advice: the deferred verdict on barrier records and the dispatch runs.
+/// @brief Implements the validation tracker's advice: the deferred verdict on barrier records and the dispatch runs; `Tracker.h` declares its methods.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Core/Tracker/Advice.h"

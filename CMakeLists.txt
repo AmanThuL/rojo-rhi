@@ -3,14 +3,14 @@
 # the library target alone, RojoRHI, with the alias RojoRHI::RojoRHI. xmake stays the development
 # build: the tests, the ImGui adapter, the examples and the shader rules build only there.
 #
-# It mirrors the RojoRHI target of xmake/targets.lua: one backend per build, chosen by an option
-# (ADR 0012), C++23, the public include directory Include/ and the private one Source/, link-time
+# It mirrors the RojoRHI target of xmake/targets.lua: one backend per build, chosen by an option,
+# C++23, the public include directory Include/ and the private one Source/, link-time
 # optimization in Release, and the same warnings. The Null, Metal 4 and D3D12 backends build here.
 # From 3.22.4 on, every CMake release maps AppleClang to C++23; 3.22.0 to 3.22.3 do not, and 3.21
 # does only from 3.21.7.
 cmake_minimum_required(VERSION 3.22.4)
 
-# The version is read from the public header, which owns it (ADR 0022).
+# The version is read from the public header, which owns it.
 file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/Include/rojoRHI/RHI.h" rojorhi_version_lines
      REGEX "^#define ROJORHI_VERSION_(MAJOR|MINOR|PATCH) [0-9]+$")
 foreach(part MAJOR MINOR PATCH)
@@ -31,7 +31,7 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-# The backend compiled into RojoRHI (ADR 0012); one backend per build. The default follows the
+# The backend compiled into RojoRHI; one backend per build. The default follows the
 # xmake option: metal4 on a macOS host, null elsewhere.
 if(CMAKE_HOST_APPLE)
     set(rojorhi_default_backend metal4)
@@ -62,7 +62,7 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
         message(FATAL_ERROR "ROJORHI_BACKEND=metal4 builds on macOS only; this platform is "
                             "${CMAKE_SYSTEM_NAME}, so use null")
     endif()
-    # The backend creates a device only on macOS 26 or later (ADR 0010). An older deployment target
+    # The backend creates a device only on macOS 26 or later. An older deployment target
     # is the consumer's to choose, so it warns rather than fails.
     if(CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 26.0)
         message(WARNING "RojoRHI: CMAKE_OSX_DEPLOYMENT_TARGET is ${CMAKE_OSX_DEPLOYMENT_TARGET}, below "
@@ -145,13 +145,15 @@ endfunction()
 rojorhi_check_standard_library()
 
 # The shared implementation, then the backend's sources; each backend adds its own branch here.
-file(GLOB_RECURSE rojorhi_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/*.cpp")
+file(GLOB_RECURSE rojorhi_sources CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/Source/Base/*.cpp"
+    "${PROJECT_SOURCE_DIR}/Source/Core/*.cpp")
 if(ROJORHI_BACKEND STREQUAL "null")
-    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Backends/Null/Source/*.cpp")
+    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Null/*.cpp")
 elseif(ROJORHI_BACKEND STREQUAL "metal4")
-    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Backends/Metal4/Source/*.cpp")
+    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/*.cpp")
 elseif(ROJORHI_BACKEND STREQUAL "d3d12")
-    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Backends/D3D12/Source/*.cpp")
+    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/D3D12/*.cpp")
 endif()
 
 # The Metal 4 backend's two inputs from outside its sources. metal-cpp, the C++ interface to Metal,
@@ -229,10 +231,10 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     # Each kernel to AIR, the AIR files linked into one metallib, and its bytes written to
     # rojorhi/Metal4KernelLibrary.h as rojoRHI::metal4::kKernelLibrary. The flags are xmake's and
     # do not depend on the build type, so every configuration shares these outputs.
-    file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Backends/Metal4/Kernels/*.metal")
+    file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/Kernels/*.metal")
     list(SORT rojorhi_kernels)
     if(NOT rojorhi_kernels)
-        message(FATAL_ERROR "Backends/Metal4/Kernels holds no .metal kernel files")
+        message(FATAL_ERROR "Source/Backends/Metal4/Kernels holds no .metal kernel files")
     endif()
     set(rojorhi_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/rojorhi")
     set(rojorhi_kernel_dir "${rojorhi_generated_dir}/Metal4Kernels")
@@ -313,10 +315,10 @@ if(ROJORHI_BACKEND STREQUAL "d3d12")
     # as errors, and the bytes of each written to rojorhi/D3D12KernelLibrary.h as rojoRHI::d3d12::k<name>Kernel. The
     # flags do not depend on the build type, so every configuration shares these outputs, and a DXC whose executable or
     # compiler library changes compiles every kernel again.
-    file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Backends/D3D12/Kernels/*.hlsl")
+    file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/D3D12/Kernels/*.hlsl")
     list(SORT rojorhi_kernels)
     if(NOT rojorhi_kernels)
-        message(FATAL_ERROR "Backends/D3D12/Kernels holds no .hlsl kernel files")
+        message(FATAL_ERROR "Source/Backends/D3D12/Kernels holds no .hlsl kernel files")
     endif()
     set(rojorhi_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/rojorhi")
     set(rojorhi_kernel_dir "${rojorhi_generated_dir}/D3D12Kernels")
@@ -402,7 +404,7 @@ set(rojorhi_targets RojoRHI)
 # consumer that calls metal-cpp itself defines no table of its own. The frameworks reach every
 # binary that links RojoRHI. metal-cpp's headers are system headers, so their warnings stay theirs.
 if(ROJORHI_BACKEND STREQUAL "metal4")
-    add_library(RojoRHIMetalCpp STATIC "${PROJECT_SOURCE_DIR}/Backends/Metal4/MetalCpp/MetalCppImpl.cpp")
+    add_library(RojoRHIMetalCpp STATIC "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/MetalCpp/MetalCppImpl.cpp")
     target_include_directories(RojoRHIMetalCpp SYSTEM PRIVATE "${rojorhi_metal_cpp_dir}")
     rojorhi_target_settings(RojoRHIMetalCpp)
     target_link_libraries(RojoRHIMetalCpp
@@ -463,8 +465,8 @@ function(rojorhi_d3d12_copy_runtime target)
     add_dependencies(${target} ${target}_rojorhi_d3d12_runtime)
 endfunction()
 
-# Release builds use link-time optimization, so a call into the library inlines into its caller
-# (ADR 0012). A consumer's Release targets set the same property for the call to inline into their
+# Release builds use link-time optimization, so a call into the library inlines into its caller.
+# A consumer's Release targets set the same property for the call to inline into their
 # code; ROJORHI_LTO=OFF is for a consumer whose linker cannot read link-time-optimized objects.
 if(ROJORHI_LTO)
     include(CheckIPOSupported)

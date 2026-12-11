@@ -4,13 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
-#include "Core/ScopeRecord.h"
+#include "Core/Recording.h"
+#include "Core/Records.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12ListState.h"
-#include "D3D12Textures.h"
+#include "D3D12Recording.h"
+#include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/D3D12/D3D12Waits.h"
 
@@ -85,7 +85,7 @@ namespace {
         return g_messages.size();
     }
 
-    // Times scopes and emits their events (ADR 0034), so a pass's counts include its two queries and its event pair.
+    // Times scopes and emits their events, so a pass's counts include its two queries and its event pair.
     Device makeDevice()
     {
         Result<Device> created = createDevice({ .scopeTimings = true, .debugMarkers = true });

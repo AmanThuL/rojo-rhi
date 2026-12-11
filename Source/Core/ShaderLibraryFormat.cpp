@@ -3,8 +3,6 @@
 /// @brief Implements the reader of the packaged shader library form that D3D12 and Vulkan share (chapter 05 part 4).
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/ShaderLibraryFormat.h"
-
 #include "Core/Pipelines.h"
 
 #include <algorithm>

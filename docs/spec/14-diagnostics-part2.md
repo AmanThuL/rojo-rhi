@@ -1,7 +1,7 @@
 # 14. Diagnostics, part 2
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part specifies programmatic capture. The validation tracker with its access declarations, the
 counters and the scope timings are in [part 1](14-diagnostics.md).

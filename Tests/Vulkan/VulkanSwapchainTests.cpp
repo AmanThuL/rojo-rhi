@@ -7,15 +7,15 @@
 
 #include <rojoRHI/RHI.h>
 
-#include "Base/Log.h"
+#include "Base/Assert.h"
 #include "SubmitTiming.h"
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
-#include "VulkanLists.h"
-#include "VulkanSwapchain.h"
+#include "VulkanPresentation.h"
+#include "VulkanRecording.h"
 
 #include <catch2/catch_test_macros.hpp>
 

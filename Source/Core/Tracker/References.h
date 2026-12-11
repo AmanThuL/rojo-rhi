@@ -4,8 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
+#include "Core/Recording.h"
 
 #include <cstdint>
 #include <span>

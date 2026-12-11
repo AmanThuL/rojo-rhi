@@ -8,10 +8,8 @@
 #include "Core/Formats.h"
 #include "Core/Records.h"
 #include "Core/Textures.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4TextureDescriptor.h"
-#include "Metal4Views.h"
+#include "Metal4Resources.h"
 #include "Support/Metal4/Metal4Readback.h"
 
 #include <catch2/catch_test_macros.hpp>

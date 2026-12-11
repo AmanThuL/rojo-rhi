@@ -7,7 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Core/Pipelines.h"
 #include "D3D12Device.h"
-#include "D3D12ShaderLibrary.h"
+#include "D3D12Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
 

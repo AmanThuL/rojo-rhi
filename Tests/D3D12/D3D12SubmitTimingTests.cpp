@@ -5,7 +5,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "D3D12Device.h"
-#include "D3D12SubmitTiming.h"
 #include "SubmitTiming.h"
 
 #include <catch2/catch_test_macros.hpp>

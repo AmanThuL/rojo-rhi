@@ -4,9 +4,9 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Addresses.h"
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
+#include "Core/Memory.h"
+#include "Core/Recording.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,7 +21,7 @@ using test::PassKit;
 TEST_CASE("an address resolves to its buffer, record and byte offset", "[core]")
 {
 #ifdef NDEBUG
-    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only (ADR 0041)");
+    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only");
 #else
     PassKit kit;
     const Buffer buffer = kit.buffer(BufferUsage::IndirectArgs, 512);
@@ -38,7 +38,7 @@ TEST_CASE("an address resolves to its buffer, record and byte offset", "[core]")
 TEST_CASE("the null address resolves to no buffer and issues no rule", "[core]")
 {
 #ifdef NDEBUG
-    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only (ADR 0041)");
+    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only");
 #else
     PassKit kit;
     const core::ResolvedAddr at = core::resolveAddr(core::coreOf(kit.device), core::coreOf(kit.list), Addr{});
@@ -51,7 +51,7 @@ TEST_CASE("the null address resolves to no buffer and issues no rule", "[core]")
 TEST_CASE("frame data resolves on a list of the frame that produced it", "[core]")
 {
 #ifdef NDEBUG
-    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only (ADR 0041)");
+    SKIP("resolveAddr takes the buffer pool's lock, so it exists in Debug builds only");
 #else
     PassKit kit;
     const std::array<std::byte, 8> bytes = {};

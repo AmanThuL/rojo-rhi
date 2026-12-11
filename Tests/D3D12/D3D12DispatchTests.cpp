@@ -4,14 +4,14 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
-#include "D3D12Addr.h"
+#include "Core/Recording.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12ListState.h"
-#include "D3D12PipelineState.h"
+#include "D3D12Pipelines.h"
+#include "D3D12Recording.h"
+#include "D3D12Resources.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
 #include "Support/D3D12/D3D12Readback.h"

@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in
@@ -17,7 +17,7 @@ supports, and the reference value changes only through a new API version.
 Every device that meets the hardware floor supports at least the
 following; anything outside it is reported by `Device::formatCapabilities`. The table is read from
 the Apple7 pixel-format capability tables and the D3D12 required format support at feature level
-12_2 (the floor of ADR 0010). Every row is checked on Metal 4
+12_2 (the hardware floor). Every row is checked on Metal 4
 hardware by `Tests/Conformance/FormatConformanceTests.cpp`, which exercises each capability a device
 reports for each format; on D3D12 it runs on WARP
 (evidence) and on an RTX 3080 Ti (the hardware

@@ -1,7 +1,7 @@
 # 12. Upscaling (part 2)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 **Entries**: none
 
 This part states the rules the vendor SDKs behind the D3D12 upscalers bring with them: their
@@ -10,7 +10,8 @@ threading, and the application identity they take. The upscaler types and entrie
 
 ## Vendor threading rules
 
-Two vendor SDKs state threading rules of their own, met as ADR 0056 decides:
+Two vendor SDKs state threading rules of their own, met by a lock, or by the caller where no
+lock can:
 
 - **DLSS: a lock.** NGX says its methods "are NOT thread safe". Every call into NGX is made under
   one lock of the process, and `CommandList::upscale` of a DLSS upscaler takes it across the

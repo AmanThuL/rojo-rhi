@@ -1,17 +1,18 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Hazards.h
-/// @brief Declares the hazard state the validation tracker keeps per unit of memory and queue, and the coverage rules over it.
+/// @brief Declares the tracker's hazard state per unit of memory and queue, its coverage rules, heap aliasing, sparse first-use marks and byte segments.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
 #include <rojoRHI/RHI.h>
 
-#include "Core/Tracker/Clocks.h"
+#include "Core/Tracker/TrackerState.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace rojoRHI::core {
@@ -156,4 +157,154 @@ namespace rojoRHI::core {
 
     // `mergeable` on every queue, each below `floor` of its queue type.
     bool mergeable(const UnitHazards& a, const UnitHazards& b, const std::array<uint64_t, 3>& floor);
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    struct HeapOwner
+    {
+        uint64_t bits = 0;
+        bool texture = false;
+
+        bool operator==(const HeapOwner&) const = default;
+    };
+
+    // Only the global barriers replayed on the queue since the use order a placed buffer's first use after it
+    // (VU-rojo-sync-0009); its position tells whether a clock covers it (VU-rojo-queue-0005).
+    struct HeapUse
+    {
+        HeapOwner owner;
+        TrackedUse use;
+
+        bool operator==(const HeapUse&) const = default;
+    };
+
+    // Indexed by `QueueType`.
+    using HeapUses = std::array<std::optional<HeapUse>, 3>;
+
+    using HeapSegments = OffsetMap<HeapUses>;
+
+    // Another resource's latest use of a placed texture subresource's bytes on one queue since the subresource's last event
+    // there. The subresource's next first event must be a barrier from `Layout::Undefined` whose source covers it, unless a
+    // clock covers it (VU-rojo-sync-0017). A newer use replaces it: ordering among the others is their own rules' to judge.
+    struct AliasMark
+    {
+        HeapOwner owner;
+        uint64_t position = 0;
+        Scope scope;
+
+        bool operator==(const AliasMark&) const = default;
+    };
+
+    using AliasMarks = OffsetMap<std::optional<AliasMark>>;
+
+    // Merges into the last use when the same command of the same resource made both. A `transition` (a placed texture's
+    // barrier that changes the layout or discards) passes its destination as `scope` and counts as a write whatever its
+    // accesses.
+    void noteHeapUse(HeapUses& uses, QueueType queue, HeapOwner owner, uint64_t position, Scope scope, bool transition = false);
+
+    void reachHeapUse(HeapUses& uses, QueueType queue, uint64_t position, Scope source, Scope destination);
+
+    // VU-rojo-sync-0009: a global barrier since `other` whose source covers it and whose destination covers `use`, all its
+    // accesses when `other` writes or is a transition.
+    bool aliasOrdered(const HeapUse& other, Scope use);
+
+    void markAlias(std::optional<AliasMark>& mark, HeapOwner owner, uint64_t position, Scope scope);
+
+    void markAlias(AliasMarks& marks, uint64_t begin, uint64_t end, HeapOwner owner, uint64_t position, Scope scope);
+
+    // A mark that `ordered` covers owes no discard: the event the clock orders after it is the first since it.
+    void clearCovered(AliasMarks& marks, uint64_t begin, uint64_t end, QueueType queue, const Clock& ordered);
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    // At most six disjoint boxes.
+    std::vector<TexelBox> subtract(const TexelBox& from, const TexelBox& cut);
+
+    // Newly mapped tiles of one sparse texture subresource not discarded since: the first event that reaches one must be a
+    // texture barrier from `Layout::Undefined` (VU-rojo-sparse-0014). The marks belong to the texture, whichever queue mapped
+    // or uses the tiles.
+    class TileMarks
+    {
+      public:
+        void mark(const std::optional<TexelBox>& box);
+
+        // A box leaves a mark of the whole subresource, which only a mip tail makes and only a change of the tail or a discard
+        // clears.
+        void clear(const std::optional<TexelBox>& box);
+
+        bool reaches(const std::optional<TexelBox>& box) const;
+
+        size_t count() const;
+
+      private:
+        bool m_whole = false;
+        std::vector<TexelBox> m_boxes; // Disjoint after a clear; a later box contains none before it.
+    };
+
+    struct ByteMark
+    {
+        QueueType queue = QueueType::Graphics;
+        uint64_t position = 0;
+        // Per queue type, each distinct destination of the global barriers replayed there and ordered after the mapping.
+        std::array<std::vector<Scope>, 3> reaches;
+
+        bool operator==(const ByteMark&) const = default;
+    };
+
+    // A newly mapped range's first use must follow the mapping through a global barrier on its queue whose destination covers
+    // it (VU-rojo-sparse-0014).
+    class ByteMarks
+    {
+      public:
+        // A remap forgets the barriers since the last mapping.
+        void mark(uint64_t begin, uint64_t end, QueueType queue, uint64_t position);
+
+        void clear(uint64_t begin, uint64_t end);
+
+        // `ordered` is the submission's clock joined with the host clock.
+        void reach(QueueType queue, const Clock& ordered, Scope destination);
+
+        // Returns the first mark over the bytes that no global barrier on `queue` orders the use after; otherwise clears the
+        // marks the use followed.
+        std::optional<ByteMark> firstUse(uint64_t begin, uint64_t end, QueueType queue, Scope use);
+
+        size_t count() const;
+
+      private:
+        OffsetMap<std::optional<ByteMark>> m_ranges;
+    };
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    struct ByteSegment
+    {
+        uint64_t begin = 0;
+        uint64_t end = 0;
+        UnitHazards hazards;
+    };
+
+    // Ordered, disjoint segments covering the whole buffer. A use or barrier splits them at its bounds, so it changes exactly
+    // the bytes it names; `merge` joins neighbours left alike.
+    class ByteSegments
+    {
+      public:
+        explicit ByteSegments(uint64_t size);
+
+        // The span is valid until the next call of a non-const member.
+        std::span<ByteSegment> isolate(uint64_t begin, uint64_t end);
+
+        // Joins neighbours from the segment before `begin` to the one after `end` whose states are `mergeable` below `floor`;
+        // the merged segment keeps the state of its first part.
+        void merge(uint64_t begin, uint64_t end, const std::array<uint64_t, 3>& floor);
+
+        std::span<ByteSegment> segments();
+
+        std::span<const ByteSegment> segments() const;
+
+      private:
+        // An `offset` equal to the size returns the number of segments.
+        size_t splitAt(uint64_t offset);
+
+        std::vector<ByteSegment> m_segments;
+    };
 } // namespace rojoRHI::core

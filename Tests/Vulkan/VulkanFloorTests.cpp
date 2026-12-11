@@ -1,13 +1,12 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanFloorTests.cpp
-/// @brief Tests the Vulkan floor of ADR 0050 and the choices of device and queues over reported values, with no device.
+/// @brief Tests the Vulkan hardware floor and the choices of device and queues over reported values, with no device.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
 #include "Support/FormatFloor.h"
-#include "VulkanCapabilities.h"
+#include "VulkanCommon.h"
 #include "VulkanDevice.h"
-#include "VulkanFloor.h"
 
 #include <catch2/catch_test_macros.hpp>
 

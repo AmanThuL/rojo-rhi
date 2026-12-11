@@ -4,14 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/Addresses.h"
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
+#include "Core/Memory.h"
+#include "Core/Recording.h"
 #include "Core/Records.h"
-#include "Metal4Buffers.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
+#include "Metal4Resources.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -75,7 +74,7 @@ TEST_CASE("frame data lands in a resident Shared page at the address uploadFrame
     MTL::Buffer* native = nativeOf(device, page);
     REQUIRE(native != nullptr);
     CHECK(native->storageMode() == MTL::StorageModeShared);
-    // The claim only queued the join (ADR 0041): the page is resident once a submission has committed the set.
+    // The claim only queued the join: the page is resident once a submission has committed the set.
     CHECK_FALSE(impl.residency.contains(native));
     {
         const metal4::AutoreleasePool pool;

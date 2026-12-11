@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include "D3D12SwapchainProxy.h"
 
-#include "D3D12Swapchain.h"
+#include "D3D12Presentation.h"
 
 #include <catch2/catch_test_macros.hpp>
 

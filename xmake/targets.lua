@@ -39,11 +39,11 @@ local thirdparty = path.relative(thirdparty_dir, os.scriptdir())
 local imgui_target = rojorhi_imgui_target
 -- The public export leaves the Vulkan backend out until an entry of it runs, and a tree without it offers no
 -- vulkan backend: the option lists no such value and a configure that names it fails.
-local has_vulkan = os.isdir(path.join(component_dir, "Backends/Vulkan"))
+local has_vulkan = os.isdir(path.join(component_dir, "Source/Backends/Vulkan"))
 -- Vulkan aggregates set sType first and value-initialize the remaining fields before filling them in.
 local vulkan_fileconfig = is_plat("linux") and {cxxflags = "-Wno-missing-field-initializers"} or {}
 
--- The backend compiled into RojoRHI (ADR 0012); one backend per build.
+-- The backend compiled into RojoRHI; one backend per build.
 -- The default is metal4 on a macOS host and null elsewhere. Option scope runs before the platform is
 -- resolved, so is_plat answers nothing there; is_host does.
 option("rojorhi_backend")
@@ -87,8 +87,8 @@ if has_vulkan then
     option_end()
 end
 
--- Release builds use link-time optimization, so a call into the library inlines into its caller
--- (ADR 0012): ThinLTO with clang, /GL with /LTCG on MSVC. A host compiles its own Release targets
+-- Release builds use link-time optimization, so a call into the library inlines into its caller:
+-- ThinLTO with clang, /GL with /LTCG on MSVC. A host compiles its own Release targets
 -- with the same policy for the call to inline into its code; its linker accepts the library's
 -- objects either way.
 local function release_lto()
@@ -242,7 +242,7 @@ if is_plat("macosx") then
         set_kind("static")
         set_default(false)
         release_lto()
-        add_files(path.join(component, "Backends/Metal4/MetalCpp/MetalCppImpl.cpp"))
+        add_files(path.join(component, "Source/Backends/Metal4/MetalCpp/MetalCppImpl.cpp"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
         add_frameworks("Metal", "MetalFX", "QuartzCore", "Foundation", {public = true})
 end
@@ -256,22 +256,23 @@ target("RojoRHI")
     unreachable_after_stubs()
     add_options("rojorhi_backend")
     release_lto()
-    add_files(path.join(component, "Source/**.cpp"))
+    add_files(path.join(component, "Source/Base/**.cpp"))
+    add_files(path.join(component, "Source/Core/**.cpp"))
     if is_config("rojorhi_backend", "metal4") then
-        add_files(path.join(component, "Backends/Metal4/Source/*.cpp"))
+        add_files(path.join(component, "Source/Backends/Metal4/*.cpp"))
         -- The backend's kernels, compiled into a library its sources embed; only this backend needs the Metal toolchain.
         add_rules("rojorhi.metal4_kernels")
-        add_files(path.join(component, "Backends/Metal4/Kernels/*.metal"))
+        add_files(path.join(component, "Source/Backends/Metal4/Kernels/*.metal"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
         if is_plat("macosx") then
             add_deps("RojoRHIMetalCpp")
             add_frameworks("CoreGraphics", {public = true})
         end
     elseif is_config("rojorhi_backend", "d3d12") then
-        add_files(path.join(component, "Backends/D3D12/Source/*.cpp"))
+        add_files(path.join(component, "Source/Backends/D3D12/*.cpp"))
         -- The backend's kernels, compiled into DXIL its sources embed by the DXC `xmake setup` fetches.
         add_rules("rojorhi.d3d12_kernels")
-        add_files(path.join(component, "Backends/D3D12/Kernels/*.hlsl"))
+        add_files(path.join(component, "Source/Backends/D3D12/Kernels/*.hlsl"))
         set_values("rojorhi.dxc", path.join(thirdparty_dir, "dxc/bin/x64/dxc.exe"))
         -- System includes, so the Agility headers shadow the Windows SDK's older d3d12.h and /external:W0 covers them and
         -- the FidelityFX, NGX and XeSS headers the upscalers compile against; their runtimes load beside the executable.
@@ -290,7 +291,7 @@ target("RojoRHI")
         -- user32 for IsWindow, the surface check; shell32 and ole32 for the Program Files folder the PIX capturer is found under.
         add_syslinks("d3d12", "dxgi", "dxguid", "user32", "shell32", "ole32", {public = true})
     elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
-        add_files(path.join(component, "Backends/Vulkan/Source/*.cpp"), vulkan_fileconfig)
+        add_files(path.join(component, "Source/Backends/Vulkan/*.cpp"), vulkan_fileconfig)
         -- A system include, so compiler warnings exclude the pinned Vulkan headers `xmake setup` fetches.
         -- The backend loads Vulkan at run time.
         add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
@@ -302,8 +303,8 @@ target("RojoRHI")
             add_syslinks("dl", {public = true})
         end
     -- The Null backend directory holds no source until a part adds one, and xmake warns on an empty glob.
-    elseif #os.files(path.join(component_dir, "Backends/Null/Source/*.cpp")) > 0 then
-        add_files(path.join(component, "Backends/Null/Source/*.cpp"))
+    elseif #os.files(path.join(component_dir, "Source/Backends/Null/*.cpp")) > 0 then
+        add_files(path.join(component, "Source/Backends/Null/*.cpp"))
     end
     add_includedirs(path.join(component, "Include"), {public = true})
     add_includedirs(path.join(component, "Source"))
@@ -436,7 +437,7 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Metal4/*.cpp"))
         end
         add_files(path.join(component, "Tests/Support/Metal4/*.cpp"))
-        add_includedirs(path.join(component, "Backends/Metal4/Source"))
+        add_includedirs(path.join(component, "Source/Backends/Metal4"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
     end
     -- D3D12 cases may reach the backend's private headers and the Agility headers; the executable loads the runtime
@@ -447,7 +448,7 @@ target("RojoRHITests")
         end
         add_files(path.join(component, "Tests/Support/D3D12/*.cpp"))
         add_files(path.join(component, "Tests/Support/Windows/WindowsSurface.cpp"))
-        add_includedirs(path.join(component, "Backends/D3D12/Source"))
+        add_includedirs(path.join(component, "Source/Backends/D3D12"))
         add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
         d3d12_selection()
         d3d12_upscalers()
@@ -462,7 +463,7 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Vulkan/*.cpp"), vulkan_fileconfig)
         end
         add_files(path.join(component, "Tests/Support/Vulkan/*.cpp"))
-        add_includedirs(path.join(component, "Backends/Vulkan/Source"))
+        add_includedirs(path.join(component, "Source/Backends/Vulkan"))
         if is_plat("windows") then
             add_files(path.join(component, "Tests/Support/D3D12/D3D12NoDialog.cpp"))
             add_files(path.join(component, "Tests/Support/Windows/WindowsSurface.cpp"))

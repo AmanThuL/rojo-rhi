@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -80,7 +80,7 @@ Notes on the floor:
   available; few large buffers with suballocation avoid that. On D3D12 the held slots 0 and 1 and
   the transient ring (`framesInFlight` × 1,024 slots) sit outside `maxViews`, which is the view
   heap size minus them. The floor is tier 3's heap of 1,000,000 less the largest reservation,
-  2 + 3 × 1,024 (ADR 0030).
+  2 + 3 × 1,024.
 - `maxSamplers` is the Metal 4 value on Apple7 and Apple8, below D3D12's 2,048; inline samplers in
   Metal shaders count toward it. A device reports its own, larger value where it has one.
 - `rootAlignment` and `frameDataAlignment` are 256 everywhere because a D3D12 root constant

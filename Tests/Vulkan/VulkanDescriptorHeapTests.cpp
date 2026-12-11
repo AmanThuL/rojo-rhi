@@ -5,7 +5,7 @@
 
 #include <rojoRHI/RHI.h>
 
-#include "VulkanDescriptorHeaps.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

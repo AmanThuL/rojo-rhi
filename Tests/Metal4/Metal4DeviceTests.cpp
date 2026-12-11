@@ -5,10 +5,8 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Formats.h"
-#include "Metal4Capabilities.h"
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4Formats.h"
+#include "Metal4Resources.h"
 #include "Support/Backend.h"
 
 #include <catch2/catch_test_macros.hpp>

@@ -24,7 +24,7 @@ namespace rojoRHI::test {
 
     uint64_t encoderLabel(Device device);
 
-    // 1 when the device was created with `DeviceDesc::debugMarkers` or `DeviceDesc::enableCapture` (ADR 0034): scopes,
+    // 1 when the device was created with `DeviceDesc::debugMarkers` or `DeviceDesc::enableCapture`: scopes,
     // passes and upscales then push and pop a debug group, each a native call.
     uint64_t debugGroup(CommandList list);
 } // namespace rojoRHI::test

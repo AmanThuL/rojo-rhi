@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part specifies samplers and caller-owned index ranges; textures, views and the view heap are
 in [part 1](04-textures-and-heaps.md). On Metal 4 a slot is an entry of the backend's ID table, as
@@ -120,7 +120,7 @@ or released slot; these shader-side requirements are stated with
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Fetch | sampler `MTL::ResourceID` loaded from the hidden sampler ID table | `SamplerDescriptorHeap[index]` | sampler descriptor heap index |
-| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured (ADR 0050) |
+| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured |
 | Cost | cheap: one extra 8-byte load | native | native |
 
 ### `Device::createSampler`
@@ -195,7 +195,7 @@ invisible to the CPU, and RojoRHI takes no per-slot lock.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL` (ADR 0051); no `VkImageView` is created |
+| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL`; no `VkImageView` is created |
 | Cost | cheap: one view object and one 8-byte table write | native | native |
 
 ### `Device::reserveSamplers`

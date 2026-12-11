@@ -7,10 +7,8 @@
 #include "Core/DeviceCore.h"
 #include "Core/Records.h"
 #include "D3D12Common.h"
-#include "D3D12Descriptors.h"
 #include "D3D12Device.h"
-#include "D3D12Textures.h"
-#include "D3D12Views.h"
+#include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/Death.h"
 

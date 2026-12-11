@@ -6,10 +6,8 @@
 
 #include "Core/Counters.h"
 #include "TestSeams.h"
-#include "VulkanBuffers.h"
 #include "VulkanDevice.h"
-#include "VulkanFences.h"
-#include "VulkanMemory.h"
+#include "VulkanResources.h"
 
 #include <catch2/catch_test_macros.hpp>
 

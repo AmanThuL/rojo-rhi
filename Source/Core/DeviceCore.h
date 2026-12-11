@@ -1,15 +1,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file DeviceCore.h
-/// @brief Declares the backend-neutral device state, its frame bookkeeping and the checks of the device chapter.
+/// @brief Declares the backend-neutral device state, frame bookkeeping, labels, frame arena, alias tracker, capture state and the device chapter's checks.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
 #include <rojoRHI/RHI.h>
 
-#include "Core/AliasTracker.h"
 #include "Core/Counters.h"
 #include "Core/Formats.h"
-#include "Core/FrameArena.h"
 #include "Core/HandlePool.h"
 #include "Core/Records.h"
 #include "Core/ScopeLog.h"
@@ -17,20 +15,147 @@
 #include "Core/Tracker/Tracker.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
+
+namespace rojoRHI::core {
+    // A request larger than a standard page gets a page of its own size.
+    constexpr uint64_t kFrameArenaPageBytes = 1ull << 20;
+
+    struct ArenaPage
+    {
+        Buffer buffer;
+        std::byte* host = nullptr; // Persistently mapped.
+        uint64_t size = 0;         // Bytes.
+        // Read once when the page is created; zero on a backend whose addresses are no GPU addresses.
+        uint64_t address = 0;
+    };
+
+    // Creates the page in the device's buffer pool, labelled as a frame-arena page.
+    using ArenaPageSource = Result<ArenaPage> (*)(void* context, uint64_t size);
+
+    // A slot owns pages that a command list claims whole, so a list bumps a cursor in its page with no lock. Only
+    // claiming takes the arena's lock, and creating a page, a growth event, takes the buffer pool's lock inside it.
+    // Lists of one frame claim concurrently. Pages keep their memory and become claimable again when the
+    // slot is reused, except a kept page: a pooled list keeps one standard page in its frame slot, holds it by value and
+    // reuses it with no claim, so a rewind leaves it claimed.
+    class FrameArena
+    {
+      public:
+        explicit FrameArena(uint32_t slots);
+
+        // The new page has `max(kFrameArenaPageBytes, minSize)` bytes, or `minSize` when the former exceeds
+        // `maxPageBytes`. A request above `maxPageBytes`, or a page `source` cannot create, is fatal in every build:
+        // the reference makes failing to grow fatal. With `keep`, a page of exactly `kFrameArenaPageBytes` stays claimed
+        // across every later rewind; a larger page is never kept.
+        ArenaPage claim(uint32_t slot, uint64_t minSize, uint64_t maxPageBytes, ArenaPageSource source, void* context, bool keep = false);
+
+        // The pages stay allocated for the next frame that uses the slot. The kept ones stay claimed and move, in their
+        // order, ahead of the rest, so the cursor starts past them. Their lists hold them by value, never by index.
+        void rewind(uint32_t slot);
+
+        // Forgets every page, so the device can destroy their buffers.
+        std::vector<Buffer> takePages();
+
+        // Per slot, in creation order until a rewind moves the slot's kept pages, in their order, to the front, which may
+        // reorder the rest.
+        std::vector<Buffer> pageBuffers() const;
+
+        // Takes no lock.
+        uint64_t growths() const;
+
+      private:
+        struct Entry
+        {
+            ArenaPage page;
+            bool claimed = false;
+            bool kept = false; // A list holds it across rewinds; always claimed.
+        };
+
+        // Every entry before `firstUnclaimed` is claimed, so a claim starts its search there: the j-th claim of a frame
+        // whose pages are all standard costs what the first does.
+        struct Slot
+        {
+            std::vector<Entry> entries;
+            size_t firstUnclaimed = 0;
+        };
+
+        mutable std::mutex m_mutex;
+        std::vector<Slot> m_slots;
+        std::atomic<uint64_t> m_growths = 0;
+    };
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    // A placed resource aliases from when its heap range overlaps a range that lives or lived there until it is destroyed, so
+    // the first use of memory an earlier resource held is always seen; a sparse resource always counts. Placement and
+    // destruction lock; the reads a backend makes while recording take none.
+    class AliasTracker
+    {
+      public:
+        void placeBuffer(Buffer buffer, Heap heap, uint64_t offset, uint64_t size);
+
+        void placeTexture(Texture texture, Heap heap, uint64_t offset, uint64_t size);
+
+        void unplace(Heap heap, uint64_t bits);
+
+        void addSparse();
+
+        void removeSparse();
+
+        void forgetHeap(Heap heap);
+
+        bool anyAliasing() const;
+
+        bool anySparse() const;
+
+        bool textureAliases(Texture texture) const;
+
+      private:
+        struct Placed
+        {
+            uint64_t begin = 0;
+            uint64_t end = 0;
+            uint32_t slot = 0; // Its texture pool slot; zero for a buffer.
+            bool aliased = false;
+        };
+
+        // Every range ever placed, merged into disjoint ranges so the history stays bounded by the heap's size.
+        struct HeapState
+        {
+            std::map<uint64_t, uint64_t> occupied;
+            std::unordered_map<uint64_t, Placed> live;
+        };
+
+        static constexpr uint64_t kAliasedOne = 1;
+        static constexpr uint64_t kSparseOne = uint64_t{ 1 } << 32;
+
+        void place(uint64_t bits, uint32_t slot, Heap heap, uint64_t offset, uint64_t size);
+        void markAliased(Placed& placed);
+
+        std::mutex m_mutex;
+        std::unordered_map<uint64_t, HeapState> m_heaps;
+        // Live aliased resources in the low 32 bits, live Sparse ones in the high 32, in one word so `anyAliasing` is one relaxed
+        // load.
+        std::atomic<uint64_t> m_counts = 0;
+        NativeTable m_textureFlags; // Non-null at the slot of each live placed texture that aliases.
+    };
+} // namespace rojoRHI::core
 
 namespace rojoRHI::core {
     struct SwapchainCore;
     struct CommandListCore;
     class DeviceCore;
 
-    // Fatal when an unsubmitted list references `handle`; defined in Tracker/References.cpp for every pooled handle type.
+    // Fatal when an unsubmitted list references `handle`; defined in Tracker/TrackerState.cpp for every pooled handle type.
     template<typename Handle> void checkUnreferencedChecked(DeviceCore& core, Handle handle);
 
     // `ErrorCategory::Unsupported` when validation is requested in a Release build. A backend calls it before it opens
@@ -158,7 +283,7 @@ namespace rojoRHI::core {
 
 #ifndef NDEBUG
         // `endFrame` requires every list acquired in the open frame to be submitted (VU-rojo-device-0005). Only that check reads
-        // the count, so a Release build keeps none and makes neither write to it (ADR 0041).
+        // the count, so a Release build keeps none and makes neither write to it.
         // Free-threaded.
         void noteListAcquired();
 
@@ -178,7 +303,7 @@ namespace rojoRHI::core {
         // A backend writes scope timestamps, and claims storage for them, only when this is true.
         bool timesScopes() const;
 
-        // Set by `DeviceDesc::debugMarkers` or `enableCapture` (ADR 0034). Without it a backend sends no debug group,
+        // Set by `DeviceDesc::debugMarkers` or `enableCapture`. Without it a backend sends no debug group,
         // event or label to the driver; the core still records every scope and its label.
         bool marksScopes() const;
 
@@ -264,4 +389,21 @@ namespace rojoRHI::core {
 
     // Each backend defines it; the shared checks reach a device's state only through it.
     DeviceCore& coreOf(Device device);
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    // Without a capture hook the result is `Unsupported`; only success marks a capture in progress.
+    Result<void> beginCapture(DeviceCore& core, std::string_view path);
+
+    void endCapture(DeviceCore& core);
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    // The label must be valid UTF-8 with no NUL; an empty one becomes `defaultLabel`.
+    std::string resolveLabel(std::string_view label, std::string_view defaultLabel);
+
+    void checkLabel(std::string_view label);
+
+    // Rejects overlong forms, surrogates and code points above U+10FFFF.
+    bool isValidUtf8(std::string_view text);
 } // namespace rojoRHI::core

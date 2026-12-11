@@ -4,15 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
+#include "Core/Recording.h"
 #include "Core/Records.h"
 #include "Metal4Device.h"
-#include "Metal4DrawState.h"
-#include "Metal4Encoders.h"
-#include "Metal4PipelineState.h"
-#include "Metal4ShaderLibrary.h"
+#include "Metal4Pipelines.h"
+#include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"

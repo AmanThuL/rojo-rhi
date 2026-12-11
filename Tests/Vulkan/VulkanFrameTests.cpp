@@ -5,7 +5,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "VulkanDevice.h"
-#include "VulkanFences.h"
 
 #include <catch2/catch_test_macros.hpp>
 

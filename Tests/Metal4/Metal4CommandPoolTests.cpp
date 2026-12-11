@@ -4,9 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Metal4Common.h"
 #include "Metal4Device.h"
-#include "Metal4DrawState.h"
+#include "Metal4Recording.h"
 #include "Support/Backend.h"
 
 #include <catch2/catch_test_macros.hpp>

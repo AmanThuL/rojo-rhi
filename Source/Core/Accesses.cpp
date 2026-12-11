@@ -3,7 +3,7 @@
 /// @brief Implements the access declarations of chapter 14 that a command list keeps for the validation tracker.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/Accesses.h"
+#include "Core/Recording.h"
 
 #include <rojoRHI/RHI.h>
 

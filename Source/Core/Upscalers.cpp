@@ -6,9 +6,9 @@
 #include "Core/Upscalers.h"
 
 #include "Base/Assert.h"
+#include "Core/DeviceCore.h"
 #include "Core/Formats.h"
-#include "Core/Label.h"
-#include "Core/Scopes.h"
+#include "Core/Recording.h"
 #include "Core/Textures.h"
 #include "Core/Tracker/References.h"
 #include "Core/Tracker/TrackerLog.h"
@@ -79,7 +79,7 @@ namespace rojoRHI::core {
 
 #ifndef NDEBUG
         // The process's XeSS thread: Intel's guide has every XeSS call made on the thread that initialized XeSS, and does not
-        // say whether per context or per process, so the reference takes the process (ADR 0056). Debug-tier state only.
+        // say whether per context or per process, so the reference takes the process. Debug-tier state only.
         struct XessThread
         {
             std::mutex mutex;
@@ -188,7 +188,7 @@ namespace rojoRHI::core {
         ROJORHI_VU(list.type == QueueType::Graphics, "VU-rojo-upscale-0006", "upscale was recorded on the non-Graphics list \"{}\"", list.label);
         ROJORHI_VU(!list.passOpen, "VU-rojo-upscale-0007", "upscale was recorded on the list \"{}\" with a render pass open", list.label);
 #ifndef NDEBUG
-        // The records feed the Debug-tier checks only; reading them takes the pools' locks (ADR 0041).
+        // The records feed the Debug-tier checks only; reading them takes the pools' locks.
         UpscalerRecord* scaler = list.device->pool<Upscaler>().checked(upscaler, false);
         if (scaler->kind == UpscalerKind::XeSS)
         {

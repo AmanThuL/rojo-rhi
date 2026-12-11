@@ -3,7 +3,7 @@
 /// @brief Implements the label check and default.
 //----------------------------------------------------------------------------------------------------------------------
 
-#include "Core/Label.h"
+#include "Core/DeviceCore.h"
 
 #include "Base/Assert.h"
 

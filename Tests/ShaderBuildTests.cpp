@@ -271,7 +271,7 @@ TEST_CASE("readSample narrows Metal's four-component read to each element width"
     }
 }
 
-// ADR 0051: SPIR-V binds through the two descriptor heaps, with no descriptor set, no binding and no
+// SPIR-V binds through the two descriptor heaps, with no descriptor set, no binding and no
 // NonUniform decoration, since `rojoRHI::nonUniform` lowers to nothing there, and each heap is indexed at the size
 // of its own descriptor type, never Slang's unified stride.
 TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
@@ -394,7 +394,7 @@ TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
     }
 }
 
-// Each entry's module, compiled alone, holds that one entry point (chapter 05, ADR 0051).
+// Each entry's module, compiled alone, holds that one entry point (chapter 05).
 TEST_CASE("every Vulkan library entry's module holds that one entry point", "[abi]")
 {
     constexpr std::uint32_t kOpEntryPoint = 15;
@@ -437,7 +437,7 @@ TEST_CASE("every Vulkan library entry's module holds that one entry point", "[ab
 TEST_CASE("every conformance shader packages a Vulkan library with its drawid line", "[abi]")
 {
     // The entries whose module reads DrawIndex; every other file reads it in none. AbiMesh's `meshPortableMain` reads
-    // the identifier from its payload alone, the portable form (ADR 0051), so its line leaves it out.
+    // the identifier from its payload alone, the portable form, so its line leaves it out.
     const std::map<std::string_view, std::string> expected = {
         { "AbiMesh", "drawid taskMain meshMain" },   { "AbiVertex", "drawid vertexMain" },
         { "DrawOracle", "drawid oracleVertexMain" }, { "MeshOracle", "drawid oracleTaskMain oracleMeshOnlyMain" },

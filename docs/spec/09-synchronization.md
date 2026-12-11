@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -252,4 +252,4 @@ queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list
 | `CopySrc` | ignored | `LAYOUT_COPY_SOURCE` | `GENERAL` |
 | `CopyDst` | ignored | `LAYOUT_COPY_DEST`; a `clearTexture` destination passes through the render-target, depth-stencil-write or unordered-access layout by a backend transition | `GENERAL` |
 | `Present` | ignored | `LAYOUT_PRESENT` | `PRESENT_SRC_KHR` |
-| Cost | native | cheap: a resolve target or a `clearTexture` destination adds a backend transition; every other layout is native | native: `GENERAL` for every layout a shader reads through lets one descriptor serve a view, and for the two copy layouts lets a copy name its image's layout without tracking it; free where the device has `unifiedImageLayouts`, unmeasured elsewhere (ADR 0051, ADR 0061) |
+| Cost | native | cheap: a resolve target or a `clearTexture` destination adds a backend transition; every other layout is native | native: `GENERAL` for every layout a shader reads through lets one descriptor serve a view, and for the two copy layouts lets a copy name its image's layout without tracking it; free where the device has `unifiedImageLayouts`, unmeasured elsewhere |

@@ -4,10 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "VulkanCapabilities.h"
-#include "VulkanDebug.h"
+#include "VulkanCommon.h"
 #include "VulkanDevice.h"
-#include "VulkanFloor.h"
 
 #include <catch2/catch_test_macros.hpp>
 

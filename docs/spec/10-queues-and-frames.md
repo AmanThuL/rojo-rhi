@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -147,9 +147,7 @@ same frame by a fence wait, as `VU-rojo-device-0006` of
   one difference: the value it waits on, or the CPU has observed, is that fence's own value from
   the earlier submission, or a value that a later submission on the earlier submission's queue
   signalled. Another fence that the earlier submission itself signalled does not count: a
-  submission's signals are not ordered among themselves. Checked by the validation tracker
-  (ADR 0053,
-  ADR 0057).
+  submission's signals are not ordered among themselves. Checked by the validation tracker.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

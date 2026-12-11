@@ -1,7 +1,7 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
@@ -9,8 +9,8 @@ vertex-input state, because vertices are always pulled by the shader, and no pip
 root signature on D3D12, and the Vulkan oracle would use one descriptor heap pair (see [shader
 ABI](05-shader-abi.md)). Metal 4 columns describe the implemented backend; D3D12 columns describe
 the backend, implemented and conformant (T1) on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver
-621.14, with its overhead budgets not yet met and other vendors unverified (ADR
-0031); Vulkan columns are the design oracle. Cost
+621.14, with its overhead budgets not yet met and other vendors unverified;
+Vulkan columns are the design oracle. Cost
 classes are defined in [conventions](00-conventions.md).
 
 - **Depth-stencil and blend stay in the pipeline.** The No Graphics API proposal makes both

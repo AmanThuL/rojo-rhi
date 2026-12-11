@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/ScopeClock.h"
+#include "Core/ScopeLog.h"
 
 #include <catch2/catch_test_macros.hpp>
 

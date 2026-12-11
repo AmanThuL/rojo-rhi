@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -88,8 +88,7 @@ every Apple7 GPU.
 
 On Vulkan every buffer is created with the index, indirect, storage, transfer and device-address
 usages, whatever its `BufferUsage`, because an address command checks the usage of the buffer behind
-its range (ADR
-0050); the
+its range; the
 flags keep their meaning for the valid-usage checks and the tracker.
 #### Valid usage
 - `VU-rojo-buffer-0003` `ShaderWrite` and `Sparse` are set only on a `Memory::Gpu` buffer.

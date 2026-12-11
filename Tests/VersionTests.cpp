@@ -2,9 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-TEST_CASE("the version macros name interface 1.2.1", "[contract]")
+TEST_CASE("the version macros name interface 1.3.0", "[contract]")
 {
     STATIC_REQUIRE(ROJORHI_VERSION_MAJOR == 1);
-    STATIC_REQUIRE(ROJORHI_VERSION_MINOR == 2);
-    STATIC_REQUIRE(ROJORHI_VERSION_PATCH == 1);
+    STATIC_REQUIRE(ROJORHI_VERSION_MINOR == 3);
+    STATIC_REQUIRE(ROJORHI_VERSION_PATCH == 0);
 }

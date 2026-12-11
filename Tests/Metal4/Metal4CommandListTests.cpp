@@ -4,9 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
-#include "Metal4Common.h"
+#include "Core/Recording.h"
 #include "Metal4Device.h"
 #include "Support/Metal4/Metal4Timing.h"
 
@@ -391,7 +390,7 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
     desc.pipelineCacheData = false;
     Device device = *createDevice(desc);
     const DeviceImpl& impl = DeviceImpl::of(device);
-    // enableCapture implies debug markers (ADR 0034); the validation layer no longer labels encoders.
+    // enableCapture implies debug markers; the validation layer no longer labels encoders.
     const bool labelled = markers || capture;
     CHECK(impl.markers == labelled);
     const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
@@ -426,7 +425,7 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
 TEST_CASE("a device created with enableCapture pushes debug groups, as one with debugMarkers does", "[metal4]")
 {
     Device device = *createDevice({ .enableCapture = true, .pipelineCacheData = false });
-    // enableCapture implies debug markers (ADR 0034).
+    // enableCapture implies debug markers.
     CHECK(DeviceImpl::of(device).markers);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.capture");

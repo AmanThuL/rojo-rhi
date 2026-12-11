@@ -4,7 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/FrameArena.h"
+#include "Core/DeviceCore.h"
 
 #include <catch2/catch_test_macros.hpp>
 

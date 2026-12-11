@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This part defines the vertex-stage input struct and the built-ins that give the draw's vertex,
 instance and draw identifiers one definition on every target. The model, the layout rules and the
@@ -37,8 +37,7 @@ globals because on Metal `[[base_instance]]` is reachable only as an entry-point
 global system-value input lands in `[[stage_in]]` when the vertex shader has varyings, and the
 Metal compiler rejects that (Slang `v2026.14.1`). It carries the vertex ID, the instance ID and,
 except on D3D12, the base vertex and base instance; `SV_StartVertexLocation` and
-`SV_StartInstanceLocation` need Shader Model 6.8, above the 6.6 floor of
-ADR 0010.
+`SV_StartInstanceLocation` need Shader Model 6.8, above the 6.6 hardware floor.
 
 Requirements: the vertex entry point takes exactly one `VertexIds` parameter, unmodified.
 
@@ -63,8 +62,7 @@ Returns the zero-based index of the current vertex: `i` for a non-indexed draw a
 index-buffer value alone for an indexed one, direct or indirect. `firstVertex` and `baseVertex` are
 not included. A shader that needs the base adds `firstVertex` or `baseVertex` from its root block in
 a direct draw, or from the per-draw record it finds through `rojoRHI::drawId` in an indirect one.
-D3D12's `SV_VertexID` excludes both and its start-vertex system value needs Shader Model 6.8
-(ADR 0024).
+D3D12's `SV_VertexID` excludes both and its start-vertex system value needs Shader Model 6.8.
 
 Requirements: `ids` is the unmodified `VertexIds` parameter of a vertex entry point.
 
@@ -122,7 +120,7 @@ mesh entry to read the draw index (VUID-VkGraphicsPipelineCreateInfo-pStages-096
 The call keeps its meaning there on Metal 4 and D3D12 through 1.x; on Vulkan
 `Device::createPipeline` returns `ErrorCategory::Unsupported` for the pipeline, naming the portable
 form: the task entry calls `drawId()` and passes the value in its payload. A mesh stage with no task
-stage is unaffected (ADR 0051).
+stage is unaffected.
 
 A mesh stage passes user data to a fragment stage per vertex: in scalar or vector members, declared
 on a struct that no fragment entry of the same file takes as its input, each under a user semantic
@@ -131,11 +129,10 @@ semantic on the mesh side for a member of struct type, nor for any member of a s
 fragment entry compiled with the mesh entry also takes, and the pinned Slang, 2026.14.1, writes a
 semantic that ends in a digit differently on the two sides. Metal 4 refuses the pipeline in each
 case. The shader rule warns of each on every host, naming the entry, the member and the fix, and
-does not fail the build: a minor release keeps a shader compiling
-(ADR 0045). A per-primitive output is not part of
+does not fail the build: a minor release keeps a shader compiling.
+A per-primitive output is not part of
 the ABI, since Vulkan needs a decoration on the fragment input, and no spelling tried makes that
-Slang emit it
-(ADR 0052).
+Slang emit it.
 
 #### Valid usage
 
@@ -145,5 +142,5 @@ Slang emit it
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there (ADR 0028) | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or a graphics root-signature set; after an indirect draw it holds 0, which the runtime leaves there after `ExecuteIndirect` whatever the count | the backend sets the records' base address and stride as push data, and the shader loads offset 0 of record `DrawIndex`; a direct draw sets a zero record, and `DrawIndex` is 0; a mesh entry under a task stage may not read `DrawIndex` |
+| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or a graphics root-signature set; after an indirect draw it holds 0, which the runtime leaves there after `ExecuteIndirect` whatever the count | the backend sets the records' base address and stride as push data, and the shader loads offset 0 of record `DrawIndex`; a direct draw sets a zero record, and `DrawIndex` is 0; a mesh entry under a task stage may not read `DrawIndex` |
 | Cost | cheap: one load | native: unverified | cheap: one load |

@@ -4,8 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "TestSeams.h"
-#include "VulkanDescriptorHeaps.h"
-#include "VulkanViews.h"
+#include "VulkanResources.h"
 
 #include "Support/Backend.h"
 #include "Support/Conformance.h"

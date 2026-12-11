@@ -6,8 +6,8 @@
 #include "Core/Pipelines.h"
 
 #include "Base/Assert.h"
+#include "Core/DeviceCore.h"
 #include "Core/Formats.h"
-#include "Core/Label.h"
 
 #include <algorithm>
 #include <format>

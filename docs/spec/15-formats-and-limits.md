@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -68,9 +68,7 @@ unsigned-integer formats, and API version 1.2.0 the nine normalized, float and d
 the eight block-compressed formats of BC3 to BC7, in that order: the formats that
 interface coverage adds. The reference published with 1.1.0
 dated all twenty-five to 1.1.0, and that release had only the first eight. New formats are
-appended in later API versions; existing enumerator values never change
-(ADR 0022,
-ADR 0045).
+appended in later API versions; existing enumerator values never change.
 
 | `Format` | Texel or block | Family | `MTL::PixelFormat` | `DXGI_FORMAT` | `VkFormat` |
 |---|---|---|---|---|---|

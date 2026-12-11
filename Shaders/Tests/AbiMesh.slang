@@ -2,7 +2,7 @@
 /// @file AbiMesh.slang
 /// @brief Conformance entries: `drawId` from a task entry, passed in its payload to a mesh entry whose three threads
 /// each write their own vertex, so a packaged size other than 1 1 1 is exercised. `meshPortableMain` reads the
-/// identifier from the payload alone, the portable form (ADR 0051), and places a triangle over pixel `drawId` of a 16
+/// identifier from the payload alone, the portable form, and places a triangle over pixel `drawId` of a 16
 /// by 16 target, which `fragmentMain` fills; a thread that wrote nothing leaves its pixel uncovered. `meshMain` also
 /// calls `rojoRHI::drawId` under a task stage, the deprecated form, which Metal 4 and D3D12 run and Vulkan refuses.
 //----------------------------------------------------------------------------------------------------------------------

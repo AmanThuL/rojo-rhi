@@ -5,7 +5,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Pipelines.h"
-#include "Core/ShaderLibraryFormat.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>

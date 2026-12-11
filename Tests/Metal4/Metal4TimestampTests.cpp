@@ -4,12 +4,11 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
-#include "Core/ScopeRecord.h"
-#include "Metal4Common.h"
+#include "Core/Recording.h"
+#include "Core/Records.h"
 #include "Metal4Device.h"
-#include "Metal4Timestamps.h"
+#include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/UpscaleKit.h"
@@ -656,7 +655,7 @@ TEST_CASE("a heap Metal refuses is asked for again after its slot's reuse, and c
     CHECK(late.claim(0, counts) == 0);
     CHECK(late.heap(0, 0) != nullptr);
     CHECK(counts.nativeCreateCalls.load() == created + 1);
-    // Recording only noted the refusals: the sink takes a lock, and Release recording takes none (ADR 0041).
+    // Recording only noted the refusals: the sink takes a lock, and Release recording takes none.
     CHECK(g_warnings.empty());
     // Each device warns of its first refusal only, once, when the frame begins; a device that met none warns nothing.
     std::vector<metal4::Timestamps*> everyone;
@@ -687,7 +686,7 @@ TEST_CASE("a heap Metal refuses is asked for again after its slot's reuse, and c
 
 TEST_CASE("a timestamp heap Metal refuses while a list records warns at the next beginFrame, once", "[metal4]")
 {
-    // Recording takes no lock but the arena's (ADR 0041), and the message sink takes one, so the claim that meets the refusal
+    // Recording takes no lock but the arena's, and the message sink takes one, so the claim that meets the refusal
     // notes it and the device warns when the next frame begins. Storages fill Metal's heaps until it refuses one.
     constexpr uint32_t kSlotPairs = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
     g_warnings.clear();

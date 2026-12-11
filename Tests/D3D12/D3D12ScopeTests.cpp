@@ -4,13 +4,12 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
-#include "Core/CommandLists.h"
 #include "Core/DeviceCore.h"
-#include "Core/ScopeRecord.h"
+#include "Core/Recording.h"
+#include "Core/Records.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
-#include "D3D12ListState.h"
-#include "D3D12Timestamps.h"
+#include "D3D12Recording.h"
 #include "Support/D3D12/D3D12Waits.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -89,7 +88,7 @@ namespace {
         return g_messages;
     }
 
-    // Times scopes and emits their events (ADR 0034).
+    // Times scopes and emits their events.
     Device makeDevice(uint32_t framesInFlight = 3)
     {
         DeviceDesc desc;

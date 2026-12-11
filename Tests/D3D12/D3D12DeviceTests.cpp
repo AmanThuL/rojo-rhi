@@ -5,7 +5,6 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
-#include "D3D12Capabilities.h"
 #include "D3D12Device.h"
 #include "Support/Backend.h"
 

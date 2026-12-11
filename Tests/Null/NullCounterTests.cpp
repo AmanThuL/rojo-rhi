@@ -391,7 +391,7 @@ namespace {
               [](test::PassKit& kit, Fixture&) { kit.readyToDraw(); },
               [](test::PassKit& kit, Fixture&) { kit.list.setPrimitiveTopology(PrimitiveTopology::TriangleStrip); } }
         );
-        // A device without debug markers sends no group (ADR 0034); the contract cases count the two a device with them sends.
+        // A device without debug markers sends no group; the contract cases count the two a device with them sends.
         cases.push_back({ "beginScope and endScope", QueueType::Graphics, false, 0, noSetup, [](test::PassKit& kit, Fixture&) {
                              kit.list.beginScope("entry.scope");
                              kit.list.endScope();
@@ -457,7 +457,7 @@ TEST_CASE("an upscale adds one nativeRecordCalls", "[null]")
 
 TEST_CASE("on a device with debug markers a render pass and an upscale each count two native calls more", "[null]")
 {
-    // Each marker boundary, a group's push and its pop, counts one call (ADR 0034).
+    // Each marker boundary, a group's push and its pop, counts one call.
     const auto pass = [](bool markers) {
         test::PassKit kit(QueueType::Graphics, false, false, markers);
         const Counters before = kit.device.counters();

@@ -1,17 +1,14 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.2.1
+**API version**: 1.3.0
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
 accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
 [4](05-shader-abi-part4.md) (packaged libraries, precise floating point) and
 [5](05-shader-abi-part5.md) (the atomics). Notation, cost classes and valid-usage identifiers follow
-[conventions](00-conventions.md). The decisions behind this chapter are ADR
-0011, and ADR
-0018 for the root's D3D12 form and the
-reserved bindings. The D3D12 lowerings are verified on WARP and on one GPU
+[conventions](00-conventions.md). The D3D12 lowerings are verified on WARP and on one GPU
 (evidence).
 
 ## Model
@@ -27,8 +24,7 @@ layout. There is no vertex-input state either: vertices are pulled by the shader
 cache.
 
 RojoRHI ships the Slang module `Shaders/RojoRHI/RojoRHI.slang`, which every shader imports with
-`import RojoRHI;`; its symbols live in namespace `rojoRHI`, the namespace
-ADR 0001 fixes, and the module and directory names
+`import RojoRHI;`; its symbols live in namespace `rojoRHI`, and the module and directory names
 follow the file and directory conventions of naming. It is the only
 place that knows how each target lowers the ABI. Only its functions dereference an `Addr`:
 shaders never use raw pointer syntax, because Slang emits invalid HLSL for pointer types without a
@@ -86,10 +82,9 @@ undefined results on the GPU.
 ## Reserved bindings
 
 The module owns every binding a shader has; a consumer shader declares none, and the shader rule
-compiles it for exactly one target at a time (ADR 0018). Changing a row bumps
+compiles it for exactly one target at a time. Changing a row bumps
 `ROJORHI_SHADER_ABI_VERSION` once a backend loads that target's libraries; the Vulkan rows changed
-before any Vulkan library was packaged, so the version did not move
-(ADR 0051).
+before any Vulkan library was packaged, so the version did not move.
 
 | Use | Metal 4 argument table | D3D12 | Vulkan |
 |---|---|---|---|

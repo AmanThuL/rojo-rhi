@@ -1,20 +1,20 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file DeviceCore.cpp
-/// @brief Implements the backend-neutral device state and the checks of the device chapter.
+/// @brief Implements the backend-neutral device state, the checks of the device chapter and the checks and state of programmatic capture.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Core/DeviceCore.h"
 
 #include "Base/Assert.h"
-#include "Base/Log.h"
-#include "Core/CommandLists.h"
-#include "Core/Label.h"
+#include "Core/Recording.h"
 #include "Core/Swapchains.h"
 #include "Core/Tracker/Tracker.h"
 #include "Core/Upscalers.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -553,5 +553,32 @@ namespace rojoRHI::core {
     std::string_view DeviceCore::label() const
     {
         return m_label;
+    }
+} // namespace rojoRHI::core
+
+namespace rojoRHI::core {
+    Result<void> beginCapture(DeviceCore& core, [[maybe_unused]] std::string_view path)
+    {
+        ROJORHI_VU(!path.empty(), "VU-rojo-diag-0009", "beginCapture was given an empty path");
+        if (core.captureAvailable() == nullptr)
+        {
+            return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("this backend has no capture tool for the device \"{}\"", core.label()) });
+        }
+        // Claiming the in-progress state and checking it are one step, so two concurrent calls cannot both pass.
+        [[maybe_unused]] const bool wasCapturing = core.exchangeCapturing(true);
+        ROJORHI_VU(!wasCapturing, "VU-rojo-diag-0008", "beginCapture was called on the device \"{}\" while its capture is in progress", core.label());
+        Result<void> started = core.captureAvailable()(path);
+        if (!started.has_value())
+        {
+            core.exchangeCapturing(false);
+            started.error().message = std::format("beginCapture of the device \"{}\": {}", core.label(), started.error().message);
+        }
+        return started;
+    }
+
+    void endCapture(DeviceCore& core)
+    {
+        [[maybe_unused]] const bool wasCapturing = core.exchangeCapturing(false);
+        ROJORHI_VU(wasCapturing, "VU-rojo-diag-0010", "endCapture was called on the device \"{}\" with no capture in progress", core.label());
     }
 } // namespace rojoRHI::core

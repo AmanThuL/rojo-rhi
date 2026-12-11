@@ -5,7 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Metal4Device.h"
-#include "Metal4Encoders.h"
+#include "Metal4Recording.h"
 
 #include <catch2/catch_test_macros.hpp>
 
