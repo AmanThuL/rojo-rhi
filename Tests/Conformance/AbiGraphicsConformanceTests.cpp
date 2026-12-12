@@ -429,9 +429,10 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
         SKIP("the device does not report meshTasksIndirect, so drawMeshTasksIndirect cannot be recorded");
     }
     const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");
-    // `meshMain` calls `rojoRHI::drawId` under a task stage, the form ADR 0051 deprecates. On Vulkan the case checks
-    // the refusal chapter 05 specifies. Elsewhere the form runs with rasterization off (no fragment entry or depth
-    // format), and the case checks that the draws complete without validation errors.
+    // `meshMain` calls `rojoRHI::drawId` under a task stage, a deprecated form; portable shaders call it in the task
+    // stage and pass it in the payload. On Vulkan the case checks the refusal chapter 05 specifies. Elsewhere the form
+    // runs with rasterization off (no fragment entry or depth format), and the case checks that the draws complete
+    // without validation errors.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
     const Result<Pipeline> created = kit.device.createPipeline(
         GraphicsPipelineDesc{ .task = { library, "taskMain" }, .mesh = { library, "meshMain" }, .colors = targets, .label = "test.abiMesh" }

@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -13,8 +13,8 @@ no tier can diagnose a shader's use of them.
 Where a cell does not say `unverified`, the D3D12 lowerings below are verified on WARP and on one
 GPU: the ABI conformance cases ran them on both
 (evidence, the hardware
-run), and `Tools/check_dxil.py` checks the DXIL of
-each existing heap fetch and of the raw accesses.
+run), and the project's Windows build checks the
+DXIL of each existing heap fetch and of the raw accesses.
 
 ## Divergence
 
@@ -63,7 +63,7 @@ every store's or atomic add's `index + 1`. DXC keeps the qualifier through that 
 the `uint2` pack and unpack, so `load`, texture and sampler fetches carry it from the helper, and
 drops it through the addition, so the store or atomic add marks its own index, which is correct for
 a uniform index too.
-`Tools/check_dxil.py` checks the DXIL handle flag of each fetch kind on hosted Windows CI. Spike 1
+The project's Windows build checks the DXIL handle flag of each fetch kind. Spike 1
 measured the fetch as costly (the
 result): a uniform base is 19%
 over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot data

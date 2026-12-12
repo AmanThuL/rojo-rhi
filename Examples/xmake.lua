@@ -1,13 +1,17 @@
 -- The examples: one executable per directory, each with its own main.cpp and Slang shaders, sharing
--- only the window in Common/. They build on the metal4 and d3d12 backends, with
+-- the window, overlay, frame loop, camera and math in Common/, and the procedural scene in
+-- Common/Scene/. They build on the metal4, d3d12 and vulkan backends, the last on Windows only, with
 -- `xmake f --rojorhi_examples=y`, and need GLFW, which xmake fetches.
 option("rojorhi_examples")
     set_default(false)
     set_showmenu(true)
-    set_description("Build the examples under Examples/ (metal4 or d3d12; fetches GLFW)")
+    set_description("Build the examples under Examples/ (metal4, d3d12 or vulkan on Windows; fetches GLFW)")
 option_end()
 
-if not has_config("rojorhi_examples") or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12")) then
+-- The Vulkan backend creates a device on Windows only, so the examples build on it there.
+local vulkan_windows = is_config("rojorhi_backend", "vulkan") and is_plat("windows")
+if not has_config("rojorhi_examples")
+    or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12") or vulkan_windows) then
     return
 end
 
@@ -16,17 +20,61 @@ add_requires("glfw 3.4")
 local examples_dir = os.scriptdir()
 local component_dir = path.directory(examples_dir)
 local thirdparty_dir = path.join(component_dir, "ThirdParty")
+local imgui_backends_dir = path.relative(path.join(thirdparty_dir, "imgui/backends"), examples_dir)
+
+target("RojoRHIExampleImGuiGlfw")
+    set_kind("static")
+    set_default(false)
+    set_warnings("none")
+    add_files(path.join(imgui_backends_dir, "imgui_impl_glfw.cpp"))
+    -- A system include directory, so imgui_impl_glfw.h raises no warning under MSVC /WX in dependants.
+    add_sysincludedirs(imgui_backends_dir, {public = true})
+    add_deps(rojorhi_imgui_target)
+    add_packages("glfw")
+target_end()
 
 target("RojoRHIExampleCommon")
     set_kind("static")
     set_default(false)
-    add_files("Common/*.cpp")
+    add_files("Common/*.cpp", "Common/Scene/*.cpp")
     add_includedirs(".", {public = true})
-    add_deps("RojoRHI")
+    add_deps("RojoRHI", "RojoRHIImGui", "RojoRHIExampleImGuiGlfw")
     add_packages("glfw", {public = true})
     if is_plat("macosx") then
         add_frameworks("Cocoa", "QuartzCore", {public = true})
     end
+target_end()
+
+-- Writes the layout probe of an example, generated from its own shaders: every rojoRHI::root<T>() type, copied
+-- with its struct text, so a root cannot drift from a hand-kept copy. The probe is not a shader source of the
+-- example. The add_orders below runs its before_build ahead of rojorhi.shader_layout's, which reads the probe;
+-- add_rules order alone does not decide it. Each build of an example runs only its own probe.
+rule("rojorhi.example_layout_probe")
+    before_build(function (target)
+        import("core.project.config")
+        import("lib.detect.find_program")
+        local tool = path.join(path.directory(os.scriptdir()), "Tools", "example_layout_probe.py")
+        assert(os.isfile(tool), format("rojorhi.example_layout_probe: %s is missing", tool))
+        local sources = os.files(path.join(os.scriptdir(), target:name(), "*.slang"))
+        table.sort(sources)
+        local probe = path.join(config.builddir(), "rojorhi", target:name(), "LayoutProbe.slang")
+        -- As in rojorhi.slang: python3, else a Python 3 named python, as python.org installs it on Windows.
+        local python_check = {"-c", "import sys; sys.exit(sys.version_info[0] < 3)"}
+        local python = find_program("python3", {check = python_check})
+                       or find_program("python", {check = python_check})
+        if not python then
+            os.raise("rojorhi.example_layout_probe: no Python 3 found as python3 or python on PATH")
+        end
+        local errfile = os.tmpfile()
+        local ok = try {function () os.execv(python, table.join({tool, "--out", probe}, sources), {stderr = errfile}); return true end}
+        local err = os.isfile(errfile) and io.readfile(errfile) or ""
+        os.tryrm(errfile)
+        if not ok then
+            os.raise("rojorhi.example_layout_probe: %s", err)
+        end
+    end)
+
+add_orders("rojorhi.example_layout_probe", "rojorhi.shader_layout")
 
 for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
     local name = path.filename(dir)
@@ -40,6 +88,14 @@ for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
         set_values("slang.moduledir", path.join(component_dir, "Shaders/RojoRHI"))
         set_values("slang.slangc", path.join(thirdparty_dir, is_host("windows") and "slang/bin/slangc.exe" or "slang/bin/slangc"))
         set_values("slang.embed", "Shaders.h")
+        -- Every root of the shaders is checked against its C++ twin, a global-scope struct of the same name.
+        add_rules("rojorhi.example_layout_probe")
+        add_rules("rojorhi.shader_layout")
+        set_values("slang.layout_probe", path.join("$(builddir)", "rojorhi", name, "LayoutProbe.slang"))
+        set_values("slang.layout_namespace", "::")
+        -- The C++ roots keep example::Mat4 where the shaders hold four float4 rows.
+        set_values("slang.layout_matrix_type", "example::Mat4")
+        set_values("slang.layout_include", "Common/Math.h")
         if is_mode("release") then
             set_policy("build.optimization.lto", true)
         end

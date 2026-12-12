@@ -1,7 +1,7 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This part specifies deferred destruction; the device's creation and teardown, its capabilities and
 the frame calls are in [part 1](02-device.md). Notation and cost classes follow
@@ -36,7 +36,8 @@ at the call ([sparse resources](13-sparse.md)). Caller-reserved index ranges are
 
 #### Valid usage
 - `VU-rojo-device-0007` The object is not referenced by a command list that has been recorded but
-  not yet submitted. Checked by the validation tracker.
+  not yet submitted. Checked by the validation tracker. *Fix:* Submit the command list that
+  references the object before destroying it.
 - `VU-rojo-device-0008` A `Heap` is destroyed only after every resource placed in it has been
   destroyed.
 - `VU-rojo-device-0009` A `Heap` is destroyed only while no tile mapped from it remains mapped.

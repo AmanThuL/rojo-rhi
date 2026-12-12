@@ -37,8 +37,8 @@
 //                  (`load`, texture and sampler) are a plain `ResourceDescriptorHeap[...]` or
 //                  `SamplerDescriptorHeap[...]`. DXC keeps the qualifier through that function return and the
 //                  `uint2` pack and unpack (load, texture, sampler) and drops it through the addition, which is
-//                  why the store marks its index. `Tools/check_dxil.py` checks the DXIL handle flag of each fetch
-//                  kind on hosted Windows CI
+//                  why the store marks its index. The project's Windows build checks the DXIL handle flag of each
+//                  fetch kind
 //   texture*,      Metal   `((device T*)gViewIds)[view]`, T the MSL texture type, from the ID table at
 //   rwTexture*,            `[[buffer(1)]]`; written as `__intrinsic_asm` because Slang's `Load<Texture>` emits an
 //   wTexture*              `as_type` from `ulong` that the Metal compiler rejects
@@ -67,8 +67,9 @@
 //                  `[[base_vertex]]` holds vertexStart in a non-indexed draw, direct or through the indirect command
 //                  buffer, which Apple does not document; the firstVertex conformance cases fail if it does not
 //   instanceIndex  Metal, SPIR-V   `instanceId - baseInstance`; HLSL   `instanceId`, which excludes the base
-//   drawId(ids),   Metal   offset 0 of the record at `[[buffer(3)]]`, which the backend binds for each draw: the
-//   drawId()               caller's record for an indirect draw, a zero record for a direct one
+//   drawId(ids),   Metal   offset 0 of the record at `[[buffer(3)]]`, which the backend binds for a draw whose
+//   drawId()               pipeline reads drawId and in each command of an indirect command buffer: the caller's
+//                          record for an indirect draw, a zero record for a direct one
 //                  HLSL    the root constant `b1`
 //                  SPIR-V  offset 0 of record `DrawIndex`, from the record base and stride in the push data;
 //                          the push data is {root Addr, record Addr, record stride}

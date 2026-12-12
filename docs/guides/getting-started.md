@@ -13,6 +13,10 @@ RojoRHI builds one backend per build, chosen when xmake configures:
 - `d3d12`, the Direct3D 12 backend, on Windows, is implemented and conformant (T1) on one GPU, an
   NVIDIA GeForce RTX 3080 Ti on driver 621.14, with its overhead budgets not yet met and other
   vendors unverified.
+- `vulkan`, the Vulkan backend, on Windows 11 x64, presenting to Win32 windows, is implemented and
+  conformant (T1) on the same GPU, with its overhead budgets not yet met and other vendors, Linux
+  and the other window systems unverified. A Vulkan configure on x86-64 Linux builds, but creating
+  a device there fails with `Unsupported`, because the floor is Windows 11 x64.
 - `null`, a test-only backend that implements the whole interface on any host with no GPU.
 
 ## 1. Prerequisites
@@ -33,6 +37,12 @@ On every host: [xmake](https://xmake.io), Git, and Python 3 on `PATH` as `python
   native debug layer; without it device creation fails with `DXGI_ERROR_SDK_COMPONENT_MISSING`.
   From an elevated prompt:
   `dism /online /add-capability /capabilityname:Tools.Graphics.DirectX~~~~0.0.1.0`.
+- For the Vulkan backend, a Vulkan loader, `vulkan-1.dll`, in the Windows system directory. RojoRHI
+  neither fetches nor ships one; without it, `createDevice` fails with `Unsupported`.
+- Also for Vulkan, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), which registers the
+  Khronos validation layer that a Debug build loads. Without the layer, `createDevice` fails with
+  `Unsupported` and a message that names both fixes: install the SDK, or configure with
+  `--rojorhi_vulkan_debug=off`, which builds Debug without the layer.
 
 The build requires xmake 3.0.5 or newer and refuses older versions. The runs of this guide used
 xmake v3.1.2 on macOS and Windows; CI builds with the latest xmake release.
@@ -48,9 +58,9 @@ From the root of the clone, fetch the vendored dependencies once, into `ThirdPar
 xmake setup
 ```
 
-It fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC and FidelityFX on
-Windows; and Slang on x86-64 Linux. On every host it also fetches Dear ImGui, which the ImGui
-adapter builds against.
+It fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC, FidelityFX and the
+Vulkan headers on Windows; and Slang and the Vulkan headers on x86-64 Linux. On every host it also
+fetches Dear ImGui, which the ImGui adapter builds against.
 
 Then configure a Debug build for one backend. On macOS:
 
@@ -64,7 +74,13 @@ On Windows:
 xmake f -m debug -y --rojorhi_backend=d3d12
 ```
 
-On any of the three, for the Null backend:
+For Vulkan, on Windows:
+
+```
+xmake f -m debug -y --rojorhi_backend=vulkan
+```
+
+On any of the platforms, for the Null backend:
 
 ```
 xmake f -m debug -y --rojorhi_backend=null
@@ -95,7 +111,7 @@ The Null backend has no conformance entry. Each build has more entries, among th
 checks that misuse stops the program, and `abi`, which checks the shader ABI's shared layouts. On
 macOS every entry runs under Metal's validation layer, `MTL_DEBUG_LAYER=1`, which the entry sets
 itself, and the Metal 4 entries need the Mac's GPU. On Windows the entries run on the GPU by
-default; conformance on hardware is the result that counts, and a run on WARP, the software
+default; conformance on hardware is the result that counts, and a D3D12 run on WARP, the software
 adapter, is not one.
 
 Checks come in tiers. A Debug build checks arguments, handle generations and scope rules, and a
@@ -106,9 +122,9 @@ checks barriers, cross-queue ordering and lifetimes. Release builds leave every 
 
 ## 4. Run an example
 
-The examples build on the Metal 4 and Windows backends and fetch GLFW for their window, so they
-are opt-in. Configure with the option and build; the first build fetches GLFW through xmake's
-package manager. On macOS:
+The examples build on the Metal 4, D3D12 and Vulkan backends, the last on Windows, and fetch GLFW
+for their window, so they are opt-in. Configure with the option and build; the first build fetches
+GLFW through xmake's package manager. On macOS:
 
 ```
 xmake f -m debug -y --rojorhi_backend=metal4 --rojorhi_examples=y
@@ -116,10 +132,16 @@ xmake
 xmake run 02_Triangle
 ```
 
-On Windows, the configure is:
+On Windows, the configure for D3D12 is:
 
 ```
 xmake f -m debug -y --rojorhi_backend=d3d12 --rojorhi_examples=y
+```
+
+or, for Vulkan:
+
+```
+xmake f -m debug -y --rojorhi_backend=vulkan --rojorhi_examples=y
 ```
 
 A window opens with one rotating triangle; closing it ends the program. On the macOS run of this
@@ -147,18 +169,18 @@ presents, and it shows the model the rest of the interface follows:
   creates its device with `DeviceDesc::validation` in Debug builds, so a missing one stops the
   program with the rule it breaks.
 
-[`Examples/README.md`](../../Examples/README.md) lists the six other examples.
+[`Examples/README.md`](../../Examples/README.md) lists the other examples.
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.1.0, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.1, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.1.0
+git -C RojoRHI checkout v1.3.1
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.1.0"
+git commit -m "Add RojoRHI v1.3.1"
 ```
 
 Fetch RojoRHI's dependencies from inside the submodule. **The `-P .` rule:** xmake takes as the

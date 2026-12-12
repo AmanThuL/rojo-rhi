@@ -192,7 +192,7 @@ TEST_CASE("the tracker follows a buffer from creation to destruction, and never 
     kit.device.destroy(buffer);
     CHECK(tracker.segmentCount(buffer) == std::nullopt);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -267,6 +267,6 @@ TEST_CASE("alias marks and heap segments stay bounded while transient buffers ch
     // One mark per distinct byte range the buffers used, on the one subresource and queue, whatever their number.
     CHECK(tracker.aliasMarkCount(idle) == std::optional<size_t>(4));
     CHECK(tracker.heapSegmentCount(heap).value_or(100) <= 6);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

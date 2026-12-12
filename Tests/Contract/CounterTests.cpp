@@ -58,7 +58,7 @@ TEST_CASE("counters never decrease across creation, recording, submission and re
     kit.device.beginFrame();
     kit.device.endFrame();
     CHECK(monotonic(submitted, kit.device.counters()));
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("recording counts reach the device only when the list is submitted", "[contract]")
@@ -80,7 +80,7 @@ TEST_CASE("recording counts reach the device only when the list is submitted", "
     CHECK(submitted.nativeRecordCalls > before.nativeRecordCalls);
     CHECK(submitted.frameDataUploads == before.frameDataUploads + 1);
     CHECK(submitted.globalBarriers == before.globalBarriers + 1);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("uploadFrameData counts one upload and the bytes it copies, not the padding", "[contract]")
@@ -95,7 +95,7 @@ TEST_CASE("uploadFrameData counts one upload and the bytes it copies, not the pa
     const Counters after = kit.device.counters();
     CHECK(after.frameDataUploads == before.frameDataUploads + 2);
     CHECK(after.frameArenaBytes == before.frameArenaBytes + 128);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a debug scope claims arena space but is no frame data upload", "[contract]")
@@ -108,7 +108,7 @@ TEST_CASE("a debug scope claims arena space but is no frame data upload", "[cont
     const Counters after = kit.device.counters();
     CHECK(after.frameDataUploads == before.frameDataUploads);
     CHECK(after.frameArenaBytes == before.frameArenaBytes);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("barrier records are counted by kind", "[contract]")
@@ -131,7 +131,7 @@ TEST_CASE("barrier records are counted by kind", "[contract]")
     CHECK(after.globalBarriers == before.globalBarriers + 2);
     CHECK(after.bufferBarriers == before.bufferBarriers + 1);
     CHECK(after.textureBarriers == before.textureBarriers + 3);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("every pipeline creation is a cache hit or a miss", "[contract]")
@@ -144,7 +144,7 @@ TEST_CASE("every pipeline creation is a cache hit or a miss", "[contract]")
     CHECK(after.pipelineCacheHits + after.pipelineCacheMisses == before.pipelineCacheHits + before.pipelineCacheMisses + 1);
     CHECK(after.pipelineCompileNanoseconds >= before.pipelineCompileNanoseconds);
     submit(kit);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("creating a buffer counts a native creation and a native memory object", "[contract]")
@@ -156,7 +156,7 @@ TEST_CASE("creating a buffer counts a native creation and a native memory object
     CHECK(after.nativeCreateCalls > before.nativeCreateCalls);
     CHECK(after.gpuAllocations > before.gpuAllocations);
     submit(kit);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("each heap-slot write counts one descriptor write", "[contract]")
@@ -176,7 +176,7 @@ TEST_CASE("each heap-slot write counts one descriptor write", "[contract]")
     kit.device.release(views);
     kit.device.release(samplers);
     submit(kit);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a submission and a fence query count native queue and host calls", "[contract]")
@@ -193,7 +193,7 @@ TEST_CASE("a submission and a fence query count native queue and host calls", "[
     (void)kit.device.completedValue(fence);
     CHECK(kit.device.counters().nativeHostCalls > before.nativeHostCalls);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("the counts of a list that is not yet submitted do not appear in the device", "[contract]")
@@ -221,7 +221,7 @@ TEST_CASE("the counts of a list that is not yet submitted do not appear in the d
     CHECK(afterHeld.frameArenaBytes == before.frameArenaBytes + 48);
     CHECK(afterHeld.globalBarriers == before.globalBarriers + 1);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a device without debugMarkers sends two native calls fewer for a scope and at least two for a render pass", "[contract]")
@@ -243,7 +243,7 @@ TEST_CASE("a device without debugMarkers sends two native calls fewer for a scop
         }
         submit(kit);
         const uint64_t recorded = kit.device.counters().nativeRecordCalls - before.nativeRecordCalls;
-        destroyDevice(kit.device);
+        kit.destroyDevice();
         return recorded;
     };
     CHECK(calls(true, false) == calls(false, false) + 2);
@@ -292,6 +292,6 @@ TEST_CASE("an unmarked, untimed scope between two dependent copies changes nothi
     kit.list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::Copy, Access::CopyWrite, Stage::Copy, Access::CopyRead } });
     kit.list.copyBuffer(middle, 0, destination, 0, 256);
     submit(kit);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

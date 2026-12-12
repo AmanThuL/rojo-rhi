@@ -6,20 +6,28 @@
 
 #include <rojoRHI/RHI.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <source_location>
 #include <span>
 #include <string_view>
 
 namespace rojoRHI::test {
     // The library of the standard entries loads when the first pipeline needs it, so a kit that only copies or clears never
-    // loads one. It never ends or destroys anything, so a death test can abort at any point.
+    // loads one. It has no destructor, so a death test can abort at any point and an unfinished kit fails at case end.
     class PassKit
     {
       public:
         static constexpr uint32_t kSize = 64;
 
         // `validation` selects `DeviceDesc::validation`, which a Release build refuses, so only Debug-only tests pass true.
-        explicit PassKit(QueueType type = QueueType::Graphics, bool validation = false, bool scopeTimings = false, bool debugMarkers = false);
+        explicit PassKit(
+            QueueType type = QueueType::Graphics,
+            bool validation = false,
+            bool scopeTimings = false,
+            bool debugMarkers = false,
+            std::source_location made = std::source_location::current()
+        );
 
         void acquireList();
 
@@ -60,8 +68,13 @@ namespace rojoRHI::test {
         // before it, which another queue signalled (VU-rojo-queue-0009).
         void joinQueues();
 
-        // A validating kit's queues are joined before the frame ends and the device is destroyed.
+        // A validating kit's queues are joined before the frame ends and the device is destroyed through `destroyDevice()`.
+        // Destroy the kit's device only through `finish()` or `destroyDevice()`, which is how the registry knows it is gone.
         void finish();
+
+        // Destroys the kit's device and removes the kit from the live-kit registry. Destroy the kit's device only through
+        // `finish()` or `destroyDevice()`, which is how the registry knows it is gone.
+        void destroyDevice();
 
         Device device;
         ShaderLibrary library; // The standard library; null until the first pipeline is created, then kept for the kit's life.
@@ -76,7 +89,19 @@ namespace rojoRHI::test {
         Texture m_simpleTarget; // This holds the current list's reusable color attachment after its first simple pass.
         Fence m_join;           // The fence `joinQueues` signals and waits on; null until its first call.
         uint64_t m_joined = 0;
+        uint64_t m_id = 0;
     };
+
+    std::size_t liveKitDevices();
+
+    // Reports every kit whose device is still alive to standard error and aborts; does nothing when the registry is empty.
+    void abortOnLiveKitDevices();
+
+    // Reports every kit whose device is still alive to standard error without aborting, for a case that already failed.
+    void reportLiveKitDevices();
+
+    // Clears the live-kit registry without destroying any device, for a case that already failed.
+    void forgetLiveKitDevices();
 
     uint32_t smallestMultisampledCount(Device device, Format format, uint32_t compatibleCounts = ~0u, bool requireResolve = false);
     uint32_t requireDeathTestMultisampledCount(Format format, std::string_view formatNames, uint32_t compatibleCounts = ~0u, bool requireResolve = false);

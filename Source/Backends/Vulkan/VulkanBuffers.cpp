@@ -357,8 +357,9 @@ namespace rojoRHI {
             DeviceImpl& impl = *static_cast<DeviceImpl*>(core.retireHooks().context);
             const BufferDesc desc{ .size = size, .memory = Memory::Upload, .usage = BufferUsage::IndirectArgs, .label = kArenaLabel };
             core::BufferRecord record = core::prepareBuffer(core, desc, {}, {}, {});
-            // Created inside the arena's claim, the one lock Release recording takes; only a claim that makes a
-            // page reaches here. The page prefers the BAR type even on a small BAR (vulkan-backend.md, "Memory").
+            // Created inside the arena's claim, the only point where the core locks in Release recording; only a
+            // claim that makes a page reaches here. The page prefers the BAR type even on a small BAR
+            // (vulkan-backend.md, "Memory").
             Result<NativeBuffer> native = createNativeBuffer(impl, size, MemoryUse::ArenaPage, record.label, nullptr, 0);
             if (!native)
             {

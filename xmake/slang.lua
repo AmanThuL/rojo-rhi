@@ -737,6 +737,12 @@ rule("rojorhi.slang")
 --                         gRoot_<Name> (Tools/shader_layout.py documents them). rojorhi.slang leaves a
 --                         probe out of the conformance shaders when the target also uses that rule.
 --   slang.layout_map      optional "Name=Type" entries for names that are not rojoRHI::<Name>
+--   slang.layout_namespace  optional namespace of the C++ types the map leaves out, default rojoRHI; "::" is the
+--                         global namespace (the tool takes an empty one, which an xmake value cannot hold)
+--   slang.layout_matrix_type  optional C++ type, such as example::Mat4, that stands for a run of four float4 fields
+--                         <base>0 to <base>3 at consecutive 16-byte offsets: the check asserts the one member
+--                         <base> at the first offset and that its type is exactly this one, and the type itself
+--                         (64 bytes, 16-aligned, trivially copyable, standard layout), once
 --   slang.layout_include  optional headers, written as in `#include <...>`, that declare the C++ types
 --
 -- The generator writes $(builddir)/rojorhi/<target>/ShaderLayout.h, a header of static_asserts for the target's
@@ -769,19 +775,7 @@ rule("rojorhi.shader_layout")
             end
             table.join2(include_args, {"-I", dir})
         end
-        local newest = math.max(os.mtime(slangc), os.mtime(tool), os.mtime(probe))
-        for _, dir in ipairs(table.join({moduledir}, includedirs)) do
-            for _, file in ipairs(os.files(path.join(dir, "**.slang"))) do
-                newest = math.max(newest, os.mtime(file))
-            end
-        end
-        -- The generator rewrites the header only when its text changes, so the stamp, written after each run,
-        -- records when the check last ran; without it an input edit that changes no layout reruns the check on
-        -- every later build.
-        local stamp = path.join(outdir, "ShaderLayout.stamp")
-        if os.isfile(header) and os.isfile(stamp) and os.mtime(stamp) >= newest then
-            return
-        end
+        assert(os.isfile(probe), format("rojorhi.shader_layout: the probe %s does not exist", probe))
 
         -- One compile per target, each with its own macro, profile and flags. SPIR-V takes no -profile, as in
         -- rojorhi.slang, so both read the one default. The compiled output is discarded; only the reflection
@@ -792,9 +786,44 @@ rule("rojorhi.shader_layout")
              flags = {"-fvk-use-scalar-layout"}},
             {name = "hlsl", define = "ROJORHI_TARGET_HLSL", profile = "sm_6_6"},
         }
+        local inputs = {}
+        for _, t in ipairs(targets) do
+            table.insert(inputs, t.name .. "=" .. path.join(outdir, "layout." .. t.name .. ".json"))
+        end
+        local tool_args = table.join({tool}, inputs, {"--out", header})
+        for _, entry in ipairs(table.wrap(target:values("slang.layout_map"))) do
+            table.join2(tool_args, {"--map", entry})
+        end
+        local namespace = target:values("slang.layout_namespace")
+        if namespace then
+            table.join2(tool_args, {"--namespace", namespace == "::" and "" or namespace})
+        end
+        local matrix_type = target:values("slang.layout_matrix_type")
+        if matrix_type then
+            table.join2(tool_args, {"--matrix-type", matrix_type})
+        end
+        for _, include in ipairs(table.wrap(target:values("slang.layout_include"))) do
+            table.join2(tool_args, {"--include", include})
+        end
+        local newest = math.max(os.mtime(slangc), os.mtime(tool), os.mtime(probe))
+        for _, dir in ipairs(table.join({moduledir}, includedirs)) do
+            for _, file in ipairs(os.files(path.join(dir, "**.slang"))) do
+                newest = math.max(newest, os.mtime(file))
+            end
+        end
+        -- The generator rewrites the header only when its text changes, so the stamp, written after each run, holds
+        -- the signature of the run: the generator's whole argument list (the map, namespace, matrix type and
+        -- includes among it) and the hash of the probe. The check is skipped only when the header exists, the stamp
+        -- holds the current signature and is strictly newer than every input; whole-second mtimes would let an
+        -- equal one miss an edit made in the same second.
+        local signature = table.concat(tool_args, "\n") .. "\n" .. hash.sha256(probe)
+        local stamp = path.join(outdir, "ShaderLayout.stamp")
+        if os.isfile(header) and os.isfile(stamp) and io.readfile(stamp) == signature and os.mtime(stamp) > newest then
+            return
+        end
+
         cprint("${color.build.object}slang layout %s", probe)
         os.mkdir(outdir)
-        local inputs = {}
         for _, t in ipairs(targets) do
             local json = path.join(outdir, "layout." .. t.name .. ".json")
             local args = table.join({probe}, include_args, {"-D", t.define, "-target", t.name,
@@ -814,16 +843,8 @@ rule("rojorhi.shader_layout")
             if not ok then
                 os.raise("rojorhi.shader_layout: slangc failed for %s\n%s", table.concat(args, " "), err)
             end
-            table.insert(inputs, t.name .. "=" .. json)
         end
 
-        local args = table.join({tool}, inputs, {"--out", header})
-        for _, entry in ipairs(table.wrap(target:values("slang.layout_map"))) do
-            table.join2(args, {"--map", entry})
-        end
-        for _, include in ipairs(table.wrap(target:values("slang.layout_include"))) do
-            table.join2(args, {"--include", include})
-        end
         -- As in rojorhi.slang: python3, else a Python 3 named python, as python.org installs it on Windows.
         local python_check = {"-c", "import sys; sys.exit(sys.version_info[0] < 3)"}
         local python = find_program("python3", {check = python_check})
@@ -831,6 +852,6 @@ rule("rojorhi.shader_layout")
         if not python then
             os.raise("rojorhi.shader_layout: no Python 3 found as python3 or python on PATH")
         end
-        os.runv(python, args)
-        io.writefile(stamp, "")
+        os.runv(python, tool_args)
+        io.writefile(stamp, signature)
     end)

@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string>
 #include <thread>
@@ -22,18 +23,76 @@ using rojoRHI::test::UpscaleKit;
 TEST_CASE("an upscaler is created from the default description with Auto", "[contract]")
 {
     Device device = *createDevice({ .pipelineCacheData = false });
-    const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 } });
-    if (std::ranges::any_of(device.capabilities().upscalers, [](const UpscalerSupport& support) { return support.kind != UpscalerKind::XeSS; }))
+    const UpscalerDesc desc{ .input = { 64, 64 }, .output = { 128, 128 } };
+    const Result<Upscaler> upscaler = device.createUpscaler(desc);
+    const std::span<const UpscalerSupport> listed = device.capabilities().upscalers;
+    const auto first = std::ranges::find_if(listed, [](const UpscalerSupport& support) { return support.kind != UpscalerKind::XeSS; });
+    if (first != listed.end())
     {
-        REQUIRE(upscaler.has_value());
-        device.destroy(*upscaler);
+        if (upscaler.has_value())
+        {
+            device.destroy(*upscaler);
+            destroyDevice(device);
+        }
+        else
+        {
+            // The reference lets creation refuse an extent ratio, a format or the platform's object, so a refusal of Auto is compared with the first listed
+            // kind other than XeSS, created by name with the same descriptor, and that refusal must have the same category as Auto's. A refusal for memory on
+            // either call is not compared and ends the case as a skip, because a retry after OutOfMemory may succeed.
+            const UpscalerKind firstKind = first->kind;
+            UpscalerDesc namedDesc = desc;
+            namedDesc.kind = firstKind;
+            const Result<Upscaler> named = device.createUpscaler(namedDesc);
+            if (named.has_value())
+            {
+                device.destroy(*named);
+            }
+            destroyDevice(device);
+            const Error& autoError = upscaler.error();
+            INFO("Auto: category=" << static_cast<int>(autoError.category) << ", message=" << autoError.message);
+            INFO("named kind=" << static_cast<int>(firstKind));
+            if (autoError.category == ErrorCategory::OutOfMemory)
+            {
+                SKIP(
+                    std::format(
+                        "Auto was refused for memory (category={}, message={}), so the refusals are not compared",
+                        static_cast<int>(autoError.category),
+                        autoError.message
+                    )
+                );
+            }
+            else if (named.has_value())
+            {
+                FAIL("Auto was refused while the first listed kind other than XeSS accepts the same descriptor");
+            }
+            else
+            {
+                const Error& namedError = named.error();
+                INFO("named: category=" << static_cast<int>(namedError.category) << ", message=" << namedError.message);
+                if (namedError.category == ErrorCategory::OutOfMemory)
+                {
+                    SKIP(
+                        std::format(
+                            "the named kind was refused for memory (category={}, message={}), so the refusals are not compared",
+                            static_cast<int>(namedError.category),
+                            namedError.message
+                        )
+                    );
+                }
+                CHECK(namedError.category == autoError.category);
+            }
+        }
     }
     else
     {
+        if (upscaler.has_value())
+        {
+            device.destroy(*upscaler);
+        }
+        destroyDevice(device);
         REQUIRE_FALSE(upscaler.has_value());
         CHECK(upscaler.error().category == ErrorCategory::Unsupported);
     }
-    destroyDevice(device);
 }
 
 TEST_CASE("every kind the device lists can be created", "[contract]")

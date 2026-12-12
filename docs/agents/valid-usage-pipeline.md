@@ -1,0 +1,32 @@
+# Valid usage rules: `pipeline`
+
+Generated from `docs/spec/`; do not edit by hand.
+
+| Rule | Statement | Defined in |
+| --- | --- | --- |
+| `VU-rojo-pipeline-0001` | When the stage is present, `library` is a live `ShaderLibrary` and `name` is not empty. | [`ShaderEntry`](../spec/06-pipelines.md#shaderentry) |
+| `VU-rojo-pipeline-0002` | When the stage is present, `name` names an entry point of `library` whose shader stage is the stage of the descriptor field holding the entry. | [`ShaderEntry`](../spec/06-pipelines.md#shaderentry) |
+| `VU-rojo-pipeline-0003` | `blob` is not empty. | [`Device::loadShaderLibrary`](../spec/06-pipelines.md#deviceloadshaderlibrary) |
+| `VU-rojo-pipeline-0004` | Retired in 0.1.0: `Device::formatCapabilities(format)` reports `colorAttachment`. `VU-rojo-format-0003` states every format capability once ([formats and limits](../spec/15-formats-and-limits.md)). | [`ColorTarget`](../spec/06-pipelines.md#colortarget) |
+| `VU-rojo-pipeline-0005` | Retired in 0.1.0: `blend.enable` is true only when `Device::formatCapabilities(format)` reports `blend`. `VU-rojo-format-0003` states it. | [`ColorTarget`](../spec/06-pipelines.md#colortarget) |
+| `VU-rojo-pipeline-0006` | `conservative` is true only when `Capabilities::conservativeRaster` is true; [device](../spec/02-device.md) states the coverage it then guarantees. | [`RasterState`](../spec/06-pipelines.md#rasterstate) |
+| `VU-rojo-pipeline-0007` | `depthWrite` is true only when `depthTest` is true. | [`DepthStencilState`](../spec/06-pipelines.md#depthstencilstate) |
+| `VU-rojo-pipeline-0008` | Exactly one of `vertex` and `mesh` is present. | [`GraphicsPipelineDesc`](../spec/06-pipelines.md#graphicspipelinedesc) |
+| `VU-rojo-pipeline-0009` | `task` is present only when `mesh` is present. | [`GraphicsPipelineDesc`](../spec/06-pipelines.md#graphicspipelinedesc) |
+| `VU-rojo-pipeline-0010` | `colors` holds at most `Limits::maxColorAttachments` entries. | [`GraphicsPipelineDesc`](../spec/06-pipelines.md#graphicspipelinedesc) |
+| `VU-rojo-pipeline-0011` | `depthFormat` is `Format::Undefined` or a depth or depth-stencil format; `depthStencil.depthTest` requires a depth component and `depthStencil.stencilTest` a stencil component in `depthFormat`. | [`GraphicsPipelineDesc`](../spec/06-pipelines.md#graphicspipelinedesc) |
+| `VU-rojo-pipeline-0012` | Retired in 0.1.0: `FormatCapabilities::sampleCounts` includes `samples` for every color format and for `depthFormat`. `VU-rojo-format-0003` states every format capability once ([formats and limits](../spec/15-formats-and-limits.md)). | [`GraphicsPipelineDesc`](../spec/06-pipelines.md#graphicspipelinedesc) |
+| `VU-rojo-pipeline-0013` | `compute` is present. | [`ComputePipelineDesc`](../spec/06-pipelines-part2.md#computepipelinedesc) |
+| `VU-rojo-pipeline-0014` | Retired in 0.1.0: The bytes passed through `DeviceDesc::pipelineCache` stay valid and unchanged until `createDevice` returns. | [`PipelineCache`](../spec/06-pipelines-part2.md#pipelinecache) |
+| `VU-rojo-pipeline-0015` | Recorded inside a render pass. | [`CommandList::setViewport`](../spec/06-pipelines-part2.md#commandlistsetviewport) |
+| `VU-rojo-pipeline-0016` | `width` and `height` are greater than zero. | [`CommandList::setViewport`](../spec/06-pipelines-part2.md#commandlistsetviewport) |
+| `VU-rojo-pipeline-0017` | `minDepth` and `maxDepth` lie in `[0, 1]`. | [`CommandList::setViewport`](../spec/06-pipelines-part2.md#commandlistsetviewport) |
+| `VU-rojo-pipeline-0018` | Recorded inside a render pass. | [`CommandList::setScissor`](../spec/06-pipelines-part2.md#commandlistsetscissor) |
+| `VU-rojo-pipeline-0019` | `rect` lies within the render pass's `area`. | [`CommandList::setScissor`](../spec/06-pipelines-part2.md#commandlistsetscissor) |
+| `VU-rojo-pipeline-0020` | Recorded inside a render pass. | [`CommandList::setStencilReference`](../spec/06-pipelines-part2.md#commandlistsetstencilreference) |
+| `VU-rojo-pipeline-0021` | Recorded inside a render pass. | [`CommandList::setBlendConstants`](../spec/06-pipelines-part2.md#commandlistsetblendconstants) |
+| `VU-rojo-pipeline-0022` | Recorded inside a render pass with a graphics pipeline bound that has a vertex stage. | [`CommandList::setPrimitiveTopology`](../spec/06-pipelines-part2.md#commandlistsetprimitivetopology) |
+| `VU-rojo-pipeline-0023` | `topology` belongs to the bound pipeline's `PrimitiveClass`. | [`CommandList::setPrimitiveTopology`](../spec/06-pipelines-part2.md#commandlistsetprimitivetopology) |
+| `VU-rojo-pipeline-0024` | Recorded inside a render pass. | [`CommandList::setDepthBias`](../spec/06-pipelines-part2.md#commandlistsetdepthbias) |
+| `VU-rojo-pipeline-0025` | The bound graphics pipeline was created with `RasterState::depthBias` set. | [`CommandList::setDepthBias`](../spec/06-pipelines-part2.md#commandlistsetdepthbias) |
+| `VU-rojo-pipeline-0026` | On a vertex pipeline, `conservative` needs `PrimitiveClass::Triangle`. | [`RasterState`](../spec/06-pipelines.md#rasterstate) |

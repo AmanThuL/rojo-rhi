@@ -1,0 +1,29 @@
+# Valid usage rules: `indirect`
+
+Generated from `docs/spec/`; do not edit by hand.
+
+| Rule | Statement | Fix | Defined in |
+| --- | --- | --- | --- |
+| `VU-rojo-indirect-0001` | Recorded inside a render pass with a graphics pipeline that has a vertex shader bound. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0002` | `args` is non-null and 4-byte aligned, and `maxCount` records from `args` lie in one buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0003` | `maxCount` is greater than zero and at most `Limits::maxDrawIndirectCount` ([limits](../spec/15-formats-and-limits-part2.md#limits)). |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0004` | A non-null `count` is 4-byte aligned and lies in a buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0005` | Every GPU write on the same queue to the records or the count is ordered before this command by a barrier whose destination stage and access include `IndirectArgs`. Checked by the validation tracker. | Record a barrier to `IndirectArgs` after the write. | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0006` | Recorded inside a render pass with a graphics pipeline that has a vertex shader bound. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0007` | `indices` was created with `BufferUsage::Index`. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0008` | `args` is non-null and 4-byte aligned, and `maxCount` records from `args` lie in one buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0009` | `maxCount` is greater than zero and at most `Limits::maxDrawIndirectCount` ([limits](../spec/15-formats-and-limits-part2.md#limits)). |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0010` | A non-null `count` is 4-byte aligned and lies in a buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0011` | Every GPU write on the same queue to the records or the count is ordered before this command by a barrier whose destination stage and access include `IndirectArgs`. Checked by the validation tracker. | Record a barrier to `IndirectArgs` after the write. | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0012` | Recorded inside a render pass with a graphics pipeline that has a mesh shader bound. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0013` | The device reports `Capabilities::meshTasksIndirect` ([device](../spec/02-device.md)). |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0014` | `args` is non-null and 4-byte aligned, and `maxCount` records from `args` lie in one buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0015` | `maxCount` is greater than zero and at most `Limits::maxDrawIndirectCount` ([limits](../spec/15-formats-and-limits-part2.md#limits)). |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0016` | A non-null `count` is 4-byte aligned and lies in a buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0017` | Every GPU write on the same queue to the records or the count is ordered before this command by a barrier whose destination stage and access include `IndirectArgs`. Checked by the validation tracker. | Record a barrier to `IndirectArgs` after the write. | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0018` | Recorded outside a render pass with a compute pipeline bound. |  | [`CommandList::dispatchIndirect`](../spec/08-gpu-driven.md#commandlistdispatchindirect) |
+| `VU-rojo-indirect-0019` | `args` is non-null and 4-byte aligned, and the record lies in a buffer created with `BufferUsage::IndirectArgs`. |  | [`CommandList::dispatchIndirect`](../spec/08-gpu-driven.md#commandlistdispatchindirect) |
+| `VU-rojo-indirect-0020` | Every GPU write on the same queue to the record is ordered before this command by a barrier whose destination stage and access include `IndirectArgs`. Checked by the validation tracker. | Record a barrier to `IndirectArgs` after the write. | [`CommandList::dispatchIndirect`](../spec/08-gpu-driven.md#commandlistdispatchindirect) |
+| `VU-rojo-indirect-0021` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0022` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0023` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |

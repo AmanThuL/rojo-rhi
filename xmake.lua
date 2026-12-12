@@ -25,3 +25,6 @@ includes("xmake/setup.lua", "xmake/tasks.lua", "xmake/targets.lua")
 
 -- The examples, opted into with --rojorhi_examples=y; a host never includes them.
 includes("Examples/xmake.lua")
+
+-- The standalone measurements, opted into with --rojorhi_measure=y; a host never includes them.
+includes("Measure/xmake.lua")

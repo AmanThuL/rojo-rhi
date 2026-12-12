@@ -9,6 +9,7 @@
 #include "Support/PassKit.h"
 
 #include <cstdint>
+#include <source_location>
 
 namespace rojoRHI::test {
     // It never ends or destroys anything, so a death test can abort at any point. A device that refuses the upscaler skips
@@ -27,7 +28,8 @@ namespace rojoRHI::test {
             const UpscalerDesc& desc = defaultDesc(),
             bool validation = false,
             bool scopeTimings = false,
-            bool debugMarkers = false
+            bool debugMarkers = false,
+            std::source_location made = std::source_location::current()
         );
 
         Texture make(Format format, Extent2D extent, TextureUsage usage);

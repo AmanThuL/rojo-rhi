@@ -1,0 +1,15 @@
+# Valid usage rules: `queue`
+
+Generated from `docs/spec/`; do not edit by hand.
+
+| Rule | Statement | Fix | Defined in |
+| --- | --- | --- | --- |
+| `VU-rojo-queue-0001` | Every list in `lists` has ended, has not been submitted before, and was acquired in the frame that is still open. |  | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0002` | Every list in `lists` was acquired for this queue's `QueueType`. |  | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0003` | Each fence appears at most once in `signal`, and each signalled value is greater than every value already submitted for signal on that fence and than its initial value. |  | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0004` | Retired in 0.1.0: Every value in `wait` is at most the fence's initial value or a value already submitted for signal on that fence. |  | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0005` | Two uses of the same memory on different queues, at least one a write, are ordered by a fence: the later use's submission waits, directly or through other fences, on a value signalled by or after the earlier use's submission. Ordering through an earlier submission on the same queue, and completion the CPU observed through a fence, count as orderings by a fence. Uses of the same heap bytes by two placed resources are uses of the same memory. Checked by the validation tracker. | Make the later use's submission wait on a fence value signalled by, or after, the earlier use's submission. | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0006` | Retired in 0.1.0: When `timeoutNs` is `UINT64_MAX`, `value.value` is at most the fence's initial value or a value already submitted for signal on that fence. |  | [`Device::wait`](../spec/10-queues-and-frames.md#devicewait) |
+| `VU-rojo-queue-0007` | Every value in `wait` is at most the fence's initial value or the greatest value already submitted for signal on that fence. |  | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |
+| `VU-rojo-queue-0008` | When `timeoutNs` is `UINT64_MAX`, `value.value` is at most the fence's initial value or the greatest value already submitted for signal on that fence. |  | [`Device::wait`](../spec/10-queues-and-frames.md#devicewait) |
+| `VU-rojo-queue-0009` | A submission that signals a fence whose last signal was submitted on another queue is ordered after that signal. It is ordered as `VU-rojo-queue-0005` orders two uses, with one difference: the value it waits on, or the CPU has observed, is that fence's own value from the earlier submission, or a value that a later submission on the earlier submission's queue signalled. Another fence that the earlier submission itself signalled does not count: a submission's signals are not ordered among themselves. Checked by the validation tracker. | Make this submission wait on the fence's last signal from the other queue before signalling it again. | [`Queue::submit`](../spec/10-queues-and-frames.md#queuesubmit) |

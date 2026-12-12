@@ -1,7 +1,7 @@
 # 13. Sparse resources
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 A sparse resource reserves address space without backing memory. `BufferUsage::Sparse`
 ([memory and buffers](03-memory-and-buffers.md)) and `TextureUsage::Sparse`
@@ -155,12 +155,17 @@ buffer on WARP (see Mapping). No tier checks this ordering.
 - `VU-rojo-sparse-0012` No two elements of `mappings` name the same tile.
 - `VU-rojo-sparse-0013` Work on another queue that accesses a tile whose mapping changes is
   complete, or ordered against the mapping by fences, before the mapping executes. Ordering through
-  an earlier submission on the same queue, and completion the CPU observed through a fence, count
-  as orderings by a fence. Checked by the validation tracker.
-- `VU-rojo-sparse-0014` The first use of a tile that `Queue::mapTiles` newly mapped onto heap
-  memory is, for a texture, a texture barrier from `Layout::Undefined` over the subresource that
-  holds it, and, for a buffer, ordered after the mapping by a global barrier, recorded on the use's
-  queue, whose destination covers that use. Checked by the validation tracker.
+  an earlier submission on the same queue, and completion the CPU observed through a fence, count as
+  orderings by a fence. Checked by the validation tracker. *Fix:* Order the mapping and the other
+  queue's work on the tile with a fence, the earlier before the later, or wait for the earlier one
+  to complete.
+- `VU-rojo-sparse-0014` The first use of a tile that `Queue::mapTiles` newly mapped onto heap memory
+  is, for a texture, a texture barrier from `Layout::Undefined` over the subresource that holds it,
+  and, for a buffer, ordered after the mapping by a global barrier, recorded on the use's queue,
+  whose destination covers that use. Checked by the validation tracker. *Fix:* Before the newly
+  mapped tile's first use, record for a texture a barrier from `Undefined` over the subresource that
+  holds it, on a Graphics or Compute list, and upload that subresource's other tiles again; for a
+  buffer, a global barrier after the mapping, on the use's queue, whose destination covers the use.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

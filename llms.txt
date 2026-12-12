@@ -1,0 +1,287 @@
+# RojoRHI
+
+> RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.3.1.
+
+## API reference
+
+- [00. Conventions](docs/spec/00-conventions.md): This chapter fixes how the RojoRHI API reference
+  is written and read: the chapter head, the entry grammar, the valid-usage notation and its
+  identifiers, and the cost classes every mapping table uses.
+- [01. Fundamentals](docs/spec/01-fundamentals.md): This chapter defines what every other chapter
+  assumes: the shapes of public type, how failure and misuse are reported, the threading contract,
+  handles, and the shared value types.
+- [01. Fundamentals, part 2](docs/spec/01-fundamentals-part2.md): This part continues
+  [fundamentals](docs/spec/01-fundamentals.md) with the rectangle type, labels, the message callback
+  and the version macros.
+- [02. Device](docs/spec/02-device.md): The `Device` owns every resource, queue and frame slot
+  RojoRHI creates.
+- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies deferred destruction; the
+  device's creation and teardown, its capabilities and the frame calls are in [part
+  1](docs/spec/02-device.md).
+- [03. Memory and buffers](docs/spec/03-memory-and-buffers.md): This chapter specifies memory
+  classes, buffers, buffer addresses, per-frame data and residency; placement heaps continue in
+  [part 2](docs/spec/03-memory-and-buffers-part2.md).
+- [03. Memory and buffers (part 2)](docs/spec/03-memory-and-buffers-part2.md): This part specifies
+  placement heaps; memory classes, buffers, addresses, per-frame data and residency are in [part
+  1](docs/spec/03-memory-and-buffers.md).
+- [04. Textures and heaps](docs/spec/04-textures-and-heaps.md): This chapter specifies textures,
+  texture views and the global view heap.
+- [04. Textures and heaps (part 2)](docs/spec/04-textures-and-heaps-part2.md): This part specifies
+  samplers and caller-owned index ranges; textures, views and the view heap are in [part
+  1](docs/spec/04-textures-and-heaps.md).
+- [05. Shader ABI](docs/spec/05-shader-abi.md): This chapter defines how a shader reaches data: the
+  root block, the `RojoRHI.slang` module and the layout rules shared by C++ and Slang.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part2.md): This part defines the
+  `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers by heap index and
+  mark divergent indices.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part3.md): This part defines the vertex-stage
+  input struct and the built-ins that give the draw's vertex, instance and draw identifiers one
+  definition on every target.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part4.md): This part defines the shader
+  libraries the xmake shader rule packages and its per-file floating-point policy; [part
+  1](docs/spec/05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, and
+  parts [2](docs/spec/05-shader-abi-part2.md) and [3](docs/spec/05-shader-abi-part3.md) define the
+  module's functions.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part5.md): This part defines the
+  `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through an
+  `Addr`.
+- [06. Pipelines](docs/spec/06-pipelines.md): A pipeline holds only the state that at least one
+  backend must bake at creation.
+- [06. Pipelines: creation and dynamic state](docs/spec/06-pipelines-part2.md): This part of the
+  pipelines chapter ([pipelines](docs/spec/06-pipelines.md)) defines compute pipelines, pipeline
+  creation, the pipeline cache and the dynamic state set on the command list.
+- [07. Command recording](docs/spec/07-command-recording.md): A command list comes from a per-frame
+  pool and returns to it when its frame retires.
+- [07. Command recording: draws, dispatches and scopes](docs/spec/07-command-recording-part2.md):
+  This part of the command-recording chapter ([command
+  recording](docs/spec/07-command-recording.md)) defines pipeline binding, direct draws and
+  dispatches, and debug scopes.
+- [07. Command recording: copies and clears](docs/spec/07-command-recording-part3.md): This part of
+  the command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines
+  copies, fills and clears.
+- [08. GPU-driven rendering](docs/spec/08-gpu-driven.md): GPU-driven work reads its arguments from
+  GPU memory when it executes.
+- [09. Synchronization](docs/spec/09-synchronization.md): Barriers are explicit and batched.
+- [09. Synchronization, part 2](docs/spec/09-synchronization-part2.md): This part defines the three
+  barrier kinds, the one batched call that records them, the cross-queue handoff of textures and the
+  first use of aliased memory.
+- [10. Queues, fences and frames](docs/spec/10-queues-and-frames.md): A device exposes one queue of
+  each [`QueueType`](docs/spec/07-command-recording.md): `Graphics`, `Compute` and `Copy`.
+- [11. Presentation](docs/spec/11-presentation.md): A swapchain owns the images one native surface
+  displays.
+- [12. Upscaling](docs/spec/12-upscaling.md): An upscaler reconstructs a high-resolution image from
+  a jittered low-resolution frame, its depth, its motion and the upscaler's private history.
+- [12. Upscaling (part 2)](docs/spec/12-upscaling-part2.md): This part states the rules the vendor
+  SDKs behind the D3D12 upscalers bring with them: their threading, and the application identity
+  they take.
+- [13. Sparse resources](docs/spec/13-sparse.md): A sparse resource reserves address space without
+  backing memory.
+- [14. Diagnostics](docs/spec/14-diagnostics.md): This chapter specifies four diagnostic channels:
+  the validation tracker with its access declarations, counters and scope timings here, and
+  programmatic capture in [part 2](docs/spec/14-diagnostics-part2.md).
+- [14. Diagnostics, part 2](docs/spec/14-diagnostics-part2.md): This part specifies programmatic
+  capture.
+- [15. Formats and limits](docs/spec/15-formats-and-limits.md): This chapter defines the texture
+  formats the interface names.
+- [15. Formats and limits, part 2](docs/spec/15-formats-and-limits-part2.md): This part defines the
+  numeric limits every other chapter checks against; formats are in [part
+  1](docs/spec/15-formats-and-limits.md) and format capabilities in [part
+  3](docs/spec/15-formats-and-limits-part3.md).
+- [15. Formats and limits, part 3](docs/spec/15-formats-and-limits-part3.md): This part defines what
+  a device guarantees and reports for each format; the formats themselves are in [part
+  1](docs/spec/15-formats-and-limits.md) and the numeric limits in [part
+  2](docs/spec/15-formats-and-limits-part2.md).
+- [A. Cost summary](docs/spec/A-cost-summary.md): This appendix lists every entry of the reference
+  with the cost class its `Cost` row gives on each backend, and the capability bit that gates the
+  entry or one of its options through a valid-usage rule
+  ([device](docs/spec/02-device.md#capabilities)), or none; the project's build fails a missing,
+  extra or disagreeing row.
+- [B. Reserved: ray tracing](docs/spec/B-reserved-ray-tracing.md): This version contains no
+  ray-tracing interface: no acceleration-structure type, no build command, no shader intrinsic and
+  no capability bit.
+
+## Entries
+
+- 01. Fundamentals: [`Result`](docs/spec/01-fundamentals.md#result),
+  [`Error`](docs/spec/01-fundamentals.md#error),
+  [`ErrorCategory`](docs/spec/01-fundamentals.md#errorcategory),
+  [`ResourceHandle`](docs/spec/01-fundamentals.md#resourcehandle),
+  [`ObjectHandle`](docs/spec/01-fundamentals.md#objecthandle),
+  [`Extent2D`](docs/spec/01-fundamentals.md#extent2d),
+  [`Extent3D`](docs/spec/01-fundamentals.md#extent3d),
+  [`Offset3D`](docs/spec/01-fundamentals.md#offset3d)
+- 01. Fundamentals, part 2: [`Rect2D`](docs/spec/01-fundamentals-part2.md#rect2d),
+  [`Label`](docs/spec/01-fundamentals-part2.md#label),
+  [`MessageCallback`](docs/spec/01-fundamentals-part2.md#messagecallback),
+  [`setMessageCallback`](docs/spec/01-fundamentals-part2.md#setmessagecallback),
+  [`ROJORHI_VERSION_*`](docs/spec/01-fundamentals-part2.md#rojorhi_version_)
+- 02. Device: [`DeviceDesc`](docs/spec/02-device.md#devicedesc),
+  [`createDevice`](docs/spec/02-device.md#createdevice),
+  [`destroyDevice`](docs/spec/02-device.md#destroydevice),
+  [`Capabilities`](docs/spec/02-device.md#capabilities),
+  [`Device::capabilities`](docs/spec/02-device.md#devicecapabilities),
+  [`Device::beginFrame`](docs/spec/02-device.md#devicebeginframe),
+  [`Device::endFrame`](docs/spec/02-device.md#deviceendframe)
+- 02. Device (part 2): [`Device::destroy`](docs/spec/02-device-part2.md#devicedestroy)
+- 03. Memory and buffers: [`Memory`](docs/spec/03-memory-and-buffers.md#memory),
+  [`BufferUsage`](docs/spec/03-memory-and-buffers.md#bufferusage),
+  [`BufferDesc`](docs/spec/03-memory-and-buffers.md#bufferdesc),
+  [`Device::createBuffer`](docs/spec/03-memory-and-buffers.md#devicecreatebuffer),
+  [`Addr`](docs/spec/03-memory-and-buffers.md#addr),
+  [`Device::address`](docs/spec/03-memory-and-buffers.md#deviceaddress),
+  [`Device::cpuPointer`](docs/spec/03-memory-and-buffers.md#devicecpupointer),
+  [`CommandList::uploadFrameData`](docs/spec/03-memory-and-buffers.md#commandlistuploadframedata)
+- 03. Memory and buffers (part 2): [`HeapDesc`](docs/spec/03-memory-and-buffers-part2.md#heapdesc),
+  [`Device::createHeap`](docs/spec/03-memory-and-buffers-part2.md#devicecreateheap),
+  [`Device::placementRequirements`](docs/spec/03-memory-and-buffers-part2.md#deviceplacementrequirements),
+  [`Placement`](docs/spec/03-memory-and-buffers-part2.md#placement)
+- 04. Textures and heaps: [`TextureType`](docs/spec/04-textures-and-heaps.md#texturetype),
+  [`TextureUsage`](docs/spec/04-textures-and-heaps.md#textureusage),
+  [`TextureDesc`](docs/spec/04-textures-and-heaps.md#texturedesc),
+  [`TextureData`](docs/spec/04-textures-and-heaps.md#texturedata),
+  [`SubresourceRange`](docs/spec/04-textures-and-heaps.md#subresourcerange),
+  [`Device::createTexture`](docs/spec/04-textures-and-heaps.md#devicecreatetexture),
+  [`TextureViewDesc`](docs/spec/04-textures-and-heaps.md#textureviewdesc),
+  [`Device::createView`](docs/spec/04-textures-and-heaps.md#devicecreateview),
+  [`ViewIndex`](docs/spec/04-textures-and-heaps.md#viewindex)
+- 04. Textures and heaps (part 2):
+  [`SamplerDesc`](docs/spec/04-textures-and-heaps-part2.md#samplerdesc),
+  [`SamplerIndex`](docs/spec/04-textures-and-heaps-part2.md#samplerindex),
+  [`Device::createSampler`](docs/spec/04-textures-and-heaps-part2.md#devicecreatesampler),
+  [`IndexRange`](docs/spec/04-textures-and-heaps-part2.md#indexrange),
+  [`Device::reserveViews`](docs/spec/04-textures-and-heaps-part2.md#devicereserveviews),
+  [`Device::writeView`](docs/spec/04-textures-and-heaps-part2.md#devicewriteview),
+  [`Device::reserveSamplers`](docs/spec/04-textures-and-heaps-part2.md#devicereservesamplers),
+  [`Device::writeSampler`](docs/spec/04-textures-and-heaps-part2.md#devicewritesampler),
+  [`Device::release`](docs/spec/04-textures-and-heaps-part2.md#devicerelease)
+- 05. Shader ABI: [`CommandList::setRoot`](docs/spec/05-shader-abi.md#commandlistsetroot),
+  [`CommandList::pushRoot`](docs/spec/05-shader-abi.md#commandlistpushroot),
+  [`rojoRHI::root`](docs/spec/05-shader-abi.md#rojorhiroot),
+  [`ROJORHI_SHADER_ABI_VERSION`](docs/spec/05-shader-abi.md#rojorhi_shader_abi_version)
+- 05. Shader ABI (continued):
+  [`rojoRHI::nonUniform`](docs/spec/05-shader-abi-part2.md#rojorhinonuniform),
+  [`rojoRHI::load`](docs/spec/05-shader-abi-part2.md#rojorhiload),
+  [`rojoRHI::store`](docs/spec/05-shader-abi-part2.md#rojorhistore),
+  [`rojoRHI::texture`](docs/spec/05-shader-abi-part2.md#rojorhitexture),
+  [`rojoRHI::readSample`](docs/spec/05-shader-abi-part2.md#rojorhireadsample),
+  [`rojoRHI::multisampleSize`](docs/spec/05-shader-abi-part2.md#rojorhimultisamplesize),
+  [`rojoRHI::wTexture`](docs/spec/05-shader-abi-part2.md#rojorhiwtexture),
+  [`rojoRHI::sampler`](docs/spec/05-shader-abi-part2.md#rojorhisampler)
+- 05. Shader ABI (continued):
+  [`rojoRHI::VertexIds`](docs/spec/05-shader-abi-part3.md#rojorhivertexids),
+  [`rojoRHI::vertexIndex`](docs/spec/05-shader-abi-part3.md#rojorhivertexindex),
+  [`rojoRHI::instanceIndex`](docs/spec/05-shader-abi-part3.md#rojorhiinstanceindex),
+  [`rojoRHI::drawId`](docs/spec/05-shader-abi-part3.md#rojorhidrawid)
+- 05. Shader ABI (continued):
+  [`rojoRHI::atomicAdd`](docs/spec/05-shader-abi-part5.md#rojorhiatomicadd)
+- 06. Pipelines: [`ShaderEntry`](docs/spec/06-pipelines.md#shaderentry),
+  [`Device::loadShaderLibrary`](docs/spec/06-pipelines.md#deviceloadshaderlibrary),
+  [`BlendState`](docs/spec/06-pipelines.md#blendstate),
+  [`ColorTarget`](docs/spec/06-pipelines.md#colortarget),
+  [`RasterState`](docs/spec/06-pipelines.md#rasterstate),
+  [`CompareOp`](docs/spec/06-pipelines.md#compareop),
+  [`DepthStencilState`](docs/spec/06-pipelines.md#depthstencilstate),
+  [`PrimitiveClass`](docs/spec/06-pipelines.md#primitiveclass),
+  [`GraphicsPipelineDesc`](docs/spec/06-pipelines.md#graphicspipelinedesc)
+- 06. Pipelines: creation and dynamic state:
+  [`ComputePipelineDesc`](docs/spec/06-pipelines-part2.md#computepipelinedesc),
+  [`Device::createPipeline`](docs/spec/06-pipelines-part2.md#devicecreatepipeline),
+  [`PipelineCache`](docs/spec/06-pipelines-part2.md#pipelinecache),
+  [`Device::pipelineCacheData`](docs/spec/06-pipelines-part2.md#devicepipelinecachedata),
+  [`CommandList::setViewport`](docs/spec/06-pipelines-part2.md#commandlistsetviewport),
+  [`CommandList::setScissor`](docs/spec/06-pipelines-part2.md#commandlistsetscissor),
+  [`CommandList::setStencilReference`](docs/spec/06-pipelines-part2.md#commandlistsetstencilreference),
+  [`CommandList::setBlendConstants`](docs/spec/06-pipelines-part2.md#commandlistsetblendconstants),
+  [`CommandList::setPrimitiveTopology`](docs/spec/06-pipelines-part2.md#commandlistsetprimitivetopology),
+  [`CommandList::setDepthBias`](docs/spec/06-pipelines-part2.md#commandlistsetdepthbias)
+- 07. Command recording: [`QueueType`](docs/spec/07-command-recording.md#queuetype),
+  [`Device::acquireCommandList`](docs/spec/07-command-recording.md#deviceacquirecommandlist),
+  [`CommandList::end`](docs/spec/07-command-recording.md#commandlistend),
+  [`LoadOp`](docs/spec/07-command-recording.md#loadop),
+  [`StoreOp`](docs/spec/07-command-recording.md#storeop),
+  [`ColorAttachment`](docs/spec/07-command-recording.md#colorattachment),
+  [`DepthAttachment`](docs/spec/07-command-recording.md#depthattachment),
+  [`RenderPassDesc`](docs/spec/07-command-recording.md#renderpassdesc),
+  [`CommandList::beginRenderPass`](docs/spec/07-command-recording.md#commandlistbeginrenderpass),
+  [`CommandList::endRenderPass`](docs/spec/07-command-recording.md#commandlistendrenderpass)
+- 07. Command recording: draws, dispatches and scopes:
+  [`CommandList::setPipeline`](docs/spec/07-command-recording-part2.md#commandlistsetpipeline),
+  [`CommandList::draw`](docs/spec/07-command-recording-part2.md#commandlistdraw),
+  [`IndexType`](docs/spec/07-command-recording-part2.md#indextype),
+  [`CommandList::drawIndexed`](docs/spec/07-command-recording-part2.md#commandlistdrawindexed),
+  [`CommandList::drawMeshTasks`](docs/spec/07-command-recording-part2.md#commandlistdrawmeshtasks),
+  [`CommandList::dispatch`](docs/spec/07-command-recording-part2.md#commandlistdispatch),
+  [`CommandList::beginScope`](docs/spec/07-command-recording-part2.md#commandlistbeginscope),
+  [`CommandList::endScope`](docs/spec/07-command-recording-part2.md#commandlistendscope)
+- 07. Command recording: copies and clears:
+  [`BufferTextureLayout`](docs/spec/07-command-recording-part3.md#buffertexturelayout),
+  [`TextureRegion`](docs/spec/07-command-recording-part3.md#textureregion),
+  [`CommandList::copyBuffer`](docs/spec/07-command-recording-part3.md#commandlistcopybuffer),
+  [`CommandList::copyBufferToTexture`](docs/spec/07-command-recording-part3.md#commandlistcopybuffertotexture),
+  [`CommandList::copyTextureToBuffer`](docs/spec/07-command-recording-part3.md#commandlistcopytexturetobuffer),
+  [`CommandList::copyTexture`](docs/spec/07-command-recording-part3.md#commandlistcopytexture),
+  [`CommandList::fillBuffer`](docs/spec/07-command-recording-part3.md#commandlistfillbuffer),
+  [`ClearValue`](docs/spec/07-command-recording-part3.md#clearvalue),
+  [`CommandList::clearTexture`](docs/spec/07-command-recording-part3.md#commandlistcleartexture)
+- 08. GPU-driven rendering: [`DrawIndirectArgs`](docs/spec/08-gpu-driven.md#drawindirectargs),
+  [`DrawIndexedIndirectArgs`](docs/spec/08-gpu-driven.md#drawindexedindirectargs),
+  [`DrawMeshTasksIndirectArgs`](docs/spec/08-gpu-driven.md#drawmeshtasksindirectargs),
+  [`DispatchIndirectArgs`](docs/spec/08-gpu-driven.md#dispatchindirectargs),
+  [`CommandList::drawIndirect`](docs/spec/08-gpu-driven.md#commandlistdrawindirect),
+  [`CommandList::drawIndexedIndirect`](docs/spec/08-gpu-driven.md#commandlistdrawindexedindirect),
+  [`CommandList::drawMeshTasksIndirect`](docs/spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect),
+  [`CommandList::dispatchIndirect`](docs/spec/08-gpu-driven.md#commandlistdispatchindirect)
+- 09. Synchronization: [`Stage`](docs/spec/09-synchronization.md#stage),
+  [`Access`](docs/spec/09-synchronization.md#access),
+  [`Layout`](docs/spec/09-synchronization.md#layout)
+- 09. Synchronization, part 2:
+  [`GlobalBarrier`](docs/spec/09-synchronization-part2.md#globalbarrier),
+  [`BufferBarrier`](docs/spec/09-synchronization-part2.md#bufferbarrier),
+  [`TextureBarrier`](docs/spec/09-synchronization-part2.md#texturebarrier),
+  [`CommandList::barrier`](docs/spec/09-synchronization-part2.md#commandlistbarrier)
+- 10. Queues, fences and frames: [`Device::queue`](docs/spec/10-queues-and-frames.md#devicequeue),
+  [`FenceValue`](docs/spec/10-queues-and-frames.md#fencevalue),
+  [`Device::createFence`](docs/spec/10-queues-and-frames.md#devicecreatefence),
+  [`Queue::submit`](docs/spec/10-queues-and-frames.md#queuesubmit),
+  [`Device::completedValue`](docs/spec/10-queues-and-frames.md#devicecompletedvalue),
+  [`Device::wait`](docs/spec/10-queues-and-frames.md#devicewait)
+- 11. Presentation: [`ColorSpace`](docs/spec/11-presentation.md#colorspace),
+  [`PresentMode`](docs/spec/11-presentation.md#presentmode),
+  [`WindowSystem`](docs/spec/11-presentation.md#windowsystem),
+  [`SwapchainDesc`](docs/spec/11-presentation.md#swapchaindesc),
+  [`Device::createSwapchain`](docs/spec/11-presentation.md#devicecreateswapchain),
+  [`Swapchain::resize`](docs/spec/11-presentation.md#swapchainresize),
+  [`Swapchain::acquire`](docs/spec/11-presentation.md#swapchainacquire),
+  [`Queue::present`](docs/spec/11-presentation.md#queuepresent)
+- 12. Upscaling: [`UpscalerKind`](docs/spec/12-upscaling.md#upscalerkind),
+  [`UpscalerSupport`](docs/spec/12-upscaling.md#upscalersupport),
+  [`UpscalerFlags`](docs/spec/12-upscaling.md#upscalerflags),
+  [`UpscalerDesc`](docs/spec/12-upscaling.md#upscalerdesc),
+  [`Device::createUpscaler`](docs/spec/12-upscaling.md#devicecreateupscaler),
+  [`Device::minInputContent`](docs/spec/12-upscaling.md#devicemininputcontent),
+  [`UpscaleParams`](docs/spec/12-upscaling.md#upscaleparams),
+  [`CommandList::upscale`](docs/spec/12-upscaling.md#commandlistupscale)
+- 13. Sparse resources: [`TileShape`](docs/spec/13-sparse.md#tileshape),
+  [`Device::tileShape`](docs/spec/13-sparse.md#devicetileshape),
+  [`TileMapping`](docs/spec/13-sparse.md#tilemapping),
+  [`Queue::mapTiles`](docs/spec/13-sparse.md#queuemaptiles)
+- 14. Diagnostics: [`ResourceAccess`](docs/spec/14-diagnostics.md#resourceaccess),
+  [`CommandList::declareAccess`](docs/spec/14-diagnostics.md#commandlistdeclareaccess),
+  [`Counters`](docs/spec/14-diagnostics.md#counters),
+  [`Device::counters`](docs/spec/14-diagnostics.md#devicecounters),
+  [`ScopeTiming`](docs/spec/14-diagnostics.md#scopetiming),
+  [`Device::scopeTimings`](docs/spec/14-diagnostics.md#devicescopetimings)
+- 14. Diagnostics, part 2:
+  [`Device::beginCapture`](docs/spec/14-diagnostics-part2.md#devicebegincapture),
+  [`Device::endCapture`](docs/spec/14-diagnostics-part2.md#deviceendcapture)
+- 15. Formats and limits: [`Format`](docs/spec/15-formats-and-limits.md#format)
+- 15. Formats and limits, part 2: [`Limits`](docs/spec/15-formats-and-limits-part2.md#limits-1)
+- 15. Formats and limits, part 3:
+  [`FormatCapabilities`](docs/spec/15-formats-and-limits-part3.md#formatcapabilities),
+  [`Device::formatCapabilities`](docs/spec/15-formats-and-limits-part3.md#deviceformatcapabilities)
+
+## Agent documents
+
+- [Valid usage rules](docs/agents/valid-usage.md): all 322 rules, a page for each family.
+- [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

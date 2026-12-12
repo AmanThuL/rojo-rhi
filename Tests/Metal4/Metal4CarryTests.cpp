@@ -142,7 +142,7 @@ TEST_CASE("a graphics list carries the dispatch stage in a barrier until a count
     CHECK(countsOf(kit.list).nativeRecordCalls - calls == 2);
     kit.list.end();
     submitAndWait(kit.device, kit.list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a pass's encoder stays open after endRenderPass and a barrier after it neither closes nor defers", "[metal4]")
@@ -167,7 +167,7 @@ TEST_CASE("a pass's encoder stays open after endRenderPass and a barrier after i
     CHECK(countsOf(list).encodersOpened == 2);
     list.end();
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a pass's closing batch whose sources its opening barrier waited for is carried by the pass's encoder", "[metal4]")
@@ -213,7 +213,7 @@ TEST_CASE("a pass's closing batch whose sources its opening barrier waited for i
     CHECK_FALSE(encodersOf(list).lingering());
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a closing batch whose sources may lie before the closing encoder takes the trailing encoder, with the carry fence", "[metal4]")
@@ -249,7 +249,7 @@ TEST_CASE("a closing batch whose sources may lie before the closing encoder take
     }
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("Compute and Copy lists carry a covered closing batch with a producer barrier on the closing encoder", "[metal4]")
@@ -305,7 +305,7 @@ TEST_CASE("a closing batch into IndirectArgs is carried by a producer barrier th
     CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + (arguments ? 1 : 0));
     CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a graphics compute encoder waits on the carry fence once, before its first dispatch", "[metal4]")
@@ -341,7 +341,7 @@ TEST_CASE("a graphics compute encoder waits on the carry fence once, before its 
     list.endScope();
     list.end();
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a counted draw's kernels encoder does not wait on the carry fence, and a Compute list has none", "[metal4]")
@@ -361,7 +361,7 @@ TEST_CASE("a counted draw's kernels encoder does not wait on the carry fence, an
         list.endRenderPass();
         list.end();
         submitAndWait(kit.device, list);
-        destroyDevice(kit.device);
+        kit.destroyDevice();
     }
     SECTION("a dispatch on a Compute list")
     {
@@ -374,7 +374,7 @@ TEST_CASE("a counted draw's kernels encoder does not wait on the carry fence, an
         CHECK_FALSE(encodersOf(list).carryWaited());
         list.end();
         submitAndWait(kit.device, list, QueueType::Compute);
-        destroyDevice(kit.device);
+        kit.destroyDevice();
     }
 }
 
@@ -414,7 +414,7 @@ TEST_CASE("a closing batch whose visibility includes ResourceAlias keeps the dis
     }
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a producer barrier for a kept batch folds into the carry at end", "[metal4]")
@@ -475,5 +475,5 @@ TEST_CASE("a producer barrier for a kept batch folds into the carry at end", "[m
     CHECK(barriersOf(list).keptDestination == 0);
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }

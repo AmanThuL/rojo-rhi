@@ -6,6 +6,7 @@
 #include "Support/UpscaleKit.h"
 
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -17,8 +18,9 @@ namespace rojoRHI::test {
         return UpscalerDesc{ .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "kit.upscaler" };
     }
 
-    UpscaleKit::UpscaleKit(QueueType type, const UpscalerDesc& description, bool validation, bool scopeTimings, bool debugMarkers)
-        : kit(type, validation, scopeTimings, debugMarkers), desc(description), m_moveTextures(!validation && type == QueueType::Graphics && layoutsAreNative())
+    UpscaleKit::UpscaleKit(QueueType type, const UpscalerDesc& description, bool validation, bool scopeTimings, bool debugMarkers, std::source_location made)
+        : kit(type, validation, scopeTimings, debugMarkers, made), desc(description),
+          m_moveTextures(!validation && type == QueueType::Graphics && layoutsAreNative())
     {
         // The reference lets a device refuse an upscaler, and the case then skips (the testing conventions).
         Result<Upscaler> created = kit.device.createUpscaler(desc);
@@ -32,10 +34,10 @@ namespace rojoRHI::test {
                 kit.joinQueues();
             }
             kit.device.endFrame();
-            destroyDevice(kit.device);
+            kit.destroyDevice();
             SKIP("the device refuses the upscaler: " << created.error().message);
         }
-        upscaler = *created;
+        upscaler = requireCreated(created, "upscaler");
         // A new texture is Undefined (chapter 09). The cases that only record an upscale record no barrier, which Metal and the
         // Null backend ignore and a D3D12 upscale does not, since it names the layouts chapter 12 requires to the vendor call.
         params.color = moved(make(desc.color, desc.input, TextureUsage::Sampled), Layout::ShaderRead);
@@ -55,7 +57,9 @@ namespace rojoRHI::test {
 
     Texture UpscaleKit::make(Format format, Extent2D extent, TextureUsage usage)
     {
-        return *kit.device.createTexture(TextureDesc{ .format = format, .extent = { extent.width, extent.height, 1 }, .usage = usage, .label = "kit.upscale" });
+        const Result<Texture> created =
+            kit.device.createTexture(TextureDesc{ .format = format, .extent = { extent.width, extent.height, 1 }, .usage = usage, .label = "kit.upscale" });
+        return requireCreated(created, "upscale texture");
     }
 
     Texture UpscaleKit::exposureTexture()
@@ -70,7 +74,7 @@ namespace rojoRHI::test {
 
     Texture UpscaleKit::swapchainImage()
     {
-        Swapchain swapchain = *kit.device.createSwapchain(SwapchainDesc{ .nativeSurface = surface(), .label = "kit.swapchain" });
+        Swapchain swapchain = requireCreated(kit.device.createSwapchain(SwapchainDesc{ .nativeSurface = surface(), .label = "kit.swapchain" }), "swapchain");
         return swapchain.acquire();
     }
 

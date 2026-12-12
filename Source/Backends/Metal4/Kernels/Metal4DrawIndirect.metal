@@ -214,7 +214,8 @@ kernel void rojorhi_encode_indexed(constant rojoRHI::DrawParams& p [[buffer(0)]]
     }
 }
 
-// The draw binds the record itself at `buffer(3)`. One thread per draw of a run of consecutive such draws.
+// The draw binds the record itself at `buffer(3)` when the pipeline reads drawId. One thread per draw of a run of
+// consecutive such draws.
 kernel void rojorhi_write_draw(const device uchar* params [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
     const device rojoRHI::DrawParams& p = rojoRHI::runParams<rojoRHI::DrawParams>(params, index, rojoRHI::kDrawStride);
@@ -267,7 +268,7 @@ kernel void rojorhi_encode_mesh(constant rojoRHI::MeshParams& p [[buffer(0)]], u
         uint3(p.meshThreads[0], p.meshThreads[1], p.meshThreads[2]));
 }
 
-// The draw binds the record itself at `buffer(3)`.
+// The draw binds the record itself at `buffer(3)` when the pipeline reads drawId.
 kernel void rojorhi_write_mesh(const device uchar* params [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
     const device rojoRHI::MeshParams& p = rojoRHI::runParams<rojoRHI::MeshParams>(params, index, rojoRHI::kMeshStride);

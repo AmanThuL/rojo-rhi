@@ -34,13 +34,13 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# The cases each entry runs, as xmake/targets.lua's d3d12 branch declares them (a test checks the two agree).
-ENTRIES = {
-    "abi": "[abi]",
-    "contract": "[contract]~[death]~[capture],[d3d12]~[death]~[capture]",
-    "capture": "[capture]",
-    "death": "[death]",
-    "conformance": "[conformance]",
+# The Catch2 arguments each entry passes, as xmake/targets.lua's d3d12 branch declares them (a test checks they agree).
+ENTRIES: dict[str, tuple[str, ...]] = {
+    "abi": ("[abi]",),
+    "contract": ("[contract]~[death]~[capture],[d3d12]~[death]~[capture]",),
+    "capture": ("[capture]",),
+    "death": ("[death]",),
+    "conformance": ("[conformance]", "--order", "decl"),
 }
 # The builds, each a mode and a `--rojorhi_d3d12_debug` value.
 BUILDS = (("Debug + GBV", "debug", "gbv"), ("Release", "release", "mode"))
@@ -198,13 +198,16 @@ def kill_tree(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def run_entry(exe: Path, spec: str, out: Path) -> EntryResult:
+def run_entry(exe: Path, args: tuple[str, ...], out: Path) -> EntryResult:
     report, log, output = out.with_suffix(".xml"), out.with_suffix(".log"), out.with_suffix(".out")
     report.unlink(missing_ok=True)
     # Catch2 reads a narrow command line, so the reporter paths are relative to the executable's directory: both lie
     # under the tree's build directory, and the part between them is the ASCII this command names.
     xml_path, log_path = (os.path.relpath(p, exe.parent) for p in (report, log))
-    command = [str(exe), spec, "--reporter", f"xml::out={xml_path}", "--reporter", f"console::out={log_path}::colour-mode=none"]
+    command = [
+        str(exe), *args, "--reporter", f"xml::out={xml_path}",
+        "--reporter", f"console::out={log_path}::colour-mode=none",
+    ]
     with output.open("wb") as sink:
         process = subprocess.Popen(command, cwd=exe.parent, stdout=sink, stderr=subprocess.STDOUT)
         try:
@@ -295,12 +298,12 @@ def run(root: Path, out: Path, skip_setup: bool) -> dict[str, dict[str, EntryRes
         exe.unlink(missing_ok=True)
         built = xmake(root, configure, out / f"{mode}-configure.log") and xmake(root, ["build", "RojoRHITests"], out / f"{mode}-build.log")
         results[label] = {}
-        for entry, spec in ENTRIES.items():
+        for entry, args in ENTRIES.items():
             if not built or not exe.exists():
                 results[label][entry] = EntryResult(problem="build failed")
                 continue
             print(f"{label}: {entry}", flush=True)
-            results[label][entry] = run_entry(exe, spec, out / f"{mode}-{entry}")
+            results[label][entry] = run_entry(exe, args, out / f"{mode}-{entry}")
     return results
 
 

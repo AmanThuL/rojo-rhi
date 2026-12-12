@@ -90,9 +90,9 @@ namespace rojoRHI::core {
 
 #ifndef NDEBUG
     // The one site of VU-rojo-buffer-0009 and VU-rojo-buffer-0020; a null address resolves to a null buffer unchecked. It takes
-    // the buffer pool's lock, which Release recording never does, so it exists in Debug builds only and a Release
-    // build cannot call it. VU-rojo-buffer-0020 misses an address into a page a later frame claimed again, and any address
-    // reached through root data, memory or a shader.
+    // the buffer pool's lock, which Release recording takes only when a page claim creates a page, so it exists in
+    // Debug builds only and a Release build cannot call it. VU-rojo-buffer-0020 misses an address into a page a later
+    // frame claimed again, and any address reached through root data, memory or a shader.
     ResolvedAddr resolveAddr(DeviceCore& core, const CommandListCore& list, Addr addr);
 #endif
 } // namespace rojoRHI::core

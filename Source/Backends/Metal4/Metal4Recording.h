@@ -594,7 +594,7 @@ namespace rojoRHI::metal4 {
 
     // Per kind, slot `i` serves the `i`-th counted draw of that kind in a recording, and the slots outlive the
     // recording. A list is acquired again only once its frame slot's work retired, so a slot replaced for a larger
-    // `maxCount` is no longer in use. Recording takes no lock, so it only notes the buffers made and
+    // `maxCount` is no longer in use. Recording takes no lock for them, so it only notes the buffers made and
     // replaced; `Queue::submit` hands them to the device residency set before the command buffer commits. Only the
     // list's recording thread touches it until submission.
     class IcbPool
@@ -692,7 +692,8 @@ namespace rojoRHI::metal4 {
         std::array<const PipelineState*, 2> states = {};
     };
 
-    // Recorded while the pass's render encoder is closed.
+    // Recorded while the pass's render encoder is closed. The one-record kinds bind the record at `buffer(3)` only for a
+    // pipeline that reads drawId.
     enum class PrefixKind : uint8_t
     {
         Pipeline,
@@ -719,8 +720,8 @@ namespace rojoRHI::metal4 {
         uint64_t range; // The GPU address of its `MTL::IndirectCommandBufferExecutionRange`.
     };
 
-    // The draw binds the caller's record at `buffer(3)` and the root recorded before it at `buffer(0)`; the primitive
-    // type is the one in force when the draw was recorded.
+    // The draw binds the caller's record at `buffer(3)` when the pipeline reads drawId, and the root recorded before it
+    // at `buffer(0)`; the primitive type is the one in force when the draw was recorded.
     struct PrefixIndirect
     {
         // The GPU address of the caller's `DrawIndirectArgs` or `DrawIndexedIndirectArgs` record, or 0 when the pipeline
@@ -735,8 +736,8 @@ namespace rojoRHI::metal4 {
         uint64_t root;        // The root recorded before the draw; 0 for none.
     };
 
-    // The draw binds the caller's record at `buffer(3)` and the root recorded before it at `buffer(0)`, and takes the
-    // threadgroup sizes of the pipeline bound when it was recorded.
+    // The draw binds the caller's record at `buffer(3)` when the pipeline reads drawId, and the root recorded before it
+    // at `buffer(0)`, and takes the threadgroup sizes of the pipeline bound when it was recorded.
     struct PrefixMesh
     {
         uint64_t record; // The GPU address of the `DrawMeshTasksIndirectArgs` record.
@@ -929,7 +930,7 @@ namespace rojoRHI::metal4 {
     void replayPrefix(CommandListImpl& list);
 
     // Inside an autorelease pool, because the validation layer autoreleases in a draw it checks. A one-record entry
-    // binds the caller's record at `buffer(3)` first.
+    // binds the caller's record at `buffer(3)` first when the pipeline reads drawId.
     void replayCounted(CommandListImpl& list, const PrefixCommand& command);
 
     // A pipeline is set only when the encoder holds another, as after a backend kernel or a new encoder.
@@ -971,8 +972,8 @@ namespace rojoRHI::metal4 {
         }
 
         // Warns once per device when Metal refused a heap since the device was created, and does nothing otherwise or on a
-        // later call. A claim only records the refusal, because the sink takes a lock and recording takes none;
-        // `Device::beginFrame` calls this. Free-threaded; one acquire load when nothing was refused.
+        // later call. A claim only records the refusal, because the sink takes a lock and recording takes none outside
+        // a page claim; `Device::beginFrame` calls this. Free-threaded; one acquire load when nothing was refused.
         void reportRefusal();
 
         // The first call after the slot's reuse resolves each used heap once; later calls for other queues read what it

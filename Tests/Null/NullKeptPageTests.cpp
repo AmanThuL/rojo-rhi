@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -46,7 +47,7 @@ namespace {
 
 TEST_CASE("a list acquired again in its slot uploads into the page it kept, whichever list uploads first", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t frames = core::coreOf(device).framesInFlight();
     std::array<Addr, 2> first = {};
     recordFrame(device, 2, [&](std::span<CommandList> lists) {
@@ -77,7 +78,7 @@ TEST_CASE("a list acquired again in its slot uploads into the page it kept, whic
 
 TEST_CASE("lists that upload every frame stop growing the arena after each slot's first frame", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t frames = core::coreOf(device).framesInFlight();
     constexpr uint32_t kLists = 8;
     const auto uploadEach = [](std::span<CommandList> lists) {
@@ -101,7 +102,7 @@ TEST_CASE("lists that upload every frame stop growing the arena after each slot'
 
 TEST_CASE("frames that alternate many small lists and one large one grow the arena once and stay within the bound", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t frames = core::coreOf(device).framesInFlight();
     constexpr uint32_t kLists = 8;
     constexpr uint32_t kLargeUploads = 5;
@@ -149,7 +150,7 @@ TEST_CASE("frames that alternate many small lists and one large one grow the are
 
 TEST_CASE("a slot holds at most one kept page more per pooled list than its frames need with none kept", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t frames = core::coreOf(device).framesInFlight();
     constexpr uint32_t kLists = 8;
     // One list of eight writes each frame, a different one on each visit to the slot: with no page kept one page per slot

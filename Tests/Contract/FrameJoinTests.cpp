@@ -55,7 +55,7 @@ TEST_CASE("compute work of a frame is joined into its graphics work by a fence w
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -72,7 +72,7 @@ TEST_CASE("an earlier graphics submission's wait joins compute work into the fra
     // The frame's last graphics submission waits on nothing; the earlier one already joined the compute work.
     submitTo(kit.device, kit.device.acquireCommandList(QueueType::Graphics, "test.last"), QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -93,7 +93,7 @@ TEST_CASE("the graphics submissions of a frame together join its compute and cop
     kit.device.endFrame();
     kit.device.destroy(computed);
     kit.device.destroy(copied);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -110,7 +110,7 @@ TEST_CASE("compute work is joined into the frame through a wait of the copy queu
     submitTo(kit.device, copyWork(kit), QueueType::Copy, computeDone, copyDone);
     submitTo(kit.device, kit.list, QueueType::Graphics, copyDone);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -125,7 +125,7 @@ TEST_CASE("a submission with no lists to the compute queue is joined into the fr
     kit.device.queue(QueueType::Compute).submit({}, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -146,7 +146,7 @@ TEST_CASE("a frame with no compute or copy work ends, after a frame whose work w
     graphics.fillBuffer(buffer, 0, kBytes, 0);
     submitTo(kit.device, graphics, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -163,6 +163,6 @@ TEST_CASE("a submission with no lists made between frames belongs to no frame", 
     kit.device.queue(QueueType::Compute).submit({}, {}, done);
     kit.device.beginFrame();
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

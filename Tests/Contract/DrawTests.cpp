@@ -64,7 +64,7 @@ TEST_CASE("frame data of the open frame is a valid root, in the list that upload
     const std::array<CommandList, 2> lists{ kit.list, other };
     kit.device.queue(QueueType::Graphics).submit(lists);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("every direct draw and dispatch records in the state its entry requires", "[contract]")

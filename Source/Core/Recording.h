@@ -67,7 +67,7 @@ namespace rojoRHI::core {
         BoundPipeline pipeline; // Cleared by `beginRenderPass` and `endRenderPass`.
 #endif
         size_t passScopeBase = 0; // Open scopes when the open pass began.
-        ArenaPage page;           // Null until the first upload.
+        ArenaPage page;           // Null until the first bump into the arena.
         // The list's last scope label copied into this frame's arena, shared by a scope of the same text.
         std::string_view scopeCopy;
         uint64_t pageUsedBytes = 0; // The page-relative bump cursor.
@@ -149,8 +149,9 @@ namespace rojoRHI::core {
     };
 
     // Stamps the page's record with the list's frame for VU-rojo-buffer-0020 in Debug, and sets the list's limit to the
-    // smaller of the page's size and `Limits::maxAddrOffset`. The claim is the one place Release recording takes a
-    // lock, so it stays out of line. A list with no kept page keeps a standard page it claims.
+    // smaller of the page's size and `Limits::maxAddrOffset`. The claim is the only point where the core locks in
+    // Release recording (creating a page also takes the buffer pool's lock), so it stays out of line. A list with no
+    // kept page keeps a standard page it claims.
     void claimArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, ArenaPageSource source, void* context);
 
     // Backends guarantee this alignment for an arena page's GPU address. An offset aligned to this or a smaller power
@@ -169,9 +170,9 @@ namespace rojoRHI::core {
     // the limit allows lands at offset zero of a new page, past that page's limit, so the next upload claims again.
     ArenaAllocation bumpArenaPageSlow(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context);
 
-    // Only claiming takes a lock, and in Debug adopting a kept page; the bump into a page with room, at an alignment up to `kArenaPageAlignment`, is
-    // inline and makes no call. It checks nothing: `allocateFrameData` and the scope recorder call it after their own
-    // checks.
+    // Only claiming takes a lock, and in Debug adopting a kept page; a bump that ends below the list's limit, at an
+    // alignment up to `kArenaPageAlignment`, is inline and makes no call. It checks nothing: `allocateFrameData`, the
+    // scope recorder and the backends' kernel parameters and copies call it after their own checks.
     inline ArenaAllocation bumpArenaPage(DeviceCore& core, CommandListCore& list, uint64_t size, uint32_t alignment, ArenaPageSource source, void* context)
     {
         const uint64_t mask = uint64_t{ alignment } - 1;
@@ -303,8 +304,8 @@ namespace rojoRHI::core {
 } // namespace rojoRHI::core
 
 namespace rojoRHI::core {
-    // With scope timings, a non-empty `label` is copied into the list's frame-arena page (a page claim, the one lock) unless it
-    // equals the list's last copy this frame; without them the caller's text is kept, read only inside the recording entry.
-    // `defaultLabel` must outlive the frame. Checks nothing.
+    // With scope timings, a non-empty `label` is bumped into the list's frame-arena page unless it equals the list's
+    // last copy this frame, and claims a page only when the list has no page with room; without them the caller's
+    // text is kept, read only inside the recording entry. `defaultLabel` must outlive the frame. Checks nothing.
     void recordScope(CommandListCore& list, std::string_view label, std::string_view defaultLabel, uint32_t depth);
 } // namespace rojoRHI::core

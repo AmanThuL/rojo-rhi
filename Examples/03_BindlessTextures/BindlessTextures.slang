@@ -14,6 +14,8 @@ struct BindlessRoot
     float time;
     float aspect;
     uint pad;
+    uint pad1;
+    uint pad2;
 };
 
 struct Varyings

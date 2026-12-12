@@ -40,7 +40,8 @@ namespace {
 
     // `RGBA16Float` keeps 11 significant bits, a step of 2^-11 for values in [0.5, 1); a reconstruction that filters,
     // tonemaps and accumulates history in that precision rounds several times per texel, so the bound is eight such steps,
-    // 2^-8. Chapter 12 states no precision of its own; the bound is fixed from the format, never widened to fit (ADR 0009).
+    // 2^-8. Chapter 12 states no precision of its own; the bound is fixed from the format and never widened to fit a
+    // backend, because every backend must pass conformance cases unchanged.
     constexpr float kTolerance = 1.0f / 256.0f;
 
     constexpr SubresourceRange kWhole{ .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 1 };

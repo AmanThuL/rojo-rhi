@@ -4,13 +4,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace rojoRHI;
 
 TEST_CASE("the Null device reports every capability the reference allows a color format", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const Format format : { Format::BGRA8Unorm,
                                  Format::RGBA8Unorm,
                                  Format::RGBA16Float,
@@ -45,7 +47,7 @@ TEST_CASE("the Null device reports every capability the reference allows a color
 
 TEST_CASE("the Null device reports no storage for an sRGB format", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const FormatCapabilities caps = device.formatCapabilities(Format::RGBA8Unorm_sRGB);
     CHECK(caps.sampled);
     CHECK(caps.colorAttachment);
@@ -57,7 +59,7 @@ TEST_CASE("the Null device reports no storage for an sRGB format", "[null]")
 
 TEST_CASE("the Null device reports a block-compressed format as sampled only", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const Format format : { Format::BC1Unorm,
                                  Format::BC1Unorm_sRGB,
                                  Format::BC3Unorm,
@@ -87,7 +89,7 @@ TEST_CASE("the Null device reports a block-compressed format as sampled only", "
 
 TEST_CASE("the Null device reports a depth format as a depth attachment without storage or color use", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const Format format : { Format::D32Float, Format::D32FloatS8, Format::D16Unorm })
     {
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -107,7 +109,7 @@ TEST_CASE("the Null device reports a depth format as a depth attachment without 
 
 TEST_CASE("the Null device reports RGB9E5Float with storage writes and attachment roles but never storage reads", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const FormatCapabilities caps = device.formatCapabilities(Format::RGB9E5Float);
     CHECK(caps.sampled);
     CHECK(caps.filterLinear);
@@ -124,7 +126,7 @@ TEST_CASE("the Null device reports RGB9E5Float with storage writes and attachmen
 
 TEST_CASE("the Null device reports an unsigned-integer format as loaded, stored and rendered, never filtered, blended or resolved", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const Format format :
          { Format::R8Uint, Format::R16Uint, Format::R32Uint, Format::RG16Uint, Format::RG32Uint, Format::RGBA8Uint, Format::RGBA16Uint, Format::RGBA32Uint })
     {

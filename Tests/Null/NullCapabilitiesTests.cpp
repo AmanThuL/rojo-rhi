@@ -4,13 +4,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace rojoRHI;
 
 TEST_CASE("the Null device reports every optional feature and the floor name Null", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Capabilities& caps = device.capabilities();
     CHECK(caps.adapterName == "Null");
     CHECK(caps.floorName == "Null");
@@ -33,7 +35,7 @@ TEST_CASE("the Null device reports every optional feature and the floor name Nul
 
 TEST_CASE("the Null limits are the Floor column of the reference", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Capabilities& caps = device.capabilities();
     const Limits& limits = caps.limits;
     CHECK(caps.maxViews == 996'926);

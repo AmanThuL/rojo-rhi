@@ -1034,7 +1034,7 @@ TEST_CASE("an upscale writes its two timestamps around the carrier and the Metal
     CHECK(std::isfinite(report[0].gpuMilliseconds));
     CHECK(report[0].gpuMilliseconds > 0.0);
     device.endFrame();
-    destroyDevice(device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope untimed", "[metal4]")
@@ -1055,7 +1055,7 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
         retireOpenFrame(device);
         CHECK(device.scopeTimings().size() == 3);
         device.endFrame();
-        destroyDevice(device);
+        kit.kit.destroyDevice();
     }
     CHECK(g_warnings.empty());
 }
@@ -1202,7 +1202,7 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         CHECK(g_warnings[0].find("3 scope") != std::string::npos);
         CHECK(g_warnings[0].find("claimed timestamp pair(s) were never written") == std::string::npos);
         device.endFrame();
-        destroyDevice(device);
+        kit.kit.destroyDevice();
     }
 }
 
@@ -1254,7 +1254,7 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
         CHECK(device.scopeTimings().size() == (timed ? kScopes : 0));
         CHECK(holdsNoHeap(device) == !timed);
         device.endFrame();
-        destroyDevice(device);
+        kit.kit.destroyDevice();
         return recorded;
     };
     const Recorded timed = record(true);

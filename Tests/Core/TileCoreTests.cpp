@@ -234,7 +234,7 @@ TEST_CASE("a mip-tail mapping changes every tail mip of its layers and nothing e
     kit.list.end();
     kit.device.queue(QueueType::Graphics).submit(std::array{ kit.list });
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -253,6 +253,6 @@ TEST_CASE("a submission with no lists to the compute queue stays unjoined until 
     kit.list.end();
     kit.device.queue(QueueType::Graphics).submit(std::array{ kit.list });
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

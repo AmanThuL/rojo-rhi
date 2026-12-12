@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in

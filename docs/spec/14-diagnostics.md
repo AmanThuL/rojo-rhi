@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in

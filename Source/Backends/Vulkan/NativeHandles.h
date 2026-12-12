@@ -4,8 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
-// This private seam is for backend tests and the benchmark harness. No public header declares it, and the project
-// policy check keeps it out of Include/, Examples/ and Adapters/. The inventory is recorded outside timed spans.
+// This private seam is for backend tests and the benchmark harness. No public header declares it, and nothing under
+// Include/, Examples/ or Adapters/ may include it. The inventory is recorded outside timed spans.
 
 #include <rojoRHI/RHI.h>
 
@@ -51,8 +51,9 @@ namespace rojoRHI::vulkan {
 
     // These lookups borrow objects and retain or change nothing. Buffer, texture and heap lookups return null for
     // handles the device does not hold, including destroyed handles. They check the generation under the handle
-    // pool's mutex, which creation and destruction take and recording does not. A Heap owns one VkDeviceMemory
-    // allocation. Queue lookup reads the immutable queue mapping without a lock.
+    // pool's mutex, which creation and destruction take, and recording takes only for a Debug check or, for the buffer
+    // pool, when a frame-arena claim creates a page. A Heap owns one VkDeviceMemory allocation. Queue lookup reads the
+    // immutable queue mapping without a lock.
     VkBuffer nativeBuffer(Device device, Buffer buffer, NativeBufferInfo* info = nullptr);
     VkImage nativeTexture(Device device, Texture texture, NativeTextureInfo* info = nullptr);
     VkDeviceMemory nativeHeap(Device device, Heap heap);

@@ -1,26 +1,87 @@
 # Examples
 
 Small, self-contained programs that show how RojoRHI is used. Each directory holds its own
-`main.cpp` and Slang shaders; `Common/` holds only the GLFW window and the native surface a
-swapchain presents to (a `CAMetalLayer` on macOS, an `HWND` on Windows).
+`main.cpp` and Slang shaders; `Common/` holds the GLFW window and the native surface a swapchain
+presents to (a `CAMetalLayer` on macOS, an `HWND` on Windows), the shared frame loop, the camera
+and math helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene `09_GpuDrivenScene`
+and `10_OcclusionCulling` draw. `02_Triangle` writes the frame loop by hand on purpose to show every
+step.
 
 | Example | What it shows |
 |---|---|
 | `01_HelloCompute` | Headless compute: buffers reached by address from a root block, the compute queue joined into the frame by a fence, readback |
 | `02_Triangle` | A swapchain loop with no vertex layout and no binding: vertices pulled from per-frame upload memory by `pushRoot` |
 | `03_BindlessTextures` | 256 textures drawn in one instanced draw, each instance picking its texture by heap index |
-| `04_GpuDrivenCulling` | A compute pass culls 16,384 objects and writes counted indirect draws; each draw finds its object through `drawId`; per-scope GPU timings |
+| `04_GpuDrivenCulling` | A compute pass culls 16,384 objects and writes counted indirect draws; each draw finds its object through `drawId`; an ImGui overlay shows the per-scope GPU timings and per-frame counters |
 | `05_MeshShaders` | A task shader culls terrain patches and a mesh shader generates their geometry, with no vertex or index buffers |
-| `06_AsyncCompute` | A particle simulation on the compute queue overlapping the graphics queue, ordered by two timeline fences |
-| `07_Upscaling` | A jittered HDR scene with depth and motion vectors upscaled by the platform's temporal upscaler (MetalFX, FSR), then tone-mapped |
+| `06_AsyncCompute` | A particle simulation on the compute queue overlapping the graphics queue, ordered by two timeline fences; an ImGui overlay shows the per-scope GPU timings and per-frame counters |
+| `07_Upscaling` | A jittered HDR scene with depth and motion vectors upscaled by the platform's temporal upscaler (MetalFX, FSR), then tone-mapped; an ImGui overlay shows the per-scope GPU timings and per-frame counters |
+| `08_HeapsAndAliasing` | Two transient render targets aliased in one placement heap, the discard barrier that hands the memory from one to the other, and `--miss-barrier`, which leaves that barrier's source out so a Debug build's validation tracker stops it with `VU-rojo-sync-0017` |
+| `09_GpuDrivenScene` | A procedural landscape of 65,025 objects on a terrain, in nine meshes and 65 materials reached through one reserved view range, culled in compute and drawn by one counted indirect draw |
+| `10_OcclusionCulling` | The procedural landscape drawn in two phases: last frame's visible objects seed a reverse-Z depth pyramid, then a second pass adds newly visible objects; drawn through task and mesh shaders where the device supports indirect mesh tasks and through counted indirect draws elsewhere (or with `--vertex`); readback reports both draw counts beside the GPU timings |
 
 Debug builds run every example under the validation tracker, so a missing or wrong barrier stops
 the program with the valid-usage identifier it breaks.
 
+## Gallery
+
+Frames from Release builds as 1280×720 window captures, on Metal 4 and on D3D12. `01_HelloCompute`
+has no window. The frames of 04, 06 and 07 predate the overlay of scope timings and counters those
+examples now draw.
+
+### Metal 4
+
+An Apple M4 Pro.
+
+| | |
+|---|---|
+| ![02_Triangle on Metal 4](../docs/images/examples/02_Triangle-metal4.webp) | ![03_BindlessTextures on Metal 4](../docs/images/examples/03_BindlessTextures-metal4.webp) |
+| `02_Triangle` | `03_BindlessTextures` |
+| ![04_GpuDrivenCulling on Metal 4](../docs/images/examples/04_GpuDrivenCulling-metal4.webp) | ![05_MeshShaders on Metal 4](../docs/images/examples/05_MeshShaders-metal4.webp) |
+| `04_GpuDrivenCulling` | `05_MeshShaders` |
+| ![06_AsyncCompute on Metal 4](../docs/images/examples/06_AsyncCompute-metal4.webp) | ![07_Upscaling on Metal 4](../docs/images/examples/07_Upscaling-metal4.webp) |
+| `06_AsyncCompute` | `07_Upscaling`, MetalFX from 640×360 |
+| ![08_HeapsAndAliasing on Metal 4: two render targets aliased in one heap, composited side by side](../docs/images/examples/08_HeapsAndAliasing-metal4.webp) | ![09_GpuDrivenScene on Metal 4: 65,025 procedural objects on a terrain, culled and drawn by one counted indirect draw](../docs/images/examples/09_GpuDrivenScene-metal4.webp) |
+| `08_HeapsAndAliasing` | `09_GpuDrivenScene` |
+| ![10_OcclusionCulling on Metal 4: the procedural landscape behind a near occluder, drawn in two culling phases](../docs/images/examples/10_OcclusionCulling-metal4.webp) | |
+| `10_OcclusionCulling`, task and mesh shaders | |
+
+### D3D12
+
+An NVIDIA GeForce RTX 3080 Ti on driver 621.14, on the hardware adapter.
+
+| | |
+|---|---|
+| ![02_Triangle on D3D12](../docs/images/examples/02_Triangle-d3d12.webp) | ![03_BindlessTextures on D3D12](../docs/images/examples/03_BindlessTextures-d3d12.webp) |
+| `02_Triangle` | `03_BindlessTextures` |
+| ![04_GpuDrivenCulling on D3D12](../docs/images/examples/04_GpuDrivenCulling-d3d12.webp) | ![05_MeshShaders on D3D12](../docs/images/examples/05_MeshShaders-d3d12.webp) |
+| `04_GpuDrivenCulling` | `05_MeshShaders` |
+| ![06_AsyncCompute on D3D12](../docs/images/examples/06_AsyncCompute-d3d12.webp) | ![07_Upscaling on D3D12](../docs/images/examples/07_Upscaling-d3d12.webp) |
+| `06_AsyncCompute` | `07_Upscaling`, FSR from 640×360 |
+| ![08_HeapsAndAliasing on D3D12: two render targets aliased in one heap, composited side by side](../docs/images/examples/08_HeapsAndAliasing-d3d12.webp) | ![09_GpuDrivenScene on D3D12: 65,025 procedural objects on a terrain, culled and drawn by one counted indirect draw](../docs/images/examples/09_GpuDrivenScene-d3d12.webp) |
+| `08_HeapsAndAliasing` | `09_GpuDrivenScene` |
+
+## What each example uses
+
+| Example | Swapchain | Root block | Compute | Compute queue and fences | Textures by heap index | Counted indirect draws | Task and mesh shaders | Depth | Scope timings | Temporal upscaler | Readback |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `01_HelloCompute` | | ✓ | ✓ | ✓ | | | | | | | ✓ |
+| `02_Triangle` | ✓ | ✓ | | | | | | | | | |
+| `03_BindlessTextures` | ✓ | ✓ | | | ✓ | | | | | | |
+| `04_GpuDrivenCulling` | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | | |
+| `05_MeshShaders` | ✓ | ✓ | | | | | ✓ | ✓ | | | |
+| `06_AsyncCompute` | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | | |
+| `07_Upscaling` | ✓ | ✓ | | | ✓ | | | ✓ | ✓ | ✓ | |
+| `08_HeapsAndAliasing` | ✓ | ✓ | | | ✓ | | | | | | |
+| `09_GpuDrivenScene` | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ | | |
+| `10_OcclusionCulling` | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
+
 ## Building
 
-The examples build on the `metal4` backend (macOS) and the `d3d12` backend (Windows) and fetch
-GLFW through xmake. After `xmake setup`:
+The examples build on the `metal4` backend (macOS) and on the `d3d12` and `vulkan` backends
+(Windows) and fetch GLFW through xmake. They also build the ImGui adapter (`Adapters/ImGui`) with
+Dear ImGui and its GLFW backend from `ThirdParty/imgui`, which `xmake setup` fetches. After
+`xmake setup`:
 
 ```
 xmake f -m debug -y --rojorhi_examples=y
@@ -28,5 +89,13 @@ xmake
 xmake run 04_GpuDrivenCulling
 ```
 
-On Windows, add `--rojorhi_backend=d3d12` to the configure. `07_Upscaling` needs a device that
-lists an upscaler: MetalFX on Metal 4, FSR on D3D12 when `xmake setup` fetched FidelityFX.
+On Windows, add `--rojorhi_backend=d3d12` to the configure, or `--rojorhi_backend=vulkan`:
+
+```
+xmake f -m debug -y --rojorhi_backend=vulkan --rojorhi_examples=y
+```
+
+A Debug build on Vulkan runs under the Khronos validation layer. `07_Upscaling` needs a device that
+lists an upscaler: MetalFX on Metal 4, FSR on D3D12 when `xmake setup` fetched FidelityFX. The
+Vulkan backend lists none, so there the example prints that the device has no temporal upscaler and
+exits.

@@ -45,7 +45,7 @@ TEST_CASE("objects are destroyed after the list that referenced them is submitte
         kit.device.destroy(buffer);
     }
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -68,7 +68,7 @@ TEST_CASE("objects a list submitted in an earlier frame referenced are destroyed
     kit.device.destroy(source);
     kit.device.destroy(pipeline);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -87,7 +87,7 @@ TEST_CASE("a list that references an object twice releases it with one submissio
     kit.device.queue(QueueType::Graphics).submit(lists);
     kit.device.destroy(args);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 

@@ -160,8 +160,9 @@ namespace rojoRHI {
         }
         list->encoders.setQueueStages(queueStages);
         list->draw.reset();
-        // The table keeps the draw record the list's last recording left at `buffer(3)`: a direct draw binds the zero record
-        // only where the table holds another (`bindZeroRecord`), so a list that draws nothing directly writes none.
+        // The table keeps the draw record the list's last recording left at `buffer(3)`: a direct draw binds the zero
+        // record only where the table holds another and the pipeline reads drawId (`bindZeroRecord`), so a list that
+        // draws nothing directly writes none.
         for (NS::String* scopeLabel : state.scopeLabels)
         {
             scopeLabel->release();
@@ -216,7 +217,8 @@ namespace rojoRHI {
     Addr CommandList::uploadFrameData(std::span<const std::byte> bytes, uint32_t alignment) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;
-        // Only a list with no page, or a full one, takes the arena's lock to claim a page.
+        // Only a list with no page, or with too little room left for the aligned request, takes the arena's
+        // lock to claim a page; a first bump that fits the list's kept page adopts it with no arena lock.
         const core::ArenaAllocation place = core::allocateFrameData(*list.device, list, bytes, alignment, metal4::createArenaPage, list.device);
         std::memcpy(place.memory, bytes.data(), bytes.size());
         return Addr{ static_cast<uint32_t>(place.address), static_cast<uint32_t>(place.address >> 32) };

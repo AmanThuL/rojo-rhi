@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Counters.h"
+#include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanDevice.h"
 #include "VulkanResources.h"
@@ -220,14 +221,14 @@ TEST_CASE("5,000 Vulkan buffers made without a heap share a few memory objects a
 TEST_CASE("a destroyed Vulkan buffer's range returns to its block only once its frame retires", "[vulkan]")
 {
     Device device = makeDevice();
-    const Buffer first = *device.createBuffer({ .size = 4096 });
+    const Buffer first = test::requireCreated(device.createBuffer({ .size = 4096 }), "first buffer");
     const uint64_t offset = native(device, first).memory.offset;
     const VkDeviceMemory block = native(device, first).memory.memory;
     device.beginFrame();
     device.destroy(first);
     device.endFrame();
     // The range is still held: the next buffer goes after it.
-    const Buffer second = *device.createBuffer({ .size = 4096 });
+    const Buffer second = test::requireCreated(device.createBuffer({ .size = 4096 }), "second buffer");
     CHECK(native(device, second).memory.memory == block);
     CHECK(native(device, second).memory.offset != offset);
     for (int frame = 0; frame < 2; ++frame)
@@ -236,7 +237,7 @@ TEST_CASE("a destroyed Vulkan buffer's range returns to its block only once its 
         device.endFrame();
     }
     // Its frame has retired, and best fit takes the range back.
-    const Buffer third = *device.createBuffer({ .size = 4096 });
+    const Buffer third = test::requireCreated(device.createBuffer({ .size = 4096 }), "third buffer");
     CHECK(native(device, third).memory.memory == block);
     CHECK(native(device, third).memory.offset == offset);
     device.destroy(second);
@@ -371,8 +372,8 @@ TEST_CASE("with the small-BAR seam, Upload memory is system memory and still ser
 {
     {
         Device device = makeDevice();
-        const Buffer upload = *device.createBuffer({ .size = 256, .memory = Memory::Upload });
-        // On the PC, with resizable BAR, Upload is in the BAR type exactly when the capability says so.
+        const Buffer upload = test::requireCreated(device.createBuffer({ .size = 256, .memory = Memory::Upload }), "baseline upload buffer");
+        // On the tested machine, with resizable BAR, Upload is in the BAR type exactly when the capability says so.
         CHECK(((typeFlags(device, upload) & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) == device.capabilities().uploadInDeviceMemory);
         device.destroy(upload);
         destroyDevice(device);
@@ -382,14 +383,14 @@ TEST_CASE("with the small-BAR seam, Upload memory is system memory and still ser
     Device device = makeDevice();
     CHECK_FALSE(device.capabilities().uploadInDeviceMemory);
     const std::vector<std::byte> bytes = pattern(4096, 5);
-    const Buffer upload = *device.createBuffer({ .size = 4096, .memory = Memory::Upload }, bytes);
+    const Buffer upload = test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Upload }, bytes), "small-BAR upload buffer");
     if (hasSystemUploadType(device))
     {
         CHECK((typeFlags(device, upload) & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) == 0);
     }
     CHECK(std::memcmp(device.cpuPointer(upload), bytes.data(), bytes.size()) == 0);
     // A Gpu buffer's initial data goes through a staging buffer, now in system memory.
-    const Buffer gpu = *device.createBuffer({ .size = 4096 }, bytes);
+    const Buffer gpu = test::requireCreated(device.createBuffer({ .size = 4096 }, bytes), "gpu buffer");
     checkContents(device, { gpu }, { bytes });
     device.destroy(upload);
     device.destroy(gpu);
@@ -401,11 +402,12 @@ TEST_CASE("a Gpu heap's memory type takes both buffers and images, and a buffer 
     Device device = makeDevice();
     const DeviceImpl& impl = DeviceImpl::of(device);
     CHECK(impl.heapTypes[static_cast<size_t>(Memory::Gpu)] != 0);
-    const Heap heap = *device.createHeap({ .size = 1 << 20, .memory = Memory::Gpu });
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1 << 20, .memory = Memory::Gpu }), "heap");
     const PlacementRequirements requirements = device.placementRequirements({ .size = 4096 });
     CHECK(requirements.alignment >= impl.floor.properties.core.properties.limits.bufferImageGranularity);
     const std::vector<std::byte> bytes = pattern(4096, 9);
-    const Buffer placed = *device.createBuffer({ .size = 4096 }, bytes, { .heap = heap, .offset = requirements.alignment });
+    const Buffer placed =
+        test::requireCreated(device.createBuffer({ .size = 4096 }, bytes, { .heap = heap, .offset = requirements.alignment }), "placed buffer");
     CHECK(native(device, placed).memory.offset == requirements.alignment);
     CHECK_FALSE(native(device, placed).ownsMemory);
     checkContents(device, { placed }, { bytes });

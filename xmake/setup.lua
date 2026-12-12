@@ -9,9 +9,9 @@ local metalcpp_commit = "c595afef4a5dc388f4047cd0c69f9e7f9468d9ed"
 -- Dear ImGui, the docking branch (1.93.0 WIP), at the same commit as the consumer's pin. It is test-only: the
 -- adapter's cases compile its core files, and nothing else links it. Git verifies the commit.
 local imgui_pin = "83f668625ad45364de71d385aeb6a5dd04bee02e"
--- The Vulkan headers a vulkan build compiles against, fetched on Windows by the commit of tag v1.4.363, the header
--- version of the Vulkan SDK the floor was measured with. Git verifies the commit. The backend links no Vulkan
--- library, so a build needs no SDK.
+-- The Vulkan headers a vulkan build compiles against, fetched on Windows and x86-64 Linux by the commit of tag
+-- v1.4.363, the header version of the Vulkan SDK the floor was measured with. Git verifies the commit. The backend
+-- links no Vulkan library, so a build needs no SDK.
 local vulkan_headers_tag = "v1.4.363"
 local vulkan_headers_pin = "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
 -- Every downloaded archive is checked by its SHA-256 before anything is extracted from it, and the
@@ -24,8 +24,8 @@ local slang_macos_archive_sha256 = "2976c3a9a6f4d77b5734d00b5d841d1ff087d9965d90
 local slang_windows_sha256 = "b9f786a651569aa4f968e4014d04b6e2f4f1a6c9584f47ea9f4ccc841fdeeeeb"
 local slang_windows_archive_sha256 = "5ed0a59d650a0af0aca45d5db4e083b3d8fb5cea05748747dd95dfbe9c580658"
 -- The Linux x86-64 archive's compiler, checked by the hash of bin/slangc and of the two libraries a compile loads from
--- the archive: the one slangc links and the GLSL module it opens for every target. Linux hosts no backend; the Null
--- backend builds there and its shader rule needs Slang, the only pin a Linux host fetches.
+-- the archive: the one slangc links and the GLSL module it opens for every target. The Null backend builds on Linux,
+-- and on x86-64 so does the Vulkan backend (whose device creation refuses there); their shader rule needs Slang.
 local slang_linux_files = {
     {path = "bin/slangc", sha256 = "a77714aea1b997c7919c7796066f207e10a8a9cbff3fdff56c6aadd51f26fc3d"},
     {path = "lib/libslang-compiler.so.0.2026.14.1",
@@ -267,12 +267,12 @@ task("setup")
                                  .. "xmake setup again", headers))
         end
 
+        -- A vulkan build compiles against the Vulkan headers, fetched on Windows and x86-64 Linux
+        -- only where the tree has Source/Backends/Vulkan.
         local has_vulkan = os.isdir(path.join(os.projectdir(), "Source/Backends/Vulkan"))
         if is_host("windows") then
             -- Slang and the D3D12 runtime are fetched on Windows: the shader checks need Slang and
-            -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP. A vulkan
-            -- build compiles against the Vulkan headers, fetched only where the tree has that backend: the public
-            -- export leaves it out.
+            -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP.
             if has_vulkan then
                 fetch_vulkan_headers()
             end

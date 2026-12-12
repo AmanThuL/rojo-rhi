@@ -551,7 +551,7 @@ namespace rojoRHI {
         void recordDlss([[maybe_unused]] CommandListImpl& list, [[maybe_unused]] UpscalerPayload& payload, [[maybe_unused]] const UpscaleParams& params)
         {
 #if defined(ROJORHI_D3D12_DLSS)
-            // The payloads are fixed from creation to retirement, so each is read with one load and no lock.
+            // The payloads are fixed from creation to retirement, so each is read with a lock-free lookup.
             const core::HandlePool<Texture, core::TextureRecord>& textures = list.core.device->pool<Texture>();
             const auto& color = *static_cast<const d3d12::TexturePayload*>(textures.native(params.color));
             NVSDK_NGX_D3D12_DLSS_Eval_Params eval = {};

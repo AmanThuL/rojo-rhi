@@ -9,6 +9,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanDevice.h"
 #include "VulkanRecording.h"
@@ -42,23 +43,29 @@ namespace {
 
     Texture colorTarget(Device device, uint32_t samples = 1)
     {
-        return *device.createTexture(
-            TextureDesc{ .format = kColorFormat, .extent = kExtent, .samples = samples, .usage = TextureUsage::RenderTarget, .label = "test.color" }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = kColorFormat, .extent = kExtent, .samples = samples, .usage = TextureUsage::RenderTarget, .label = "test.color" }
+            ),
+            "color texture"
         );
     }
 
     Pipeline solidPipeline(Device device, Format depth = Format::Undefined)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "DrawOracle");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "DrawOracle"), "DrawOracle library");
         constexpr std::array targets{ ColorTarget{ .format = kColorFormat } };
-        return *device.createPipeline(
-            GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
-                                  .fragment = { library, "solidFragmentMain" },
-                                  .depthStencil = { .depthTest = depth != Format::Undefined, .depthCompare = CompareOp::Less },
-                                  .colors = targets,
-                                  .depthFormat = depth,
-                                  .label = "test.solid" }
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
+                                      .fragment = { library, "solidFragmentMain" },
+                                      .depthStencil = { .depthTest = depth != Format::Undefined, .depthCompare = CompareOp::Less },
+                                      .colors = targets,
+                                      .depthFormat = depth,
+                                      .label = "test.solid" }
+            ),
+            "solid pipeline"
         );
     }
 
@@ -270,14 +277,17 @@ TEST_CASE("a multisample color target resolves into its resolve target at endRen
     constexpr uint32_t samples = 4;
     const Texture multisample = colorTarget(kit.device, samples);
     const Texture resolve = colorTarget(kit.device);
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("PullOracle"), "PullOracle");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("PullOracle"), "PullOracle"), "PullOracle library");
     constexpr std::array targets{ ColorTarget{ .format = kColorFormat } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "pullVertexMain" },
-                              .fragment = { library, "pullFragmentMain" },
-                              .colors = targets,
-                              .samples = samples,
-                              .label = "test.resolve" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "pullVertexMain" },
+                                  .fragment = { library, "pullFragmentMain" },
+                                  .colors = targets,
+                                  .samples = samples,
+                                  .label = "test.resolve" }
+        ),
+        "pull pipeline"
     );
     // The diagonal goes through pixels between the fully covered top left and the clear bottom right.
     constexpr std::array positions{
@@ -317,8 +327,10 @@ TEST_CASE("a depth attachment clears and stores across two passes", "[vulkan]")
     test::requireGpu();
     test::GpuKit kit;
     constexpr Format depthFormat = Format::D32Float;
-    const Texture depth =
-        *kit.device.createTexture(TextureDesc{ .format = depthFormat, .extent = kExtent, .usage = TextureUsage::DepthStencil, .label = "test.depth" });
+    const Texture depth = test::requireCreated(
+        kit.device.createTexture(TextureDesc{ .format = depthFormat, .extent = kExtent, .usage = TextureUsage::DepthStencil, .label = "test.depth" }),
+        "depth texture"
+    );
     const Texture color = colorTarget(kit.device);
     const Pipeline pipeline = solidPipeline(kit.device, depthFormat);
     CommandList list = kit.list(QueueType::Graphics, "test.depthStore");
@@ -348,15 +360,20 @@ TEST_CASE("a depth bias applies its slope and its clamp in Vulkan order", "[vulk
     test::requireGpu();
     test::GpuKit kit;
     constexpr Format depthFormat = Format::D32Float;
-    const Texture depth =
-        *kit.device.createTexture(TextureDesc{ .format = depthFormat, .extent = kExtent, .usage = TextureUsage::DepthStencil, .label = "test.depthBias" });
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("PullOracle"), "PullOracle");
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "pullVertexMain" },
-                              .raster = { .depthBias = true },
-                              .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
-                              .depthFormat = depthFormat,
-                              .label = "test.depthBias" }
+    const Texture depth = test::requireCreated(
+        kit.device.createTexture(TextureDesc{ .format = depthFormat, .extent = kExtent, .usage = TextureUsage::DepthStencil, .label = "test.depthBias" }),
+        "depth bias texture"
+    );
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("PullOracle"), "PullOracle"), "PullOracle library");
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "pullVertexMain" },
+                                  .raster = { .depthBias = true },
+                                  .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
+                                  .depthFormat = depthFormat,
+                                  .label = "test.depthBias" }
+        ),
+        "pull pipeline"
     );
     constexpr std::array positions{
         std::array{ -1.0f, 1.0f, 0.25f, 1.0f },
@@ -404,9 +421,10 @@ TEST_CASE("a render-target texture creates one attachment view per mip and layer
                             .usage = TextureUsage::RenderTarget,
                             .label = "test.attachmentViews" };
     const PlacementRequirements requirements = kit.device.placementRequirements(desc);
-    const Heap heap = *kit.device.createHeap({ .size = requirements.size, .memory = Memory::Gpu, .label = "test.attachmentHeap" });
+    const Heap heap =
+        test::requireCreated(kit.device.createHeap({ .size = requirements.size, .memory = Memory::Gpu, .label = "test.attachmentHeap" }), "attachment heap");
     const uint64_t beforeCreation = kit.device.counters().nativeCreateCalls;
-    const Texture target = *kit.device.createTexture(desc, {}, { .heap = heap });
+    const Texture target = test::requireCreated(kit.device.createTexture(desc, {}, { .heap = heap }), "target texture");
     // The texture pool counts one image, the heap already supplies its memory, and Vulkan counts four image views.
     CHECK(kit.device.counters().nativeCreateCalls == beforeCreation + 1 + 4);
 
@@ -448,7 +466,8 @@ TEST_CASE("a refused attachment view fails createTexture and releases what it ma
                             .usage = TextureUsage::RenderTarget,
                             .label = "test.refusedAttachmentView" };
     const PlacementRequirements requirements = kit.device.placementRequirements(desc);
-    const Heap heap = *kit.device.createHeap({ .size = requirements.size, .memory = Memory::Gpu, .label = "test.attachmentHeap" });
+    const Heap heap =
+        test::requireCreated(kit.device.createHeap({ .size = requirements.size, .memory = Memory::Gpu, .label = "test.attachmentHeap" }), "attachment heap");
     const Placement placement{ .heap = heap, .offset = 0 };
     const uint64_t before = kit.device.counters().nativeCreateCalls;
     {

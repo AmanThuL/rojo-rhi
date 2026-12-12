@@ -879,7 +879,7 @@ TEST_CASE("an IndirectArgs barrier is emitted in its dispatch part by a counted 
     CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 1 + 1 + 1);
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a texture barrier from a pass into CopySrc holds blits alone, so its copy owes nothing at end", "[metal4]")
@@ -926,7 +926,7 @@ TEST_CASE("a texture barrier from a pass into CopySrc holds blits alone, so its 
     CHECK(countsOf(list).nativeBarriers == before.nativeBarriers);
     CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 1 + 1);
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a texture barrier into a layout other than CopySrc keeps Copy whole", "[metal4]")
@@ -952,7 +952,7 @@ TEST_CASE("a texture barrier into a layout other than CopySrc keeps Copy whole",
     CHECK(barriersOf(list).pendingDestination == kCopyStages);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a barrier after a fill stays on the open compute encoder for the dispatches that follow", "[metal4]")
@@ -1009,7 +1009,7 @@ TEST_CASE("a barrier after a fill stays on the open compute encoder for the disp
     CHECK(countsOf(list).nativeBarriers == 4);
     CHECK(countsOf(list).nativeRecordCalls - ended == 3);
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("an encoder a kept barrier was spent in ends with one producer barrier for the work it ordered", "[metal4]")
@@ -1171,7 +1171,7 @@ TEST_CASE("the barrier an open compute encoder kept as its opening barrier ends 
     CHECK(countsOf(list).nativeBarriers == barriers + 1);
     CHECK(countsOf(list).nativeRecordCalls - calls == 3);
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("kept barriers spent in different stages with different visibility end with the union as one producer barrier", "[metal4]")
@@ -1256,7 +1256,7 @@ TEST_CASE("a barrier after a dispatch whose sources lie outside the encoder stay
     CHECK(barriersOf(list).preRan == 0);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("an encoder that took a pair and spent it ends with a producer barrier for the work it ordered", "[metal4]")
@@ -1285,7 +1285,7 @@ TEST_CASE("an encoder that took a pair and spent it ends with a producer barrier
     CHECK(countsOf(list).nativeRecordCalls == spent.nativeRecordCalls + 3);
     CHECK(barriersOf(list).keptDestination == 0);
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a pair keeps a stage the encoder ran only before it until a command in that stage follows", "[metal4]")
@@ -1306,7 +1306,7 @@ TEST_CASE("a pair keeps a stage the encoder ran only before it until a command i
     CHECK(barriersOf(list).deferredDestination == MTL::StageBlit);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a barrier that follows a pending one joins it and ends the open encoder", "[metal4]")
@@ -1334,7 +1334,7 @@ TEST_CASE("a barrier that follows a pending one joins it and ends the open encod
     CHECK((barriersOf(list).pendingSource & MTL::StageFragment) != 0);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("a batch with visibility the opening barrier lacks does not stay in the encoder", "[metal4]")
@@ -1356,7 +1356,7 @@ TEST_CASE("a batch with visibility the opening barrier lacks does not stay in th
     CHECK(barriersOf(list).pendingVisibility == MTL4::VisibilityOptionDevice);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("each batch of one global barrier lowers its own record, whether or not it repeats the last", "[metal4]")
@@ -1497,7 +1497,7 @@ TEST_CASE("two opening barriers cover no pair that neither ordered", "[metal4]")
     }
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }
 
 TEST_CASE("an opening barrier alone still covers the batches it ordered", "[metal4]")
@@ -1523,5 +1523,5 @@ TEST_CASE("an opening barrier alone still covers the batches it ordered", "[meta
     CHECK(barriersOf(list).deferredDestination != 0);
     list.end();
     submitAndWait(kit.device, std::array{ list });
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 }

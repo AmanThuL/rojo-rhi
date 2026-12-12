@@ -254,9 +254,9 @@ namespace rojoRHI::core {
             retire(upToFrame, [](Record&) {});
         }
 
-        // One acquire load, no lock, no check: valid for a live handle a Debug build has looked up, or one valid usage
-        // keeps alive until its frame retires. A record's `native` does not change between `allocate` and retirement;
-        // the null handle reads slot zero, which is always null.
+        // Two acquire loads (the directory entry, then the slot), no lock, no check: valid for a live handle a Debug
+        // build has looked up, or one valid usage keeps alive until its frame retires. A record's `native` does not
+        // change between `allocate` and retirement; the null handle reads slot zero, which is always null.
         void* native(Handle handle) const
         {
             return m_table.load(slotIndex(handle));

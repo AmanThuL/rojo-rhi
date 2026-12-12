@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -187,7 +187,8 @@ precedes the destruction, and no tier diagnoses the shader-side access.
   buffer it names; the portable value is 2^29 − 1, the reach of one D3D12 raw view
   ([limits](15-formats-and-limits-part2.md#limits)).
 - `VU-rojo-buffer-0019` Work recorded with an address passed to a recorded command is submitted
-  before the buffer the address names is destroyed. Checked by the validation tracker.
+  before the buffer the address names is destroyed. Checked by the validation tracker. *Fix:* Submit
+  the work that uses the address before destroying the buffer.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

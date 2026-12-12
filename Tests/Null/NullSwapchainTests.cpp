@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Core/Swapchains.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,9 +21,9 @@ namespace {
 
 TEST_CASE("a Null swapchain's images have the same extent whatever the surface", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    Swapchain a = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0] });
-    Swapchain b = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[1] });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    Swapchain a = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0] }), "swapchain");
+    Swapchain b = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[1] }), "swapchain");
     device.beginFrame();
     const Texture imageA = a.acquire();
     const Texture imageB = b.acquire();
@@ -37,8 +38,9 @@ TEST_CASE("a Null swapchain's images have the same extent whatever the surface",
 
 TEST_CASE("a Null swapchain presents without waiting for a display", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0], .imageCount = 2, .maxLatency = 1 });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    Swapchain swapchain =
+        test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0], .imageCount = 2, .maxLatency = 1 }), "swapchain");
     for (int frame = 0; frame < 5; ++frame)
     {
         device.beginFrame();
@@ -52,7 +54,7 @@ TEST_CASE("a Null swapchain presents without waiting for a display", "[null]")
 TEST_CASE("a Release build creates a swapchain on a null surface", "[null]")
 {
 #ifdef NDEBUG
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     CHECK(device.createSwapchain(SwapchainDesc{}).has_value());
     destroyDevice(device);
 #else

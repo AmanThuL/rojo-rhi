@@ -291,7 +291,7 @@ TEST_CASE("hazards are judged in queue submission order, not in the order lists 
     const std::array<CommandList, 2> lists{ earlier, kit.list };
     kit.device.queue(QueueType::Graphics).submit(lists);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -494,7 +494,7 @@ TEST_CASE("a depth buffer written in one frame is discarded in the next", "[cont
         submit(kit.device, list);
         kit.device.endFrame();
     }
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 

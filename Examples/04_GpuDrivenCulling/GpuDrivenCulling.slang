@@ -33,7 +33,10 @@ struct DrawIndexedIndirectArgs
 
 struct CullRoot
 {
-    Mat4 viewProj;
+    float4 viewProj0;
+    float4 viewProj1;
+    float4 viewProj2;
+    float4 viewProj3;
     rojoRHI::Addr instances;
     rojoRHI::Addr records;
     rojoRHI::Addr count;
@@ -43,7 +46,10 @@ struct CullRoot
 
 struct DrawRoot
 {
-    Mat4 viewProj;
+    float4 viewProj0;
+    float4 viewProj1;
+    float4 viewProj2;
+    float4 viewProj3;
     rojoRHI::Addr instances;
     rojoRHI::Addr vertices;
 };
@@ -80,11 +86,11 @@ void cull(uint3 thread : SV_DispatchThreadID)
     // sqrt(3)/2: the bounding sphere of a unit cube, scaled with the instance.
     float radius = 0.87 * instance.positionScale.w;
 
-    Mat4 m = root.viewProj;
+    Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
     // The side and near planes, from the rows of viewProj; the infinite projection has no far plane.
-    if (outside(m.r3 + m.r0, center, radius) || outside(m.r3 - m.r0, center, radius) ||
-        outside(m.r3 + m.r1, center, radius) || outside(m.r3 - m.r1, center, radius) ||
-        outside(m.r3 - m.r2, center, radius))
+    if (outside(viewProj.r3 + viewProj.r0, center, radius) || outside(viewProj.r3 - viewProj.r0, center, radius) ||
+        outside(viewProj.r3 + viewProj.r1, center, radius) || outside(viewProj.r3 - viewProj.r1, center, radius) ||
+        outside(viewProj.r3 - viewProj.r2, center, radius))
     {
         return;
     }
@@ -112,8 +118,9 @@ Varyings sceneVertex(rojoRHI::VertexIds ids)
 
     float3 world = vertex.position.xyz * instance.positionScale.w + instance.positionScale.xyz;
 
+    Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
     Varyings output;
-    output.position = transform(root.viewProj, float4(world, 1.0));
+    output.position = transform(viewProj, float4(world, 1.0));
     output.normal = vertex.normal.xyz;
     output.color = instance.color.rgb;
     return output;

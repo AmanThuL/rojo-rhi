@@ -241,8 +241,9 @@ namespace rojoRHI {
             DeviceImpl& impl = *static_cast<DeviceImpl*>(core.retireHooks().context);
             const BufferDesc desc{ .size = size, .memory = Memory::Upload, .usage = BufferUsage::IndirectArgs, .label = kArenaLabel };
             core::BufferRecord record = core::prepareBuffer(core, desc, {}, {}, {});
-            // The page's raw view is taken here, inside the arena's claim, the one lock Release recording takes with native
-            // validation off; only a claim that creates a page reaches here. The view allocator's lock, the
+            // The page's raw view is taken here, inside the arena's claim, the only point where the core locks in
+            // Release recording (a DLSS upscale also takes the process-wide NGX lock across its evaluation, and native
+            // validation may lock); only a claim that creates a page reaches here. The view allocator's lock, the
             // buffer pool's and the directory's are each released before the next is taken. The view allocator and the
             // directory are leaves, so the order stays acyclic (d3d12-backend.md, "Threading and lock order").
             const NativeBufferDesc native{ .size = size, .memory = Memory::Upload, .writable = false, .views = true, .label = record.label };

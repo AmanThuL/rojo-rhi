@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -51,22 +52,32 @@ namespace {
 
 TEST_CASE("the scripted sequence changes every counter by its exact Null delta", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const Counters start = device.counters();
 
     // Creation: a library, a buffer, two textures, a graphics pipeline and a fence.
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "counter.library");
-    const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 256, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "counter.buffer" });
-    const Texture sampled = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .mips = 3, .usage = TextureUsage::Sampled, .label = "counter.sampled" }
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "counter.library"), "shader library");
+    const Buffer buffer = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = 256, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "counter.buffer" }), "buffer"
     );
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::RenderTarget, .label = "counter.target" }
+    const Texture sampled = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .mips = 3, .usage = TextureUsage::Sampled, .label = "counter.sampled" }
+        ),
+        "texture"
+    );
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::RenderTarget, .label = "counter.target" }
+        ),
+        "texture"
     );
     const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors, .label = "counter.pipeline" });
-    const Fence fence = *device.createFence(0, "counter.fence");
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors, .label = "counter.pipeline" }), "pipeline"
+    );
+    const Fence fence = test::requireCreated(device.createFence(0, "counter.fence"), "fence");
     const Counters created = device.counters();
     {
         const Counters d = delta(start, created);
@@ -80,11 +91,11 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
     }
 
     // Heap-slot writes: a view and a sampler created, and one of each written into a reserved range.
-    const ViewIndex view = *device.createView(sampled, TextureViewDesc{});
-    const SamplerIndex sampler = *device.createSampler(SamplerDesc{});
-    const IndexRange views = *device.reserveViews(1);
+    const ViewIndex view = test::requireCreated(device.createView(sampled, TextureViewDesc{}), "texture view");
+    const SamplerIndex sampler = test::requireCreated(device.createSampler(SamplerDesc{}), "sampler");
+    const IndexRange views = test::requireCreated(device.reserveViews(1), "view range");
     device.writeView(views, 0, sampled, TextureViewDesc{});
-    const IndexRange samplers = *device.reserveSamplers(1);
+    const IndexRange samplers = test::requireCreated(device.reserveSamplers(1), "sampler range");
     device.writeSampler(samplers, 0, SamplerDesc{});
     const Counters written = device.counters();
     CHECK(delta(created, written).descriptorWrites == 4);
@@ -178,7 +189,7 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
 
 TEST_CASE("a Null device without scope timings counts no timestamp read after a frame with a scope", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "null.list");
     list.beginScope("null.scope");
@@ -198,9 +209,9 @@ TEST_CASE("a Null device without scope timings counts no timestamp read after a 
 
 TEST_CASE("a Null swapchain counts its creation, each present and its deferred release", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const Counters start = device.counters();
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface[0] });
+    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface[0] }), "swapchain");
     const Counters created = device.counters();
     CHECK(delta(start, created).nativeCreateCalls == 1);
     CHECK(delta(start, created).cpuAllocations == 1);
@@ -226,7 +237,7 @@ TEST_CASE("a Null swapchain counts its creation, each present and its deferred r
 
 TEST_CASE("a Null tile mapping counts one native queue call", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Counters before = device.counters();
     device.queue(QueueType::Graphics).mapTiles({});
     CHECK(delta(before, device.counters()).nativeSubmitCalls == 1);
@@ -235,9 +246,10 @@ TEST_CASE("a Null tile mapping counts one native queue call", "[null]")
 
 TEST_CASE("a Null buffer with host memory counts its allocation", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Counters before = device.counters();
-    const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 64, .memory = Memory::Upload, .label = "counter.upload" });
+    const Buffer buffer =
+        test::requireCreated(device.createBuffer(BufferDesc{ .size = 64, .memory = Memory::Upload, .label = "counter.upload" }), "upload buffer");
     CHECK(delta(before, device.counters()).cpuAllocations == 1);
     CHECK(delta(before, device.counters()).gpuAllocations == 1);
     device.destroy(buffer);
@@ -300,7 +312,7 @@ namespace {
         kit.device.queue(kit.type).submit(lists);
         kit.device.endFrame();
         const Counters counters = kit.device.counters();
-        destroyDevice(kit.device);
+        kit.destroyDevice();
         return counters;
     }
 
@@ -450,7 +462,7 @@ TEST_CASE("an upscale adds one nativeRecordCalls", "[null]")
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
         counters[withEntry ? 1 : 0] = kit.kit.device.counters();
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
     CHECK(counters[1].nativeRecordCalls - counters[0].nativeRecordCalls == 1);
 }
@@ -468,7 +480,7 @@ TEST_CASE("on a device with debug markers a render pass and an upscale each coun
         kit.device.queue(QueueType::Graphics).submit(lists);
         kit.device.endFrame();
         const uint64_t recorded = kit.device.counters().nativeRecordCalls - before.nativeRecordCalls;
-        destroyDevice(kit.device);
+        kit.destroyDevice();
         return recorded;
     };
     const auto upscale = [](bool markers) {
@@ -480,7 +492,7 @@ TEST_CASE("on a device with debug markers a render pass and an upscale each coun
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
         const uint64_t recorded = kit.kit.device.counters().nativeRecordCalls - before.nativeRecordCalls;
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
         return recorded;
     };
     // Built outside the assertions, so a kit that skips is a skip, not an exception inside one.
@@ -494,9 +506,9 @@ TEST_CASE("on a device with debug markers a render pass and an upscale each coun
 
 TEST_CASE("a submission counts one native call and one for each wait it carries", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence a = *device.createFence(5, "wait.a");
-    const Fence b = *device.createFence(5, "wait.b");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence a = test::requireCreated(device.createFence(5, "wait.a"), "fence");
+    const Fence b = test::requireCreated(device.createFence(5, "wait.b"), "fence");
     const std::array<FenceValue, 2> waits{ FenceValue{ a, 1 }, FenceValue{ b, 5 } };
     const Counters before = device.counters();
     device.queue(QueueType::Graphics).submit({}, waits, {});

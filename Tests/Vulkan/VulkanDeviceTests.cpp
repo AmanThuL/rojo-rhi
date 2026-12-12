@@ -141,7 +141,7 @@ TEST_CASE("the loader's warnings about a layer are not forwarded, every other me
     constexpr auto kValidation = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
     constexpr auto kWarning = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
     constexpr auto kError = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-    // A machine's overlay layers, as the loader reports them on the PC.
+    // A machine's overlay layers, as the loader reports them on the tested machine.
     constexpr std::string_view kOld = "Layer VK_LAYER_RTSS uses API version 1.3 which is older than the application specified API version of 1.4.";
     constexpr std::string_view kDuplicate = "Removing layer VK_LAYER_EOS_Overlay (a.json) because it is a duplicate of VK_LAYER_EOS_Overlay (b.json)";
     CHECK_FALSE(vulkan::forwardedSeverity(kWarning, kGeneral, "Loader Message", kOld).has_value());

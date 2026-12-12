@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.3.1 (2026-12-12)
+
+- `ROJORHI_VERSION_*` is 1.3.1. The public headers gain no entries and lose none, and
+  `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.3.0: no binding or built-in value changed, so no
+  consumer packages a shader library again for the ABI. The pins of Slang (v2026.14.1), DXC
+  (v1.9.2607) and the Agility SDK (1.619.6) have not moved. The library's behavior is the same as
+  1.3.0's; what changed is its examples, its tests and its documents.
+- Three examples are new: `08_HeapsAndAliasing` (two render targets aliased in one heap),
+  `09_GpuDrivenScene` (a procedural scene of 65,025 objects culled into one counted indirect draw)
+  and `10_OcclusionCulling` (the same scene culled against a depth pyramid in two phases, with a
+  meshlet path). All ten examples now build on Metal 4, on D3D12 and, under Windows, on Vulkan. They
+  share one frame loop, camera and math under `Examples/Common/`, several of them draw an overlay of
+  the GPU scope timings and counters, and `Examples/README.md` carries a gallery of their frames on
+  Metal 4 and on D3D12. The build checks each example's root block against its shaders' layout.
+- The build rule that checks the layout of the shared structs gains three optional values,
+  `slang.layout_namespace`, `slang.layout_matrix_type` and `slang.layout_include`, so a consumer's
+  own root structs can be checked the same way; a project that sets none of them builds as before.
+- The public README is rebuilt around one table of what is supported and what has been run, the
+  getting-started guide covers Vulkan and names the current tag, and the performance page is written
+  for a reader who has not seen the project's internal records. Three issue forms are new: a hardware
+  report, a small fix and a feature request, with `CONTRIBUTING.md` saying how each is answered.
+- Comments in the library's sources say what the code does where they had said less or more: the
+  statements about locks and loads, and the stale comments in the Vulkan build files.
+- The tests are stricter, and no case was weakened. The tests' shared fixtures and the Null and
+  Vulkan test files check each creation result, so a refused device or heap fails its case at the
+  line that made it instead of dereferencing an empty result; a case that ends with its fixture's
+  device alive fails; a multi-list submission's timing span is checked to end at its last list; and the Auto
+  upscaler case accepts the refusal the reference allows.
+- The Release failure 1.3.0 published on Metal 4 is settled in the test, not the library. The case
+  "a frame after the GPU idled begins on the queue's clock no earlier than the frame before it ended"
+  compared the durations of two fills at a factor of three, and the GPU's clock moves across the
+  idle, so the ratio depended on which cases ran before it (3.01 to 3.18 on 1.2.1 and on 1.3.0).
+  Each duration must now be under half the idle the CPU measured between the two frames, which a
+  duration that took in the idle cannot be, whatever rate the GPU's clock runs at; the ratio is
+  reported, and a second identical fill, ordered after
+  the first by a copy barrier, bounds the first. A conformance run takes its cases in declaration
+  order, so two trees compare case for case.
+- Beyond the version line, no executable line of `Source/`, `Adapters/`, `Include/` or `Shaders/`
+  changed since 1.3.0: the
+  changes there are comments and the READMEs of the source directories, and the library's code is
+  1.3.0's. So 1.3.1 carries no measurement against native code; the figures
+  [docs/performance.md](docs/performance.md) holds are 1.3.0's.
+- T1, the conformance cases run unchanged on hardware, on each backend, at the commit that set the
+  version, which the release's tree differs from by documents alone:
+  - **Metal 4**, on an Apple M4 Pro under macOS 27.2.1 and `MTL_DEBUG_LAYER=1`, in Debug and in
+    Release: 226 of 237 conformance cases pass, 11 skip, 0 fail in each. The case that failed in
+    Release in 1.3.0 passes in all four Release runs (declaration order and three random orders) and
+    20 of 20 times on its own.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti with driver 621.14, in Debug under GPU-based
+    validation and in Release: 226 of 237 conformance cases pass, 11 skip, 0 fail in each; contract
+    682 pass and 14 skip in Debug, 566 and 130 in Release; no failed case in any entry.
+  - **Vulkan**, on the same GPU under Windows 11: 237 conformance cases in each of five runs (Debug
+    under the Khronos validation layer three times, Release, and Debug under synchronization
+    validation), 207 pass, 30 skip, 0 fail, and no validation message in any run. Its device-free
+    cases, built under x86-64 Linux, pass (70 cases, 0 failed).
+
 ## 1.3.0 (2026-12-11)
 
 - `ROJORHI_VERSION_*` is 1.3.0. The public headers gain no entries and lose none, and

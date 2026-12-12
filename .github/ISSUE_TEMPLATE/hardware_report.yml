@@ -1,0 +1,95 @@
+name: Hardware report
+description: Report how a release's tests ran on a GPU the maintainers may not have.
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A hardware report says how a release's tests ran on a GPU the maintainers may not have. It is an informal check that can find defects. It changes no line of the README's platform table. A defect it finds is fixed as a bug.
+        Pull requests are not accepted here; see CONTRIBUTING.md. For a security vulnerability, use the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: Release tag
+      description: The release tag you built and tested.
+      placeholder: v1.3.1
+    validations:
+      required: true
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Backend
+      options:
+        - Metal 4
+        - D3D12
+        - Vulkan
+    validations:
+      required: true
+  - type: dropdown
+    id: gpu-family
+    attributes:
+      label: GPU family
+      options:
+        - Apple
+        - AMD
+        - Intel
+        - NVIDIA
+        - Qualcomm
+        - Another vendor
+    validations:
+      required: true
+  - type: input
+    id: gpu-model
+    attributes:
+      label: GPU model
+      placeholder: Apple M3 Max / AMD Radeon RX 7900 XT
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Driver version
+      description: Where the platform has one. On macOS, the macOS version.
+      placeholder: 32.0.21013.1000 / macOS 27.2.1
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: macOS 27.2.1 / Windows 11 build 26300
+    validations:
+      required: true
+  - type: dropdown
+    id: modes
+    attributes:
+      label: Build modes run
+      options:
+        - Debug
+        - Release
+        - Debug and Release
+    validations:
+      required: true
+  - type: input
+    id: configure
+    attributes:
+      label: Configure options
+      description: Any non-default `xmake f` options you used.
+      placeholder: --rojorhi_d3d12_debug=gbv / --rojorhi_vulkan_debug=off
+    validations:
+      required: false
+  - type: textarea
+    id: results
+    attributes:
+      label: Test results
+      description: "For each entry you ran (`xmake test RojoRHITests/contract`, `death` in Debug, `conformance` and `abi`), paste its summary line, such as `test cases: 312 | 309 passed | 3 skipped`, and the names of failed cases. On D3D12, the screen that `python Tools/d3d12_report.py` prints carries the results of the five entries it runs (abi, contract, capture, death, conformance), the GPU family and the driver version; the guide is docs/guides/d3d12-report.md. A photograph of the screen can be attached instead of pasted text."
+    validations:
+      required: true
+  - type: textarea
+    id: messages
+    attributes:
+      label: Messages
+      description: The validation tracker's output and the platform layer's, for any failure.
+      render: text
+    validations:
+      required: false

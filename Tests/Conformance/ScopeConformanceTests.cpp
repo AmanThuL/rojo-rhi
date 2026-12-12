@@ -763,21 +763,40 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
 namespace {
     // How long the host leaves the GPU idle between the two frames of the idle-gap case.
     constexpr std::chrono::milliseconds kIdleGap{ 50 };
+#if defined(ROJORHI_TEST_BACKEND_METAL4)
+    // The first scope after the idle may run longer than its twin while the GPU's clock ramps; on Metal 4 forty runs
+    // (in declaration order, under two random seeds, and alone) read at most 1.55, and a scope that took in 5 ms of a
+    // 50 ms idle would read 6 or more.
+    constexpr double kTwinFactor = 2.0;
+#endif
 } // namespace
 
 TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier than the frame before it ended", "[conformance]")
 {
     test::requireGpu();
     Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const std::array<Buffer, 2> buffers{ *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.before" }),
-                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.after" }) };
+    const std::array<Buffer, 3> buffers{ *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.before" }),
+                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.after" }),
+                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.twin" }) };
     const Fence done = *device.createFence(0, "test.done");
-    // Each frame times one fill of the same size into its own buffer, and signals the fence when its list completes.
+    // Each frame times a fill of the same size into its own buffer, and signals the fence when its list completes. The
+    // frame after the idle times a second, identical fill in its own scope right after the first, a twin with no idle
+    // between them.
     const auto record = [&](uint32_t frame) {
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         list.beginScope(frame == 0 ? "test.before" : "test.after");
         list.fillBuffer(buffers[frame], 0, kBig, kUnequal + frame);
         list.endScope();
+        if (frame == 1)
+        {
+            // Order the twin's fill after the first, so each scope times its own fill.
+            const std::array<GlobalBarrier, 1> serial{ GlobalBarrier{
+                .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } };
+            list.barrier(serial);
+            list.beginScope("test.twin");
+            list.fillBuffer(buffers[2], 0, kBig, kUnequal + 2);
+            list.endScope();
+        }
         list.end();
         const std::array<FenceValue, 1> signal{ FenceValue{ .fence = done, .value = frame + 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
@@ -801,25 +820,41 @@ TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier th
         collect(device, scopes);
         device.endFrame();
     }
-    REQUIRE(scopes.size() == 2);
+    REQUIRE(scopes.size() == 3);
     const Interval& before = scopeNamed(scopes, "test.before", 1);
     const Interval& after = scopeNamed(scopes, "test.after", 2);
+    const Interval& twin = scopeNamed(scopes, "test.twin", 2);
     const double beforeTime = before.end - before.begin;
     const double afterTime = after.end - after.begin;
-    INFO("before " << before.begin << " to " << before.end << "; after " << after.begin << " to " << after.end);
+    const double twinTime = twin.end - twin.begin;
+    INFO(
+        "before " << before.begin << " to " << before.end << "; after " << after.begin << " to " << after.end << "; twin " << twin.begin << " to " << twin.end
+    );
     CHECK(before.begin > 0.0);
     // The queue's clock holds across the idle gap: the later frame begins no earlier than the earlier one ended.
     CHECK(after.begin >= before.end);
-    // A duration is read within one list, so the gap leaves it alone: the same fill takes a like time in both frames, to
-    // within a factor of three for the GPU's clock, which may have dropped while it idled.
+    // A duration is read within one list, so the idle gap is part of no duration: each is positive and under half the
+    // host's gap, while the GPU's clock may drop across the idle, so the durations across it need not be alike.
+    CHECK(beforeTime > 0.0);
     CHECK(afterTime > 0.0);
-    CHECK(afterTime <= beforeTime * 3.0);
-    CHECK(afterTime >= beforeTime / 3.0);
-    // Reported, not asserted: how much of the host's gap the queue's clock saw. A counter that stopped while the GPU idled
-    // reads less than the host waited.
+    CHECK(twinTime > 0.0);
+    CHECK(beforeTime < hostGap / 2.0);
+    CHECK(afterTime < hostGap / 2.0);
+    CHECK(twinTime < hostGap / 2.0);
+#if defined(ROJORHI_TEST_BACKEND_METAL4)
+    // The twin bounds the first scope after the idle, so a duration that took in part of the idle fails; asserted on
+    // Metal 4 alone, the backend its factor was measured on, and reported on the others.
+    CHECK(afterTime <= kTwinFactor * twinTime);
+#endif
+    // Reported on every backend (the after/twin ratio is also asserted on Metal 4): how much of the host's gap the
+    // queue's clock saw, the before and after durations, and the twin in the same list. A counter that stopped while
+    // the GPU idled reads less than the host waited.
     WARN(
         "idle gap: the queue's clock saw " << (after.begin - before.end) << " ms between the frames, the host waited " << hostGap
                                            << " ms from the first frame's completion to the second frame's beginFrame"
+                                           << "; the fill took " << beforeTime << " ms before the gap and " << afterTime << " ms after it, a ratio of "
+                                           << (afterTime / beforeTime) << "; its twin in the same list took " << twinTime << " ms, after/twin "
+                                           << (afterTime / twinTime)
     );
     device.destroy(done);
     destroyDevice(device);

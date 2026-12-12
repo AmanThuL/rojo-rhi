@@ -7,6 +7,7 @@
 #include "NativeHandles.h"
 
 #include "Core/Recording.h"
+#include "Support/RequireCreated.h"
 #include "VulkanDevice.h"
 #include "VulkanResources.h"
 
@@ -36,11 +37,14 @@ TEST_CASE("Vulkan native resource lookups return the live objects and reject des
 {
     Device device = makeDevice();
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Buffer buffer = *device.createBuffer({ .size = 256, .label = "test.buffer" });
-    const Texture texture = *device.createTexture(
-        { .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.buffer" }), "buffer");
+    const Texture texture = test::requireCreated(
+        device.createTexture(
+            { .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+        ),
+        "texture"
     );
-    const Heap heap = *device.createHeap({ .size = 65'536, .label = "test.heap" });
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 65'536, .label = "test.heap" }), "heap");
 
     vulkan::NativeBufferInfo bufferInfo;
     const VkBuffer nativeBuffer = vulkan::nativeBuffer(device, buffer, &bufferInfo);

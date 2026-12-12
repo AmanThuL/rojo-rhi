@@ -17,8 +17,8 @@ The private code is the base, the core and one backend per build, chosen at conf
 - Nothing in `Source/` is installed or included by a consumer, and `Include/` never includes it.
 - The build compiles `Base` and `Core` recursively, and a backend without its subdirectories, so
   a source file in a new backend subdirectory is not compiled until the build names it.
-- A new C++ directory needs a row in `Tools/cpp_file_counts.txt`; any count mismatch fails the
-  layout check, and a new file updates its row with the reason beside it.
+- A new declaration joins the file of its area; a new `.h` or `.cpp` file, or a new C++
+  directory, comes only with its reason stated in the same change.
 - Files are included as `"Base/<Name>.h"` and `"Core/<Name>.h"`, and a backend includes its own
   headers by bare name.
 

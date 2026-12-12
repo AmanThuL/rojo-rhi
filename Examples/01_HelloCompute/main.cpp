@@ -22,6 +22,9 @@ struct SaxpyRoot
     uint32_t count;
 };
 
+// The build checks these roots against the shaders' layout on every target (ShaderLayout.h is generated).
+#include "ShaderLayout.h"
+
 int main()
 {
     constexpr uint32_t kCount = 1u << 20;

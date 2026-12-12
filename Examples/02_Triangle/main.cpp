@@ -22,6 +22,9 @@ struct TriangleRoot
     float aspect;
 };
 
+// The build checks these roots against the shaders' layout on every target (ShaderLayout.h is generated).
+#include "ShaderLayout.h"
+
 int main()
 {
     example::Window window("RojoRHI - Triangle", 1280, 720);

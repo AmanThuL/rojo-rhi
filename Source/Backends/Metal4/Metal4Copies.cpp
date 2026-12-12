@@ -24,7 +24,7 @@
 
 namespace rojoRHI {
     namespace {
-        // A record's payload is fixed from creation to retirement, so it is read with one load and no lock.
+        // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup.
         const MTL::Buffer* nativeBuffer(const core::CommandListCore& list, Buffer buffer)
         {
             return metal4::bufferPayload(*list.device, buffer)->buffer;
@@ -245,9 +245,9 @@ namespace rojoRHI {
         }
         // The fill kernel is a dispatch, so a barrier held back for the dispatch stage goes before it.
         MTL4::ComputeCommandEncoder* encoder = impl.encoders.compute(list, impl.state, MTL::StageDispatch);
-        // The fill kernel writes one word per thread. Its parameters live in the list's arena page, which only a claim locks;
-        // they are not frame data, so they count as no upload. The retire hooks' context is the device that owns the core,
-        // and the kernels are fixed from its creation to its destruction.
+        // The fill kernel writes one word per thread. Its parameters live in the list's arena page, which in Release
+        // only a claim locks; they are not frame data, so they count as no upload. The retire hooks' context is the device
+        // that owns the core, and the kernels are fixed from its creation to its destruction.
         core::DeviceCore& device = *list.device;
         const metal4::Kernels& kernels = static_cast<const DeviceImpl*>(device.retireHooks().context)->kernels;
         const uint64_t words = size / sizeof(uint32_t);

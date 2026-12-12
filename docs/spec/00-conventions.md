@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -40,7 +40,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.3.0
+**API version**: 1.3.1
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
@@ -92,11 +92,11 @@ The skeleton, shown indented here so it is not itself an entry:
   | Cost | native | native | native |
 ````
 
-`Tools/check_spec.py` checks the `**API version**` line of each head and that it equals the
+The project's build checks the `**API version**` line of each head and that it equals the
 `ROJORHI_VERSION_*` defines of `RHI.h`, that a chapter holds entries or declares `**Entries**:
 none`, each entry's signature block, valid-usage bullets and `Cost` row, and that entry names and
 identifiers are unique across every chapter. The title and `**Status**` lines are held by review and
-by the project policy check, not by this tool.
+by the project policy check, not by the build.
 
 ## Valid usage
 
@@ -116,6 +116,9 @@ handle, is stated as normative prose in the entry, not as a rule.
 - **Consequence.** Violating a rule is misuse of the interface, not an error. A tier that checks the
   rule reports the identifier and a message through the message callback and then terminates the
   process. Where no enabled tier checks it, the violation is undefined behaviour.
+- **Fix.** A rule the validation tracker checks for a hazard, a lifetime or a frame join may end
+  with a sentence beginning *Fix:*. It is advice on what to change, no part of the rule's
+  statement, and the generated valid-usage tables give it a column of its own.
 - **Who checks.** Rules about arguments, handle generations and scope are checked in non-Release
   (Debug) builds through `ROJORHI_VU`. Rules that need the history of GPU accesses, barriers,
   queues or lifetimes are checked by the validation tracker, which non-Release (Debug) builds

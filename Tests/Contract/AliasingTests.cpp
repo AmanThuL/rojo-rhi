@@ -93,7 +93,7 @@ TEST_CASE("a placed buffer and texture alternate on one heap range behind the ba
     submit(kit.device, kit.list, QueueType::Graphics);
     submit(kit.device, later, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -152,7 +152,7 @@ TEST_CASE("aliased placed resources used on different queues are ordered by fenc
     submitWith(kit.device, compute, QueueType::Compute, first, second);
     submitWith(kit.device, later, QueueType::Graphics, second, {});
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -173,7 +173,7 @@ TEST_CASE("a texture placed over bytes a buffer used first discards, waiting for
     later.clearTexture(texture, {}, {});
     submit(kit.device, later, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -252,7 +252,7 @@ TEST_CASE("a placed buffer used on another queue since an alias's use on this on
     submitWith(kit.device, compute, QueueType::Compute, first, second);
     submitWith(kit.device, later, QueueType::Graphics, second, {});
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -279,7 +279,7 @@ TEST_CASE("a placed texture discarded on another queue since an alias's use is n
     submitWith(kit.device, compute, QueueType::Compute, first, second);
     submitWith(kit.device, later, QueueType::Graphics, second, {});
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -391,7 +391,7 @@ TEST_CASE("a placed buffer used on another queue since an alias's use stays exem
     submitWith(kit.device, compute, QueueType::Compute, first, second);
     submitWith(kit.device, later, QueueType::Graphics, second, {});
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 

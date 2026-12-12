@@ -1,12 +1,12 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
 backend, and the capability bit that gates the entry or one of its options through a valid-usage
-rule ([device](02-device.md#capabilities)), or none; `Tools/check_spec.py` fails a missing, extra or
+rule ([device](02-device.md#capabilities)), or none; the project's build fails a missing, extra or
 disagreeing row. It defines nothing: each row links to the entry that owns it, and that entry's
 `Cost` row and note are the authority. The classes are the four of
 [conventions](00-conventions.md#mapping-tables-and-cost-classes), `native`, `cheap`, `costly` and

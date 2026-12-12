@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -12,7 +14,7 @@ using namespace rojoRHI;
 
 TEST_CASE("Null reports every scope with a duration of zero", "[null]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "null.list");
     list.beginScope("scope");
@@ -36,7 +38,7 @@ TEST_CASE("Null has no capture tool: beginCapture is Unsupported and starts noth
 {
     for (const char* label : { "null.capture.first", "null.capture.second" })
     {
-        Device device = *createDevice({ .label = label, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .label = label, .pipelineCacheData = false }), "device");
         CHECK_FALSE(device.capabilities().capture);
         const Result<void> first = device.beginCapture("capture.gputrace");
         REQUIRE_FALSE(first.has_value());

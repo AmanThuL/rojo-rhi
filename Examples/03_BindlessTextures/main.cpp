@@ -24,10 +24,14 @@ struct BindlessRoot
     uint32_t sampler;
     float time;
     float aspect;
-    // Pads to 24 bytes, the size C++ gives the struct through Addr's 8-byte alignment; Slang aligns Addr to 4
-    // and would end its struct at 20.
+    // Pads to 32 bytes: a root's size is a multiple of 16 (docs/spec/05-shader-abi.md).
     uint32_t pad;
+    uint32_t pad1;
+    uint32_t pad2;
 };
+
+// The build checks these roots against the shaders' layout on every target (ShaderLayout.h is generated).
+#include "ShaderLayout.h"
 
 constexpr uint32_t kGrid = 16;
 constexpr uint32_t kTextureCount = kGrid * kGrid;
@@ -107,28 +111,7 @@ int main()
     Buffer instanceBuffer =
         check(device.createBuffer({ .size = instances.size() * sizeof(Instance), .label = "instances" }, std::as_bytes(std::span(instances))), "createBuffer");
 
-    Extent2D extent = window.extent();
-    while (window.poll())
-    {
-        const Extent2D size = window.extent();
-        if (size.width == 0 || size.height == 0)
-        {
-            continue;
-        }
-        if (size.width != extent.width || size.height != extent.height)
-        {
-            swapchain.resize(size);
-            extent = size;
-        }
-
-        device.beginFrame();
-        const Texture image = swapchain.acquire();
-        if (image == Texture{})
-        {
-            device.endFrame();
-            continue;
-        }
-
+    example::runFrames(window, device, swapchain, window.extent(), {}, [&](Texture image, Extent2D extent) {
         CommandList list = device.acquireCommandList(QueueType::Graphics, "frame");
         const std::array toRender{ TextureBarrier{ .texture = image,
                                                    .dstStage = Stage::ColorAttachment,
@@ -162,8 +145,7 @@ int main()
 
         graphics.submit(std::array{ list });
         graphics.present(swapchain);
-        device.endFrame();
-    }
+    });
 
     for (uint32_t i = 0; i < kTextureCount; ++i)
     {

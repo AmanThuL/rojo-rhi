@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string_view>
 #include <utility>
 
@@ -37,6 +38,10 @@ namespace example {
         Window& operator=(const Window&) = delete;
 
         bool poll();
+        GLFWwindow* handle() const
+        {
+            return m_window;
+        }
         void* surface() const
         {
             return m_surface;
@@ -48,4 +53,19 @@ namespace example {
         GLFWwindow* m_window = nullptr;
         void* m_surface = nullptr;
     };
+
+    // Runs the frame loop: polls events, resizes the swapchain and calls `onResize` when the framebuffer size
+    // changes, calls `beforeFrame` with the frame's extent, opens the frame with `Device::beginFrame`, acquires a
+    // swapchain image, calls `recordFrame`, and closes the frame with `Device::endFrame`. `extent` is the size the
+    // example created its resources with, used as the loop's first resize baseline. `beforeFrame` is for work that
+    // must run with no device frame open, such as starting an ImGui frame.
+    void runFrames(
+        Window& window,
+        rojoRHI::Device device,
+        rojoRHI::Swapchain swapchain,
+        rojoRHI::Extent2D extent,
+        const std::function<void(rojoRHI::Extent2D)>& onResize,
+        const std::function<void(rojoRHI::Texture image, rojoRHI::Extent2D extent)>& recordFrame,
+        const std::function<void(rojoRHI::Extent2D extent)>& beforeFrame = {}
+    );
 } // namespace example

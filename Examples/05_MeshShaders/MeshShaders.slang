@@ -15,7 +15,10 @@ struct Mat4
 
 struct TerrainRoot
 {
-    Mat4 viewProj;
+    float4 viewProj0;
+    float4 viewProj1;
+    float4 viewProj2;
+    float4 viewProj3;
     float time;
     float patchSize;
     uint patchesPerSide;
@@ -85,8 +88,9 @@ void terrainTask(uint thread : SV_GroupThreadID, uint group : SV_GroupID)
 
     uint patch = group * kTaskThreads + thread;
     float2 center = patchOrigin(root, patch) + 0.5 * root.patchSize;
+    Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
     // Radius: half the patch diagonal (under 0.75 of its side) plus 2.6, the largest |height|.
-    if (visible(root.viewProj, float3(center.x, 0.0, center.y), 0.75 * root.patchSize + 2.6))
+    if (visible(viewProj, float3(center.x, 0.0, center.y), 0.75 * root.patchSize + 2.6))
     {
         uint slot;
         InterlockedAdd(gCount, 1, slot);
@@ -122,8 +126,9 @@ void terrainMesh(
     float dx = height(p + float2(0.1, 0.0), root.time) - h;
     float dz = height(p + float2(0.0, 0.1), root.time) - h;
 
+    Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
     Varyings vertex;
-    vertex.position = transform(root.viewProj, float4(p.x, h, p.y, 1.0));
+    vertex.position = transform(viewProj, float4(p.x, h, p.y, 1.0));
     vertex.normal = normalize(float3(-dx, 0.1, -dz));
     vertex.color = patchColor(patch) * (0.55 + 0.12 * h);
     vertices[thread] = vertex;

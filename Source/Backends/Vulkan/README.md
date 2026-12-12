@@ -20,7 +20,7 @@ table loaded at run time.
 
 - Each entry calls the core's check first, the backend holds no check, and the Common header sits
   beneath the backend's area headers.
-- Release recording takes no lock but the frame arena's page claim.
+- With native validation off, Release recording takes no lock but the frame arena's page claim.
 - `TestSeams`, `NativeHandles` and `SubmitTiming` are test and timing seams, not for a consumer.
 - The library reads no environment variable.
 

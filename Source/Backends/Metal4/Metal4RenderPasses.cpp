@@ -404,7 +404,7 @@ namespace rojoRHI {
         // the pass's duration takes in the encoders its splits resume and not the kernels of counted draws ahead of it. A
         // command buffer's timestamp between encoders would slow the render encoder's draws.
         const uint32_t pair = metal4::claimPair(list);
-        // A record's payload is fixed from creation to retirement, so each texture is read with one load and no lock.
+        // A record's payload is fixed from creation to retirement, so each texture is read with a lock-free lookup.
         const auto& textures = list.core.device->pool<Texture>();
         metal4::DrawState& draw = list.draw;
         draw.colors.clear();

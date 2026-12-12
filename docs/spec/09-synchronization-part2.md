@@ -1,7 +1,7 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
@@ -46,7 +46,9 @@ first use of the buffer.
 - `VU-rojo-sync-0008` `srcStage` and `dstStage` are not both `Stage::None`.
 - `VU-rojo-sync-0009` The first use of a placed buffer whose memory overlaps a resource used earlier
   on the queue follows a global barrier whose source covers that resource's last use and whose
-  destination covers the buffer's first use. Checked by the validation tracker.
+  destination covers the buffer's first use. Checked by the validation tracker. *Fix:* Before the
+  placed buffer's first use, record a global barrier from the overlapping resource's last use to
+  this use.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -124,7 +126,9 @@ A memory dependency and layout transition for a range of one texture.
   `Undefined`, and `dstAccess` is permitted by `newLayout`.
 - `VU-rojo-sync-0017` The first use of a placed texture whose memory overlaps a resource used
   earlier on the queue is a texture barrier from `Undefined` whose source covers that resource's
-  last use. Checked by the validation tracker.
+  last use. Checked by the validation tracker. *Fix:* Make the placed texture's first use a texture
+  barrier from `Undefined` on a Graphics or Compute list whose source covers the overlapping
+  resource's last use; a Copy list's use waits for it through a fence.
 - `VU-rojo-sync-0018` Retired in 0.1.0: A texture used on one queue and next used on another is,
   at the handoff, in a layout both queues accept: `General` when either queue is the `Copy` queue,
   and `General`, `ShaderRead`, `ShaderWrite`, `CopySrc` or `CopyDst` between the `Graphics` and
@@ -133,8 +137,11 @@ A memory dependency and layout transition for a range of one texture.
 - `VU-rojo-sync-0025` A texture used on one queue and next used on another is, at the handoff, in a
   layout both queues accept, unless the acquiring queue's first barrier on it discards from
   `Undefined`: `General` when either queue is the `Copy` queue, and `General`, `ShaderRead`,
-  `ShaderWrite`, `CopySrc` or `CopyDst` between the `Graphics` and `Compute` queues. A first
-  barrier that does not discard starts from that layout. Checked by the validation tracker.
+  `ShaderWrite`, `CopySrc` or `CopyDst` between the `Graphics` and `Compute` queues. A first barrier
+  that does not discard starts from that layout. Checked by the validation tracker. *Fix:* Leave the
+  texture at the handoff in a layout both queues accept, `General` when either is the `Copy` queue,
+  and start the acquiring queue's first barrier from that layout; or, when its contents are not
+  needed, begin on a Graphics or Compute list with a barrier from `Undefined`.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -181,26 +188,29 @@ empty batch records nothing.
 - `VU-rojo-sync-0020` No two entries of `textures` cover the same subresource.
 - `VU-rojo-sync-0021` Between two uses of the same memory on one queue in which at least one writes,
   other than the uses one render pass orders itself and a pair [a fence orders](#order-by-a-fence),
-  a barrier lies in queue submission order. Checked by the validation tracker.
+  a barrier lies in queue submission order. Checked by the validation tracker. *Fix:* Record a
+  barrier between the two uses; when they are in different submissions, a fence that orders the
+  later submission after the earlier one serves instead.
 - `VU-rojo-sync-0022` Retired in 0.1.0: Between two uses of a texture subresource in different
   layouts, a texture barrier moves it from the first layout to the second.
 - `VU-rojo-sync-0023` Retired in 0.1.0: Such a barrier covers both uses: its source stage and
   access include the earlier use's, and its destination stage and access include the later use's.
 - `VU-rojo-sync-0024` Between two uses of the same memory on one queue in which at least one writes,
   and which no [fence orders](#order-by-a-fence), a chain of barriers orders the earlier use before
-  the later one. A barrier whose source covers
-  the earlier use starts a chain; a later barrier whose source stage shares a stage with the
-  destination stage of a barrier of the chain extends it; the destination of a barrier of the chain
-  covers the later use. A source covers a use when its stage includes the use's stages and its
-  access includes the use's write accesses; a barrier from `Undefined` needs no source access, and a
-  source with no stage covers no use. A destination covers a use when its stage includes the use's
-  stages and, when the earlier use writes, its access includes the use's accesses. For a write after
-  a write, a read between them also orders the pair when a chain orders the first write before the
-  read and another orders the read before the second write. A texture barrier that changes the
-  layout is a write between the uses around it, ordered after the uses before it as a write is, with
-  its own source as the last barrier of a chain, and it starts a chain as a barrier whose source
-  covers it and whose destination is its own. Two barriers of one `CommandList::barrier` call never
-  chain. Checked by the validation tracker.
+  the later one. A barrier whose source covers the earlier use starts a chain; a later barrier whose
+  source stage shares a stage with the destination stage of a barrier of the chain extends it; the
+  destination of a barrier of the chain covers the later use. A source covers a use when its stage
+  includes the use's stages and its access includes the use's write accesses; a barrier from
+  `Undefined` needs no source access, and a source with no stage covers no use. A destination covers
+  a use when its stage includes the use's stages and, when the earlier use writes, its access
+  includes the use's accesses. For a write after a write, a read between them also orders the pair
+  when a chain orders the first write before the read and another orders the read before the second
+  write. A texture barrier that changes the layout is a write between the uses around it, ordered
+  after the uses before it as a write is, with its own source as the last barrier of a chain, and it
+  starts a chain as a barrier whose source covers it and whose destination is its own. Two barriers
+  of one `CommandList::barrier` call never chain. Checked by the validation tracker. *Fix:* Make a
+  barrier's source cover the earlier use and its destination cover the later one, or add a barrier
+  that chains them.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

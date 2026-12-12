@@ -5,6 +5,8 @@
 
 #include "Support/GpuKit.h"
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -87,7 +89,7 @@ namespace rojoRHI::test {
 
     GpuKit::GpuKit(uint32_t framesInFlight, bool scopeTimings, bool validation, bool debugMarkers)
     {
-        device = *createDevice(
+        const Result<Device> createdDevice = createDevice(
             DeviceDesc{ .validation = validation,
                         .scopeTimings = scopeTimings,
                         .framesInFlight = framesInFlight,
@@ -95,7 +97,17 @@ namespace rojoRHI::test {
                         .debugMarkers = debugMarkers,
                         .pipelineCacheData = false }
         );
-        m_fence = *device.createFence(0, "kit.fence");
+        device = requireCreated(createdDevice, "device");
+        try
+        {
+            const Result<Fence> createdFence = device.createFence(0, "kit.fence");
+            m_fence = requireCreated(createdFence, "fence");
+        }
+        catch (...)
+        {
+            destroyDevice(device);
+            throw;
+        }
         device.beginFrame();
     }
 
@@ -160,9 +172,7 @@ namespace rojoRHI::test {
     {
         const Result<Buffer> created =
             device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" }, initial, placement);
-        INFO("createBuffer: " << (created ? "ok" : created.error().message));
-        REQUIRE(created.has_value());
-        const Buffer buffer = *created;
+        const Buffer buffer = requireCreated(created, "buffer");
         m_buffers.push_back(Sized{ buffer, size });
         return buffer;
     }

@@ -65,8 +65,10 @@ namespace rojoRHI {
             return uint64_t{ address.lo } | uint64_t{ address.hi } << 32;
         }
 
-        // Only a list with no page, or a full one, takes the arena's lock to claim a page, here for a use beside frame data
-        // and a scope's label: a backend's own kernel parameters. They are no frame data, so they count as no upload.
+        // Only a list with no page, or with too little room left for the aligned request, takes the arena's lock to
+        // claim a page (a first bump that fits the list's kept page adopts it with no arena lock), here for a use
+        // beside frame data and a scope's label: a backend's own kernel parameters. They are no frame data, so they
+        // count as no upload.
         Reservation reserve(CommandListImpl& list, uint64_t bytes)
         {
             core::DeviceCore& device = *list.core.device;
@@ -124,8 +126,8 @@ namespace rojoRHI {
         // Its kernel runs on a compute encoder ahead of the render encoder that executes it, so an open render encoder
         // splits the pass first. Above `maxCount` 1 the kernel encodes the records below the count into an indirect
         // command buffer whose commands bind the root recorded before this call; at 1 it writes a native record, and
-        // the draw binds the caller's record at `buffer(3)`. The execute joins the prefix, after the state recorded
-        // before it.
+        // the draw binds the caller's record at `buffer(3)` when the pipeline reads drawId. The execute joins the
+        // prefix, after the state recorded before it.
         void recordCounted(CommandListImpl& list, const Counted& counted)
         {
             const bool split = list.encoders.renderEncoder() != nullptr;
@@ -143,7 +145,7 @@ namespace rojoRHI {
             const Reservation place = reserve(list, metal4::kDrawReservation);
             const uint64_t base = place.address;
             const bool indexed = counted.kind == metal4::IcbKind::Indexed;
-            // A record's payload is fixed from creation to retirement, so it is read with one load and no lock, and it
+            // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup, and it
             // holds the index buffer's GPU address and length, so the draw sends the buffer no message.
             const metal4::BufferPayload* indices = indexed ? metal4::bufferPayload(device, counted.indices) : nullptr;
             metal4::DrawParams params{ .icb = 0,
@@ -254,8 +256,8 @@ namespace rojoRHI {
             draw.appendBarrierEntry(command);
         }
 
-        // Needs no kernel: the record is bound at `buffer(3)` for the drawId and drawn natively from its group counts
-        // at offset 4.
+        // Needs no kernel: the record is bound at `buffer(3)` when the pipeline reads drawId and drawn natively from
+        // its group counts at offset 4.
         void drawLoneMesh(CommandListImpl& list, uint64_t record)
         {
             MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
@@ -280,9 +282,9 @@ namespace rojoRHI {
             list.encoders.markRan(MTL::StageMesh | MTL::StageFragment | (task ? MTL::StageObject : MTL::Stages{ 0 }));
         }
 
-        // Needs no kernel: the record is bound at `buffer(3)` for the drawId and drawn natively from its
-        // fields at offset 4, whose last, `firstInstance`, becomes the base instance, which `rojoRHI::instanceIndex`
-        // subtracts.
+        // Needs no kernel: the record is bound at `buffer(3)` when the pipeline reads drawId and drawn natively from
+        // its fields at offset 4, whose last, `firstInstance`, becomes the base instance, which
+        // `rojoRHI::instanceIndex` subtracts.
         void drawLone(CommandListImpl& list, uint64_t record, const metal4::BufferPayload* indices, MTL::IndexType type)
         {
             MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
@@ -347,7 +349,7 @@ namespace rojoRHI {
         core::drawIndexedIndirect(list.core, indices, args, maxCount, count);
         if (lone(maxCount, count))
         {
-            // A record's payload is fixed from creation to retirement, so it is read with one load and no lock.
+            // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup.
             drawLone(list, addressOf(args), metal4::bufferPayload(*list.core.device, indices), metal4::indexType(type));
             return;
         }

@@ -7,6 +7,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "SubmitTiming.h"
+#include "Support/RequireCreated.h"
 #include "VulkanDevice.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -15,9 +16,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <initializer_list>
 #include <span>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
@@ -52,10 +56,19 @@ namespace {
         REQUIRE(vulkan::waitSemaphore(impl, impl.frames.semaphore(), impl.core.frameNumber(), kFrameTimeoutNs, "submit timing test frame"));
     }
 
+    struct QueryRead
+    {
+        VkQueryPool pool = VK_NULL_HANDLE;
+        uint32_t firstQuery = 0;
+        uint32_t queryCount = 0;
+    };
+
     struct Recorder
     {
         std::vector<vulkan::SubmitTime> times;
         std::vector<std::thread::id> threads;
+        const std::vector<QueryRead>* reads = nullptr;
+        std::vector<size_t> readsAtReport;
     };
 
     void record(void* user, const vulkan::SubmitTime& time)
@@ -63,6 +76,10 @@ namespace {
         auto& recorder = *static_cast<Recorder*>(user);
         recorder.times.push_back(time);
         recorder.threads.push_back(std::this_thread::get_id());
+        if (recorder.reads != nullptr)
+        {
+            recorder.readsAtReport.push_back(recorder.reads->size());
+        }
     }
 
     // The time base of the seam's reports.
@@ -86,7 +103,9 @@ namespace {
 
     Buffer fillTarget(Device device, uint64_t regions)
     {
-        return *device.createBuffer({ .size = regions * kRegion, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+        return test::requireCreated(
+            device.createBuffer({ .size = regions * kRegion, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer"
+        );
     }
 
     struct QueryAvailabilityProbe
@@ -124,6 +143,41 @@ namespace {
         PFN_vkGetQueryPoolResults& entry;
         const PFN_vkGetQueryPoolResults native;
     };
+
+    // Mirrors `firstQuery` in `VulkanQueue.cpp`: each claimed pair occupies two consecutive queries in its block.
+    uint32_t firstQuery(uint64_t pair)
+    {
+        return static_cast<uint32_t>(pair % vulkan::SubmitTimingState::kPairs) * 2;
+    }
+
+    struct QueryReadRecorder
+    {
+        explicit QueryReadRecorder(DeviceImpl& impl) : entry(impl.vkd.vkGetQueryPoolResults), native(entry)
+        {
+            s_recorder = this;
+            entry = read;
+        }
+
+        ~QueryReadRecorder()
+        {
+            entry = native;
+            s_recorder = nullptr;
+        }
+
+        std::vector<QueryRead> reads;
+
+      private:
+        static VKAPI_ATTR VkResult VKAPI_CALL
+        read(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count, size_t size, void* data, VkDeviceSize stride, VkQueryResultFlags flags)
+        {
+            s_recorder->reads.push_back(QueryRead{ .pool = pool, .firstQuery = first, .queryCount = count });
+            return s_recorder->native(device, pool, first, count, size, data, stride, flags);
+        }
+
+        static inline thread_local QueryReadRecorder* s_recorder = nullptr;
+        PFN_vkGetQueryPoolResults& entry;
+        const PFN_vkGetQueryPoolResults native;
+    };
 } // namespace
 
 TEST_CASE("a timed queue reports one span per submission that names lists, with serials from 1", "[vulkan]")
@@ -134,23 +188,102 @@ TEST_CASE("a timed queue reports one span per submission that names lists, with 
     Recorder recorder;
     vulkan::setSubmitTiming(graphics, record, &recorder);
     device.beginFrame();
+    vulkan::SubmitTimingState& timing = *QueueImpl::of(graphics).timings.front();
+    // Start two claims short of the generation boundary so lists[1] and lists[3] straddle pools and skip lists[2].
+    timing.claimed.store(vulkan::SubmitTimingState::kPairs - 2, std::memory_order_relaxed);
     const std::array<CommandList, 4> lists{ filled(device, QueueType::Graphics, target, 0),
                                             filled(device, QueueType::Graphics, target, 1),
                                             filled(device, QueueType::Graphics, target, 2),
                                             filled(device, QueueType::Graphics, target, 3) };
-    // Three submissions: of one list, of two, and of one.
+    struct ListClaim
+    {
+        uint64_t pair = 0;
+        VkQueryPool pool = VK_NULL_HANDLE;
+    };
+    std::array<ListClaim, 4> claims{};
+    for (size_t i = 0; i < lists.size(); ++i)
+    {
+        const vulkan::ListNative& native = CommandListImpl::of(lists[i]).native;
+        claims[i] = ListClaim{ .pair = native.submitPair, .pool = native.submitQueries };
+    }
+    REQUIRE(claims[1].pool != claims[3].pool);
+    REQUIRE(claims[3].pair == claims[1].pair + 2);
+    // Three submissions: lists[0] alone, lists[1] with lists[3] (across pools, skipping lists[2]), then lists[2] alone.
     graphics.submit(std::span(lists).subspan(0, 1), {}, {});
-    graphics.submit(std::span(lists).subspan(1, 2), {}, {});
-    graphics.submit(std::span(lists).subspan(3, 1), {}, {});
+    graphics.submit(std::array{ lists[1], lists[3] }, {}, {});
+    graphics.submit(std::span(lists).subspan(2, 1), {}, {});
     CHECK(recorder.times.empty());
-    vulkan::drainSubmitTiming(graphics);
+    std::vector<QueryRead> reads;
+    {
+        QueryReadRecorder readRecorder(DeviceImpl::of(device));
+        recorder.reads = &readRecorder.reads;
+        vulkan::drainSubmitTiming(graphics);
+        recorder.reads = nullptr;
+        reads = std::move(readRecorder.reads);
+    }
     REQUIRE(recorder.times.size() == 3);
+    REQUIRE(recorder.readsAtReport.size() == 3);
     for (size_t i = 0; i < recorder.times.size(); ++i)
     {
         CAPTURE(i);
         CHECK(recorder.times[i].queue == QueueType::Graphics);
         CHECK(recorder.times[i].serial == i + 1);
         CHECK_FALSE(recorder.times[i].failed);
+    }
+    const auto readsForReport = [&](size_t reportIndex) {
+        const size_t begin = reportIndex == 0 ? 0 : recorder.readsAtReport[reportIndex - 1];
+        const size_t end = recorder.readsAtReport[reportIndex];
+        REQUIRE(begin <= end);
+        REQUIRE(end <= reads.size());
+        return std::span<const QueryRead>(reads).subspan(begin, end - begin);
+    };
+    const auto formatReads = [](std::span<const QueryRead> slice) {
+        std::string text;
+        for (const QueryRead& entry : slice)
+        {
+            if (!text.empty())
+            {
+                text += "; ";
+            }
+            text += std::format("first={} count={}", entry.firstQuery, entry.queryCount);
+        }
+        return text;
+    };
+    const auto readCovers = [](std::span<const QueryRead> slice, VkQueryPool pool, uint32_t query) {
+        for (const QueryRead& entry : slice)
+        {
+            if (entry.pool == pool && query >= entry.firstQuery && query - entry.firstQuery < entry.queryCount)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    struct SingleReport
+    {
+        size_t reportIndex = 0;
+        size_t listIndex = 0;
+    };
+    for (const SingleReport entry : { SingleReport{ 0, 0 }, SingleReport{ 2, 2 } })
+    {
+        const std::span<const QueryRead> slice = readsForReport(entry.reportIndex);
+        const std::string readQueries = formatReads(slice);
+        const uint32_t start = firstQuery(claims[entry.listIndex].pair);
+        const uint32_t end = start + 1;
+        CAPTURE(entry.reportIndex, entry.listIndex, start, end, readQueries);
+        CHECK(readCovers(slice, claims[entry.listIndex].pool, start));
+        CHECK(readCovers(slice, claims[entry.listIndex].pool, end));
+    }
+    {
+        const std::span<const QueryRead> slice = readsForReport(1);
+        const std::string readQueries = formatReads(slice);
+        const uint32_t firstStart = firstQuery(claims[1].pair);
+        const uint32_t firstEnd = firstStart + 1;
+        const uint32_t lastEnd = firstQuery(claims[3].pair) + 1;
+        CAPTURE(firstStart, firstEnd, lastEnd, readQueries);
+        CHECK(readCovers(slice, claims[1].pool, firstStart));
+        CHECK(readCovers(slice, claims[3].pool, lastEnd));
+        CHECK_FALSE(readCovers(slice, claims[1].pool, firstEnd));
     }
     // A drain reports each submission once.
     vulkan::drainSubmitTiming(graphics);
@@ -174,7 +307,7 @@ TEST_CASE("a submission without lists reports nothing", "[vulkan]")
 {
     Device device = makeDevice();
     const Buffer target = fillTarget(device, 1);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
     vulkan::setSubmitTiming(graphics, record, &recorder);
@@ -201,7 +334,7 @@ TEST_CASE("submission spans start no later than they end and share the CPU time 
 {
     Device device = makeDevice();
     const Buffer target = fillTarget(device, 2);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
     Recorder graphicsTimes;
@@ -346,7 +479,7 @@ TEST_CASE("a detached queue reports nothing and its lists write no timestamp", "
 {
     Device device = makeDevice();
     const Buffer target = fillTarget(device, 7);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
     device.beginFrame();

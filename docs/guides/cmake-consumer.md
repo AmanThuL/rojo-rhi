@@ -220,9 +220,9 @@ cannot read link-time-optimized objects configures with `-DROJORHI_LTO=OFF`.
 
 - **The tests.** `RojoRHITests` builds with xmake only.
 - **The ImGui adapter**, `RojoRHIImGui`. It needs an ImGui target and the Slang shader rule, and
-  its CMake target arrives with later work.
+  it has no CMake target yet.
 - **The examples and the shader libraries.** Shaders are compiled and packaged by the xmake rules;
-  packaging callable from outside xmake arrives with its own work.
+  nothing outside xmake packages them yet.
 
 ## The consumer project
 
@@ -264,36 +264,36 @@ cmake --build build/cmake
 ## What has been verified
 
 - **Null**: the platforms and compilers under Requirements, with Ninja on Linux, macOS and
-  Windows and Unix Makefiles on Linux, by the development CI on the Mac mini and the Windows
-  machine, the public CI on Ubuntu, and local runs.
-- **Metal 4**: the development CI's macOS leg, on the Mac mini with AppleClang 21.0, CMake 4.4
-  and Ninja, builds the library from the exported tree in Debug and Release with warnings as
+  Windows and Unix Makefiles on Linux, by the project's own CI on macOS and Windows, this
+  repository's CI on Ubuntu, and local runs.
+- **Metal 4**: the project's own CI on macOS, on an Apple M4 Pro with AppleClang 21.0, CMake 4.4
+  and Ninja, builds the library from a release tree in Debug and Release with warnings as
   errors, once with metal-cpp fetched and once with `ROJORHI_METAL_CPP_DIR`, and builds the
   consumer in Debug, Release and Release without link-time optimization, each run on the GPU under
-  `MTL_DEBUG_LAYER=1`. The public CI's hosted macOS job compiles and links them without running
-  them, from the first release that carries this build. By hand on the Mac mini, with macOS 27.2,
+  `MTL_DEBUG_LAYER=1`. This repository's hosted macOS job compiles and links them without running
+  them, from the first release that carries this build. By hand on the same Mac, with macOS 27.2,
   Xcode 27.2, CMake 4.4 and Ninja 1.13, each run on the GPU under `MTL_DEBUG_LAYER=1`:
-  - the consumer from the exported tree with Ninja, in Debug and Release;
+  - the consumer from a release tree with Ninja, in Debug and Release;
   - the Xcode generator, in Debug and Release, with one kernel edited and rebuilt incrementally;
   - a parent project that adds RojoRHI through `FetchContent`, with Ninja and with Xcode.
 
   Under Xcode, a Release build logs a libtool warning that one object file has no symbols, which is
-  harmless. Switching configuration compiles the kernels again once. On that Mac mini, Xcode used
+  harmless. Switching configuration compiles the kernels again once. On that Mac, Xcode used
   the SDK's macOS version as the deployment target. Every Metal 4 run used CMake 4.4. Cases still
   to verify include the CMake 3.22.4 floor with Metal 4, a configure with a deployment target
   below macOS 26 that shows its warning, the Unix Makefiles generator on macOS, a relative
   `ROJORHI_METAL_CPP_DIR`, a `CMAKE_OSX_SYSROOT` other than the default, a Metal toolchain that
   moves after the configure, and a consumer that calls metal-cpp itself.
-- **D3D12**: by hand on the Windows machine that runs the development CI, an NVIDIA GeForce RTX 3080
-  Ti on driver 621.14, with MSVC 19.52 and the Windows SDK 10.0.28000, from the exported tree. With
+- **D3D12**: by hand on a Windows machine with an NVIDIA GeForce RTX 3080 Ti on driver 621.14,
+  MSVC 19.52 and the Windows SDK 10.0.28000, from a release tree. With
   CMake 3.23.3 and Ninja 1.10: the library in Debug and Release with warnings as errors, once with
   the third-party pieces fetched (byte for byte those `xmake setup` fetches) and once with
   `ROJORHI_D3D12_THIRDPARTY_DIR`, with link-time optimization in every Release compile; and the
   consumer, given a `ThirdParty/` that `xmake setup` filled, run on the GPU in Debug under the debug
   layer, in Release and in Release without link-time optimization, and on WARP in Debug. With CMake
   4.3 and the Visual Studio 18 2026 generator: the library and the consumer in Debug and Release,
-  the consumer run on the GPU in both. The development CI's Windows leg runs the Ninja set; the
-  public CI's hosted Windows job compiles it with Visual Studio, from the first release that carries
+  the consumer run on the GPU in both. The project's own CI on Windows runs the Ninja set; this
+  repository's hosted Windows job compiles it with Visual Studio, from the first release with
   this build. A second run there: `kFillKernel` byte for byte xmake's, and the consumer in Debug on
   the GPU with `gbv` and a relative `:STRING` third-party path. Not yet run: another GPU or vendor,
   clang-cl, `ROJORHI_D3D12_DEBUG` `off` or `layer`, and `FetchContent` with `d3d12`.

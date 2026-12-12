@@ -1,7 +1,7 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
@@ -186,6 +186,8 @@ without re-uploading it.
 - `VU-rojo-abi-0002` The byte offset of `root` within its buffer is a multiple of 256.
 - `VU-rojo-abi-0003` `root` names a buffer that stays alive until every draw and dispatch reading it
   completes, or frame data produced in the frame being recorded. Checked by the validation tracker.
+  *Fix:* Submit every command list that uses the root before destroying its buffer, whose release
+  then waits for the frame to retire, or put the root in frame data.
 
 #### Mapping
 

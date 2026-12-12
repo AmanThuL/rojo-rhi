@@ -14,13 +14,14 @@ check first and then translates to the native API.
 
 ## What must hold
 
-- Any `ROJORHI_VU` under `Source/Backends/` fails the build's policy check.
+- No `ROJORHI_VU` appears under `Source/Backends/`; valid-usage checks live in `Source/Core/`
+  and `Source/Base/`.
 - A GPU backend's headers carry the same area names after its prefix: Device, Resources, Recording,
   Pipelines and Presentation. D3D12 and Vulkan add a Common header beneath them.
 - `NativeHandles.h`, `CommitTiming.h`, `SubmitTiming.h` and `TestSeams.h` are seams of the tests and
   the timing harness: no consumer includes them, nor `Include/`, `Examples/` or `Adapters/`.
-- Recording a command list in a Release build takes no lock except to claim a frame-arena page
-  and across a DLSS upscale.
+- With native validation off, recording a command list in a Release build takes no lock except to
+  claim a frame-arena page and across a DLSS upscale.
 
 ## What is not here
 

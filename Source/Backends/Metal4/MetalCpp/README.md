@@ -16,7 +16,7 @@ implementation macros anywhere else breaks the one-definition rule.
 
 - This file is built as its own target, not as part of the backend's sources.
 - Every target that uses metal-cpp links that target instead of defining the tables again.
-- The directory holds only this one file, and any count difference fails the layout check.
+- The directory holds only this one C++ file, and no other source or header joins it.
 
 ## What is not here
 

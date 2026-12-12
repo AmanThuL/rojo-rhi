@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 using namespace rojoRHI;
@@ -11,9 +13,12 @@ using namespace rojoRHI;
 namespace {
     TileShape shapeOf(TextureType type, Format format, Extent3D extent, uint32_t mips = 1, uint32_t layers = 1)
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .type = type, .format = format, .extent = extent, .mips = mips, .layers = layers, .usage = TextureUsage::Sparse }
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const Texture texture = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = type, .format = format, .extent = extent, .mips = mips, .layers = layers, .usage = TextureUsage::Sparse }
+            ),
+            "texture"
         );
         const TileShape shape = device.tileShape(texture);
         destroyDevice(device);
@@ -23,9 +28,12 @@ namespace {
 
 TEST_CASE("a Null tile is 64 KiB for every format and kind", "[null]")
 {
-    CHECK(shapeOf(TextureType::Tex2D, Format::R8Unorm, { 512, 512, 1 }).bytes == 65536);
-    CHECK(shapeOf(TextureType::Tex3D, Format::RGBA16Float, { 64, 64, 64 }).bytes == 65536);
-    CHECK(shapeOf(TextureType::Tex2D, Format::BC1Unorm, { 1024, 1024, 1 }).bytes == 65536);
+    const TileShape r8 = shapeOf(TextureType::Tex2D, Format::R8Unorm, { 512, 512, 1 });
+    CHECK(r8.bytes == 65536);
+    const TileShape rgba16 = shapeOf(TextureType::Tex3D, Format::RGBA16Float, { 64, 64, 64 });
+    CHECK(rgba16.bytes == 65536);
+    const TileShape bc1 = shapeOf(TextureType::Tex2D, Format::BC1Unorm, { 1024, 1024, 1 });
+    CHECK(bc1.bytes == 65536);
 }
 
 TEST_CASE("Null 2D tile extents follow the D3D12 standard shapes", "[null]")
@@ -77,8 +85,9 @@ TEST_CASE("a 3D Null texture's tail also counts depth", "[null]")
 
 TEST_CASE("a Null sparse buffer's tile is 64 KiB wide", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Buffer buffer =
+        test::requireCreated(device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse }), "buffer");
     const TileShape shape = device.tileShape(buffer);
     CHECK(shape.width == 65536);
     CHECK(shape.bytes == 65536);

@@ -242,7 +242,7 @@ namespace rojoRHI {
         {
             const DeviceImpl& impl = d3d12::deviceOf(list);
             ROJORHI_INTERNAL_ASSERT(impl.fsr.fidelityFx.has_value(), "an FSR upscale was recorded on a D3D12 device with no FidelityFX runtime");
-            // The payloads are fixed from creation to retirement, so each is read with one load and no lock.
+            // The payloads are fixed from creation to retirement, so each is read with a lock-free lookup.
             const core::HandlePool<Texture, core::TextureRecord>& textures = list.core.device->pool<Texture>();
             const auto& color = *static_cast<const d3d12::TexturePayload*>(textures.native(params.color));
             const auto& output = *static_cast<const d3d12::TexturePayload*>(textures.native(params.output));
@@ -521,7 +521,7 @@ namespace rojoRHI {
         CommandListImpl& list = CommandListImpl::of(*this);
         // The core checks the upscale and records its scope last in the scope log.
         core::upscale(list.core, upscaler, params);
-        // The payload is fixed from creation to retirement, so it is read with an acquire load and no lock.
+        // The payload is fixed from creation to retirement, so it is read with a lock-free lookup.
         auto& payload = *static_cast<d3d12::UpscalerPayload*>(list.core.device->pool<Upscaler>().native(upscaler));
         // The upscale's scope, a PIX event and a timestamp pair when timed, brackets the vendor's work alone.
         d3d12::beginNativeScope(list, params.label);

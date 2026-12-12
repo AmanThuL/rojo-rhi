@@ -37,8 +37,8 @@ local thirdparty_dir = rojorhi_thirdparty and path.absolute(rojorhi_thirdparty)
                        or path.join(component_dir, "ThirdParty")
 local thirdparty = path.relative(thirdparty_dir, os.scriptdir())
 local imgui_target = rojorhi_imgui_target
--- The public export leaves the Vulkan backend out until an entry of it runs, and a tree without it offers no
--- vulkan backend: the option lists no such value and a configure that names it fails.
+-- A tree without Source/Backends/Vulkan offers no vulkan backend: the option lists no such value
+-- and a configure that names it fails.
 local has_vulkan = os.isdir(path.join(component_dir, "Source/Backends/Vulkan"))
 -- Vulkan aggregates set sType first and value-initialize the remaining fields before filling them in.
 local vulkan_fileconfig = is_plat("linux") and {cxxflags = "-Wno-missing-field-initializers"} or {}
@@ -497,7 +497,8 @@ target("RojoRHITests")
         add_tests("capture", {runargs = {"[capture]"}, runenvs = {MTL_DEBUG_LAYER = "1", MTL_CAPTURE_ENABLED = "1"}, realtime_output = true})
         -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang.
         add_tests("death", {runargs = {"[death]"}, runenvs = layer, realtime_output = true, run_timeout = 300000})
-        add_tests("conformance", {runargs = {"[conformance]"}, runenvs = layer, realtime_output = true})
+        -- T1 runs its cases in declaration order, the order its files register them in, so a run repeats exactly.
+        add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, runenvs = layer, realtime_output = true})
         if imgui_target then
             add_tests("imgui", {runargs = {"[imgui]"}, runenvs = layer, realtime_output = true})
         end
@@ -511,7 +512,7 @@ target("RojoRHITests")
         -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang. Each child creates
         -- a device, and under GPU-based validation on hardware the entry takes about ten minutes, so the bound is thirty.
         add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 1800000})
-        add_tests("conformance", {runargs = {"[conformance]"}, realtime_output = true})
+        add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, realtime_output = true})
         if imgui_target then
             add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
         end
@@ -540,9 +541,11 @@ target("RojoRHITests")
         -- The Vulkan [capture] case checks the scope markers enabled by DeviceDesc::enableCapture.
         add_tests("capture", {runargs = {"[capture]"}, realtime_output = true})
         add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 300000})
-        add_tests("conformance", {runargs = {"[conformance]"}, realtime_output = true})
+        add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, realtime_output = true})
         -- Shared queues exercise the single-queue graphics path, which refuses presentation.
-        add_tests("conformance-shared", {runargs = {"-#", "[conformance]~[#PresentationConformanceTests]"}, runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
+        add_tests("conformance-shared",
+                  {runargs = {"-#", "[conformance]~[#PresentationConformanceTests]", "--order", "decl"},
+                   runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
         -- The imgui entry runs where a host ImGui target exists, as on the other backends.
         if imgui_target then
             add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})

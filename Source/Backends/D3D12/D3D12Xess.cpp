@@ -458,7 +458,7 @@ namespace rojoRHI {
                 payload.velocityScaleY = params.motionScaleY;
                 core::noteNativeCall(list.core);
             }
-            // The payloads are fixed from creation to retirement, so each is read with one load and no lock.
+            // The payloads are fixed from creation to retirement, so each is read with a lock-free lookup.
             const core::HandlePool<Texture, core::TextureRecord>& textures = list.core.device->pool<Texture>();
             const auto& color = *static_cast<const d3d12::TexturePayload*>(textures.native(params.color));
             xess_d3d12_execute_params_t execute = {};

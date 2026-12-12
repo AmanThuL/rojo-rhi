@@ -1,6 +1,6 @@
--- Test-only Dear ImGui target for the standalone root, which sets `rojorhi_imgui_target` to it. A host
--- project supplies its own ImGui target through that variable and never includes this file.
--- The sources come from ThirdParty/imgui, which `xmake setup` fetches at its pin.
+-- Dear ImGui target for the tests and examples; the standalone root sets `rojorhi_imgui_target`
+-- to it. A host project supplies its own ImGui target through that variable and never includes
+-- this file. The sources come from ThirdParty/imgui, which `xmake setup` fetches at its pin.
 local component_dir = path.directory(os.scriptdir())
 local thirdparty_dir = rojorhi_thirdparty and path.absolute(rojorhi_thirdparty)
                        or path.join(component_dir, "ThirdParty")

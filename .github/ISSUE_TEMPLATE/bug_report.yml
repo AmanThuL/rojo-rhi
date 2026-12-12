@@ -67,7 +67,7 @@ body:
     id: messages
     attributes:
       label: Messages
-      description: The validation tracker's output (Debug, DeviceDesc::validation set) and the platform layer's (MTL_DEBUG_LAYER=1, or the D3D12 debug layer).
+      description: The validation tracker's output (Debug, DeviceDesc::validation set) and the platform layer's (MTL_DEBUG_LAYER=1, the D3D12 debug layer, or the Khronos validation layer on Vulkan).
       render: text
     validations:
       required: false

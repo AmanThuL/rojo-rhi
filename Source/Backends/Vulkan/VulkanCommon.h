@@ -477,8 +477,10 @@ namespace rojoRHI::vulkan {
     // Storage reads and writes count only without a declared format, since a heap image is declared without one.
     FormatCapabilities nativeFormatCapabilities(VkFormatFeatureFlags2 features);
 
-    // The view and sampler slots of the two heaps: each heap's size less its reserved range, over its descriptor's
-    // size rounded up to the descriptor's alignment. A view slot holds an image descriptor.
+    // The view and sampler slots of the two heaps: the most slots of its descriptor's size, rounded up to the
+    // descriptor's alignment, that leave room in the heap's largest size for the reserved range after them, at an
+    // offset rounded up to the descriptor alignment (for the view heap, the larger of the image and buffer
+    // alignments), clamped to `uint32_t`. A view slot holds an image descriptor.
     struct HeapSlots
     {
         uint32_t views = 0;

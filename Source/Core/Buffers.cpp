@@ -312,7 +312,8 @@ namespace rojoRHI::core {
         {
             return ResolvedAddr{};
         }
-        // The claiming frame changes under the pool's lock when a list claims the page, so it is read under that lock too.
+        // The claiming frame changes under the pool's lock when a list claims or adopts the page, so it is read under
+        // that lock too.
         uint64_t arenaFrame = 0;
         core.pool<Buffer>().update(live->handle, [&](const BufferRecord& record) { arenaFrame = record.arenaFrame; });
         ROJORHI_VU(

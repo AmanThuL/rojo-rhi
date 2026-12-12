@@ -6,6 +6,7 @@
 
 #include "Core/Memory.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
@@ -305,7 +306,7 @@ namespace {
     // Reads every mip and layer of an RGBA8Unorm texture back into Readback buffers through copyTextureToBuffer.
     std::vector<std::vector<std::byte>> readBackMips(Device device, Texture texture, const TextureDesc& desc)
     {
-        const Fence fence = *device.createFence(0, "test.readback");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.readback"), "readback fence");
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.readback");
         const std::array<TextureBarrier, 1> toCopySrc{ TextureBarrier{ .texture = texture,
@@ -333,7 +334,9 @@ namespace {
                 const uint32_t width = std::max(desc.extent.width >> mip, 1u);
                 const uint32_t height = std::max(desc.extent.height >> mip, 1u);
                 const uint32_t rowPitch = static_cast<uint32_t>(alignUp(uint64_t{ width } * 4, 256));
-                const Buffer readback = *device.createBuffer({ .size = uint64_t{ rowPitch } * height, .memory = Memory::Readback, .label = "test.readback" });
+                const Buffer readback = test::requireCreated(
+                    device.createBuffer({ .size = uint64_t{ rowPitch } * height, .memory = Memory::Readback, .label = "test.readback" }), "readback buffer"
+                );
                 list.copyTextureToBuffer(
                     texture,
                     TextureRegion{ .mip = mip, .layer = layer, .layers = 1, .extent = { width, height, 1 } },
@@ -987,7 +990,9 @@ TEST_CASE("a placed Vulkan texture with initial data reads every mip back throug
     const PlacementRequirements requirements = device.placementRequirements(desc);
     CHECK(requirements.size > 0);
     CHECK(requirements.alignment > 0);
-    const Heap heap = *device.createHeap({ .size = requirements.alignment + requirements.size, .memory = Memory::Gpu, .label = "test.texture.heap" });
+    const Heap heap = test::requireCreated(
+        device.createHeap({ .size = requirements.alignment + requirements.size, .memory = Memory::Gpu, .label = "test.texture.heap" }), "texture heap"
+    );
 
     std::vector<std::vector<std::byte>> expected;
     std::vector<TextureData> initial;

@@ -1,7 +1,7 @@
 # 08. GPU-driven rendering
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 GPU-driven work reads its arguments from GPU memory when it executes. A shader, usually a culling
 pass, writes argument records and optionally a draw count; a barrier orders those writes before the
@@ -204,7 +204,7 @@ the bound pipeline and root. Draws execute in record order.
   `BufferUsage::IndirectArgs`.
 - `VU-rojo-indirect-0005` Every GPU write on the same queue to the records or the count is ordered
   before this command by a barrier whose destination stage and access include `IndirectArgs`.
-  Checked by the validation tracker.
+  Checked by the validation tracker. *Fix:* Record a barrier to `IndirectArgs` after the write.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -236,7 +236,7 @@ in record order.
   `BufferUsage::IndirectArgs`.
 - `VU-rojo-indirect-0011` Every GPU write on the same queue to the records or the count is ordered
   before this command by a barrier whose destination stage and access include `IndirectArgs`.
-  Checked by the validation tracker.
+  Checked by the validation tracker. *Fix:* Record a barrier to `IndirectArgs` after the write.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -268,7 +268,7 @@ family, above the Apple7 floor (*unverified*), so support is reported per device
   `BufferUsage::IndirectArgs`.
 - `VU-rojo-indirect-0017` Every GPU write on the same queue to the records or the count is ordered
   before this command by a barrier whose destination stage and access include `IndirectArgs`.
-  Checked by the validation tracker.
+  Checked by the validation tracker. *Fix:* Record a barrier to `IndirectArgs` after the write.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -291,7 +291,7 @@ record at `args`. The threadgroup size comes from the pipeline.
   created with `BufferUsage::IndirectArgs`.
 - `VU-rojo-indirect-0020` Every GPU write on the same queue to the record is ordered before this
   command by a barrier whose destination stage and access include `IndirectArgs`. Checked by the
-  validation tracker.
+  validation tracker. *Fix:* Record a barrier to `IndirectArgs` after the write.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

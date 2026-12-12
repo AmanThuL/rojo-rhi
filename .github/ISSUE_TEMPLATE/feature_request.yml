@@ -1,0 +1,30 @@
+name: Feature request
+description: Ask for an addition to RojoRHI, with the use case that needs it.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        RojoRHI adds a feature when a consumer has demonstrably needed it, so the use case matters more than the proposed interface.
+        Pull requests are not accepted here; see CONTRIBUTING.md. For a security vulnerability, use the Security tab instead.
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The use case, what you build and what blocks it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Release tag
+      description: The release tag you use.
+      placeholder: v1.0.0
+    validations:
+      required: false

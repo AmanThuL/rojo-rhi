@@ -149,8 +149,8 @@ namespace rojoRHI::vulkan {
     };
 
     // Places resources in per-type lists of blocks. Each memory type has its own mutex, taken on the creation and
-    // retire paths only; recording never reaches it. A block's mutex is a leaf: nothing else is taken under
-    // it but the native calls.
+    // retire paths; recording reaches it only through a claim that creates an arena page (which takes the buffer
+    // pool's lock after it). A type's mutex is a leaf: nothing else is taken under it but the native calls.
     //
     // A resource the driver wants dedicated, or one larger than half the block size of the type it lands in, gets its
     // own allocation. The budget steers: a new block or dedicated allocation goes to the first type, in preference
@@ -481,13 +481,14 @@ namespace rojoRHI::vulkan {
         uint64_t stride = 0;
         VkDeviceSize reservedOffset = 0;
         VkDeviceSize reservedSize = 0;
-        VkDeviceSize size = 0;      // `reservedOffset + reservedSize`.
+        VkDeviceSize size = 0;      // `reservedOffset + reservedSize`, or `slots * stride` with no reserved range.
         VkDeviceSize alignment = 0; // Of the heap's address.
     };
 
     // The resource heap holds `Limits::maxViews` image descriptors and the sampler heap `Limits::maxSamplers` sampler
     // descriptors, as `heapSlots` counts them, so a slot's index is its `ViewIndex` or sampler index. The
-    // reserved range follows the slots, at the first offset both descriptor alignments allow.
+    // reserved range follows the slots, at an offset rounded up to the descriptor alignment (the larger of the image
+    // and buffer alignments for the resource heap); an empty one sits at offset 0.
     HeapLayout resourceHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
     HeapLayout samplerHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
 

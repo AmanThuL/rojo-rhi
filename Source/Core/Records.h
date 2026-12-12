@@ -75,8 +75,8 @@ namespace rojoRHI::core {
         Heap heap = {}; // Null for a dedicated allocation.
         uint64_t heapOffset = 0;
         // A frame-arena page's latest claiming frame; zero otherwise and in Release, since only Debug-tier code reads
-        // it (VU-rojo-buffer-0020, the tracker's references). It changes under the pool's lock when a list claims the
-        // page.
+        // it (VU-rojo-buffer-0020, the tracker's references). It changes under the pool's lock when a list claims or, in
+        // Debug, adopts the page.
         uint64_t arenaFrame = 0;
         ListReferences refs = {};
         TileMap mapped = {}; // Sparse buffers only (VU-rojo-sparse-0012).

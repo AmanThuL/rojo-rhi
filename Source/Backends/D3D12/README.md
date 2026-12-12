@@ -19,7 +19,8 @@ Each entry calls the core's check first and then translates; the backend holds n
 
 - The Common header includes no other header of the backend, and every area header includes it.
 - DLSS and XeSS code compiles only when its option is on (`--rojorhi_dlss=y`, `--rojorhi_xess=y`).
-- Release recording takes no lock but the frame arena's page claim.
+- With native validation off, Release recording takes no lock but the frame arena's page claim and,
+  across a DLSS upscale, NGX's lock.
 - `NativeHandles` and `SubmitTiming` are test and timing seams, not for a consumer.
 
 ## What is not here

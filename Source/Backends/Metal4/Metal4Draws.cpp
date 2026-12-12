@@ -144,7 +144,7 @@ namespace rojoRHI {
         }
         MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
         bindZeroRecord(list);
-        // A record's payload is fixed from creation to retirement, so it is read with one load and no lock, and it
+        // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup, and it
         // holds the buffer's GPU address and length, so the draw sends the buffer no message.
         const metal4::BufferPayload& buffer = *metal4::bufferPayload(*list.core.device, indices);
         const uint64_t offset = uint64_t{ firstIndex } * (type == IndexType::UInt16 ? 2 : 4);

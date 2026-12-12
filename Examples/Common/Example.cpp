@@ -96,4 +96,49 @@ namespace example {
     {
         return glfwGetTime();
     }
+
+    void runFrames(
+        Window& window,
+        rojoRHI::Device device,
+        rojoRHI::Swapchain swapchain,
+        rojoRHI::Extent2D extent,
+        const std::function<void(rojoRHI::Extent2D)>& onResize,
+        const std::function<void(rojoRHI::Texture image, rojoRHI::Extent2D extent)>& recordFrame,
+        const std::function<void(rojoRHI::Extent2D extent)>& beforeFrame
+    )
+    {
+        while (window.poll())
+        {
+            const rojoRHI::Extent2D size = window.extent();
+            if (size.width == 0 || size.height == 0)
+            {
+                continue;
+            }
+            if (size.width != extent.width || size.height != extent.height)
+            {
+                swapchain.resize(size);
+                if (onResize)
+                {
+                    onResize(size);
+                }
+                extent = size;
+            }
+
+            if (beforeFrame)
+            {
+                beforeFrame(extent);
+            }
+
+            device.beginFrame();
+            const rojoRHI::Texture image = swapchain.acquire();
+            if (image == rojoRHI::Texture{})
+            {
+                device.endFrame();
+                continue;
+            }
+
+            recordFrame(image, extent);
+            device.endFrame();
+        }
+    }
 } // namespace example

@@ -102,7 +102,7 @@ namespace rojoRHI::metal4 {
         Residency::Pending residencyJoin;
     };
 
-    // One acquire load and no lock (`HandlePool::native`); null for the null handle.
+    // A lock-free lookup (`HandlePool::native`); null for the null handle.
     inline const BufferPayload* bufferPayload(core::DeviceCore& core, Buffer buffer)
     {
         return static_cast<const BufferPayload*>(core.pool<Buffer>().native(buffer));

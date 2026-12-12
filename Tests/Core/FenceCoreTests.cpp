@@ -145,6 +145,6 @@ TEST_CASE("a wait that closes after a destroy still orders the work before it ah
     kit.device.queue(QueueType::Compute).submit(computes);
     kit.joinQueues();
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

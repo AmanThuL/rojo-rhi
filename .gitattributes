@@ -1,2 +1,5 @@
 # Libraries packaged by an earlier release, read byte for byte: a reader refuses a carriage return.
 Tests/Fixtures/** -text
+# Generated from docs/spec/ and compared byte for byte by the project's build.
+llms.txt text eol=lf
+docs/agents/** text eol=lf

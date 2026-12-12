@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -141,13 +141,16 @@ same frame by a fence wait, as `VU-rojo-device-0006` of
   signalled by or after the earlier use's submission. Ordering through an earlier submission on the
   same queue, and completion the CPU observed through a fence, count as orderings by a fence. Uses
   of the same heap bytes by two placed resources are uses of the same memory. Checked by the
-  validation tracker.
+  validation tracker. *Fix:* Make the later use's submission wait on a fence value signalled by, or
+  after, the earlier use's submission.
 - `VU-rojo-queue-0009` A submission that signals a fence whose last signal was submitted on another
   queue is ordered after that signal. It is ordered as `VU-rojo-queue-0005` orders two uses, with
-  one difference: the value it waits on, or the CPU has observed, is that fence's own value from
-  the earlier submission, or a value that a later submission on the earlier submission's queue
+  one difference: the value it waits on, or the CPU has observed, is that fence's own value from the
+  earlier submission, or a value that a later submission on the earlier submission's queue
   signalled. Another fence that the earlier submission itself signalled does not count: a
-  submission's signals are not ordered among themselves. Checked by the validation tracker.
+  submission's signals are not ordered among themselves. Checked by the validation tracker. *Fix:*
+  Make this submission wait on the fence's last signal from the other queue before signalling it
+  again.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

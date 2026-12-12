@@ -9,6 +9,7 @@
 #include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -49,9 +50,12 @@ namespace {
         {
             rgba[texel].fill(texels[texel]);
         }
-        return *device.createTexture(
-            TextureDesc{ .format = Format::RGBA16Float, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "test.quad" },
-            std::array{ TextureData{ std::as_bytes(std::span{ rgba }), 2 * sizeof(rgba[0]), 0 } }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "test.quad" },
+                std::array{ TextureData{ std::as_bytes(std::span{ rgba }), 2 * sizeof(rgba[0]), 0 } }
+            ),
+            "quad texture"
         );
     }
 } // namespace
@@ -357,13 +361,15 @@ TEST_CASE("a view slot rewritten by writeView is read as the new view by later w
     const Texture a = quadTexture(kit.device, { kHalfFour, kHalfFour, kHalfFour, kHalfFour });
     const Texture b = quadTexture(kit.device, { kHalfSeven, kHalfSeven, kHalfSeven, kHalfSeven });
     // Reserve a 1-view range first and keep it so the 2-view range under test starts at a nonzero base.
-    const IndexRange offset = *kit.device.reserveViews(1);
-    const IndexRange range = *kit.device.reserveViews(2);
+    const IndexRange offset = test::requireCreated(kit.device.reserveViews(1), "view offset range");
+    const IndexRange range = test::requireCreated(kit.device.reserveViews(2), "view range");
     REQUIRE(range.base > 0);
 
     const std::vector<std::byte> blob = test::shaderLibraryFile("AbiNonUniform");
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "AbiNonUniform");
-    const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "textureMain" }, .label = "test.compute" });
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "AbiNonUniform"), "AbiNonUniform library");
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "textureMain" }, .label = "test.compute" }), "compute pipeline"
+    );
     std::array<Float4, kThreads> untouched;
     untouched.fill(Float4{ -1, -1, -1, -1 });
 
@@ -408,11 +414,11 @@ TEST_CASE("a sampler slot rewritten by writeSampler is read as the new sampler b
     constexpr uint16_t kHalfTwo = 0x4000;
     constexpr uint16_t kHalfSix = 0x4600;
     const Texture texture = quadTexture(kit.device, { kHalfTwo, kHalfTwo, kHalfTwo, kHalfSix });
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{});
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{}), "texture view");
 
     // Reserve a 1-sampler range first and keep it so the 2-sampler range under test starts at a nonzero base.
-    const IndexRange offset = *kit.device.reserveSamplers(1);
-    const IndexRange range = *kit.device.reserveSamplers(2);
+    const IndexRange offset = test::requireCreated(kit.device.reserveSamplers(1), "sampler offset range");
+    const IndexRange range = test::requireCreated(kit.device.reserveSamplers(2), "sampler range");
     REQUIRE(range.base > 0);
 
     const SamplerDesc nearest{
@@ -423,8 +429,10 @@ TEST_CASE("a sampler slot rewritten by writeSampler is read as the new sampler b
     };
 
     const std::vector<std::byte> blob = test::shaderLibraryFile("AbiNonUniform");
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "AbiNonUniform");
-    const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "samplerMain" }, .label = "test.compute" });
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "AbiNonUniform"), "AbiNonUniform library");
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "samplerMain" }, .label = "test.compute" }), "compute pipeline"
+    );
     std::array<Float4, kThreads> untouched;
     untouched.fill(Float4{ -1, -1, -1, -1 });
 

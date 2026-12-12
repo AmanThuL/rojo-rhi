@@ -1,7 +1,7 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
@@ -292,7 +292,7 @@ undefined contents. Presentation is serialized with submission on the queue.
 - `VU-rojo-present-0018` The last texture barrier on the image in work submitted to this queue
   before the call has `newLayout` `Layout::Present`. Checked by the validation tracker.
 - `VU-rojo-present-0019` No command list submitted after the call references the image. Checked by
-  the validation tracker.
+  the validation tracker. *Fix:* Submit each list that uses the image before presenting it.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

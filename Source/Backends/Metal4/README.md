@@ -20,7 +20,7 @@ and so does every retire hook and destructor that holds Metal references.
 
 - The device's header includes every other header of the backend, and none includes it.
 - Each entry calls the core's check first, and no `ROJORHI_VU` lives here.
-- Release recording takes no lock but the frame arena's page claim.
+- With native validation off, Release recording takes no lock but the frame arena's page claim.
 - `NativeHandles` and `CommitTiming` are test and timing seams, not for a consumer.
 
 ## What is not here

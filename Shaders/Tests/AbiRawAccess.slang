@@ -1,7 +1,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file AbiRawAccess.slang
 /// @brief Compile-only kernel whose DXIL shows the raw accesses of the module: a flat root of which two fields are
-/// read, one 16-byte load and one 16-byte store, checked by Tools/check_dxil.py.
+/// read, one 16-byte load and one 16-byte store, checked in the project's Windows build.
 //----------------------------------------------------------------------------------------------------------------------
 
 import RojoRHI;

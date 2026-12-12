@@ -1,7 +1,7 @@
 # 02. Device
 
 **Status**: Accepted
-**API version**: 1.3.0
+**API version**: 1.3.1
 
 The `Device` owns every resource, queue and frame slot RojoRHI creates. This chapter specifies its
 creation and teardown, the capabilities it reports, the frame calls that pace the CPU against the
@@ -259,7 +259,8 @@ see `Queue::present` in [presentation](11-presentation.md). Thread class: frame.
 - `VU-rojo-device-0006` Every submission of the open frame to a compute or copy queue is ordered
   before the frame's graphics-queue signal by a caller fence: the graphics-queue submissions of the
   same frame, together, wait, directly or through other fences, on fence values signalled by or
-  after each of them. Checked by the validation tracker.
+  after each of them. Checked by the validation tracker. *Fix:* Before `endFrame`, make the frame's
+  graphics-queue submissions wait on a fence that this compute or copy submission signals.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

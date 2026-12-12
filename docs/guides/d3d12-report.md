@@ -10,7 +10,7 @@ installed GPU's family and driver version, and nothing else about the machine: n
 user name or path.
 
 A photographed report is an informal check that finds defects. It is not the conformance run that
-the project records for a GPU, and a photograph changes no status line.
+the project records for a GPU, and a photograph changes no line of the README's platform table.
 
 ## The machine
 
@@ -112,9 +112,3 @@ Each entry's full Catch2 output stays in `build/d3d12-report/`, as `<mode>-<entr
 XML report and the process's other output beside it. `report.txt` holds the screen and
 `results.json` what it was rendered from. Those files carry paths, so keep them on the machine; the
 screen is what to send.
-
-## The GPU workload measurement
-
-A second, optional step measures one GPU workload on the same machine. It needs the benchmark
-harness, which a release tree doesn't carry, so it is not part of this command and isn't available
-yet.

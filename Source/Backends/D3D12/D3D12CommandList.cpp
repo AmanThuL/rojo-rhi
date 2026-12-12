@@ -86,7 +86,8 @@ namespace rojoRHI {
     {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;
-        // Only a list with no page, or a full one, takes the arena's lock to claim a page.
+        // Only a list with no page, or with too little room left for the aligned request, takes the arena's
+        // lock to claim a page; a first bump that fits the list's kept page adopts it with no arena lock.
         const core::ArenaAllocation place = core::allocateFrameData(*list.device, list, bytes, alignment, d3d12::createArenaPage, list.device);
         d3d12::copySmall(place.memory, bytes.data(), bytes.size());
         d3d12::LastUpload& last = impl.state.upload;

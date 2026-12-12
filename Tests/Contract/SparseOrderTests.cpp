@@ -99,7 +99,7 @@ TEST_CASE("a sparse buffer copied to on Compute is remapped on Graphics after a 
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ bufferTile(set) });
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -122,7 +122,7 @@ TEST_CASE("a sparse buffer remapped on Graphics is copied to on Compute after a 
     submitTo(kit.device, compute, QueueType::Compute, mapped, copied);
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -144,7 +144,7 @@ TEST_CASE("a sparse buffer copied to on Compute is remapped on Graphics after th
     // The frame still joins the compute work into its graphics work.
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -167,7 +167,7 @@ TEST_CASE("a copy on Compute to other tiles of a texture than Graphics remaps af
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ other });
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -190,7 +190,7 @@ TEST_CASE("a copy on Compute to other tiles of a texture than Graphics remapped 
     submitTo(kit.device, compute, QueueType::Compute, {}, copied);
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -219,7 +219,7 @@ TEST_CASE("a copy on Compute to the mip tail of one layer needs no fence against
     submitTo(kit.device, compute, QueueType::Compute, {}, copied);
     submitTo(kit.device, kit.list, QueueType::Graphics, copied);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -237,7 +237,7 @@ TEST_CASE("a sparse buffer remapped and copied to on one queue is ordered by que
     submitTo(kit.device, kit.list, QueueType::Graphics);
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ TileMapping{ .buffer = set.buffer, .bufferSize = 65536, .unmap = true } });
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -254,7 +254,7 @@ TEST_CASE("a newly mapped texture tile discarded from Undefined is copied to", "
     kit.list.copyBufferToTexture(source, { .rowPitch = set.shape.width * 4 }, set.texture, tileRegion(set, 0));
     submitTo(kit.device, kit.list, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -271,7 +271,7 @@ TEST_CASE("a newly mapped buffer tile is copied to after a global barrier", "[co
     kit.list.copyBuffer(source, 0, set.buffer, 0, kBytes);
     submitTo(kit.device, kit.list, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -295,7 +295,7 @@ TEST_CASE("a copy to an old tile of a subresource whose other tile was newly map
     graphics.copyBufferToTexture(source, { .rowPitch = set.shape.width * 4 }, set.texture, tileRegion(set, 0));
     submitTo(kit.device, graphics, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -316,7 +316,7 @@ TEST_CASE("an unmapped tile leaves no first use to order", "[contract]")
     test::transition(graphics, set.texture, Layout::General, Layout::CopySrc);
     submitTo(kit.device, graphics, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -336,7 +336,7 @@ TEST_CASE("a mapping on Compute is first used on Graphics after a fence and a gl
     kit.list.copyBuffer(source, 0, set.buffer, 0, kBytes);
     submitTo(kit.device, kit.list, QueueType::Graphics, mapped);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -354,6 +354,6 @@ TEST_CASE("bytes of a buffer tile mapped and then unmapped are copied to with no
     kit.list.copyBuffer(source, 0, set.buffer, 0, kBytes);
     submitTo(kit.device, kit.list, QueueType::Graphics);
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

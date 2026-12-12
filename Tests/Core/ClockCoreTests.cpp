@@ -100,7 +100,7 @@ TEST_CASE("a queue's running clock joins the clock of the value it waits on, and
     CHECK(tracker.hostClock()[0] == graphics);
     kit.joinQueues();
     kit.device.endFrame();
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }
 
@@ -207,6 +207,6 @@ TEST_CASE("a fence signalled every frame keeps about framesInFlight values", "[c
     const std::optional<size_t> kept = tracker.fenceValueCount(fence);
     REQUIRE(kept.has_value());
     CHECK(*kept <= 4);
-    destroyDevice(kit.device);
+    kit.destroyDevice();
 #endif
 }

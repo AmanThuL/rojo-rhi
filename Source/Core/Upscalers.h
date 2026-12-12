@@ -24,7 +24,8 @@ namespace rojoRHI::core {
     // The checked `Device::minInputContent`: the upscaler is live; returns its record's value.
     Extent2D minInputContent(DeviceCore& core, Upscaler upscaler);
 
-    // Forms a scope named `params.label`, or `rojorhi.upscale.unnamed`. Release checks nothing and takes no lock.
+    // Forms a scope named `params.label`, or `rojorhi.upscale.unnamed`. Release checks nothing, and locks only where
+    // copying the label claims a frame-arena page.
     void upscale(CommandListCore& list, Upscaler upscaler, const UpscaleParams& params);
 
     // VU-rojo-upscale-0017: while an XeSS upscaler lives in the process, `call`, which reaches XeSS, runs on the thread that

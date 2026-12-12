@@ -157,7 +157,8 @@ namespace rojoRHI {
                     .layers = layers,
                     .reserved = {},
                 };
-                // The parameters live in the list's arena page, which only a claim locks; they count as no frame data upload.
+                // The parameters live in the list's arena page, which in Release only a claim locks; they count as no
+                // frame data upload.
                 const core::ArenaAllocation place = core::bumpArenaPage(device, list, kClearParamsBytes, kClearParamsAlignment, device.arenaSource(), &device);
                 std::memcpy(place.memory, &params, sizeof(params));
                 metal4::bindKernel(list, impl.state, impl.encoders, pipeline);
@@ -177,7 +178,7 @@ namespace rojoRHI {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;
         core::clearTexture(list, texture, range, value);
-        // A record's payload is fixed from creation to retirement, so it is read with one load and no lock.
+        // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup.
         const auto* native = static_cast<const MTL::Texture*>(list.device->pool<Texture>().native(texture));
         const Subresources subresources = resolve(native, range);
         // A render target or depth-stencil texture clears by load actions; a Compute list clears only textures made for

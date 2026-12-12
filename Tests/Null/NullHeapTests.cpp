@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Core/Memory.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -13,7 +14,7 @@ using namespace rojoRHI;
 
 TEST_CASE("the Null device places a buffer at 256 bytes and rounds its size up to 256", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const PlacementRequirements small = device.placementRequirements(BufferDesc{ .size = 1 });
     CHECK(small.size == 256);
     CHECK(small.alignment == 256);
@@ -24,7 +25,7 @@ TEST_CASE("the Null device places a buffer at 256 bytes and rounds its size up t
 
 TEST_CASE("the Null device's placement requirements do not depend on the memory class", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const PlacementRequirements gpu = device.placementRequirements(BufferDesc{ .size = 300, .memory = Memory::Gpu });
     const PlacementRequirements upload = device.placementRequirements(BufferDesc{ .size = 300, .memory = Memory::Upload });
     CHECK(gpu.size == upload.size);
@@ -34,8 +35,8 @@ TEST_CASE("the Null device's placement requirements do not depend on the memory 
 
 TEST_CASE("the Null device's heap is exactly the size requested", "[null]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Heap heap = *device.createHeap({ .size = 1000 });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1000 }), "heap");
     CHECK(core::checkedHeap(core::coreOf(device), heap).size == 1000);
     destroyDevice(device);
 }

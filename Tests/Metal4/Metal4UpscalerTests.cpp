@@ -269,7 +269,7 @@ TEST_CASE("an upscale sends its debug group, a carrier encoder with the fence up
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, other).fence);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == (metal4::kComputeStages | metal4::kRenderStages));
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
@@ -293,7 +293,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         kit.kit.list.copyBuffer(b, 0, a, 0, 256);
         CHECK(countsOf(kit.kit.list).nativeRecordCalls == second.nativeRecordCalls + 1 + 1 + 1);
         submitAndWait(kit);
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
     SECTION("a kernel fill")
     {
@@ -311,7 +311,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + baseline + 1);
         CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kRenderStages);
         submitAndWait(kit);
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
     SECTION("a list that ends right after")
     {
@@ -329,7 +329,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
     SECTION("a list whose encoders took both waits")
     {
@@ -350,7 +350,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
     SECTION("a list that ends with a barrier pending")
     {
@@ -367,7 +367,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
-        destroyDevice(kit.kit.device);
+        kit.kit.destroyDevice();
     }
 }
 
@@ -398,7 +398,7 @@ TEST_CASE("the first compute and the first render encoder after an upscale each 
     CHECK(barriersOf(kit.kit.list).owedFenceStages == 0);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE("a render pass after an upscale waits on its fence on the render encoder, once", "[metal4]")
@@ -422,7 +422,7 @@ TEST_CASE("a render pass after an upscale waits on its fence on the render encod
     CHECK(first == second);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kComputeStages);
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE(
@@ -445,7 +445,7 @@ TEST_CASE(
     CHECK(barriersOf(kit.kit.list).pendingSource == (MTL::StageFragment | MTL::StageBlit | MTL::StageDispatch));
     CHECK(barriersOf(kit.kit.list).openDestination == 0);
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE("a null reactive binds the cleared mask, a given one binds itself", "[metal4]")
@@ -477,7 +477,7 @@ TEST_CASE("a null reactive binds the cleared mask, a given one binds itself", "[
     CHECK(state.scaler->motionVectorScaleY() == -2.0f);
     CHECK(state.scaler->preExposure() == 2.0f);
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }
 
 TEST_CASE("a destroyed upscaler releases its objects when its frame slot retires", "[metal4]")
@@ -537,5 +537,5 @@ TEST_CASE("a content extent below the scaler's range is raised to the smallest i
     CHECK(state.scaler->inputContentHeight() == smallest);
     // MetalFX accepts both under the validation layer.
     submitAndWait(kit);
-    destroyDevice(kit.kit.device);
+    kit.kit.destroyDevice();
 }

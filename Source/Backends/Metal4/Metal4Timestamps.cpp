@@ -97,8 +97,8 @@ namespace rojoRHI::metal4 {
             // Metal limits the counter heaps per process or on the system. The refusal holds until the slot's reuse, so a
             // frame asks Metal at most once per heap; the scopes that need this heap go untimed.
             state.refused[number].store(true, std::memory_order_relaxed);
-            // Recording takes no lock and the message sink does, so only the device's first refusal is noted here
-            // and `reportRefusal`, called by `Device::beginFrame`, warns.
+            // Recording takes no lock outside a page claim and the message sink does, so only the device's first
+            // refusal is noted here and `reportRefusal`, called by `Device::beginFrame`, warns.
             uint32_t none = kNone;
             if (m_refusal.compare_exchange_strong(none, kRecording, std::memory_order_relaxed))
             {

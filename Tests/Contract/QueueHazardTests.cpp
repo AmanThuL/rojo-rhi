@@ -52,7 +52,7 @@ namespace {
     {
         kit.joinQueues();
         kit.device.endFrame();
-        destroyDevice(kit.device);
+        kit.destroyDevice();
     }
 } // namespace
 

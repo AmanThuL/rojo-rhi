@@ -6,17 +6,61 @@
 #include "Support/PassKit.h"
 
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 
 #include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
 #include <vector>
 
 namespace rojoRHI::test {
-    PassKit::PassKit(QueueType listType, bool validation, bool scopeTimings, bool debugMarkers)
+    namespace {
+        struct LiveKitEntry
+        {
+            uint64_t id = 0;
+            std::source_location made;
+            std::string testName;
+        };
+
+        struct LiveKitRegistry
+        {
+            std::mutex mutex;
+            uint64_t nextId = 0;
+            std::vector<LiveKitEntry> entries;
+        };
+
+        LiveKitRegistry& liveKitRegistry()
+        {
+            static LiveKitRegistry registry;
+            return registry;
+        }
+
+        std::vector<LiveKitEntry> snapshotLiveKitDevices()
+        {
+            LiveKitRegistry& registry = liveKitRegistry();
+            std::scoped_lock lock(registry.mutex);
+            return registry.entries;
+        }
+    } // namespace
+
+    PassKit::PassKit(QueueType listType, bool validation, bool scopeTimings, bool debugMarkers, std::source_location made)
         : type(listType), m_validation(validation), m_moveTargets(!validation && layoutsAreNative())
     {
-        device = *createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers, .pipelineCacheData = false });
+        const Result<Device> created =
+            createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers, .pipelineCacheData = false });
+        device = requireCreated(created, "device");
+        const std::string testName = Catch::getResultCapture().getCurrentTestName();
+        {
+            LiveKitRegistry& registry = liveKitRegistry();
+            std::scoped_lock lock(registry.mutex);
+            m_id = ++registry.nextId;
+            registry.entries.push_back(LiveKitEntry{ .id = m_id, .made = made, .testName = testName });
+        }
         device.beginFrame();
         acquireList();
     }
@@ -32,14 +76,14 @@ namespace rojoRHI::test {
         if (library.bits == 0)
         {
             const std::vector<std::byte> blob = standardLibrary();
-            library = *device.loadShaderLibrary(blob, "kit.library");
+            library = requireCreated(device.loadShaderLibrary(blob, "kit.library"), "shader library");
         }
         return library;
     }
 
     Texture PassKit::target(Format format, uint32_t samples, uint32_t mips, uint32_t layers)
     {
-        const Texture texture = *device.createTexture(
+        const Result<Texture> created = device.createTexture(
             TextureDesc{ .type = layers > 1 ? TextureType::Tex2DArray : TextureType::Tex2D,
                          .format = format,
                          .extent = { kSize, kSize, 1 },
@@ -49,6 +93,7 @@ namespace rojoRHI::test {
                          .usage = TextureUsage::RenderTarget,
                          .label = "kit.target" }
         );
+        const Texture texture = requireCreated(created, "color target");
         if (m_moveTargets && type == QueueType::Graphics)
         {
             // A new texture is Undefined (chapter 09). The cases that only begin and end passes record no barrier, which
@@ -60,9 +105,10 @@ namespace rojoRHI::test {
 
     Texture PassKit::depthTarget(Format format, uint32_t samples)
     {
-        const Texture texture = *device.createTexture(
+        const Result<Texture> created = device.createTexture(
             TextureDesc{ .format = format, .extent = { kSize, kSize, 1 }, .samples = samples, .usage = TextureUsage::DepthStencil, .label = "kit.depth" }
         );
+        const Texture texture = requireCreated(created, "depth target");
         if (m_moveTargets && type == QueueType::Graphics)
         {
             transition(list, texture, Layout::Undefined, Layout::DepthStencilWrite);
@@ -88,7 +134,7 @@ namespace rojoRHI::test {
             desc.vertex = { loaded, "vsMain" };
         }
         desc.raster.depthBias = depthBias;
-        return *device.createPipeline(desc);
+        return requireCreated(device.createPipeline(desc), "graphics pipeline");
     }
 
     Pipeline PassKit::graphicsWith(std::span<const ColorTarget> targets, Format depth, const DepthStencilState& depthStencil, uint32_t samples)
@@ -97,13 +143,13 @@ namespace rojoRHI::test {
         GraphicsPipelineDesc desc{
             .vertex = { loaded, "vsMain" }, .depthStencil = depthStencil, .colors = targets, .depthFormat = depth, .samples = samples, .label = "kit.pipeline"
         };
-        return *device.createPipeline(desc);
+        return requireCreated(device.createPipeline(desc), "graphics pipeline");
     }
 
     Pipeline PassKit::compute()
     {
         const ShaderLibrary loaded = ensureLibrary();
-        return *device.createPipeline(ComputePipelineDesc{ .compute = { loaded, "csMain" }, .label = "kit.compute" });
+        return requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { loaded, "csMain" }, .label = "kit.compute" }), "compute pipeline");
     }
 
     void PassKit::beginSimplePass()
@@ -143,17 +189,17 @@ namespace rojoRHI::test {
 
     Buffer PassKit::buffer(BufferUsage usage, uint64_t size, Memory memory)
     {
-        return *device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" });
+        return requireCreated(device.createBuffer(BufferDesc{ .size = size, .memory = memory, .usage = usage, .label = "kit.buffer" }), "buffer");
     }
 
     Buffer PassKit::initializedBuffer(BufferUsage usage, std::span<const std::byte> initial)
     {
-        return *device.createBuffer(BufferDesc{ .size = initial.size(), .usage = usage, .label = "kit.buffer" }, initial);
+        return requireCreated(device.createBuffer(BufferDesc{ .size = initial.size(), .usage = usage, .label = "kit.buffer" }, initial), "initialized buffer");
     }
 
     Texture PassKit::texture(Format format, TextureUsage usage, uint32_t mips, uint32_t layers)
     {
-        return *device.createTexture(
+        const Result<Texture> created = device.createTexture(
             TextureDesc{ .type = layers > 1 ? TextureType::Tex2DArray : TextureType::Tex2D,
                          .format = format,
                          .extent = { kSize, kSize, 1 },
@@ -162,6 +208,7 @@ namespace rojoRHI::test {
                          .usage = usage,
                          .label = "kit.texture" }
         );
+        return requireCreated(created, "texture");
     }
 
     void PassKit::readyToDraw(bool mesh)
@@ -177,7 +224,7 @@ namespace rojoRHI::test {
     {
         if (m_join.bits == 0)
         {
-            m_join = *device.createFence(0, "kit.join");
+            m_join = requireCreated(device.createFence(0, "kit.join"), "join fence");
         }
         for (const QueueType other : { QueueType::Compute, QueueType::Copy })
         {
@@ -200,7 +247,72 @@ namespace rojoRHI::test {
             joinQueues();
         }
         device.endFrame();
-        destroyDevice(device);
+        destroyDevice();
+    }
+
+    void PassKit::destroyDevice()
+    {
+        rojoRHI::destroyDevice(device);
+        LiveKitRegistry& registry = liveKitRegistry();
+        std::scoped_lock lock(registry.mutex);
+        std::erase_if(registry.entries, [this](const LiveKitEntry& entry) { return entry.id == m_id; });
+    }
+
+    std::size_t liveKitDevices()
+    {
+        LiveKitRegistry& registry = liveKitRegistry();
+        std::scoped_lock lock(registry.mutex);
+        return registry.entries.size();
+    }
+
+    void abortOnLiveKitDevices()
+    {
+        const std::vector<LiveKitEntry> live = snapshotLiveKitDevices();
+        if (live.empty())
+        {
+            return;
+        }
+        // A new kit opens a frame, so calling destroyDevice() without ending it breaks VU-rojo-device-0002.
+        for (const LiveKitEntry& entry : live)
+        {
+            std::fprintf(
+                stderr,
+                "rojorhi.test.live-kit-device: %s ended with the device of the kit made at %s:%lu alive; "
+                "finish the kit, or end its frame and call its destroyDevice()\n",
+                entry.testName.c_str(),
+                entry.made.file_name(),
+                static_cast<unsigned long>(entry.made.line())
+            );
+        }
+        std::fflush(stderr);
+        std::abort();
+    }
+
+    void reportLiveKitDevices()
+    {
+        const std::vector<LiveKitEntry> live = snapshotLiveKitDevices();
+        if (live.empty())
+        {
+            return;
+        }
+        for (const LiveKitEntry& entry : live)
+        {
+            std::fprintf(
+                stderr,
+                "rojorhi.test.live-kit-device: %s failed with the device of the kit made at %s:%lu still alive\n",
+                entry.testName.c_str(),
+                entry.made.file_name(),
+                static_cast<unsigned long>(entry.made.line())
+            );
+        }
+        std::fflush(stderr);
+    }
+
+    void forgetLiveKitDevices()
+    {
+        LiveKitRegistry& registry = liveKitRegistry();
+        std::scoped_lock lock(registry.mutex);
+        registry.entries.clear();
     }
 
     uint32_t smallestMultisampledCount(Device device, Format format, uint32_t compatibleCounts, bool requireResolve)
@@ -219,10 +331,9 @@ namespace rojoRHI::test {
 #ifdef NDEBUG
         SKIP("death tests need a Debug build");
 #endif
-        const Result<Device> device = createDevice({ .pipelineCacheData = false });
-        REQUIRE(device.has_value());
-        const uint32_t samples = smallestMultisampledCount(*device, format, compatibleCounts, requireResolve);
-        destroyDevice(*device);
+        const Device device = requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const uint32_t samples = smallestMultisampledCount(device, format, compatibleCounts, requireResolve);
+        destroyDevice(device);
         if (samples == 0)
         {
             SKIP("the device reports no compatible multisampled count" << (requireResolve ? " with resolve support" : "") << " for " << formatNames);

@@ -12,8 +12,14 @@ struct Mat4
 
 struct SceneRoot
 {
-    Mat4 viewProj;
-    Mat4 previousViewProj;
+    float4 viewProj0;
+    float4 viewProj1;
+    float4 viewProj2;
+    float4 viewProj3;
+    float4 previousViewProj0;
+    float4 previousViewProj1;
+    float4 previousViewProj2;
+    float4 previousViewProj3;
     float2 jitter;
     float time;
     float previousTime;
@@ -26,6 +32,8 @@ struct PresentRoot
 {
     uint image;
     uint sampler;
+    uint pad0;
+    uint pad1;
 };
 
 struct SceneVaryings
@@ -89,9 +97,11 @@ SceneVaryings sceneVertex(rojoRHI::VertexIds ids)
     float2 c = kCorners[vertex % 6];
     float3 local = 0.5 * (n + c.x * u + c.y * v);
 
+    Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
+    Mat4 previousViewProj = { root.previousViewProj0, root.previousViewProj1, root.previousViewProj2, root.previousViewProj3 };
     SceneVaryings output;
-    output.current = transform(root.viewProj, float4(place(instance, phase, local, root.time), 1.0));
-    output.previous = transform(root.previousViewProj, float4(place(instance, phase, local, root.previousTime), 1.0));
+    output.current = transform(viewProj, float4(place(instance, phase, local, root.time), 1.0));
+    output.previous = transform(previousViewProj, float4(place(instance, phase, local, root.previousTime), 1.0));
     // Only the rasterized position is jittered: scaled by w, the offset survives the divide, and `current` and
     // `previous` stay unjittered for the motion vector.
     output.position = output.current + float4(root.jitter * output.current.w, 0.0, 0.0);

@@ -1,0 +1,45 @@
+name: Small fix
+description: Offer a few-line change as a diff against a release tag.
+labels: ["small-fix"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pull requests are not accepted here, because this repository carries release snapshots. A small fix (a few lines: a wrong check, a typo in the reference, a build fix) is offered as a diff in this form instead. If it is accepted, it is applied in the development repository, reviewed and tested like any change, and ships in a later release; this issue is then closed naming that version. Otherwise it is answered with the reason and closed.
+        For a security vulnerability, use the Security tab instead.
+  - type: input
+    id: version
+    attributes:
+      label: Release tag
+      description: The release tag the diff is against.
+      placeholder: v1.3.1
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What it fixes and how you checked it
+    validations:
+      required: true
+  - type: textarea
+    id: diff
+    attributes:
+      label: The diff
+      description: The output of `git diff` in a checkout of the release tag.
+      render: diff
+    validations:
+      required: true
+  - type: checkboxes
+    id: license
+    attributes:
+      label: License
+      options:
+        - label: I wrote this change and offer it under the Apache License, Version 2.0, the license of this repository
+          required: true
+  - type: checkboxes
+    id: credit
+    attributes:
+      label: Credit
+      options:
+        - label: Credit me by my GitHub handle in the release's CHANGELOG entry
+          required: false
