@@ -1,7 +1,5 @@
 # Building RojoRHI with CMake
 
-**Status**: Implemented
-
 RojoRHI has a CMake build for a consumer that adds the library to its own CMake project from a
 release tree. A consumer links one target, the static library `RojoRHI`, through its alias
 `RojoRHI::RojoRHI`, built for one backend per build, as the xmake build does; the Metal 4 backend
@@ -222,7 +220,8 @@ cannot read link-time-optimized objects configures with `-DROJORHI_LTO=OFF`.
 - **The ImGui adapter**, `RojoRHIImGui`. It needs an ImGui target and the Slang shader rule, and
   it has no CMake target yet.
 - **The examples and the shader libraries.** The xmake rules compile and package shaders;
-  `Tools/package_shaders.py` packages them for `null`, `vulkan` and `d3d12` without xmake.
+  `Tools/package_shaders.py` packages them for `null`, `vulkan`, `d3d12` and `metal4` (a macOS host with the Metal toolchain) without
+  xmake, given a Slang compiler: copy the Starter's `cmake/Slang.cmake`, which fetches and checks the `xmake/setup.lua` pin, or name your own.
 
 ## The consumer project
 

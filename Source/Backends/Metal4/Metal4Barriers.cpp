@@ -350,7 +350,7 @@ namespace rojoRHI {
     ) noexcept
     {
         // The entry is inlined into each caller under link-time optimization, which its size alone would not get it,
-        // so a batch the open encoder holds back costs no call: about 1.5 ns less CPU per barrier on C6 at K = 10,000 on an M3
+        // so a batch the open encoder holds back costs no call: about 1.5 ns less CPU per barrier at 10,000 barriers a list on an M3
         // Max (paired diagnostic). The attribute is clang's, which holds because the Metal 4 backend builds only with clang.
         // The common batch, one global barrier that repeats the list's last such batch, reuses its lowering; any other takes
         // the general path, which lowers it.

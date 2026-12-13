@@ -1,7 +1,5 @@
 # The D3D12 report: one screen from another GPU
 
-**Status**: Accepted
-
 `Tools/d3d12_report.py` runs RojoRHI's D3D12 tests on a Windows machine's GPU from a release tree
 and prints one screen of results, sized to fit a single photograph. It is for a machine that can
 download the release but cannot send anything back, so its results reach the maintainers as a
@@ -16,8 +14,8 @@ the project records for a GPU, and a photograph changes no line of the README's 
 
 - Windows 11 x64, build 22000 or later.
 - A GPU at feature level 12_2 with shader model 6.6, resource binding tier 3 and enhanced
-  barriers: `createDevice` refuses one below that floor and names what is missing (chapter 01 of
-  the [API reference](../spec/00-conventions.md)). Install the GPU vendor's current driver.
+  barriers: `createDevice` refuses one below that floor and names what is missing ([chapter 02](../spec/02-device.md)
+  of the API reference). Install the GPU vendor's current driver.
 - Visual Studio 2026 with the C++ desktop workload, [xmake](https://xmake.io), Python 3 and Git on
   `PATH`: `xmake setup` fetches Dear ImGui with Git.
 - The Windows optional feature Graphics Tools, which the debug layer and GPU-based validation

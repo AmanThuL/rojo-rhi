@@ -25,19 +25,15 @@ if(ROJORHI_BACKEND STREQUAL "metal4" AND NOT ROJORHI_METAL_CPP_DIR
 endif()
 add_subdirectory("${ROJORHI_DIR}" rojorhi EXCLUDE_FROM_ALL)
 
-# The shader compiler. `xmake setup -P .` in RojoRHI/ fetches Slang, with the DXC that a d3d12 library needs beside it;
-# name another slangc with -DSTARTER_SLANGC=<path>.
-if(CMAKE_HOST_WIN32)
-    set(starter_slangc_default "${ROJORHI_DIR}/ThirdParty/slang/bin/slangc.exe")
-else()
-    set(starter_slangc_default "${ROJORHI_DIR}/ThirdParty/slang/bin/slangc")
-endif()
-set(STARTER_SLANGC "${starter_slangc_default}"
-    CACHE FILEPATH "The Slang compiler that packages Shaders/Starter.slang")
-if(NOT EXISTS "${STARTER_SLANGC}")
-    message(FATAL_ERROR "STARTER_SLANGC, '${STARTER_SLANGC}', does not exist: run `xmake setup -P .` in RojoRHI/ or "
-                        "pass -DSTARTER_SLANGC=<path to slangc>.")
-endif()
+# The shader compiler, which cmake/Slang.cmake resolves in this order: the -DSTARTER_SLANGC you name; else the one
+# `xmake setup -P .` placed in RojoRHI/ThirdParty/slang; else, with STARTER_FETCH_SLANG on (the default), the Slang that
+# RojoRHI/xmake/setup.lua pins, downloaded and checked into the build directory, with the DXC that a d3d12 library
+# needs beside it on Windows; else the configure fails. Nothing resolved is written to the cache, so a later configure
+# resolves again.
+set(STARTER_SLANGC "" CACHE FILEPATH "The Slang compiler that packages Shaders/Starter.slang; empty to resolve one")
+option(STARTER_FETCH_SLANG "Fetch the pinned Slang when no compiler is named or set up" ON)
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/Slang.cmake")
+starter_slang_resolve(starter_slangc)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # The backend's shader library, and the header that holds it as rojoRHI::embedded::kStarterLibrary: the same bytes and
@@ -59,13 +55,13 @@ add_custom_command(
     BYPRODUCTS "${starter_header}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${starter_shader_dir}" "${starter_header_dir}"
     COMMAND "${Python3_EXECUTABLE}" "${ROJORHI_DIR}/Tools/package_shaders.py"
-            --slangc "${STARTER_SLANGC}" --module-dir "${ROJORHI_DIR}/Shaders/RojoRHI"
+            --slangc "${starter_slangc}" --module-dir "${ROJORHI_DIR}/Shaders/RojoRHI"
             --target ${ROJORHI_BACKEND} --out "${starter_shader_dir}" "${CMAKE_CURRENT_LIST_DIR}/Shaders/Starter.slang"
     COMMAND "${Python3_EXECUTABLE}" "${ROJORHI_DIR}/Tools/embed_library.py"
             --out "${starter_header}" --format ${ROJORHI_BACKEND} --library "Starter=${starter_library}"
     COMMAND "${CMAKE_COMMAND}" -E touch "${starter_stamp}"
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/Shaders/Starter.slang" "${ROJORHI_DIR}/Shaders/RojoRHI/RojoRHI.slang"
-            "${STARTER_SLANGC}" "${ROJORHI_DIR}/Tools/package_shaders.py" "${ROJORHI_DIR}/Tools/shader_library.py"
+            "${starter_slangc}" "${ROJORHI_DIR}/Tools/package_shaders.py" "${ROJORHI_DIR}/Tools/shader_library.py"
             "${ROJORHI_DIR}/Tools/metal_readonly_buffers.py" "${ROJORHI_DIR}/Tools/embed_library.py"
     COMMENT "Packaging Starter.slang for ${ROJORHI_BACKEND}"
     VERBATIM)

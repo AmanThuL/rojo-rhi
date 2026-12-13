@@ -65,11 +65,12 @@ void saxpy(uint3 thread : SV_DispatchThreadID)
 }
 ```
 
-[`Examples/`](Examples/README.md) holds the complete `01_HelloCompute` program and nine more: a
-triangle with no vertex layout, 256 textures picked by heap index, indirect culling via `drawId`,
+[`Examples/`](Examples/README.md) holds the complete `01_HelloCompute` program and eleven more:
+a triangle with no vertex layout, 256 textures picked by heap index, indirect culling via `drawId`,
 task and mesh shaders, async compute with timeline fences, temporal upscaling, two render targets
-aliased in one heap, a scene of 65,025 objects culled into one counted indirect draw, and that scene
-culled against a depth pyramid in two phases.
+aliased in one heap, a scene of 65,025 objects culled into one counted indirect draw, that scene
+culled against a depth pyramid in two phases, a sparse texture streamed by feedback, and the culled
+scene composed across the graphics and compute queues.
 
 ## Shader ABI and validation
 
@@ -150,6 +151,9 @@ Run `xmake test RojoRHITests/contract` to execute the contract suite. [The getti
 guide](docs/guides/getting-started.md) covers a clean clone through a running example and a project
 of your own.
 
+- **Starting a project.** [`Templates/Starter/`](Templates/Starter/README.md) is a small project to
+  copy out of this repository: one compute dispatch without a window, with build files for xmake and
+  for CMake.
 - **Windows (Visual Studio developer command prompt).** `xmake setup` fetches Slang, the Agility
   SDK, DXC, FidelityFX and the Vulkan headers. Configure with `--rojorhi_backend=d3d12` or
   `--rojorhi_backend=vulkan`, then run `xmake` and `xmake test RojoRHITests/contract`. The Vulkan
@@ -195,6 +199,10 @@ rasterization and GPU capture absent.
   conventions; [the shader ABI](docs/spec/05-shader-abi.md) and [the cost
   summary](docs/spec/A-cost-summary.md) are the chapters to read first.
 - [`Examples/`](Examples/README.md) holds small programs and a gallery of their frames.
+- `Skills/` holds three skills for a coding agent that uses the library: [starting a
+  project](Skills/rojorhi-start/SKILL.md), [writing a GPU-driven
+  draw](Skills/rojorhi-gpu-driven-draw/SKILL.md) and [debugging a failed valid-usage
+  rule](Skills/rojorhi-debug-a-rule/SKILL.md).
 - [`CHANGELOG.md`](CHANGELOG.md) records changes per release, with breaking changes marked.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) covers bug reports, hardware reports and small fixes, and
   [`SECURITY.md`](SECURITY.md) covers private vulnerability reports.

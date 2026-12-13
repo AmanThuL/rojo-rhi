@@ -358,8 +358,8 @@ namespace rojoRHI {
             const BufferDesc desc{ .size = size, .memory = Memory::Upload, .usage = BufferUsage::IndirectArgs, .label = kArenaLabel };
             core::BufferRecord record = core::prepareBuffer(core, desc, {}, {}, {});
             // Created inside the arena's claim, the only point where the core locks in Release recording; only a
-            // claim that makes a page reaches here. The page prefers the BAR type even on a small BAR
-            // (vulkan-backend.md, "Memory").
+            // claim that makes a page reaches here.
+            // The page prefers the BAR type even on a small BAR.
             Result<NativeBuffer> native = createNativeBuffer(impl, size, MemoryUse::ArenaPage, record.label, nullptr, 0);
             if (!native)
             {

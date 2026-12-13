@@ -8,7 +8,7 @@
 
 // Not part of RojoRHI's interface: no public header declares these, and nothing under Include/, Examples/ or Adapters/
 // may include this file. Only the backend's own cases and its test support reach it, so one device
-// runs the paths of another. The PC's RTX 3080 Ti keeps resizable BAR on, and its graphics family has queues to spare.
+// runs the paths of another. The test machine's RTX 3080 Ti keeps resizable BAR on, and its graphics family has queues to spare.
 
 namespace rojoRHI::vulkan {
     // While one is alive, a device created places `Upload` memory as on a device whose BAR window is small, in system

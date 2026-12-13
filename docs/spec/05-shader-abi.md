@@ -1,7 +1,7 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
@@ -25,7 +25,7 @@ cache.
 
 RojoRHI ships the Slang module `Shaders/RojoRHI/RojoRHI.slang`, which every shader imports with
 `import RojoRHI;`; its symbols live in namespace `rojoRHI`, and the module and directory names
-follow the file and directory conventions of naming. It is the only
+follow the project's naming conventions. It is the only
 place that knows how each target lowers the ABI. Only its functions dereference an `Addr`:
 shaders never use raw pointer syntax, because Slang emits invalid HLSL for pointer types without a
 diagnostic.

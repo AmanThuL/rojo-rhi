@@ -1,7 +1,5 @@
 # Getting Started
 
-**Status**: Accepted
-
 This guide takes a clean clone of RojoRHI to a passing test suite, a running example and a first
 program of your own that links the library. It assumes C++ and a terminal, and nothing about
 RojoRHI. The [README](../../README.md) gives the platform table and the short form of these
@@ -63,28 +61,11 @@ It fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC, Fide
 Vulkan headers on Windows; and Slang and the Vulkan headers on x86-64 Linux. On every host it also
 fetches Dear ImGui, which the ImGui adapter builds against.
 
-Then configure a Debug build for one backend. On macOS:
+Then configure a Debug build for one backend: `metal4` on macOS, `d3d12` or `vulkan` on Windows, or
+`null` on any of the platforms. On macOS, for example:
 
 ```
 xmake f -m debug -y --rojorhi_backend=metal4
-```
-
-On Windows:
-
-```
-xmake f -m debug -y --rojorhi_backend=d3d12
-```
-
-For Vulkan, on Windows:
-
-```
-xmake f -m debug -y --rojorhi_backend=vulkan
-```
-
-On any of the platforms, for the Null backend:
-
-```
-xmake f -m debug -y --rojorhi_backend=null
 ```
 
 xmake keeps an option a later `xmake f` leaves out, so name the backend in every configure.
@@ -133,17 +114,8 @@ xmake
 xmake run 02_Triangle
 ```
 
-On Windows, the configure for D3D12 is:
-
-```
-xmake f -m debug -y --rojorhi_backend=d3d12 --rojorhi_examples=y
-```
-
-or, for Vulkan:
-
-```
-xmake f -m debug -y --rojorhi_backend=vulkan --rojorhi_examples=y
-```
+On Windows, configure with `--rojorhi_backend=d3d12` or `--rojorhi_backend=vulkan` in place of
+`--rojorhi_backend=metal4`; the other two commands are the same.
 
 A window opens with one rotating triangle; closing it ends the program. On macOS the build may
 print a Slang warning, `writable resources in non-void vertex function`, for `Triangle.slang`, and
@@ -173,20 +145,31 @@ presents, and it shows the model the rest of the interface follows:
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.2, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.3, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.3.2
+git -C RojoRHI checkout v1.3.3
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.3.2"
+git commit -m "Add RojoRHI v1.3.3"
 ```
 
-Fetch RojoRHI's dependencies from inside the submodule. **The `-P .` rule:** xmake takes as the
-project root the outermost directory above the current one that holds an `xmake.lua`. Inside your
-checkout that is your root, not `RojoRHI/`, so a command meant for RojoRHI alone names its root
-with `-P .`; without it, the same command acts on your project instead:
+Then fetch RojoRHI's dependencies. `xmake setup` writes them into `ThirdParty/` of the checkout it
+runs in, so choose the checkout first:
+
+- **The submodule**, for the fewest steps. `targets.lua` looks in `RojoRHI/ThirdParty/` by default,
+  and Git ignores that directory.
+- **A separate clone** at the same tag, when nothing may be written into the submodule or several
+  projects share one copy. Run `xmake setup` in it as in section 2. In your `xmake.lua` below, the
+  `rojorhi_thirdparty` line becomes `rojorhi_thirdparty = "<clone>/ThirdParty"`, with the clone's
+  absolute path written with forward slashes, on Windows too. Run RojoRHI's own tests in that
+  clone.
+
+For the submodule, run the commands below. **The `-P .` rule:** xmake takes as the project root the
+outermost directory above the current one that holds an `xmake.lua`. Inside your checkout that is
+your root, not `RojoRHI/`, so a command meant for RojoRHI alone names its root with `-P .`; without
+it, the same command acts on your project instead:
 
 ```
 cd RojoRHI
@@ -194,19 +177,17 @@ xmake setup -P .
 cd ..
 ```
 
-`xmake setup -P .` fetches into `RojoRHI/ThirdParty/`, where `targets.lua` looks by default; a
-project that keeps its third-party code elsewhere sets the global `rojorhi_thirdparty` to that
-directory before the include.
-
 Your project's `xmake.lua` includes RojoRHI's target file, `RojoRHI/xmake/targets.lua`, and links
 the `RojoRHI` target. It never includes RojoRHI's own root `xmake.lua`, which holds settings for a
 standalone build. On Windows the executable also needs the Agility SDK's runtime beside it, which
 a rule of `targets.lua` copies there from the directory setup filled, as the `if` block below
-shows:
+shows. `rojorhi_thirdparty` is a global that `targets.lua` reads, so it stands before the `includes`
+line and is never declared `local`:
 
 ```lua
 set_languages("c++23")
 add_rules("mode.debug", "mode.release")
+rojorhi_thirdparty = path.join(os.scriptdir(), "RojoRHI/ThirdParty")
 includes("RojoRHI/xmake/targets.lua")
 
 target("MyRenderer")
@@ -215,7 +196,7 @@ target("MyRenderer")
     add_deps("RojoRHI")
     if is_config("rojorhi_backend", "d3d12") then
         add_rules("rojorhi.d3d12_runtime")
-        set_values("rojorhi.thirdparty", path.join(os.scriptdir(), "RojoRHI/ThirdParty"))
+        set_values("rojorhi.thirdparty", rojorhi_thirdparty)
     end
 ```
 
@@ -226,12 +207,12 @@ the RojoRHI module and writes a header holding each library as `embedded::k<File
     add_rules("rojorhi.slang")
     add_files("Source/*.slang")
     set_values("slang.moduledir", path.join(os.scriptdir(), "RojoRHI/Shaders/RojoRHI"))
-    set_values("slang.slangc", path.join(os.scriptdir(), "RojoRHI/ThirdParty/slang/bin/slangc"))
+    set_values("slang.slangc", path.join(rojorhi_thirdparty, "slang/bin/slangc"))
     set_values("slang.embed", "Shaders.h")
 ```
 
-On Windows the compiler is `slangc.exe`. Your code includes the one public header as `<rojoRHI/RHI.h>`. A first `Source/main.cpp` opens a
-device, destroys it and exits:
+On Windows the compiler is `slangc.exe`. Your code includes the one public header as
+`<rojoRHI/RHI.h>`. A first `Source/main.cpp` opens a device, destroys it and exits:
 
 ```cpp
 #include <rojoRHI/RHI.h>
@@ -287,6 +268,12 @@ null and vulkan; `d3d12` needs a slangc that loads DXC). `--precise NAME` is `sl
 `Templates/Starter/` is the quickest start: a project to copy out of the release tree, with the
 build files for xmake and for CMake and a README with the steps. A CMake project adds RojoRHI
 from a release tree instead; [the CMake guide](cmake-consumer.md) has both forms and its options.
+
+`Skills/` holds three skills for a coding agent that works on your project, each a `SKILL.md`:
+[starting a project](../../Skills/rojorhi-start/SKILL.md), [writing a GPU-driven
+draw](../../Skills/rojorhi-gpu-driven-draw/SKILL.md) and [debugging a failed valid-usage
+rule](../../Skills/rojorhi-debug-a-rule/SKILL.md). Each names its RojoRHI version, so take them
+from the release tag your project pins.
 
 ## 6. Where to read next
 

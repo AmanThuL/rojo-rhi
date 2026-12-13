@@ -1,7 +1,7 @@
 # 12. Upscaling
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 
 An upscaler reconstructs a high-resolution image from a jittered low-resolution frame, its depth,
 its motion and the upscaler's private history. The interface fronts several vendor implementations

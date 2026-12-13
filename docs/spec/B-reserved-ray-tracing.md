@@ -1,7 +1,7 @@
 # B. Reserved: ray tracing
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 **Entries**: none
 
 This version contains no ray-tracing interface: no acceleration-structure type, no build
@@ -49,6 +49,6 @@ Callable shaders, intersection shaders and recursion depth fall with them.
 | Ray-tracing pipelines | costly: no binding-table pipeline, emulation only | native, not exposed | native, not exposed |
 
 The Metal 4 floor and the D3D12 floor
-already include inline ray queries, so adding them needs no new floor; on Vulkan the oracle
+already include inline ray queries, so adding them needs no new floor; on Vulkan the
 mapping assumes `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`. Exact Metal 4
 build-descriptor names are *unverified* until an entry is written against the shipping headers.

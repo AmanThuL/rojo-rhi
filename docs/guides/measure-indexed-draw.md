@@ -1,7 +1,5 @@
 # Measuring an Indexed Draw Against Native Code
 
-**Status**: Accepted
-
 `Measure/IndexedDraw/` is a standalone paired measurement of one workload: recording an indexed
 draw with a 64-byte root block through RojoRHI and directly through the native graphics API on the
 same machine. It compiles and runs without the rest of the test suite, so you can time the library

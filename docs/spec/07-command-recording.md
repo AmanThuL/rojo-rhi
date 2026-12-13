@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -9,8 +9,8 @@ frames](10-queues-and-frames.md)). In Release builds recording takes no locks, e
 claims a new frame-arena page, for frame data, a debug scope's label or a backend's kernel
 parameters ([fundamentals](01-fundamentals.md) names them); a Debug-tier check may lock the pool it
 reads. Metal 4 columns
-describe the implemented backend, D3D12 columns the backend [conventions](00-conventions.md)
-describes, and Vulkan columns the design oracle. This chapter continues in [draws, dispatches and
+describe the implemented backend, D3D12 and Vulkan columns the backends
+[conventions](00-conventions.md) describes. This chapter continues in [draws, dispatches and
 scopes](07-command-recording-part2.md) and [copies and clears](07-command-recording-part3.md).
 
 **Only render passes have scope.** Compute and copy commands are valid anywhere outside a render

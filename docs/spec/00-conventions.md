@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -26,8 +26,8 @@ and other vendors unverified. The
 Vulkan column describes the Vulkan backend, which presents on Windows from 1.2.1 and is conformant
 (T1) on that same GPU and driver, with its overhead budgets not yet met and other vendors and Linux
 unverified.
-The backend reports upscalers, sparse resources, capture and conservative rasterization absent on
-every device.
+The Vulkan backend reports upscalers, sparse resources, capture and conservative rasterization
+absent on every device.
 A backend is a capability only where its T1 conformance cases pass on hardware:
 the D3D12 and Vulkan columns each state
 one on that GPU alone. Until the Metal 4 backend implements the API version a chapter
@@ -45,7 +45,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.3.2
+**API version**: 1.3.3
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.

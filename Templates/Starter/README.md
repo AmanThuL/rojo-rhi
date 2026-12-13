@@ -31,13 +31,15 @@ Mount RojoRHI as a submodule at `RojoRHI/`, check out the release tag, and commi
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.3.2
+git -C RojoRHI checkout v1.3.3
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.3.2"
+git commit -m "Add RojoRHI v1.3.3"
 ```
 
-Then fetch RojoRHI's dependencies, the Slang compiler among them, from inside the submodule. The `-P .`
-matters: without it xmake takes your project as its root:
+Then fetch RojoRHI's dependencies, the Slang compiler among them, from inside the submodule. The xmake build in
+section 3 needs this; a CMake-only build (section 4) may skip it, because CMake fetches the Slang compiler itself, and
+on d3d12 and metal4 RojoRHI's CMake fetches its own third-party pieces at configure. The `-P .` matters: without it
+xmake takes your project as its root:
 
 ```
 cd RojoRHI
@@ -63,11 +65,14 @@ xmake run Starter
 
 ## 4. Build and run with CMake
 
-CMake builds the starter on `null`, `d3d12` and `metal4`. It needs a Slang compiler to package the shader, and
-`xmake setup -P .` above fetched one at `RojoRHI/ThirdParty/slang/bin/slangc` (`slangc.exe` on Windows), which
-the build uses by default; `-DSTARTER_SLANGC=<path>` names another. A d3d12 library also needs a DXC that
-`slangc` can load: setup places one beside it, and another `slangc` needs its own. Python 3 runs the packaging
-tools. On macOS, `metal4` needs the Metal toolchain, as the xmake build does.
+CMake builds the starter on `null`, `d3d12` and `metal4`. It needs a Slang compiler to package the shader. The
+build uses `-DSTARTER_SLANGC=<path>` when you give one, else the compiler `xmake setup -P .` above placed at
+`RojoRHI/ThirdParty/slang/bin/slangc` (`slangc.exe` on Windows), else, when setup has placed none, the configure
+fetches the pinned Slang into the build directory, with the DXC that a d3d12 library needs beside it on Windows,
+and checks each download against its hash. `-DSTARTER_FETCH_SLANG=OFF` turns that fetch off, and the configure then
+fails when it finds no compiler. A d3d12 library needs a DXC that `slangc` can load, so another `slangc` needs its
+own beside it. `cmake/Slang.cmake` does the fetch, and is yours to copy into a project of your own. Python 3 runs
+the packaging tools. On macOS, `metal4` needs the Metal toolchain, as the xmake build does.
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DROJORHI_BACKEND=null

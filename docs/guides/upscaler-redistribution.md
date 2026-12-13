@@ -1,7 +1,5 @@
 # Redistributing the Upscaler Runtimes
 
-**Status**: Accepted
-
 A build may load FidelityFX FSR, and DLSS and XeSS only when their build options are on. Both
 options are off by default, and a default build fetches neither DLSS nor XeSS. Turning an option on
 accepts that SDK's licence. The SDKs are fetched by `xmake setup` and never vendored: no vendor

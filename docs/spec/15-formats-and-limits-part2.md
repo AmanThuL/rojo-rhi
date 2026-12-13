@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.3.2
+**API version**: 1.3.3
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -46,7 +46,7 @@ struct Limits {
 floor below. Each chapter that bounds an argument by a limit states the rule with its own
 identifier; this entry only defines the values.
 
-| Field | Floor | Metal 4 (Apple7+) | D3D12 (FL 12_2) | Vulkan oracle |
+| Field | Floor | Metal 4 (Apple7+) | D3D12 (FL 12_2) | Vulkan |
 |---|---|---|---|---|
 | `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's size: 1,045,552 on the one GPU measured |
 | `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured |

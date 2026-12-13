@@ -76,7 +76,7 @@ namespace rojoRHI {
         {
             // The read is vkCmdCopyImageToBuffer2: on NVIDIA driver 621.14, within one command buffer, no barrier scoped
             // to copies holds vkCmdCopyImageToMemoryKHR back behind an earlier write of its image. The address form is
-            // the `ForceAddressRead` test seam's alone (vulkan-backend.md, "Recording").
+            // the `ForceAddressRead` test seam's alone.
             if (impl.addressRead && vulkan::isImageCopyAddressAligned(copyRegion.addressRange.address, texture.format))
             {
                 VkCopyDeviceMemoryImageInfoKHR info{ VK_STRUCTURE_TYPE_COPY_DEVICE_MEMORY_IMAGE_INFO_KHR };

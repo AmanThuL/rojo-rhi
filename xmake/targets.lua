@@ -379,7 +379,7 @@ target("RojoRHITests")
     if is_config("rojorhi_backend", "d3d12") then
         -- WARP+GBV: WARP never completes a FidelityFX upscale dispatch under GPU-based validation, while the debug layer alone
         -- runs it, so the two files whose cases submit upscales are left out of that configuration and every other one runs
-        -- them; evidence: the floor probe's fsr section, CI run 39463099719.
+        -- them.
         if is_config("rojorhi_d3d12_adapter", "warp") and is_config("rojorhi_d3d12_debug", "gbv") then
             table.insert(contract_left_out, "UpscalerTests.cpp")
             table.insert(conformance_left_out, "UpscaleConformanceTests.cpp")

@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.3.3 (2026-12-13)
+
+- `ROJORHI_VERSION_*` is 1.3.3. The public headers gain no entries and lose none, and
+  `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.3.2. The pins of Slang (v2026.14.1), DXC
+  (v1.9.2607) and the Agility SDK (1.619.6) have not moved. Beyond the version line, no executable
+  line of the library changed since 1.3.2: every other changed line under `Include/`, `Source/`,
+  `Adapters/` and `Shaders/` is a comment. 1.3.3 carries no measurement against native code. The
+  figures [docs/performance.md](docs/performance.md) holds are 1.3.0's, and 1.3.2's entry said so
+  too briefly: for D3D12 and Vulkan they are the figures 1.3.0 carried forward from measurements
+  made at the trees of 1.2.0 and 1.2.1.
+- The Starter's CMake build now fetches the Slang compiler that `xmake/setup.lua` pins, checking its
+  hash as the xmake setup does, and, on Windows, DXC beside it, into the build directory. A project
+  that builds with CMake alone no longer needs a compiler of its own on the path;
+  `STARTER_FETCH_SLANG=OFF` opts out. RojoRHI's own CMake build is unchanged, and the
+  [CMake guide](docs/guides/cmake-consumer.md) says where the fetch lives.
+- `11_SparseStreaming` opens its window before it creates its device, as the other examples that
+  open a window do. On the D3D12 WARP adapter, a window opened after a WARP device existed aborted
+  inside Windows at startup, before the example printed anything; the hardware adapter was not
+  affected, and the library was not involved.
+- The README names `Templates/Starter/` and the `Skills/` pack and counts the eleven examples after
+  the first. The getting-started guide lists the backends of the configure step once instead of one
+  command each, and explains the two ways to supply `rojorhi_thirdparty`, a submodule or a separate
+  clone.
+- The performance page defines its terms before its tables, lists the workloads it measures, and
+  states in the order the rule applies it how two sessions make a call on a row. No figure and no
+  call changed. The reference drops the last internal workload names and the phrase "design
+  oracle" from its chapters.
+- The published tree's guides no longer carry the internal `**Status**:` line, and comments under
+  `Source/` and in `xmake/targets.lua`, and one message in the D3D12 test support, no longer name
+  documents, CI runs, a workload code or a machine that the published tree does not explain.
+- T1, the conformance cases run unchanged on hardware, on each backend, at the commit that set the
+  version, which the release's tree differs from by documents alone:
+  - **Metal 4**, on an Apple M4 Pro under macOS 27.2.1 and `MTL_DEBUG_LAYER=1`: 226 of 237
+    conformance cases pass, 11 skip, 0 fail in Debug and in each of four Release runs (declaration
+    order and three random orders).
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti with driver 621.14, in Debug under GPU-based
+    validation and in Release: 226 of 237 conformance cases pass, 11 skip, 0 fail in each; contract
+    682 pass and 14 skip in Debug, 566 and 130 in Release; no failed case in any entry.
+  - **Vulkan**, on the same GPU under Windows 11: 237 conformance cases in each of five runs (Debug
+    under the Khronos validation layer three times, Release, and Debug under synchronization
+    validation), 207 pass, 30 skip, 0 fail, and no validation message in any run; shared queues, 237
+    cases with 203 pass and 34 skip. Its device-free cases, built under x86-64 Linux, pass (70 cases,
+    0 failed), and the published tree's Null contract run passes (732 cases, 731 passed, 1 skipped by
+    design, 0 failed).
+
 ## 1.3.2 (2026-12-12)
 
 - `ROJORHI_VERSION_*` is 1.3.2. The public headers gain no entries and lose none, and
@@ -24,8 +69,8 @@
   binding. Every Metal shader library the rule or the packager builds changes with it in one
   respect: the four buffers are declared read-only where they were read-write. The compiled
   functions are otherwise identical, checked on the project's fourteen benchmark shaders. The first
-  build after upgrading rebuilds each library. It needs Python 3 on the host, as the rule's layout check already did. A Slang pin bump
-  must re-prove the rewrite.
+  build after upgrading rebuilds each library. It needs Python 3 on the host, as the rule's layout
+  check already did. A Slang pin bump must re-prove the rewrite.
 - Shader libraries can be packaged outside xmake: `Tools/package_shaders.py` compiles a project's
   Slang entry files to the library of each backend it is asked for (`null`, `vulkan`, `d3d12` or
   `metal4`), and on Metal 4 its libraries are byte-identical to the ones the xmake rule writes. A

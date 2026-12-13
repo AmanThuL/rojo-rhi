@@ -102,7 +102,9 @@ int main(int argc, char** argv)
         }
     }
 
-    // The device comes first: a device without sparse resources never opens a window.
+    // The window comes first, as in the other examples: on WARP a window created after the device aborts inside Windows
+    // (CoreMessaging) in glfwCreateWindow. A device without sparse textures reports it with its window already open.
+    example::Window window("RojoRHI - Sparse Streaming", 1280, 720);
     const DeviceDesc deviceDesc{ .validation = example::kValidation, .scopeTimings = true, .label = "sparse-streaming" };
     Device device = check(createDevice(deviceDesc), "createDevice");
     const Capabilities& caps = device.capabilities();
@@ -187,7 +189,6 @@ int main(int argc, char** argv)
         static_cast<unsigned long long>(uint64_t(poolTiles) * shape.bytes / 1024)
     );
 
-    example::Window window("RojoRHI - Sparse Streaming", 1280, 720);
     Queue graphics = device.queue(QueueType::Graphics);
     const Extent2D initial = window.extent();
     Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "sparse-streaming" }), "createSwapchain");

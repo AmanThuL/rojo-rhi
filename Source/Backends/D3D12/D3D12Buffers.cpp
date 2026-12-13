@@ -245,7 +245,7 @@ namespace rojoRHI {
             // Release recording (a DLSS upscale also takes the process-wide NGX lock across its evaluation, and native
             // validation may lock); only a claim that creates a page reaches here. The view allocator's lock, the
             // buffer pool's and the directory's are each released before the next is taken. The view allocator and the
-            // directory are leaves, so the order stays acyclic (d3d12-backend.md, "Threading and lock order").
+            // directory are leaves, so the order stays acyclic.
             const NativeBufferDesc native{ .size = size, .memory = Memory::Upload, .writable = false, .views = true, .label = record.label };
             Result<BufferPayload*> payload = createPayload(impl, native, {});
             if (!payload)
