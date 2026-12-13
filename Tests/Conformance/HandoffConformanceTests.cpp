@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -53,7 +54,8 @@ TEST_CASE("a buffer copied on the Copy queue is read on the Compute queue after 
     compute.copyBuffer(middle, 0, readback, 0, 4096);
     // run orders the Compute list after the Copy list by the fence the Copy submission signals.
     kit.run(std::array{ copy, compute });
-    CHECK(kit.read(readback) == bytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == bytes);
 }
 
 TEST_CASE("a new texture written on the Copy queue with no barrier is read back on the Graphics queue", "[conformance]")
@@ -63,8 +65,11 @@ TEST_CASE("a new texture written on the Copy queue with no barrier is read back 
     const std::vector<std::byte> rows = test::pattern(kRowPitch * kEdge, 7);
     const Buffer upload = kit.buffer(rows.size(), Memory::Upload, BufferUsage::None, rows);
     const Buffer readback = kit.buffer(rows.size(), Memory::Readback);
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+        ),
+        "texture"
     );
     const BufferTextureLayout layout{ .offset = 0, .rowPitch = static_cast<uint32_t>(kRowPitch), .rowsPerImage = kEdge };
     const TextureRegion whole{ .extent = { kEdge, kEdge, 1 } };
@@ -88,8 +93,11 @@ TEST_CASE("a new texture written on the Copy queue is moved from General on the 
     const std::vector<std::byte> rows = test::pattern(kRowPitch * kEdge, 13);
     const Buffer upload = kit.buffer(rows.size(), Memory::Upload, BufferUsage::None, rows);
     const Buffer readback = kit.buffer(rows.size(), Memory::Readback);
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+        ),
+        "texture"
     );
     const BufferTextureLayout layout{ .offset = 0, .rowPitch = static_cast<uint32_t>(kRowPitch), .rowsPerImage = kEdge };
     const TextureRegion whole{ .extent = { kEdge, kEdge, 1 } };
@@ -117,13 +125,20 @@ TEST_CASE("the Compute queue discards a render target the Graphics queue left in
     constexpr bool kValidation = false;
 #endif
     test::GpuKit kit(2, false, kValidation);
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle");
-    const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.fill" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{
-            .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget | TextureUsage::Storage, .label = "test.texture" }
+    const ShaderLibrary library =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle"), "shader library");
+    const Pipeline pipeline =
+        test::requireCreated(kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.fill" }), "pipeline");
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm,
+                         .extent = { kEdge, kEdge, 1 },
+                         .usage = TextureUsage::RenderTarget | TextureUsage::Storage,
+                         .label = "test.texture" }
+        ),
+        "texture"
     );
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
     const Buffer readback = kit.buffer(kRowPitch * kEdge, Memory::Readback);
     // Graphics clears the texture to red and leaves it in ColorAttachment, a layout the Compute queue does not accept.
     CommandList graphics = kit.list(QueueType::Graphics, "test.graphics");
@@ -184,14 +199,19 @@ TEST_CASE("a texture a barrier moved with no destination is read on the same que
     constexpr uint32_t kSlowSpins = 1u << 20;
     constexpr uint64_t kSlowPitch = kSlowEdge * 4;
     test::GpuKit kit(2, false, kValidation);
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle");
-    const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.slowFill" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kSlowEdge, kSlowEdge, 1 }, .usage = TextureUsage::Storage, .label = "test.texture" }
+    const ShaderLibrary library =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle"), "shader library");
+    const Pipeline pipeline =
+        test::requireCreated(kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.slowFill" }), "pipeline");
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kSlowEdge, kSlowEdge, 1 }, .usage = TextureUsage::Storage, .label = "test.texture" }
+        ),
+        "texture"
     );
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
     const Buffer readback = kit.buffer(kSlowPitch * kSlowEdge, Memory::Readback);
-    const Fence fence = *kit.device.createFence(0, "test.roundTrip");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.roundTrip"), "fence");
     // One fence: a setup submission signals 1, which the host waits on; Graphics then signals 2 (F1), Compute waits on it and
     // signals 3 (F2), and the later Graphics submission waits on 3 and signals 4, which the host waits on.
     const std::array<FenceValue, 1> seeded{ FenceValue{ fence, 1 } };
@@ -291,27 +311,30 @@ TEST_CASE("a wait on a fence's initial value holds nothing back", "[conformance]
 {
     test::requireGpu();
     test::GpuKit kit;
-    const Fence initial = *kit.device.createFence(5, "test.initial");
+    const Fence initial = test::requireCreated(kit.device.createFence(5, "test.initial"), "initial fence");
     const std::vector<std::byte> bytes = test::pattern(256, 11);
     const Buffer upload = kit.buffer(256, Memory::Upload, BufferUsage::None, bytes);
     const Buffer readback = kit.buffer(256, Memory::Readback);
     CommandList compute = kit.list(QueueType::Compute, "test.compute");
     compute.copyBuffer(upload, 0, readback, 0, 256);
     kit.run(std::array{ compute }, std::array{ FenceValue{ initial, 5 } });
-    CHECK(kit.read(readback) == bytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == bytes);
 }
 
 TEST_CASE("two queues' work joined into the frame's graphics work completes before the frame retires", "[conformance]")
 {
     test::requireGpu();
     constexpr uint32_t kFrames = 2;
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = kFrames, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = kFrames, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> bytes = test::pattern(4096, 5);
-    const Buffer upload = *device.createBuffer({ .size = 4096, .memory = Memory::Upload, .label = "test.upload" }, bytes);
-    const Buffer fromCopy = *device.createBuffer({ .size = 4096, .memory = Memory::Readback, .label = "test.fromCopy" });
-    const Buffer fromCompute = *device.createBuffer({ .size = 4096, .memory = Memory::Readback, .label = "test.fromCompute" });
-    const Fence copied = *device.createFence(0, "test.copied");
-    const Fence computed = *device.createFence(0, "test.computed");
+    const Buffer upload = test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Upload, .label = "test.upload" }, bytes), "upload buffer");
+    const Buffer fromCopy =
+        test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Readback, .label = "test.fromCopy" }), "copy readback buffer");
+    const Buffer fromCompute =
+        test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Readback, .label = "test.fromCompute" }), "compute readback buffer");
+    const Fence copied = test::requireCreated(device.createFence(0, "test.copied"), "copied fence");
+    const Fence computed = test::requireCreated(device.createFence(0, "test.computed"), "computed fence");
     device.beginFrame();
     CommandList copy = device.acquireCommandList(QueueType::Copy, "test.copy");
     copy.copyBuffer(upload, 0, fromCopy, 0, 4096);

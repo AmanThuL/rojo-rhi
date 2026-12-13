@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Conformance.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -18,13 +19,13 @@ using namespace rojoRHI;
 TEST_CASE("an Upload buffer reads its initial data and later CPU writes back through its CPU pointer", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     std::array<std::byte, 64> pattern{};
     for (size_t i = 0; i < pattern.size(); ++i)
     {
         pattern[i] = static_cast<std::byte>(i * 3 + 1);
     }
-    const Buffer buffer = *device.createBuffer({ .size = 64, .memory = Memory::Upload }, pattern);
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 64, .memory = Memory::Upload }, pattern), "buffer");
     std::byte* pointer = device.cpuPointer(buffer);
     REQUIRE(pointer != nullptr);
     CHECK(std::memcmp(pointer, pattern.data(), pattern.size()) == 0);
@@ -44,8 +45,8 @@ TEST_CASE("an Upload buffer reads its initial data and later CPU writes back thr
 TEST_CASE("a Readback buffer's CPU pointer is one stable pointer for the buffer's life", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 256, .memory = Memory::Readback });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .memory = Memory::Readback }), "buffer");
     std::byte* pointer = device.cpuPointer(buffer);
     REQUIRE(pointer != nullptr);
     for (int frame = 0; frame < 6; ++frame)

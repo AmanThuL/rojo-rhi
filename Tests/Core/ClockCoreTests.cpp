@@ -8,6 +8,7 @@
 #include "Core/Tracker/Tracker.h"
 #include "Core/Tracker/TrackerState.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -85,7 +86,7 @@ TEST_CASE("a queue's running clock joins the clock of the value it waits on, and
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(buffer, 0, 256, 0);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, done);
@@ -186,7 +187,7 @@ TEST_CASE("a fence signalled every frame keeps about framesInFlight values", "[c
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     CommandList list = kit.list;
     for (uint64_t frame = 1; frame <= 64; ++frame)
     {

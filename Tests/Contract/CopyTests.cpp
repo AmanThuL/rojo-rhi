@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -136,8 +137,11 @@ TEST_CASE("copyBufferToTexture and copyTextureToBuffer take regions of mips, lay
     const TextureRegion region{ .mip = 1, .layer = 1, .layers = 2, .offset = { 8, 8, 0 }, .extent = { 16, 16, 1 } };
     kit.list.copyBufferToTexture(buffer, layout, layered, region);
     kit.list.copyTextureToBuffer(layered, region, buffer, layout);
-    const Texture volume = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex3D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 4 }, .usage = TextureUsage::Sampled, .label = "volume" }
+    const Texture volume = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex3D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 4 }, .usage = TextureUsage::Sampled, .label = "volume" }
+        ),
+        "volume texture"
     );
     kit.list.copyBufferToTexture(buffer, { .rowPitch = 256, .rowsPerImage = 16 }, volume, box(16, 16, 4));
     kit.finish();
@@ -263,7 +267,7 @@ TEST_CASE("copies, fills and clears record again after a render pass", "[contrac
 
 TEST_CASE("clearTexture accepts maxStorageClearsPerFrame storage mips in each of two frames", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t limit = device.capabilities().limits.maxStorageClearsPerFrame;
     // A backend whose storage clears take no descriptor reports UINT32_MAX; clearing that many is not a test.
     if (limit > 65'536)
@@ -271,14 +275,20 @@ TEST_CASE("clearTexture accepts maxStorageClearsPerFrame storage mips in each of
         destroyDevice(device);
         SKIP("maxStorageClearsPerFrame is " << limit << ", above the 65,536 this case clears");
     }
-    const Texture storage = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .mips = 4, .usage = TextureUsage::Storage, .label = "test.storage" }
+    const Texture storage = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .mips = 4, .usage = TextureUsage::Storage, .label = "test.storage" }
+        ),
+        "storage texture"
     );
-    const Texture attachment = *device.createTexture(
-        TextureDesc{
-            .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget | TextureUsage::Storage, .label = "test.target" }
+    const Texture attachment = test::requireCreated(
+        device.createTexture(
+            TextureDesc{
+                .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget | TextureUsage::Storage, .label = "test.target" }
+        ),
+        "attachment texture"
     );
-    const Fence done = *device.createFence(0, "test.done");
+    const Fence done = test::requireCreated(device.createFence(0, "test.done"), "done fence");
     for (uint64_t frame = 1; frame <= 2; ++frame)
     {
         // Each frame clears exactly the limit, split over two lists; a texture with an attachment usage is not counted.

@@ -7,6 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Support/Backend.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,9 +20,9 @@ using namespace rojoRHI;
 TEST_CASE("VU-rojo-pipeline-0001 a stage names an empty entry point", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0001", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(ComputePipelineDesc{ .compute = { library, "" } });
     });
 }
@@ -29,9 +30,9 @@ TEST_CASE("VU-rojo-pipeline-0001 a stage names an empty entry point", "[contract
 TEST_CASE("VU-rojo-pipeline-0002 a stage names an entry point of another stage", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0002", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(ComputePipelineDesc{ .compute = { library, "vsMain" } });
     });
 }
@@ -39,7 +40,7 @@ TEST_CASE("VU-rojo-pipeline-0002 a stage names an entry point of another stage",
 TEST_CASE("VU-rojo-pipeline-0003 loadShaderLibrary is given an empty blob", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)device.loadShaderLibrary({}, "death.library");
     });
 }
@@ -47,9 +48,9 @@ TEST_CASE("VU-rojo-pipeline-0003 loadShaderLibrary is given an empty blob", "[co
 TEST_CASE("VU-rojo-format-0003 a color target format cannot be an attachment", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         FormatCapabilities capabilities = device.formatCapabilities(Format::RGBA8Unorm);
         capabilities.colorAttachment = false;
         core::coreOf(device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
@@ -61,9 +62,9 @@ TEST_CASE("VU-rojo-format-0003 a color target format cannot be an attachment", "
 TEST_CASE("VU-rojo-format-0003 blending is enabled for a format that cannot blend", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         FormatCapabilities capabilities = device.formatCapabilities(Format::RGBA8Unorm);
         capabilities.blend = false;
         core::coreOf(device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
@@ -75,9 +76,9 @@ TEST_CASE("VU-rojo-format-0003 blending is enabled for a format that cannot blen
 TEST_CASE("VU-rojo-format-0003 blending is enabled for an unsigned-integer color target", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         // Chapter 15 never blends an unsigned-integer format, so no capability is withdrawn here.
         const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGBA8Uint, .blend = { .enable = true } } };
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors });
@@ -87,9 +88,9 @@ TEST_CASE("VU-rojo-format-0003 blending is enabled for an unsigned-integer color
 TEST_CASE("VU-rojo-pipeline-0006 conservative rasterization is requested without the capability", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0006", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         core::coreOf(device).capabilities().conservativeRaster = false;
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" } };
         desc.raster.conservative = true;
@@ -100,9 +101,9 @@ TEST_CASE("VU-rojo-pipeline-0006 conservative rasterization is requested without
 TEST_CASE("VU-rojo-pipeline-0026 conservative rasterization is requested for lines", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0026", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         // The capability is forced on, so the primitive class alone is wrong, on a backend that reports none too.
         core::coreOf(device).capabilities().conservativeRaster = true;
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" }, .primitive = PrimitiveClass::Line };
@@ -114,9 +115,9 @@ TEST_CASE("VU-rojo-pipeline-0026 conservative rasterization is requested for lin
 TEST_CASE("VU-rojo-pipeline-0007 depthWrite is set without depthTest", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0007", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" }, .depthFormat = Format::D32Float };
         desc.depthStencil.depthWrite = true;
         (void)device.createPipeline(desc);
@@ -126,9 +127,9 @@ TEST_CASE("VU-rojo-pipeline-0007 depthWrite is set without depthTest", "[contrac
 TEST_CASE("VU-rojo-pipeline-0008 a graphics pipeline has neither vertex nor mesh", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0008", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(GraphicsPipelineDesc{ .fragment = { library, "fsMain" } });
     });
 }
@@ -136,9 +137,9 @@ TEST_CASE("VU-rojo-pipeline-0008 a graphics pipeline has neither vertex nor mesh
 TEST_CASE("VU-rojo-pipeline-0008 a graphics pipeline has both vertex and mesh", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0008", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .mesh = { library, "msMain" } });
     });
 }
@@ -146,9 +147,9 @@ TEST_CASE("VU-rojo-pipeline-0008 a graphics pipeline has both vertex and mesh", 
 TEST_CASE("VU-rojo-pipeline-0009 a task entry is present without a mesh entry", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0009", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .task = { library, "tsMain" } });
     });
 }
@@ -156,9 +157,9 @@ TEST_CASE("VU-rojo-pipeline-0009 a task entry is present without a mesh entry", 
 TEST_CASE("VU-rojo-pipeline-0010 a pipeline has more color targets than the limit", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0010", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         const std::vector<ColorTarget> colors(device.capabilities().limits.maxColorAttachments + 1, ColorTarget{ .format = Format::RGBA8Unorm });
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors });
     });
@@ -167,9 +168,9 @@ TEST_CASE("VU-rojo-pipeline-0010 a pipeline has more color targets than the limi
 TEST_CASE("VU-rojo-pipeline-0011 the depth format is a color format", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0011", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .depthFormat = Format::RGBA8Unorm });
     });
 }
@@ -177,9 +178,9 @@ TEST_CASE("VU-rojo-pipeline-0011 the depth format is a color format", "[contract
 TEST_CASE("VU-rojo-pipeline-0011 depthTest is set without a depth format", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0011", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" } };
         desc.depthStencil.depthTest = true;
         (void)device.createPipeline(desc);
@@ -189,9 +190,9 @@ TEST_CASE("VU-rojo-pipeline-0011 depthTest is set without a depth format", "[con
 TEST_CASE("VU-rojo-pipeline-0011 stencilTest is set for a depth format without stencil", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0011", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" }, .depthFormat = Format::D32Float };
         desc.depthStencil.stencilTest = true;
         (void)device.createPipeline(desc);
@@ -201,9 +202,9 @@ TEST_CASE("VU-rojo-pipeline-0011 stencilTest is set for a depth format without s
 TEST_CASE("VU-rojo-format-0003 a color format does not support the pipeline's sample count", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         FormatCapabilities capabilities = device.formatCapabilities(Format::RGBA8Unorm);
         capabilities.sampleCounts = 1;
         core::coreOf(device).setFormatCapabilities(Format::RGBA8Unorm, capabilities);
@@ -215,9 +216,9 @@ TEST_CASE("VU-rojo-format-0003 a color format does not support the pipeline's sa
 TEST_CASE("VU-rojo-format-0003 the depth format does not support the pipeline's sample count", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         FormatCapabilities capabilities = device.formatCapabilities(Format::D32Float);
         capabilities.sampleCounts = 1;
         core::coreOf(device).setFormatCapabilities(Format::D32Float, capabilities);
@@ -228,7 +229,7 @@ TEST_CASE("VU-rojo-format-0003 the depth format does not support the pipeline's 
 TEST_CASE("VU-rojo-pipeline-0013 a compute pipeline has no compute entry", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0013", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)device.createPipeline(ComputePipelineDesc{});
     });
 }
@@ -236,9 +237,9 @@ TEST_CASE("VU-rojo-pipeline-0013 a compute pipeline has no compute entry", "[con
 TEST_CASE("VU-rojo-format-0002 a color target has Format::Undefined", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0002", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         const std::array<ColorTarget, 1> colors{ ColorTarget{} };
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors });
     });
@@ -247,9 +248,9 @@ TEST_CASE("VU-rojo-format-0002 a color target has Format::Undefined", "[contract
 TEST_CASE("VU-rojo-format-0003 a pipeline uses a depth format the device cannot attach", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         FormatCapabilities capabilities = device.formatCapabilities(Format::D32Float);
         capabilities.depthAttachment = false;
         core::coreOf(device).setFormatCapabilities(Format::D32Float, capabilities);
@@ -264,14 +265,14 @@ namespace {
         {
             SKIP(pending);
         }
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         if (!device.formatCapabilities(Format::RGB9E5Float).colorAttachment)
         {
             destroyDevice(device);
             SKIP("the device does not report colorAttachment for RGB9E5Float");
         }
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "death.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
         const std::array<ColorTarget, 1> colors{ ColorTarget{ .format = Format::RGB9E5Float, .writeMask = mask } };
         (void)device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = colors });
     }

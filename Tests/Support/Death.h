@@ -30,6 +30,9 @@ namespace rojoRHI::test {
     // Reports a fixture failure from inside a death-test child.
     [[noreturn]] void failDeathSetup(std::string_view message);
 
+    // True in a death-test child (`ROJORHI_DEATH_CHILD=1`), where a Catch2 assertion never reaches the parent.
+    bool isDeathChild();
+
     // No variable is a parent, exactly "1" is a child and any other value is invalid, because a child spawned from such a
     // parent could not tell itself apart.
     enum class DeathRole

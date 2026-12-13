@@ -11,6 +11,7 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -63,6 +64,43 @@ namespace {
         WarningScope& operator=(const WarningScope&) = delete;
     };
 
+    // Releases the native device and the counter heaps of storages a case made, however the case ends: Metal limits the
+    // counter heaps of a process, so a case that fills them and unwinds without releasing them starves every later one.
+    // It names the objects by reference and is declared after all of them, so it unwinds first. A release logs nothing,
+    // and the guard is declared after WarningScope all the same, so what it did log would still be collected.
+    struct CounterHeapGuard
+    {
+        MTL::Device*& native;
+        std::deque<metal4::Timestamps>& full;
+        metal4::Timestamps* late;
+
+        CounterHeapGuard(MTL::Device*& nativeDevice, std::deque<metal4::Timestamps>& storages, metal4::Timestamps* lateStorage = nullptr)
+            : native(nativeDevice), full(storages), late(lateStorage)
+        {
+        }
+
+        ~CounterHeapGuard()
+        {
+            const metal4::AutoreleasePool pool;
+            if (late != nullptr)
+            {
+                late->release();
+            }
+            for (metal4::Timestamps& timestamps : full)
+            {
+                timestamps.release();
+            }
+            if (native != nullptr)
+            {
+                native->release();
+                native = nullptr;
+            }
+        }
+
+        CounterHeapGuard(const CounterHeapGuard&) = delete;
+        CounterHeapGuard& operator=(const CounterHeapGuard&) = delete;
+    };
+
     size_t refusalWarnings()
     {
         return static_cast<size_t>(std::ranges::count_if(g_warnings, [](const std::string& text) {
@@ -105,7 +143,7 @@ namespace {
     // The compute lists signal a fence the frame's graphics queue waits on, which joins them into the frame.
     void submitFrame(Device device, std::span<const CommandList> lists)
     {
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         uint64_t value = 0;
         for (CommandList list : lists)
         {
@@ -167,21 +205,33 @@ namespace {
 
         explicit Drawing(Device device)
         {
-            library = *device.loadShaderLibrary(test::standardLibrary(), "test.library");
+            library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.library"), "shader library");
             const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-            pipeline = *device.createPipeline(
-                GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+            pipeline = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+                ),
+                "pipeline"
             );
-            target = *device.createTexture(
-                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+            target = test::requireCreated(
+                device.createTexture(
+                    TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+                ),
+                "texture"
             );
             const std::array<DrawIndirectArgs, 1> draws{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
-            records = *device.createBuffer(
-                BufferDesc{ .size = sizeof(draws), .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(draws))
+            records = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(draws), .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(draws))
+                ),
+                "buffer"
             );
             const std::array<uint32_t, 1> one{ 1 };
-            counts = *device.createBuffer(
-                BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(one))
+            counts = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(one))
+                ),
+                "buffer"
             );
         }
 
@@ -211,7 +261,7 @@ namespace {
 
 TEST_CASE("a scope outside a pass writes two timestamps on the command buffer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const core::CommandListCore& state = core::coreOf(list);
@@ -240,9 +290,9 @@ TEST_CASE("a scope outside a pass writes two timestamps on the command buffer", 
 
 TEST_CASE("a device that records no scope creates no counter heap", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     for (int frame = 0; frame < 4; ++frame)
     {
         device.beginFrame();
@@ -257,7 +307,7 @@ TEST_CASE("a device that records no scope creates no counter heap", "[metal4]")
 
 TEST_CASE("the first scope of a frame slot creates its heap once, a second does not", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint32_t slot = slotOf(device, list);
@@ -303,7 +353,7 @@ TEST_CASE("pairs are claimed without overlap by lists recording on several threa
 {
     constexpr uint32_t kThreads = 8;
     constexpr uint32_t kScopes = 256;
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     std::array<CommandList, kThreads> lists{};
     for (CommandList& list : lists)
@@ -354,9 +404,9 @@ TEST_CASE("a frame with more scopes than the heaps hold reports zero for the res
 {
     // Recorded in full rather than through a smaller capacity: the slot's eight heaps of 4,096 timestamps hold 16,384 pairs.
     constexpr uint32_t kCapacity = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    // The scope restores the default sink however the case ends, a failed creation included.
+    const WarningScope warnings;
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint32_t slot = slotOf(device, list);
@@ -390,7 +440,6 @@ TEST_CASE("a frame with more scopes than the heaps hold reports zero for the res
     CHECK(g_warnings.size() == 1);
     device.endFrame();
     destroyDevice(device);
-    setMessageCallback(nullptr, nullptr);
 }
 
 TEST_CASE("scopeTimings counts one host call per used heap resolve", "[metal4]")
@@ -398,7 +447,7 @@ TEST_CASE("scopeTimings counts one host call per used heap resolve", "[metal4]")
     // A heap holds 2,048 pairs, so 2,049 scopes use two heaps. Each used heap is resolved once at the frame wait and its used
     // range invalidated once when the slot is reused: two host calls per heap beyond a frame without scopes.
     constexpr uint32_t kScopes = metal4::Timestamps::kHeapEntries / 2 + 1;
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     for (const uint32_t scopes : { 0u, kScopes })
     {
         device.beginFrame();
@@ -423,7 +472,7 @@ TEST_CASE("scopeTimings counts one host call per used heap resolve", "[metal4]")
 
 TEST_CASE("scopes on two queue types in one frame resolve their slot's heap once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     for (const bool scoped : { false, true })
     {
         device.beginFrame();
@@ -459,7 +508,7 @@ TEST_CASE("scopes on two queue types in one frame resolve their slot's heap once
 
 TEST_CASE("a scope on a Copy list claims a pair and reports a duration of at least zero", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Copy, "test.copy");
     list.beginScope("test.scope");
@@ -483,8 +532,8 @@ TEST_CASE("a scope on a Copy list claims a pair and reports a duration of at lea
 
 TEST_CASE("two live devices each time a scope in heaps of their own", "[metal4]")
 {
-    std::array<Device, 2> devices{ *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }),
-                                   *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }) };
+    std::array<Device, 2> devices{ test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device"),
+                                   test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device") };
     std::array<CommandList, 2> lists{};
     for (size_t i = 0; i < devices.size(); ++i)
     {
@@ -560,8 +609,8 @@ TEST_CASE("a pair no timestamp was written into reports zero", "[metal4]")
 
 TEST_CASE("a claimed pair no timestamp was written into is counted apart in the frame's warning", "[metal4]")
 {
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
+    // The scope restores the default sink however the case ends, a failed REQUIRE included.
+    const WarningScope warnings;
     // Creating the system device autoreleases objects, so the case holds a pool for its whole body.
     const metal4::AutoreleasePool outer;
     MTL::Device* native = MTL::CreateSystemDefaultDevice();
@@ -591,14 +640,13 @@ TEST_CASE("a claimed pair no timestamp was written into is counted apart in the 
         timestamps.release();
         native->release();
     }
-    setMessageCallback(nullptr, nullptr);
 }
 
 TEST_CASE("a frame whose scopes were all written warns nothing", "[metal4]")
 {
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    // The scope restores the default sink however the case ends, a failed creation included.
+    const WarningScope warnings;
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     recordScopes(list, 1);
@@ -611,7 +659,6 @@ TEST_CASE("a frame whose scopes were all written warns nothing", "[metal4]")
     CHECK(report[0].gpuMilliseconds >= 0.0);
     device.endFrame();
     destroyDevice(device);
-    setMessageCallback(nullptr, nullptr);
     CHECK(g_warnings.empty());
 }
 
@@ -619,14 +666,17 @@ TEST_CASE("a heap Metal refuses is asked for again after its slot's reuse, and c
 {
     // Metal limits the counter heaps of a process or of the system: storages fill slot 0 until Metal refuses a heap.
     constexpr uint32_t kSlotPairs = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
+    // The scope restores the default sink however the case ends, a failed REQUIRE included.
+    const WarningScope warnings;
     // Creating the system device autoreleases objects, so the case holds a pool for its whole body.
     const metal4::AutoreleasePool outer;
     MTL::Device* native = MTL::CreateSystemDefaultDevice();
     REQUIRE(native != nullptr);
     core::DeviceCounts counts;
     std::deque<metal4::Timestamps> full;
+    metal4::Timestamps late;
+    // Releases the heaps and the device on every path, a failed REQUIRE included.
+    const CounterHeapGuard heaps(native, full, &late);
     bool refused = false;
     while (!refused && full.size() < 8)
     {
@@ -638,7 +688,6 @@ TEST_CASE("a heap Metal refuses is asked for again after its slot's reuse, and c
         }
     }
     REQUIRE(refused);
-    metal4::Timestamps late;
     late.create(native);
     CHECK(late.claim(0, counts) == core::kNoTimestamp);
     CHECK(late.heap(0, 0) == nullptr);
@@ -672,16 +721,6 @@ TEST_CASE("a heap Metal refuses is asked for again after its slot's reuse, and c
     CHECK(g_warnings.size() == 2);
     REQUIRE(!g_warnings.empty());
     CHECK(g_warnings.front().find("Metal refused timestamp heap") != std::string::npos);
-    {
-        const metal4::AutoreleasePool pool;
-        late.release();
-        for (metal4::Timestamps& timestamps : full)
-        {
-            timestamps.release();
-        }
-        native->release();
-    }
-    setMessageCallback(nullptr, nullptr);
 }
 
 TEST_CASE("a timestamp heap Metal refuses while a list records warns at the next beginFrame, once", "[metal4]")
@@ -689,13 +728,15 @@ TEST_CASE("a timestamp heap Metal refuses while a list records warns at the next
     // Recording takes no lock but the arena's, and the message sink takes one, so the claim that meets the refusal
     // notes it and the device warns when the next frame begins. Storages fill Metal's heaps until it refuses one.
     constexpr uint32_t kSlotPairs = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
-    g_warnings.clear();
-    setMessageCallback(collectWarning, nullptr);
+    // The scope restores the default sink however the case ends, a failed creation included.
+    const WarningScope warnings;
     const metal4::AutoreleasePool outer;
     MTL::Device* native = MTL::CreateSystemDefaultDevice();
     REQUIRE(native != nullptr);
     core::DeviceCounts counts;
     std::deque<metal4::Timestamps> full;
+    // Releases the heaps and the device on every path, a failed creation or REQUIRE included.
+    const CounterHeapGuard heaps(native, full);
     bool refused = false;
     while (!refused && full.size() < 8)
     {
@@ -709,7 +750,7 @@ TEST_CASE("a timestamp heap Metal refuses while a list records warns at the next
     REQUIRE(refused);
     // The storages' own refusal is not reported until they are asked to, so the device's warning is the only one counted.
     g_warnings.clear();
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     recordScopes(list, 3);
@@ -735,20 +776,12 @@ TEST_CASE("a timestamp heap Metal refuses while a list records warns at the next
     CHECK(refusalWarnings() == 1);
     device.endFrame();
     destroyDevice(device);
-    {
-        const metal4::AutoreleasePool pool;
-        for (metal4::Timestamps& timestamps : full)
-        {
-            timestamps.release();
-        }
-        native->release();
-    }
-    setMessageCallback(nullptr, nullptr);
 }
 
 TEST_CASE("a render pass with a counted draw writes both its timestamps on its render encoder and none on the kernels' encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -817,7 +850,8 @@ TEST_CASE("a render pass with a counted draw writes both its timestamps on its r
 
 TEST_CASE("a pass whose encoder opens at endRenderPass writes both its timestamps on that encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -852,7 +886,8 @@ TEST_CASE("a pass whose encoder opens at endRenderPass writes both its timestamp
 
 TEST_CASE("a pass that splits writes two timestamps, the begin on its first render encoder and the end on its last", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -898,7 +933,8 @@ TEST_CASE("a pass that splits writes two timestamps, the begin on its first rend
 
 TEST_CASE("a scope that opens a pass's render encoder writes after the pass's begin timestamp, on the same encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -942,7 +978,8 @@ TEST_CASE("a scope that opens a pass's render encoder writes after the pass's be
 
 TEST_CASE("a scope inside a pass writes its timestamps on the render encoder; a split writes none", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -1062,7 +1099,8 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
 
 TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner then outer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Drawing drawing(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -1124,8 +1162,8 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         CommandList list = kit.kit.list;
         claimArenaPage(list);
         const Drawing drawing(device);
-        const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-        const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+        const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+        const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
         const core::CommandListCore& state = core::coreOf(list);
         // The native calls of each site: the upscale, the pass's begin through its first draw, whose encoder writes the
         // begin timestamp, the in-pass scope's begin and end, and the pass's end.
@@ -1170,7 +1208,7 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         // The three sites claimed three pairs; the rest of the slot's capacity goes to scopes outside a pass.
         recordScopes(list, kCapacity - 3);
         // An upscaler upscales once a frame, so the second round uses another.
-        const Sites untimed = record(".untimed", *device.createUpscaler(kit.desc));
+        const Sites untimed = record(".untimed", test::requireCreated(device.createUpscaler(kit.desc), "upscaler"));
         CHECK(untimed.begin == timed.begin - 1);
         CHECK(untimed.scopeBegin == timed.scopeBegin - 1);
         CHECK(untimed.scopeEnd == timed.scopeEnd - 1);
@@ -1275,7 +1313,7 @@ TEST_CASE("a device without scopeTimings resolves and invalidates nothing at the
     for (const bool timed : { true, false })
     {
         CAPTURE(timed);
-        Device device = *createDevice({ .scopeTimings = timed, .framesInFlight = 2, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .scopeTimings = timed, .framesInFlight = 2, .pipelineCacheData = false }), "device");
         for (const uint32_t scopes : { 0u, 3u })
         {
             device.beginFrame();
@@ -1299,7 +1337,7 @@ TEST_CASE("requireTimed fails a case whose list recorded a scope without a times
 {
     // The guard of the count pins must fail, not pass, when a pair is missing: past the slot's capacity none is claimed.
     constexpr uint32_t kCapacity = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     recordScopes(list, kCapacity + 1);

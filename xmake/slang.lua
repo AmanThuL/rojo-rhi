@@ -41,8 +41,12 @@
 -- each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
 -- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
 -- binds through the two descriptor heaps and holds no descriptor set or binding. Metallibs target the
--- macOS 26 deployment floor. Requirements: Python 3 on every host (python3, else python, on PATH), the Metal toolchain for
--- metallibs, a DXC for DXIL.
+-- macOS 26 deployment floor. Tools/metal_readonly_buffers.py rewrites each .metal slangc writes before anything
+-- reads it, restoring `const` on the four reserved ByteAddressBuffers that the pinned Slang (2026.14.1) lowers to a
+-- writable `uint32_t device*`, which makes the Metal compiler warn on every non-void vertex function, and failing
+-- the build on any other writable `[[buffer(N)]]` parameter; a Slang pin bump must re-prove it.
+-- Requirements: Python 3 on every host (python3, else python, on PATH), the Metal toolchain for metallibs, a DXC
+-- for DXIL.
 --
 -- Generated headers land in $(builddir)/rojorhi/<target>/, which the rule adds to that target's include path
 -- only, and are rewritten only when their text changes, so a no-op build recompiles nothing:
@@ -246,11 +250,13 @@ rule("rojorhi.slang")
         end
 
         -- Anything a compile reads: the entries, every module under each -I directory, the compiler, and this rule
-        -- for its flags. The rule sits in xmake/ beside Shaders/, as Tools/ does.
+        -- for its flags, and the tool that rewrites its MSL. The rule sits in xmake/ beside Shaders/, as Tools/ does.
         local root = path.directory(path.directory(moduledir))
         local rule_file = path.join(root, "xmake", "slang.lua")
         assert(os.isfile(rule_file), format("rojorhi.slang: %s is missing", rule_file))
-        local newest = math.max(os.mtime(slangc), os.mtime(rule_file))
+        local readonly_tool = path.join(root, "Tools", "metal_readonly_buffers.py")
+        assert(os.isfile(readonly_tool), format("rojorhi.slang: %s is missing", readonly_tool))
+        local newest = math.max(os.mtime(slangc), os.mtime(rule_file), os.mtime(readonly_tool))
         local modules = os.files(path.join(moduledir, "**.slang"))
         for _, dir in ipairs(includedirs) do
             table.join2(modules, os.files(path.join(dir, "**.slang")))
@@ -547,6 +553,15 @@ rule("rojorhi.slang")
                 publish({msl, reflection}, function (msl_out, reflection_out)
                     run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
                         "-warnings-as-errors", "40100", "-reflection-json", reflection_out, "-o", msl_out}))
+                    -- The module's four reserved buffers are ByteAddressBuffer, which nothing can write, but the
+                    -- pinned Slang (2026.14.1) lowers them to `uint32_t device*` without `const`, and the Metal
+                    -- compiler then warns "writable resources in non-void vertex function" for every vertex
+                    -- function. The tool restores `const`, and fails on any other writable `[[buffer(N)]]`
+                    -- parameter, since the module owns every binding. It is idempotent, and it runs before the
+                    -- MSL is published, so no later step reads the lowering as Slang wrote it. It is verified on
+                    -- the pinned Slang only: a Slang pin bump must re-prove it by rebuilding and checking that
+                    -- the Metal compiles print no such warning.
+                    run(python, "metal_readonly_buffers", {readonly_tool, msl_out})
                 end)
                 reflection_built = true
             end

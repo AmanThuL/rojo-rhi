@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <set>
@@ -156,12 +158,12 @@ TEST_CASE("a range does not overlap the slots createView and createSampler hand 
 {
     Device device = makeDevice();
     const Texture texture = makeTexture(device);
-    const ViewIndex single = *device.createView(texture, {});
+    const ViewIndex single = test::requireCreated(device.createView(texture, {}), "view");
     const IndexRange range = reserveViews(device, 5);
-    const ViewIndex after = *device.createView(texture, {});
+    const ViewIndex after = test::requireCreated(device.createView(texture, {}), "second view");
     CHECK_FALSE(overlaps(range, { std::to_underlying(single), 1 }));
     CHECK_FALSE(overlaps(range, { std::to_underlying(after), 1 }));
-    const SamplerIndex sampler = *device.createSampler({});
+    const SamplerIndex sampler = test::requireCreated(device.createSampler({}), "sampler");
     const IndexRange samplers = reserveSamplers(device, 2);
     CHECK_FALSE(overlaps(samplers, { std::to_underlying(sampler), 1, IndexRange::Kind::Samplers }));
     destroyDevice(device);
@@ -209,13 +211,15 @@ TEST_CASE("a released view range is not handed out again before its frame retire
     device.release(range);
     for (int i = 0; i < 8; ++i)
     {
-        CHECK_FALSE(overlaps(reserveViews(device, 2), range));
+        const IndexRange reserved = reserveViews(device, 2);
+        CHECK_FALSE(overlaps(reserved, range));
     }
     device.endFrame();
     device.beginFrame();
     for (int i = 0; i < 8; ++i)
     {
-        CHECK_FALSE(overlaps(reserveViews(device, 2), range));
+        const IndexRange reserved = reserveViews(device, 2);
+        CHECK_FALSE(overlaps(reserved, range));
     }
     device.endFrame();
     destroyDevice(device);

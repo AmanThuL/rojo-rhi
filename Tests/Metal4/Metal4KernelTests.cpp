@@ -10,6 +10,7 @@
 #include "Metal4Pipelines.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,7 +41,7 @@ namespace {
     void finish(Device device, CommandList list, QueueType type = QueueType::Graphics)
     {
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -50,8 +51,8 @@ namespace {
 
 TEST_CASE("createDevice loads the embedded kernel library and the fill pipeline", "[metal4]")
 {
-    Device first = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    Device second = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device first = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    Device second = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const metal4::Kernels& kernels = DeviceImpl::of(first).kernels;
     REQUIRE(kernels.library != nullptr);
     REQUIRE(kernels.fill != nullptr);
@@ -73,7 +74,7 @@ TEST_CASE("createDevice loads the embedded kernel library and the fill pipeline"
 
 TEST_CASE("a new list creates its kernel table with its other objects", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     const Counters before = device.counters();
     const CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -92,31 +93,35 @@ TEST_CASE("a new list creates its kernel table with its other objects", "[metal4
 
 TEST_CASE("an unequal-pattern fill runs the fill kernel on the open encoder and sets the list's table back", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     list.copyBuffer(a, 0, buffer, 0, 256);
-    REQUIRE(countsOf(list).nativeRecordCalls == 2 + 2 + label + 1);
+    const core::RecordCounts& counts = countsOf(list);
+    REQUIRE(counts.nativeRecordCalls == 2 + 2 + label + 1);
     list.fillBuffer(buffer, 4, 120, 0x01020304u);
     // setComputePipelineState, setArgumentTable with the kernel table, two setAddress, dispatchThreadgroups, then
     // setArgumentTable with the list's table. No counted draw has run on the device, so the list uses no carry fence and
     // the encoder waits on none.
-    CHECK(countsOf(list).nativeRecordCalls == 5 + label + 6);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == 5 + label + 6);
+    CHECK(counts2.encodersOpened == 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
     CHECK(encodersOf(list).holdsWork());
     // The fill pipeline is still set on the encoder, so the next fill does not set it again.
     list.fillBuffer(buffer, 128, 64, 0x05060708u);
-    CHECK(countsOf(list).nativeRecordCalls == 11 + label + 5);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls == 11 + label + 5);
     // A fill on a list with no open encoder opens one first and sets the pipeline on it.
     list.beginScope("test.scope");
     const uint64_t scoped = countsOf(list).nativeRecordCalls;
     list.fillBuffer(buffer, 0, 256, 0xDEADBEEFu);
-    CHECK(countsOf(list).nativeRecordCalls == scoped + 2 + label + 6);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeRecordCalls == scoped + 2 + label + 6);
+    CHECK(counts4.encodersOpened == 2);
     list.endScope();
     finish(device, list);
     destroyDevice(device);
@@ -124,8 +129,8 @@ TEST_CASE("an unequal-pattern fill runs the fill kernel on the open encoder and 
 
 TEST_CASE("fill parameters take arena space but count as no frame data upload", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" }), "buffer");
     device.beginFrame();
     const Counters before = device.counters();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -136,8 +141,9 @@ TEST_CASE("fill parameters take arena space but count as no frame data upload", 
     const uint64_t used = core::pageUsedBytes(listCore);
     list.fillBuffer(buffer, 0, 128, 0x55667788u);
     CHECK(core::pageUsedBytes(listCore) > used);
-    CHECK(countsOf(list).frameDataUploads == 0);
-    CHECK(countsOf(list).frameArenaBytes == 0);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.frameDataUploads == 0);
+    CHECK(counts.frameArenaBytes == 0);
     finish(device, list);
     const Counters after = device.counters();
     CHECK(after.frameDataUploads == before.frameDataUploads);
@@ -165,7 +171,7 @@ TEST_CASE("device creation time with the kernel library", "[metal4]")
     for (double& elapsed : milliseconds)
     {
         const auto start = std::chrono::steady_clock::now();
-        Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
         elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         destroyDevice(device);
     }
@@ -178,10 +184,10 @@ TEST_CASE("device creation time with the kernel library", "[metal4]")
 
 TEST_CASE("a kernel fill runs in the dispatch stage after an encoder-level barrier held for a dispatch", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
-    const Buffer c = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.c" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+    const Buffer c = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.c" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     list.barrier(
@@ -195,29 +201,34 @@ TEST_CASE("a kernel fill runs in the dispatch stage after an encoder-level barri
     );
     const metal4::BarrierState& barriers = CommandListImpl::of(list).encoders.barriers();
     REQUIRE(barriers.deferredDestination == MTL::StageDispatch);
-    REQUIRE(countsOf(list).nativeBarriers == 1);
+    const core::RecordCounts& counts = countsOf(list);
+    REQUIRE(counts.nativeBarriers == 1);
     const uint64_t before = countsOf(list).nativeRecordCalls;
     // An equal-byte fill is a blit, which the barrier does not hold back.
     list.fillBuffer(c, 0, 64, 0x77777777u);
-    CHECK(countsOf(list).nativeBarriers == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeBarriers == 1);
     CHECK(barriers.deferredDestination == MTL::StageDispatch);
     // The kernel fill dispatches: barrierAfterEncoderStages goes first, then the kernel's six calls.
     list.fillBuffer(c, 64, 64, 0x01020304u);
-    CHECK(countsOf(list).nativeBarriers == 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeBarriers == 2);
     CHECK(barriers.deferredDestination == 0);
-    CHECK(countsOf(list).nativeRecordCalls == before + 1 + 1 + 6);
-    CHECK(countsOf(list).encodersOpened == 1);
+    CHECK(counts3.nativeRecordCalls == before + 1 + 1 + 6);
+    CHECK(counts3.encodersOpened == 1);
     finish(device, list, QueueType::Compute);
     destroyDevice(device);
 }
 
 TEST_CASE("a kernel pipeline is set once per open encoder and forgotten when the encoder closes", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const metal4::Kernels& kernels = DeviceImpl::of(device).kernels;
-    const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" });
-    const Texture texture =
-        *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Storage, .label = "test.texture" });
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" }), "buffer");
+    const Texture texture = test::requireCreated(
+        device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Storage, .label = "test.texture" }),
+        "texture"
+    );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
@@ -225,20 +236,23 @@ TEST_CASE("a kernel pipeline is set once per open encoder and forgotten when the
     // five.
     list.fillBuffer(buffer, 0, 64, 0x01020304u);
     list.fillBuffer(buffer, 64, 64, 0x05060708u);
-    CHECK(countsOf(list).nativeRecordCalls == 2 + 2 + label + 6 + 5);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls == 2 + 2 + label + 6 + 5);
     CHECK(encodersOf(list).kernelPipeline() == kernels.fill);
     // A scope boundary closes the encoder, which forgets the pipeline; the next fill sets it on the new encoder.
     list.beginScope("test.scope");
     CHECK(encodersOf(list).kernelPipeline() == nullptr);
     const uint64_t scoped = countsOf(list).nativeRecordCalls;
     list.fillBuffer(buffer, 128, 64, 0x090A0B0Cu);
-    CHECK(countsOf(list).nativeRecordCalls == scoped + 2 + label + 6);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == scoped + 2 + label + 6);
     // Another kernel sets its own pipeline, and the fill after it sets the fill pipeline again.
     list.clearTexture(texture, {}, ClearValue{});
     CHECK(encodersOf(list).kernelPipeline() == kernels.clear[static_cast<size_t>(metal4::ClearKernel::Tex2D)]);
     const uint64_t cleared = countsOf(list).nativeRecordCalls;
     list.fillBuffer(buffer, 192, 64, 0x0D0E0F10u);
-    CHECK(countsOf(list).nativeRecordCalls == cleared + 6);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls == cleared + 6);
     CHECK(encodersOf(list).kernelPipeline() == kernels.fill);
     list.endScope();
     CHECK(encodersOf(list).kernelPipeline() == nullptr);

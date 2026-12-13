@@ -11,6 +11,7 @@
 #include "Metal4Device.h"
 #include "Metal4Resources.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 #include "Support/SparseKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -84,21 +85,24 @@ namespace {
 
     Texture sparseTexture(Device device, TextureType type, Extent3D extent, uint32_t mips, uint32_t layers, const char* label)
     {
-        return *device.createTexture(
-            TextureDesc{ .type = type,
-                         .format = Format::RGBA8Unorm,
-                         .extent = extent,
-                         .mips = mips,
-                         .layers = layers,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = label }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = type,
+                             .format = Format::RGBA8Unorm,
+                             .extent = extent,
+                             .mips = mips,
+                             .layers = layers,
+                             .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                             .label = label }
+            ),
+            "texture"
         );
     }
 } // namespace
 
 TEST_CASE("the device reports placement sparse and every format it reports sparse creates a sparse 2D texture", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = DeviceImpl::of(device).device;
     REQUIRE(device.capabilities().placementSparse == native->supportsPlacementSparse());
     REQUIRE(device.capabilities().placementSparse);
@@ -118,8 +122,11 @@ TEST_CASE("the device reports placement sparse and every format it reports spars
             continue;
         }
         ++reported;
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .format = format, .extent = { 256, 256, 1 }, .usage = TextureUsage::Sampled | TextureUsage::Sparse, .label = "sparse.format" }
+        const Texture texture = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = format, .extent = { 256, 256, 1 }, .usage = TextureUsage::Sampled | TextureUsage::Sparse, .label = "sparse.format" }
+            ),
+            "texture"
         );
         const TileShape shape = device.tileShape(texture);
         CHECK(shape.width > 0);
@@ -151,7 +158,7 @@ TEST_CASE("every texture type creates a sparse texture whose tile shape is measu
         Case{ TextureType::CubeArray, { 256, 256, 1 }, 3, 12 }
     );
     CAPTURE(static_cast<int>(shape.type));
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = DeviceImpl::of(device).device;
     const Texture texture = sparseTexture(device, shape.type, shape.extent, shape.mips, shape.layers, "sparse.type");
     const MTL::Texture* nativeTexture = nativeOf(device, texture);
@@ -184,7 +191,7 @@ TEST_CASE("the kit texture's tile shape is sparseTileSize with the native tail p
 
 TEST_CASE("a 3D texture's tail bytes come from Metal and may exceed one tile", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Texture texture = sparseTexture(device, TextureType::Tex3D, { 128, 128, 64 }, 4, 1, "sparse.volume");
     const MTL::Texture* native = nativeOf(device, texture);
     const TileShape shape = device.tileShape(texture);
@@ -196,7 +203,7 @@ TEST_CASE("a 3D texture's tail bytes come from Metal and may exceed one tile", "
 
 TEST_CASE("a first tail level past the last mip reports no tail", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     // A 512-texel RGBA8 texture tiles 128 by 128, so its tail starts at mip 3; with three mips it has none.
     const Texture texture = sparseTexture(device, TextureType::Tex2D, { 512, 512, 1 }, 3, 1, "sparse.no-tail");
     const MTL::Texture* native = nativeOf(device, texture);
@@ -209,15 +216,16 @@ TEST_CASE("a first tail level past the last mip reports no tail", "[metal4]")
 
 TEST_CASE("a sparse buffer is created at its own length with 64 KiB pages and joins the residency set", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Buffer buffer =
-        *device.createBuffer(BufferDesc{ .size = 4 * kTile + 100, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "sparse.odd" });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = 4 * kTile + 100, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "sparse.odd" }), "buffer"
+    );
     const MTL::Buffer* native = nativeOf(device, buffer);
     CHECK(native->length() == 4 * kTile + 100);
     CHECK(native->sparseBufferTier() != MTL::BufferSparseTierNone);
     CHECK(DeviceImpl::of(device).residency.contains(native));
     // The last, partial tile maps like any other.
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 8 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" });
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 8 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" }), "heap");
     const TileMapping last{ .buffer = buffer, .bufferOffset = 4 * kTile, .bufferSize = 100, .heap = heap, .heapOffset = 7 * kTile };
     device.queue(QueueType::Graphics).mapTiles(std::array{ last });
     destroyDevice(device);
@@ -245,9 +253,9 @@ TEST_CASE("a texture region maps per layer, in tiles, with each layer's heap off
 
 TEST_CASE("a region reaching the edge of a level rounds its tiles up, and a 3D region counts slices in z", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Queue queue = device.queue(QueueType::Graphics);
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 64 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" });
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 64 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" }), "heap");
     const Texture odd = sparseTexture(device, TextureType::Tex2D, { 300, 200, 1 }, 1, 1, "sparse.odd");
     const Texture volume = sparseTexture(device, TextureType::Tex3D, { 256, 128, 8 }, 1, 1, "sparse.volume");
     const TileShape oddShape = device.tileShape(odd);
@@ -272,8 +280,8 @@ TEST_CASE("a region reaching the edge of a level rounds its tiles up, and a 3D r
 
 TEST_CASE("a mip tail maps per layer at the first tail level, each layer's tail after the previous one", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 128 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 128 * kTile, .memory = Memory::Gpu, .label = "sparse.heap" }), "heap");
     SECTION("a 2D array tail of one tile")
     {
         const Texture texture = sparseTexture(device, TextureType::Tex2DArray, { 512, 512, 1 }, 10, 2, "sparse.array");
@@ -337,7 +345,7 @@ TEST_CASE("a buffer range maps in tiles, and an unmap names no heap", "[metal4]"
 TEST_CASE("elements group by resource, heap and mode, texture groups first, each in order of first appearance", "[metal4]")
 {
     SparseKit kit;
-    const Heap other = *kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" });
+    const Heap other = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" }), "heap");
     TileMapping second = kit.firstTile();
     second.region.offset.x = kit.shape.width;
     second.heap = other;
@@ -373,7 +381,7 @@ TEST_CASE("elements group by resource, heap and mode, texture groups first, each
 TEST_CASE("mapTiles counts each native update and the signals and waits around them, and nothing for an empty span", "[metal4]")
 {
     SparseKit kit;
-    const Heap other = *kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" });
+    const Heap other = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" }), "heap");
     const Counters start = kit.device.counters();
     kit.queue.mapTiles({});
     CHECK(kit.device.counters().nativeSubmitCalls == start.nativeSubmitCalls);
@@ -410,7 +418,7 @@ TEST_CASE("a texture mapping that follows a buffer mapping on the same queue run
 TEST_CASE("texture and buffer mappings that alternate across queues run", "[metal4]")
 {
     SparseKit kit;
-    const Heap other = *kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" });
+    const Heap other = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 4 * kTile, .memory = Memory::Gpu, .label = "sparse.other" }), "heap");
     Queue graphics = kit.device.queue(QueueType::Graphics);
     Queue compute = kit.device.queue(QueueType::Compute);
     graphics.mapTiles(std::array{ kit.firstTile() });

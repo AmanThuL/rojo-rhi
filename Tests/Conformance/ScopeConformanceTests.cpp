@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/Conformance.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -37,7 +38,7 @@ namespace {
     // Joins the compute lists into the frame's graphics queue through a fence, then waits on the host for all of them.
     void submit(Device device, std::span<const CommandList> lists, std::span<const QueueType> types)
     {
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         uint64_t value = 0;
         for (size_t i = 0; i < lists.size(); ++i)
         {
@@ -80,15 +81,20 @@ namespace {
     Pipeline solidPipeline(Device device, ShaderLibrary library)
     {
         const std::array colors{ ColorTarget{ .format = Format::RGBA16Float } };
-        return *device.createPipeline(
-            GraphicsPipelineDesc{
-                .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = colors, .label = "test.solid" }
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = colors, .label = "test.solid" }
+            ),
+            "pipeline"
         );
     }
 
     Texture square(Device device, Format format, uint32_t edge, TextureUsage usage, const char* label)
     {
-        return *device.createTexture(TextureDesc{ .format = format, .extent = { edge, edge, 1 }, .usage = usage, .label = label });
+        return test::requireCreated(
+            device.createTexture(TextureDesc{ .format = format, .extent = { edge, edge, 1 }, .usage = usage, .label = label }), "texture"
+        );
     }
 
     void transition(CommandList list, Texture texture, Layout oldLayout, Layout newLayout, Stage srcStage, Access srcAccess, Stage dstStage, Access dstAccess)
@@ -130,9 +136,12 @@ namespace {
     Buffer drawRecords(Device device, uint32_t count, uint32_t instances)
     {
         const std::vector<DrawIndirectArgs> records(count, DrawIndirectArgs{ .drawId = 0, .vertexCount = 3, .instanceCount = instances });
-        return *device.createBuffer(
-            BufferDesc{ .size = records.size() * sizeof(DrawIndirectArgs), .usage = BufferUsage::IndirectArgs, .label = "test.records" },
-            std::as_bytes(std::span(records))
+        return test::requireCreated(
+            device.createBuffer(
+                BufferDesc{ .size = records.size() * sizeof(DrawIndirectArgs), .usage = BufferUsage::IndirectArgs, .label = "test.records" },
+                std::as_bytes(std::span(records))
+            ),
+            "buffer"
         );
     }
 
@@ -145,8 +154,9 @@ namespace {
 TEST_CASE("a scope around GPU work reports a positive duration", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.fill");
@@ -168,8 +178,9 @@ TEST_CASE("a scope around GPU work reports a positive duration", "[conformance]"
 TEST_CASE("nested scopes report parents before children with finite non-negative durations", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.outer");
@@ -209,8 +220,9 @@ TEST_CASE("nested scopes report parents before children with finite non-negative
 TEST_CASE("scopes on the compute queue are timed and reported with their queue", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     std::array<CommandList, 2> lists{ device.acquireCommandList(QueueType::Graphics, "test.graphics"),
                                       device.acquireCommandList(QueueType::Compute, "test.compute") };
@@ -243,7 +255,7 @@ TEST_CASE("scopes on the compute queue are timed and reported with their queue",
 TEST_CASE("an empty scope reports a finite duration of at least zero", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.empty");
@@ -261,8 +273,8 @@ TEST_CASE("an empty scope reports a finite duration of at least zero", "[conform
 TEST_CASE("a render pass that draws reports a positive duration", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
     device.beginFrame();
@@ -290,16 +302,19 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
 {
     test::requireGpu();
     test::requireUpscaleCompletion();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);
         SKIP("the device lists no upscaler");
     }
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
-    const Upscaler upscaler = *device.createUpscaler(
-        UpscalerDesc{ .input = { kUpscaleInput, kUpscaleInput }, .output = { kUpscaleOutput, kUpscaleOutput }, .label = "test.upscaler" }
+    const Upscaler upscaler = test::requireCreated(
+        device.createUpscaler(
+            UpscalerDesc{ .input = { kUpscaleInput, kUpscaleInput }, .output = { kUpscaleOutput, kUpscaleOutput }, .label = "test.upscaler" }
+        ),
+        "upscaler"
     );
     constexpr TextureUsage kInput = TextureUsage::Sampled | TextureUsage::RenderTarget;
     const Texture color = square(device, Format::RGBA16Float, kUpscaleInput, kInput, "test.color");
@@ -351,8 +366,8 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
 TEST_CASE("a render pass that draws reports more than an empty pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
     device.beginFrame();
@@ -382,8 +397,8 @@ TEST_CASE("a render pass that draws reports more than an empty pass", "[conforma
 TEST_CASE("a render pass of counted draws only reports a positive duration, more than an empty pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
     constexpr uint32_t kRecords = 4;
@@ -416,8 +431,8 @@ TEST_CASE("a render pass of counted draws only reports a positive duration, more
 TEST_CASE("a scope inside a render pass reports no more than its pass", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
     device.beginFrame();
@@ -450,14 +465,16 @@ TEST_CASE("a scope inside a render pass reports no more than its pass", "[confor
 TEST_CASE("a render pass a counted draw splits reports one duration, no less than each scope inside it", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
     const Buffer records = drawRecords(device, 1, 1);
     const uint32_t one = 1;
-    const Buffer count =
-        *device.createBuffer(BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1)));
+    const Buffer count = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1))),
+        "buffer"
+    );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     transition(list, target, Layout::Undefined, Layout::ColorAttachment, Stage::None, Access::None, Stage::ColorAttachment, Access::ColorAttachmentWrite);
@@ -501,11 +518,12 @@ TEST_CASE("a render pass a counted draw splits reports one duration, no less tha
 TEST_CASE("a device created without scopeTimings reports no scope of a frame that ran scopes and passes", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
-    const Buffer filled = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.filled" });
+    const Buffer filled =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.filled" }), "filled buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.fill");
@@ -616,14 +634,16 @@ namespace {
 TEST_CASE("a pass that waits for earlier work at its barrier has a serial share close to the same pass without the wait", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     const Pipeline solid = solidPipeline(device, library);
     // A target for each frame, so neither pass writes what the other did.
     const std::array<Texture, 2> targets{ square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.waited"),
                                           square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.alone") };
-    const Buffer produced = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.produced" });
-    const Buffer marker = *device.createBuffer({ .size = kMarkerSize, .usage = BufferUsage::ShaderWrite, .label = "test.marker" });
+    const Buffer produced =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.produced" }), "produced buffer");
+    const Buffer marker =
+        test::requireCreated(device.createBuffer({ .size = kMarkerSize, .usage = BufferUsage::ShaderWrite, .label = "test.marker" }), "marker buffer");
     const std::array<BufferBarrier, 1> fillAfterFill{ BufferBarrier{
         .buffer = produced, .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } };
     // Frame 1 fills a buffer for a while and then draws a pass whose fragment stage waits for the fill at its barrier, as
@@ -774,11 +794,13 @@ namespace {
 TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier than the frame before it ended", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
-    const std::array<Buffer, 3> buffers{ *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.before" }),
-                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.after" }),
-                                         *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.twin" }) };
-    const Fence done = *device.createFence(0, "test.done");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const std::array<Buffer, 3> buffers{
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.before" }), "before buffer"),
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.after" }), "after buffer"),
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.twin" }), "twin buffer")
+    };
+    const Fence done = test::requireCreated(device.createFence(0, "test.done"), "done fence");
     // Each frame times a fill of the same size into its own buffer, and signals the fence when its list completes. The
     // frame after the idle times a second, identical fill in its own scope right after the first, a twin with no idle
     // between them.

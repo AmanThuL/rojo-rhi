@@ -14,6 +14,7 @@
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -176,21 +177,30 @@ namespace {
     {
         explicit Oracle(Device created) : device(created)
         {
-            library = *device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "test.drawOracle");
+            library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "test.drawOracle"), "shader library");
             const std::array colors{ ColorTarget{ .format = kFormat } };
-            reading = *device.createPipeline(
-                GraphicsPipelineDesc{
-                    .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.reading" }
+            reading = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{
+                        .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.reading" }
+                ),
+                "pipeline"
             );
-            quiet = *device.createPipeline(
-                GraphicsPipelineDesc{
-                    .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = colors, .label = "test.quiet" }
+            quiet = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{
+                        .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = colors, .label = "test.quiet" }
+                ),
+                "pipeline"
             );
         }
 
         Texture target(std::string_view label)
         {
-            return *device.createTexture(TextureDesc{ .format = kFormat, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = label });
+            return test::requireCreated(
+                device.createTexture(TextureDesc{ .format = kFormat, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = label }),
+                "texture"
+            );
         }
 
         // The target is new, so it leaves Undefined for the pass.
@@ -212,7 +222,7 @@ namespace {
 
 TEST_CASE("each vertex, task and mesh entry reads drawId as its library's reflection says, as the SPIR-V line names it", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::filesystem::path dir = std::filesystem::current_path() / "Shaders";
     uint32_t libraries = 0;
     uint32_t judged = 0;
@@ -226,7 +236,7 @@ TEST_CASE("each vertex, task and mesh entry reads drawId as its library's reflec
         const std::string name = item.path().stem().string();
         CAPTURE(name);
         const std::set<std::string> named = lineNames(nulllib);
-        const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile(name), "test.library");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile(name), "test.library"), "shader library");
         ++libraries;
         for (const core::ShaderEntryRecord& entry : core::coreOf(device).pool<ShaderLibrary>().lookup(library).record->entries)
         {
@@ -251,10 +261,10 @@ TEST_CASE("an entry whose library carries no reflection is taken to use every re
 
 TEST_CASE("an entry's reserved buffers are each binding its reflection uses, the view and sampler tables included", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     // The ABI fragment entry reads its root, samples a view with a sampler and takes drawId from a varying: `buffer(0)` to
     // `buffer(2)`, and not `buffer(3)`.
-    const ShaderLibrary library = *device.loadShaderLibrary(test::shaderLibraryFile("AbiFragment"), "test.abiFragment");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("AbiFragment"), "test.abiFragment"), "shader library");
     core::DeviceCore& core = core::coreOf(device);
     const auto* payload = static_cast<const metal4::LibraryPayload*>(core.pool<ShaderLibrary>().native(library));
     const std::vector<core::ShaderEntryRecord>& entries = core.pool<ShaderLibrary>().lookup(library).record->entries;
@@ -274,16 +284,19 @@ TEST_CASE("an entry's reserved buffers are each binding its reflection uses, the
 
 TEST_CASE("a pipeline reads drawId when its vertex entry uses buffer(3), and not when the entry only declares it", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     {
         Oracle oracle(device);
         CHECK(pipelineReads(device, oracle.reading));
         CHECK_FALSE(pipelineReads(device, oracle.quiet));
-        const ShaderLibrary standard = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+        const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
         const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
         // The standard library's vertex entry declares no `buffer(3)` at all.
-        const Pipeline plain = *device.createPipeline(
-            GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .fragment = { standard, "fsMain" }, .colors = colors, .label = "test.plain" }
+        const Pipeline plain = test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .fragment = { standard, "fsMain" }, .colors = colors, .label = "test.plain" }
+            ),
+            "pipeline"
         );
         CHECK_FALSE(pipelineReads(device, plain));
     }

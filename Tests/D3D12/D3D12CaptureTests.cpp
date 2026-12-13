@@ -6,6 +6,7 @@
 
 #include "D3D12Common.h"
 #include "D3D12Device.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -132,8 +133,10 @@ TEST_CASE("with PIX, a capture around a submitted list writes its wpix file", "[
     REQUIRE(created.capabilities().capture);
     const std::filesystem::path path = std::filesystem::absolute("rojorhi-capture-file.wpix");
     std::filesystem::remove(path);
-    const Buffer buffer = *created.createBuffer(BufferDesc{ .size = 4096, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
-    const Fence fence = *created.createFence(0, "test.fence");
+    const Buffer buffer = test::requireCreated(
+        created.createBuffer(BufferDesc{ .size = 4096, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" }), "capture buffer"
+    );
+    const Fence fence = test::requireCreated(created.createFence(0, "test.fence"), "capture fence");
     REQUIRE(created.beginCapture(path.string()).has_value());
     created.beginFrame();
     CommandList list = created.acquireCommandList(QueueType::Graphics, "test.capture");

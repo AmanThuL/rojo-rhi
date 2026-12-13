@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -60,9 +60,8 @@ enum class Format : uint32_t {
 ```
 
 `Format` names the storage layout and transfer function of a texture, a texture view, an attachment
-or a pipeline target. The set is the one the former v1 interface named, with its `Unknown` renamed
-`Undefined`, plus `D32FloatS8` so that the stencil state and operations of the interface have a
-format to act on, and `RGB10A2Unorm` so that the `HDR10` color space of
+or a pipeline target. The set holds `D32FloatS8` so that the stencil state and operations of the
+interface have a format to act on, and `RGB10A2Unorm` so that the `HDR10` color space of
 [presentation](11-presentation.md) has a format. API version 1.1.0 appends the eight
 unsigned-integer formats, and API version 1.2.0 the nine normalized, float and depth formats and
 the eight block-compressed formats of BC3 to BC7, in that order: the formats that

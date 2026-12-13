@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -26,7 +28,7 @@ namespace {
     // Joins the compute lists into the frame's graphics queue through a fence and waits on the host for all of them.
     void submit(Device device, std::span<const CommandList> lists, std::span<const QueueType> types)
     {
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "done fence");
         uint64_t value = 0;
         for (size_t i = 0; i < lists.size(); ++i)
         {
@@ -64,8 +66,9 @@ namespace {
 
 TEST_CASE("a scope around fills reports a positive duration", "[d3d12]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.fill");
@@ -87,8 +90,9 @@ TEST_CASE("a scope around fills reports a positive duration", "[d3d12]")
 
 TEST_CASE("nested scopes around fills report parents before children with finite non-negative durations", "[d3d12]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.outer");
@@ -128,8 +132,9 @@ TEST_CASE("nested scopes around fills report parents before children with finite
 
 TEST_CASE("scopes around fills on the Compute queue are timed and reported with their queue", "[d3d12]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
-    const Buffer target = *device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight }), "device");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = kBig, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer");
     device.beginFrame();
     std::array<CommandList, 2> lists{ device.acquireCommandList(QueueType::Graphics, "test.graphics"),
                                       device.acquireCommandList(QueueType::Compute, "test.compute") };
@@ -162,7 +167,7 @@ TEST_CASE("scopes around fills on the Compute queue are timed and reported with 
 
 TEST_CASE("an empty scope reports a finite duration of at least zero on D3D12", "[d3d12]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.beginScope("test.empty");

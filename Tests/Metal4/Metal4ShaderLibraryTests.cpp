@@ -10,6 +10,7 @@
 #include "Metal4Device.h"
 #include "Metal4Pipelines.h"
 #include "ShaderList.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -92,25 +93,23 @@ namespace {
 TEST_CASE("every conformance shader library loads with the entries, stages and sizes of its header", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);
         const std::vector<std::byte> blob = readFile(std::filesystem::path("Shaders") / (std::string(name) + ".metal4lib"));
-        const Result<metal4::LibraryHeader> parsed = metal4::parseShaderLibrary(blob);
-        REQUIRE(parsed.has_value());
-        const Result<ShaderLibrary> library = device.loadShaderLibrary(blob, "test.conformance");
-        REQUIRE(library.has_value());
-        const core::ShaderLibraryRecord& record = *DeviceImpl::of(device).core.pool<ShaderLibrary>().checked(*library, false);
+        const metal4::LibraryHeader parsed = test::requireCreated(metal4::parseShaderLibrary(blob), "parsed library header");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.conformance"), "shader library");
+        const core::ShaderLibraryRecord& record = *DeviceImpl::of(device).core.pool<ShaderLibrary>().checked(library, false);
         const auto* payload = static_cast<const metal4::LibraryPayload*>(record.native);
         REQUIRE(payload != nullptr);
-        REQUIRE(record.entries.size() == parsed->entries.size());
-        REQUIRE(payload->sizes.size() == parsed->entries.size());
+        REQUIRE(record.entries.size() == parsed.entries.size());
+        REQUIRE(payload->sizes.size() == parsed.entries.size());
         for (size_t i = 0; i < record.entries.size(); ++i)
         {
-            CHECK(record.entries[i].name == parsed->entries[i].name);
-            CHECK(record.entries[i].stage == parsed->entries[i].stage);
-            CHECK(payload->sizes[i] == parsed->entries[i].size);
+            CHECK(record.entries[i].name == parsed.entries[i].name);
+            CHECK(record.entries[i].stage == parsed.entries[i].stage);
+            CHECK(payload->sizes[i] == parsed.entries[i].size);
         }
         if (name == "AbiCompute")
         {
@@ -132,7 +131,7 @@ TEST_CASE("every conformance shader library loads with the entries, stages and s
             CHECK(record.entries[3].stage == core::ShaderStage::Fragment);
             CHECK(payload->sizes[3] == std::array<uint32_t, 3>{ 0, 0, 0 });
         }
-        device.destroy(*library);
+        device.destroy(library);
     }
     destroyDevice(device);
 }
@@ -140,7 +139,7 @@ TEST_CASE("every conformance shader library loads with the entries, stages and s
 TEST_CASE("a library stamped with another ABI version is ShaderAbiMismatch, even with a malformed entry after the stamp", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     checkRefused(
         device,
@@ -167,7 +166,7 @@ TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the ba
     // base instance, so it is refused rather than run.
     REQUIRE(kMetalLibrariesBuilt);
     REQUIRE(core::kShaderAbiVersion == 3);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     checkRefused(device, blobOf(header("2", kCompute, std::to_string(payload.size())), payload), ErrorCategory::ShaderAbiMismatch, "ABI version 2");
     destroyDevice(device);
@@ -176,7 +175,7 @@ TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the ba
 TEST_CASE("a bare metallib and another backend's blob are DriverFailure, not built for Metal 4", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     checkRefused(device, computePayload(), ErrorCategory::DriverFailure, "not built for the Metal 4 backend");
     checkRefused(device, bytesOf("rojorhi.null.shaderlibrary\nabi 1\nentry main compute\n"), ErrorCategory::DriverFailure, "not built for the Metal 4 backend");
     destroyDevice(device);
@@ -185,7 +184,7 @@ TEST_CASE("a bare metallib and another backend's blob are DriverFailure, not bui
 TEST_CASE("a header that breaks a reading rule is DriverFailure naming its line", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     const std::string size = std::to_string(payload.size());
 
@@ -216,7 +215,7 @@ TEST_CASE("a header that breaks a reading rule is DriverFailure naming its line"
 TEST_CASE("an empty or foreign metallib passes the header and is refused by Metal", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     checkRefused(device, bytesOf(header(goodAbi(), kCompute, "0")), ErrorCategory::DriverFailure, "Metal refused");
     const std::vector<std::byte> junk = bytesOf("not a metallib at all");
     checkRefused(device, blobOf(header(goodAbi(), kCompute, std::to_string(junk.size())), junk), ErrorCategory::DriverFailure, "Metal refused");
@@ -226,7 +225,7 @@ TEST_CASE("an empty or foreign metallib passes the header and is refused by Meta
 TEST_CASE("an entry the metallib does not hold, or holds as another stage, is DriverFailure naming it", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     const std::string size = std::to_string(payload.size());
     checkRefused(
@@ -247,12 +246,17 @@ TEST_CASE("an entry the metallib does not hold, or holds as another stage, is Dr
 TEST_CASE("a failed load creates nothing to destroy", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = DeviceImpl::of(device).core;
     const size_t before = core.pool<ShaderLibrary>().liveCount();
     const std::vector<std::byte> payload = computePayload();
-    CHECK_FALSE(device.loadShaderLibrary(blobOf(header(goodAbi(), "entry missingMain compute 1 1 1\n", std::to_string(payload.size())), payload), "test.bad"));
-    CHECK_FALSE(device.loadShaderLibrary(computePayload(), "test.bare"));
+    const Result<ShaderLibrary> missing =
+        device.loadShaderLibrary(blobOf(header(goodAbi(), "entry missingMain compute 1 1 1\n", std::to_string(payload.size())), payload), "test.bad");
+    // computePayload can end the case, so it runs before the check.
+    const std::vector<std::byte> bare = computePayload();
+    const Result<ShaderLibrary> bareLoad = device.loadShaderLibrary(bare, "test.bare");
+    CHECK_FALSE(missing);
+    CHECK_FALSE(bareLoad);
     CHECK(core.pool<ShaderLibrary>().liveCount() == before);
     destroyDevice(device);
 }
@@ -260,11 +264,13 @@ TEST_CASE("a failed load creates nothing to destroy", "[metal4]")
 TEST_CASE("a destroyed library is released when its frame retires", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     core::DeviceCore& core = DeviceImpl::of(device).core;
     const size_t before = core.pool<ShaderLibrary>().liveCount();
     const std::vector<std::byte> payload = computePayload();
-    const ShaderLibrary library = *device.loadShaderLibrary(blobOf(header(goodAbi(), kCompute, std::to_string(payload.size())), payload), "test.retire");
+    const ShaderLibrary library = test::requireCreated(
+        device.loadShaderLibrary(blobOf(header(goodAbi(), kCompute, std::to_string(payload.size())), payload), "test.retire"), "shader library"
+    );
     CHECK(core.pool<ShaderLibrary>().liveCount() == before + 1);
     // The test holds its own reference, so the library's retain count shows when the retire hook releases the payload's.
     MTL::Library* native = static_cast<metal4::LibraryPayload*>(core.pool<ShaderLibrary>().native(library))->library;
@@ -285,7 +291,7 @@ TEST_CASE("a destroyed library is released when its frame retires", "[metal4]")
 TEST_CASE("four threads load libraries at once", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     const std::vector<std::byte> blob = blobOf(header(goodAbi(), kCompute, std::to_string(payload.size())), payload);
     std::array<std::vector<ShaderLibrary>, 4> loaded;

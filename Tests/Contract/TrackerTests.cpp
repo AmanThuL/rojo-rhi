@@ -7,11 +7,13 @@
 #include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <thread>
 #include <vector>
@@ -93,11 +95,13 @@ TEST_CASE("the tracker carries layouts from one submission to the next", "[contr
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    const Texture texture =
-        *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    const Texture texture = test::requireCreated(
+        device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }),
+        "texture"
+    );
     // A fence orders the Compute transition after the Graphics one (VU-rojo-queue-0005).
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     device.beginFrame();
     CommandList first = device.acquireCommandList(QueueType::Graphics, "test.first");
@@ -125,9 +129,11 @@ TEST_CASE("lists are judged in queue submission order, not in the order they wer
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    const Texture texture =
-        *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    const Texture texture = test::requireCreated(
+        device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }),
+        "texture"
+    );
     device.beginFrame();
     // The later list is acquired and recorded first; its barrier starts from the layout the earlier list leaves.
     CommandList later = device.acquireCommandList(QueueType::Graphics, "test.later");
@@ -151,8 +157,11 @@ TEST_CASE("a texture created with initial data starts in ShaderRead", "[contract
     PassKit kit(QueueType::Graphics, true);
     const std::vector<std::byte> texels(4 * 4 * 4);
     const std::array<TextureData, 1> initial{ TextureData{ .bytes = texels, .bytesPerRow = 16 } };
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }, initial
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }, initial
+        ),
+        "initialized texture"
     );
     move(kit.list, texture, Layout::ShaderRead, Layout::CopySrc);
     kit.finish();
@@ -165,7 +174,7 @@ TEST_CASE("each acquire of a swapchain image starts a chain from Undefined", "[c
     SKIP("validation exists only in a Debug build");
 #else
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .imageCount = 2, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     // Each frame starts from Undefined, even if the backend returns an image that an earlier frame left in Present.
@@ -194,16 +203,24 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     // Each thread creates, transitions, submits and destroys its own textures, so every layout chain is correct whatever
     // order the two queues' submissions interleave in.
-    const auto work = [device](QueueType type) mutable {
+    // A creation on a thread cannot REQUIRE, so a refusal is counted and the main thread checks the count after the join.
+    std::atomic<int> refusedCreations{ 0 };
+    const auto work = [device, &refusedCreations](QueueType type) mutable {
         for (int round = 0; round < 64; ++round)
         {
-            const Texture texture = *device.createTexture(
+            const Result<Texture> created = device.createTexture(
                 TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
             );
+            if (!created)
+            {
+                ++refusedCreations;
+                continue;
+            }
+            const Texture texture = *created;
             CommandList list = device.acquireCommandList(type, "test.list");
             move(list, texture, Layout::Undefined, Layout::CopyDst);
             move(list, texture, Layout::CopyDst, Layout::ShaderRead);
@@ -215,8 +232,9 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
     std::thread compute(work, QueueType::Compute);
     graphics.join();
     compute.join();
+    REQUIRE(refusedCreations.load() == 0);
     // The frame's graphics work joins the compute work before it ends.
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> joined{ FenceValue{ fence, 1 } };
     device.queue(QueueType::Compute).submit({}, {}, joined);
     device.queue(QueueType::Graphics).submit({}, joined);
@@ -287,7 +305,7 @@ TEST_CASE("a Copy list uses a mip of a new texture that Graphics never moved", "
     PassKit kit(QueueType::Copy, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 2);
     const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     CommandList graphics = kit.device.acquireCommandList(QueueType::Graphics, "test.graphics");
     test::transition(graphics, texture, Layout::Undefined, Layout::ShaderRead, SubresourceRange{ .baseMip = 0, .mipCount = 1 });
@@ -304,14 +322,18 @@ TEST_CASE("a placed texture is discarded on Graphics before its first use on a C
 {
 #ifndef NDEBUG
     PassKit kit(QueueType::Copy, true);
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.placed" },
-        {},
-        Placement{ .heap = heap, .offset = 0 }
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{
+                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.placed" },
+            {},
+            Placement{ .heap = heap, .offset = 0 }
+        ),
+        "placed texture"
     );
     const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> discarded{ FenceValue{ fence, 1 } };
     // A Copy list cannot discard and does not find a placed texture in General, so Graphics discards it first.
     CommandList graphics = kit.device.acquireCommandList(QueueType::Graphics, "test.graphics");
@@ -359,7 +381,7 @@ TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present i
 {
 #ifndef NDEBUG
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -380,7 +402,7 @@ TEST_CASE("the validation tracker accepts an image acquired and presented withou
     SKIP("validation exists only in a Debug build");
 #else
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     for (int frame = 0; frame < 4; ++frame)
@@ -404,7 +426,7 @@ TEST_CASE("the validation tracker accepts a rendered present after a present wit
     SKIP("validation exists only in a Debug build");
 #else
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     device.beginFrame();

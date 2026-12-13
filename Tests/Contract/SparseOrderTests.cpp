@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -37,17 +38,23 @@ namespace {
             SKIP(missing);
         }
         SparseSet set;
-        set.heap = *kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.sparse.heap" });
-        set.buffer =
-            *kit.device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" });
-        set.texture = *kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2DArray,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { 512, 512, 1 },
-                         .mips = 10,
-                         .layers = 2,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = "test.sparse.texture" }
+        set.heap =
+            test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.sparse.heap" }), "sparse heap");
+        set.buffer = test::requireCreated(
+            kit.device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" }),
+            "sparse buffer"
+        );
+        set.texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2DArray,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 512, 512, 1 },
+                             .mips = 10,
+                             .layers = 2,
+                             .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                             .label = "test.sparse.texture" }
+            ),
+            "sparse texture"
         );
         set.shape = kit.device.tileShape(set.texture);
         return set;
@@ -90,7 +97,7 @@ TEST_CASE("a sparse buffer copied to on Compute is remapped on Graphics after a 
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 1 } };
     CommandList compute = kit.device.acquireCommandList(QueueType::Compute, "test.compute");
     compute.copyBuffer(source, 0, set.buffer, 0, kBytes);
@@ -111,7 +118,7 @@ TEST_CASE("a sparse buffer remapped on Graphics is copied to on Compute after a 
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> mapped{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 2 } };
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ bufferTile(set) });
@@ -134,7 +141,7 @@ TEST_CASE("a sparse buffer copied to on Compute is remapped on Graphics after th
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 1 } };
     CommandList compute = kit.device.acquireCommandList(QueueType::Compute, "test.compute");
     compute.copyBuffer(source, 0, set.buffer, 0, kBytes);
@@ -156,7 +163,7 @@ TEST_CASE("a copy on Compute to other tiles of a texture than Graphics remaps af
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, 65536);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 2 } };
     moveOnCompute(kit, set, moved);
@@ -179,7 +186,7 @@ TEST_CASE("a copy on Compute to other tiles of a texture than Graphics remapped 
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, 65536);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 2 } };
     moveOnCompute(kit, set, moved);
@@ -207,7 +214,7 @@ TEST_CASE("a copy on Compute to the mip tail of one layer needs no fence against
         SKIP("the device packs no mip tail for the sparse texture, so there is no tail to map");
     }
     const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> copied{ FenceValue{ fence, 2 } };
     moveOnCompute(kit, set, moved);
@@ -328,7 +335,7 @@ TEST_CASE("a mapping on Compute is first used on Graphics after a fence and a gl
     PassKit kit(QueueType::Graphics, true);
     const SparseSet set = sparse(kit);
     const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> mapped{ FenceValue{ fence, 1 } };
     kit.device.queue(QueueType::Compute).mapTiles(std::array{ bufferTile(set) });
     kit.device.queue(QueueType::Compute).submit({}, {}, mapped);

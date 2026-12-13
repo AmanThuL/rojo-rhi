@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -60,7 +61,8 @@ TEST_CASE("fillBuffer with four equal bytes writes them over exactly the range",
     CommandList list = kit.list(QueueType::Graphics, "test.fill");
     list.fillBuffer(buffer, 64, 256, 0x7E7E7E7Eu);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(buffer) == filled(background, 64, 256, 0x7E7E7E7Eu));
+    const std::vector<std::byte> bufferBytes = kit.readBuffer(buffer);
+    CHECK(bufferBytes == filled(background, 64, 256, 0x7E7E7E7Eu));
 }
 
 TEST_CASE("fillBuffer with an unequal pattern writes it in little-endian order over exactly the range", "[conformance]")
@@ -71,14 +73,16 @@ TEST_CASE("fillBuffer with an unequal pattern writes it in little-endian order o
     const Buffer dedicated = kit.buffer(1024, Memory::Gpu, BufferUsage::ShaderWrite, background);
     // A placed buffer one alignment into its heap, so its addresses do not start at the heap's start.
     const PlacementRequirements requirements = kit.device.placementRequirements(BufferDesc{ .size = 1024, .usage = BufferUsage::ShaderWrite });
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" }), "heap");
     const Buffer placed = kit.buffer(1024, Memory::Gpu, BufferUsage::ShaderWrite, background, Placement{ heap, requirements.alignment });
     CommandList list = kit.list(QueueType::Graphics, "test.fill");
     list.fillBuffer(dedicated, 4, 300, 0xA1B2C3D4u);
     list.fillBuffer(placed, 512, 260, 0x00FF10EFu);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(dedicated) == filled(background, 4, 300, 0xA1B2C3D4u));
-    CHECK(kit.readBuffer(placed) == filled(background, 512, 260, 0x00FF10EFu));
+    const std::vector<std::byte> dedicatedBytes = kit.readBuffer(dedicated);
+    CHECK(dedicatedBytes == filled(background, 4, 300, 0xA1B2C3D4u));
+    const std::vector<std::byte> placedBytes = kit.readBuffer(placed);
+    CHECK(placedBytes == filled(background, 512, 260, 0x00FF10EFu));
 }
 
 TEST_CASE("two unequal fills in one encoder keep their own patterns and ranges", "[conformance]")
@@ -95,8 +99,10 @@ TEST_CASE("two unequal fills in one encoder keep their own patterns and ranges",
     list.fillBuffer(first, 512, 256, 0x05060708u);
     list.fillBuffer(second, 256, 512, 0x090A0B0Cu);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(first) == filled(filled(background, 0, 128, 0x01020304u), 512, 256, 0x05060708u));
-    CHECK(kit.readBuffer(second) == filled(background, 256, 512, 0x090A0B0Cu));
+    const std::vector<std::byte> firstBytes = kit.readBuffer(first);
+    CHECK(firstBytes == filled(filled(background, 0, 128, 0x01020304u), 512, 256, 0x05060708u));
+    const std::vector<std::byte> secondBytes = kit.readBuffer(second);
+    CHECK(secondBytes == filled(background, 256, 512, 0x090A0B0Cu));
 }
 
 TEST_CASE("fills of one word and of a range not a multiple of 64 words", "[conformance]")
@@ -110,7 +116,8 @@ TEST_CASE("fills of one word and of a range not a multiple of 64 words", "[confo
     // 100 words: the last threadgroup of 64 threads has 28 threads past the range, which write nothing.
     list.fillBuffer(buffer, 400, 400, 0x13579BDFu);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(buffer) == filled(filled(background, 8, 4, 0xCAFEF00Du), 400, 400, 0x13579BDFu));
+    const std::vector<std::byte> bufferBytes = kit.readBuffer(buffer);
+    CHECK(bufferBytes == filled(filled(background, 8, 4, 0xCAFEF00Du), 400, 400, 0x13579BDFu));
 }
 
 TEST_CASE("fills record on Compute lists as on Graphics lists", "[conformance]")
@@ -125,7 +132,8 @@ TEST_CASE("fills record on Compute lists as on Graphics lists", "[conformance]")
     list.fillBuffer(buffer, 0, 128, 0x42424242u);
     list.fillBuffer(buffer, 256, 192, 0x89ABCDEFu);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(buffer, type) == filled(filled(background, 0, 128, 0x42424242u), 256, 192, 0x89ABCDEFu));
+    const std::vector<std::byte> bufferBytes = kit.readBuffer(buffer, type);
+    CHECK(bufferBytes == filled(filled(background, 0, 128, 0x42424242u), 256, 192, 0x89ABCDEFu));
 }
 
 TEST_CASE("a barrier orders a copy before an unequal fill over the same range", "[conformance]")
@@ -151,7 +159,8 @@ TEST_CASE("a barrier orders a copy before an unequal fill over the same range", 
     list.fillBuffer(target, kBig - kTail, kTail, 0xA5B6C7D8u);
     list.endScope();
     kit.run(std::array{ list });
-    CHECK(readTail(kit, target) == filled(std::vector<std::byte>(kTail), 0, kTail, 0xA5B6C7D8u));
+    const std::vector<std::byte> targetBytes = readTail(kit, target);
+    CHECK(targetBytes == filled(std::vector<std::byte>(kTail), 0, kTail, 0xA5B6C7D8u));
 }
 
 TEST_CASE("a barrier orders an unequal fill before a copy over the same range", "[conformance]")
@@ -178,7 +187,8 @@ TEST_CASE("a barrier orders an unequal fill before a copy over the same range", 
     list.copyBuffer(source, 0, target, kBig - kTail, kTail);
     list.endScope();
     kit.run(std::array{ list });
-    CHECK(readTail(kit, target) == tail);
+    const std::vector<std::byte> targetBytes = readTail(kit, target);
+    CHECK(targetBytes == tail);
 }
 
 TEST_CASE("a barrier orders a kernel fill before a copy that reads its result", "[conformance]")
@@ -204,7 +214,8 @@ TEST_CASE("a barrier orders a kernel fill before a copy that reads its result", 
     list.copyBuffer(target, kBig - kTail, readback, 0, kTail);
     list.endScope();
     kit.run(std::array{ list });
-    CHECK(kit.read(readback) == filled(std::vector<std::byte>(kTail), 0, kTail, 0x1A2B3C4Du));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == filled(std::vector<std::byte>(kTail), 0, kTail, 0x1A2B3C4Du));
 }
 
 TEST_CASE("a barrier after a kernel fill holds back every later encoder on the queue, not only the first", "[conformance]")
@@ -243,7 +254,8 @@ TEST_CASE("a barrier after a kernel fill holds back every later encoder on the q
             list.copyBuffer(target, kBig - kTail, readback, 0, kTail);
             list.endScope();
             kit.run(std::array{ list });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
     SECTION("across two lists, the barrier at the end of the first")
@@ -260,8 +272,10 @@ TEST_CASE("a barrier after a kernel fill holds back every later encoder on the q
             consumer.copyBuffer(target, kBig - kTail, readback, 0, kTail);
             consumer.endScope();
             kit.run(std::array{ producer, consumer });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
-    CHECK(kit.readBuffer(aside, QueueType::Compute) == unrelated);
+    const std::vector<std::byte> asideBytes = kit.readBuffer(aside, QueueType::Compute);
+    CHECK(asideBytes == unrelated);
 }

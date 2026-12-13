@@ -46,7 +46,9 @@ TEST_CASE("a buffer is created in every memory class", "[contract]")
 TEST_CASE("two buffers have different handles", "[contract]")
 {
     Device device = makeDevice();
-    CHECK(makeBuffer(device, { .size = 16 }) != makeBuffer(device, { .size = 16 }));
+    const Buffer first = makeBuffer(device, { .size = 16 });
+    const Buffer second = makeBuffer(device, { .size = 16 });
+    CHECK(first != second);
     destroyDevice(device);
 }
 
@@ -79,7 +81,8 @@ TEST_CASE("a Sparse buffer is created when the device reports sparse resources",
     Device device = makeDevice();
     if (device.capabilities().placementSparse)
     {
-        CHECK(makeBuffer(device, { .size = 1 << 20, .usage = BufferUsage::Sparse }) != Buffer{});
+        const Buffer sparse = makeBuffer(device, { .size = 1 << 20, .usage = BufferUsage::Sparse });
+        CHECK(sparse != Buffer{});
     }
     destroyDevice(device);
 }
@@ -99,7 +102,8 @@ TEST_CASE("initial data of exactly the buffer size is accepted", "[contract]")
 {
     Device device = makeDevice();
     const std::array<std::byte, 8> bytes{};
-    CHECK(makeBuffer(device, { .size = bytes.size() }, bytes) != Buffer{});
+    const Buffer initialized = makeBuffer(device, { .size = bytes.size() }, bytes);
+    CHECK(initialized != Buffer{});
     destroyDevice(device);
 }
 
@@ -118,7 +122,8 @@ TEST_CASE("the CPU pointer of an Upload buffer is writable and stable", "[contra
 TEST_CASE("a Readback buffer has a CPU pointer", "[contract]")
 {
     Device device = makeDevice();
-    CHECK(device.cpuPointer(makeBuffer(device, { .size = 64, .memory = Memory::Readback })) != nullptr);
+    const Buffer readback = makeBuffer(device, { .size = 64, .memory = Memory::Readback });
+    CHECK(device.cpuPointer(readback) != nullptr);
     destroyDevice(device);
 }
 
@@ -189,6 +194,7 @@ TEST_CASE("a destroyed buffer's replacement gets a fresh handle", "[contract]")
     Device device = makeDevice();
     const Buffer old = makeBuffer(device, { .size = 64 });
     device.destroy(old);
-    CHECK(makeBuffer(device, { .size = 64 }) != old);
+    const Buffer replacement = makeBuffer(device, { .size = 64 });
+    CHECK(replacement != old);
     destroyDevice(device);
 }

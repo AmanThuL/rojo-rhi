@@ -6,6 +6,7 @@
 
 #include "D3D12Device.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -49,9 +50,9 @@ TEST_CASE("a device with every resource type releases every native object at des
     Device device = *created;
 
     const std::array<std::byte, 64> bytes{};
-    const Buffer gpu = *device.createBuffer({ .size = bytes.size(), .memory = Memory::Gpu, .label = "test.gpu" }, bytes);
-    const Buffer upload = *device.createBuffer({ .size = 256, .memory = Memory::Upload, .label = "test.upload" }, bytes);
-    const Buffer readback = *device.createBuffer({ .size = 256, .memory = Memory::Readback, .label = "test.readback" });
+    const Buffer gpu = test::requireCreated(device.createBuffer({ .size = bytes.size(), .memory = Memory::Gpu, .label = "test.gpu" }, bytes), "gpu buffer");
+    const Buffer upload = test::requireCreated(device.createBuffer({ .size = 256, .memory = Memory::Upload, .label = "test.upload" }, bytes), "upload buffer");
+    const Buffer readback = test::requireCreated(device.createBuffer({ .size = 256, .memory = Memory::Readback, .label = "test.readback" }), "readback buffer");
 
     // One heap holds a buffer and a texture, the texture at its own alignment after the buffer.
     const BufferDesc placedBuffer{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" };
@@ -59,24 +60,31 @@ TEST_CASE("a device with every resource type releases every native object at des
     const PlacementRequirements bufferRequirements = device.placementRequirements(placedBuffer);
     const PlacementRequirements textureRequirements = device.placementRequirements(placedTexture);
     const uint64_t textureOffset = alignUp(bufferRequirements.size, textureRequirements.alignment);
-    const Heap heap = *device.createHeap({ .size = textureOffset + textureRequirements.size, .memory = Memory::Gpu, .label = "test.heap" });
-    const Buffer placedInHeap = *device.createBuffer(placedBuffer, {}, { heap, 0 });
-    const Texture textureInHeap = *device.createTexture(placedTexture, {}, { heap, textureOffset });
+    const Heap heap =
+        test::requireCreated(device.createHeap({ .size = textureOffset + textureRequirements.size, .memory = Memory::Gpu, .label = "test.heap" }), "heap");
+    const Buffer placedInHeap = test::requireCreated(device.createBuffer(placedBuffer, {}, { heap, 0 }), "placed buffer");
+    const Texture textureInHeap = test::requireCreated(device.createTexture(placedTexture, {}, { heap, textureOffset }), "placed texture");
 
     const std::array<std::byte, 64> texels{};
     const TextureData level{ .bytes = texels, .bytesPerRow = 16 };
-    const Texture textured = *device.createTexture(
-        { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.textured" }, std::span(&level, 1)
+    const Texture textured = test::requireCreated(
+        device.createTexture(
+            { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.textured" }, std::span(&level, 1)
+        ),
+        "sampled texture"
     );
-    const Texture target = *device.createTexture(
-        { .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget | TextureUsage::Sampled, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            { .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget | TextureUsage::Sampled, .label = "test.target" }
+        ),
+        "target texture"
     );
 
-    const ViewIndex view = *device.createView(textured, {});
-    const SamplerIndex sampler = *device.createSampler({ .label = "test.sampler" });
-    const IndexRange range = *device.reserveViews(4);
+    const ViewIndex view = test::requireCreated(device.createView(textured, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(device.createSampler({ .label = "test.sampler" }), "sampler");
+    const IndexRange range = test::requireCreated(device.reserveViews(4), "reserved views");
     device.writeView(range, 1, textured, {});
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
 
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");

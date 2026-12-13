@@ -4,12 +4,14 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <format>
@@ -22,7 +24,7 @@ using rojoRHI::test::UpscaleKit;
 
 TEST_CASE("an upscaler is created from the default description with Auto", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const UpscalerDesc desc{ .input = { 64, 64 }, .output = { 128, 128 } };
     const Result<Upscaler> upscaler = device.createUpscaler(desc);
     const std::span<const UpscalerSupport> listed = device.capabilities().upscalers;
@@ -97,7 +99,7 @@ TEST_CASE("an upscaler is created from the default description with Auto", "[con
 
 TEST_CASE("every kind the device lists can be created", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const UpscalerSupport& support : device.capabilities().upscalers)
     {
         const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .kind = support.kind, .input = { 64, 64 }, .output = { 64, 64 } });
@@ -108,7 +110,7 @@ TEST_CASE("every kind the device lists can be created", "[contract]")
 
 TEST_CASE("an upscaler at a listed kind's smallest input scale is created", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const UpscalerSupport& support : device.capabilities().upscalers)
     {
         const auto axis = static_cast<uint32_t>(std::ceil(128.0 * support.minInputScale));
@@ -121,7 +123,7 @@ TEST_CASE("an upscaler at a listed kind's smallest input scale is created", "[co
 
 TEST_CASE("each kind's smallest content lies within its input, and is MetalFX's listed minimum", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const UpscalerSupport& support : device.capabilities().upscalers)
     {
         const auto axis = static_cast<uint32_t>(std::ceil(128.0 * std::max(support.minInputScale, 0.5f)));
@@ -164,7 +166,7 @@ TEST_CASE("each kind's smallest content lies within its input, and is MetalFX's 
 
 TEST_CASE("a kind the device does not list is an error, never a substitution", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::span<const UpscalerSupport> listed = device.capabilities().upscalers;
     for (const UpscalerKind kind : { UpscalerKind::MetalFX, UpscalerKind::DLSS, UpscalerKind::FSR, UpscalerKind::XeSS })
     {
@@ -180,7 +182,7 @@ TEST_CASE("a kind the device does not list is an error, never a substitution", "
 
 TEST_CASE("an upscaler with every flag and an equal output extent is created", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const UpscalerFlags flags = UpscalerFlags::HDR | UpscalerFlags::ReversedDepth | UpscalerFlags::AutoExposure;
     // 64 by 32 texels: DLSS refuses an axis under 32 texels, an extent the reference lets an implementation refuse.
     for (const UpscalerSupport& support : device.capabilities().upscalers)
@@ -238,7 +240,7 @@ TEST_CASE("an upscale takes a content rectangle of the upscaler's smallest conte
 TEST_CASE("two upscalers each upscale once in the same frame", "[contract]")
 {
     UpscaleKit kit;
-    const Upscaler other = *kit.kit.device.createUpscaler(kit.desc);
+    const Upscaler other = test::requireCreated(kit.kit.device.createUpscaler(kit.desc), "second upscaler");
     kit.upscale();
     kit.kit.list.upscale(other, kit.params);
     kit.kit.finish();
@@ -262,7 +264,7 @@ TEST_CASE("a destroyed upscaler is gone after its frame slot retires", "[contrac
 
 TEST_CASE("the last XeSS upscaler's release frees XeSS for another thread", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const auto upscalers = device.capabilities().upscalers;
     if (std::ranges::find(upscalers, UpscalerKind::XeSS, &UpscalerSupport::kind) == upscalers.end())
     {
@@ -277,11 +279,20 @@ TEST_CASE("the last XeSS upscaler's release frees XeSS for another thread", "[co
     std::thread([&] { device.destroy(*first); }).join();
     destroyDevice(device);
     bool created = false;
+    // A thread cannot REQUIRE, so it counts a refused device and the main thread checks the count after the join.
+    std::atomic<int> refusedDevices{ 0 };
     std::thread([&] {
-        Device other = *createDevice({ .pipelineCacheData = false });
+        const Result<Device> otherCreated = createDevice({ .pipelineCacheData = false });
+        if (!otherCreated)
+        {
+            ++refusedDevices;
+            return;
+        }
+        Device other = *otherCreated;
         const Result<Upscaler> second = other.createUpscaler(desc);
         created = second.has_value();
         destroyDevice(other);
     }).join();
+    REQUIRE(refusedDevices.load() == 0);
     CHECK(created);
 }

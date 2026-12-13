@@ -6,6 +6,7 @@
 
 #include "D3D12Device.h"
 #include "SubmitTiming.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -67,13 +68,15 @@ namespace {
 
     Buffer fillTarget(Device device, uint64_t regions)
     {
-        return *device.createBuffer({ .size = regions * kRegion, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+        return test::requireCreated(
+            device.createBuffer({ .size = regions * kRegion, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer"
+        );
     }
 } // namespace
 
 TEST_CASE("a timed queue reports one span per submission that names lists, with serials from 1", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, 5);
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
@@ -116,9 +119,9 @@ TEST_CASE("a timed queue reports one span per submission that names lists, with 
 
 TEST_CASE("a submission without lists reports nothing", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, 1);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
     d3d12::setSubmitTiming(graphics, record, &recorder);
@@ -143,9 +146,9 @@ TEST_CASE("a submission without lists reports nothing", "[d3d12]")
 
 TEST_CASE("submission spans start no later than they end and share the CPU time base across queues", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, 2);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
     Recorder graphicsTimes;
@@ -192,7 +195,7 @@ TEST_CASE("submission spans start no later than they end and share the CPU time 
 
 TEST_CASE("the seam's timestamps count no native call", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, kFramesInFlight + 2);
     Queue graphics = device.queue(QueueType::Graphics);
     uint64_t region = 0;
@@ -248,9 +251,9 @@ TEST_CASE("the seam's timestamps count no native call", "[d3d12]")
 
 TEST_CASE("a detached queue reports nothing and its lists write no timestamp", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, 4);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
     device.beginFrame();
@@ -297,7 +300,7 @@ TEST_CASE("a detached queue reports nothing and its lists write no timestamp", "
 
 TEST_CASE("drainSubmitTiming reports on the calling thread", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     const Buffer target = fillTarget(device, 2);
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
@@ -324,7 +327,7 @@ TEST_CASE("drainSubmitTiming reports on the calling thread", "[d3d12]")
 
 TEST_CASE("a submission past the seam's ring or whose queries were claimed again reports failed, with contiguous serials", "[d3d12]")
 {
-    Device device = *createDevice({ .framesInFlight = kFramesInFlight });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = kFramesInFlight }), "device");
     Queue graphics = device.queue(QueueType::Graphics);
     Recorder recorder;
     d3d12::setSubmitTiming(graphics, record, &recorder);

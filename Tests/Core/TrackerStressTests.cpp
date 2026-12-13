@@ -8,6 +8,7 @@
 #include "Core/Tracker/Tracker.h"
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -102,22 +103,30 @@ TEST_CASE("a validating device runs 100,000 frames on three queues with bounded 
     constexpr uint64_t kFrames = 100'000;
     constexpr uint64_t kWarmup = 1'000;
     constexpr uint64_t kSlots = 3;
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.stress.swapchain" });
-    const Fence copyFence = *device.createFence(0, "test.stress.copy");
-    const Fence computeFence = *device.createFence(0, "test.stress.compute");
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.stress.heap" });
-    const Buffer placedBuffer = *device.createBuffer(
-        BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.placed.buffer" }, {}, Placement{ .heap = heap }
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    Swapchain swapchain =
+        test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.stress.swapchain" }), "swapchain");
+    const Fence copyFence = test::requireCreated(device.createFence(0, "test.stress.copy"), "copy fence");
+    const Fence computeFence = test::requireCreated(device.createFence(0, "test.stress.compute"), "compute fence");
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.stress.heap" }), "heap");
+    const Buffer placedBuffer = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.placed.buffer" }, {}, Placement{ .heap = heap }
+        ),
+        "placed buffer"
     );
-    const Texture placedTexture = *device.createTexture(smallTexture(), {}, Placement{ .heap = heap });
-    const Buffer source = *device.createBuffer(BufferDesc{ .size = kSourceBytes, .label = "test.stress.source" });
+    const Texture placedTexture = test::requireCreated(device.createTexture(smallTexture(), {}, Placement{ .heap = heap }), "placed texture");
+    const Buffer source = test::requireCreated(device.createBuffer(BufferDesc{ .size = kSourceBytes, .label = "test.stress.source" }), "source buffer");
     std::array<Buffer, kSlots> uploads{};
     std::array<Buffer, kSlots> results{};
     for (size_t slot = 0; slot < kSlots; ++slot)
     {
-        uploads[slot] = *device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.upload" });
-        results[slot] = *device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.result" });
+        uploads[slot] = test::requireCreated(
+            device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.upload" }), "upload buffer"
+        );
+        results[slot] = test::requireCreated(
+            device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.stress.result" }), "result buffer"
+        );
     }
     uint64_t frames = 0;
     TrackerCounts warm;
@@ -138,7 +147,7 @@ TEST_CASE("a validating device runs 100,000 frames on three queues with bounded 
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.stress.graphics");
         copiesDone(list);
         list.copyBuffer(uploads[slot], 0, results[slot], 0, kBytes);
-        const Texture transient = *device.createTexture(smallTexture());
+        const Texture transient = test::requireCreated(device.createTexture(smallTexture()), "transient texture");
         test::transition(list, transient, Layout::Undefined, Layout::CopyDst);
         copyInto(list, source, transient);
         test::transition(list, transient, Layout::CopyDst, Layout::ShaderRead);
@@ -207,18 +216,19 @@ TEST_CASE("every queue submits from its own thread while another thread reads th
     constexpr uint64_t kRounds = 1'000;
     constexpr uint64_t kWaitEvery = 8;
     constexpr std::array<QueueType, 3> kQueues{ QueueType::Graphics, QueueType::Compute, QueueType::Copy };
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    const Buffer common = *device.createBuffer(BufferDesc{ .size = kSourceBytes, .label = "test.stress.common" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    const Buffer common = test::requireCreated(device.createBuffer(BufferDesc{ .size = kSourceBytes, .label = "test.stress.common" }), "common buffer");
     std::array<Buffer, 3> destinations{};
     std::array<Fence, 3> fences{};
     std::array<std::atomic<uint64_t>, 3> published{};
     std::array<uint64_t, 3> submitted{};
     for (size_t index = 0; index < kQueues.size(); ++index)
     {
-        destinations[index] = *device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.stress.destination" });
-        fences[index] = *device.createFence(0, "test.stress.fence");
+        destinations[index] = test::requireCreated(device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.stress.destination" }), "destination buffer");
+        fences[index] = test::requireCreated(device.createFence(0, "test.stress.fence"), "queue fence");
     }
     const size_t texturesBefore = core::coreOf(device).pool<Texture>().liveCount();
+    std::atomic<uint32_t> refused{ 0 };
     // Each thread copies into its own transient texture and its own buffer and signals its own fence; every kWaitEvery rounds
     // it also waits on a value another queue's thread had already submitted for signal, so no wait precedes its signal.
     const auto work = [&](size_t index, uint64_t batch, std::latch& start) {
@@ -226,7 +236,14 @@ TEST_CASE("every queue submits from its own thread while another thread reads th
         for (uint64_t round = 1; round <= kRounds; ++round)
         {
             const uint64_t value = batch * kRounds + round;
-            const Texture texture = *device.createTexture(smallTexture());
+            // Catch2 assertions stay on the main thread: a refused creation is counted and the round skipped.
+            const Result<Texture> created = device.createTexture(smallTexture());
+            if (!created)
+            {
+                refused.fetch_add(1);
+                continue;
+            }
+            const Texture texture = *created;
             CommandList list = device.acquireCommandList(kQueues[index], "test.stress.list");
             // A Copy list finds the new texture in General and copies with no barrier.
             if (kQueues[index] != QueueType::Copy)
@@ -282,6 +299,7 @@ TEST_CASE("every queue submits from its own thread while another thread reads th
         }
         submitting.store(false);
         observer.join();
+        REQUIRE(refused.load() == 0);
         // The frame's graphics work joins the compute and copy work before it ends.
         const uint64_t last = (batch + 1) * kRounds;
         const std::array<FenceValue, 2> joined{ FenceValue{ fences[1], last }, FenceValue{ fences[2], last } };

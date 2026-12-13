@@ -9,6 +9,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -45,12 +46,12 @@ namespace {
     ShaderLibrary loadLibrary(Device device, std::string_view name)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
-        return *device.loadShaderLibrary(blob, name);
+        return test::requireCreated(device.loadShaderLibrary(blob, name), "shader library");
     }
 
     Pipeline computeOf(Device device, ShaderLibrary library, std::string_view entry)
     {
-        return *device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" });
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" }), "pipeline");
     }
 
     template<class T> std::vector<std::byte> bytesOf(std::span<const T> values)
@@ -133,14 +134,17 @@ namespace {
                              type == TextureType::Tex3D ? uint64_t{ extent.width } * extent.height * kTexelBytes : 0 }
             );
         }
-        return *device.createTexture(
-            TextureDesc{ .type = type,
-                         .format = Format::RGBA16Float,
-                         .extent = extent,
-                         .layers = layers,
-                         .usage = TextureUsage::Sampled | usage,
-                         .label = "test.pattern" },
-            data
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = type,
+                             .format = Format::RGBA16Float,
+                             .extent = extent,
+                             .layers = layers,
+                             .usage = TextureUsage::Sampled | usage,
+                             .label = "test.pattern" },
+                data
+            ),
+            "texture"
         );
     }
 
@@ -167,14 +171,17 @@ namespace {
         const std::vector<std::byte> base = mipPattern(0);
         const std::vector<std::byte> second = mipPattern(1);
         const std::array data{ TextureData{ base, 2 * kEdge * kTexelBytes, 0 }, TextureData{ second, kEdge * kTexelBytes, 0 } };
-        return *device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2D,
-                         .format = Format::RGBA16Float,
-                         .extent = { 2 * kEdge, 2 * kEdge, 1 },
-                         .mips = 2,
-                         .usage = TextureUsage::Sampled | usage,
-                         .label = "test.mips" },
-            data
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = Format::RGBA16Float,
+                             .extent = { 2 * kEdge, 2 * kEdge, 1 },
+                             .mips = 2,
+                             .usage = TextureUsage::Sampled | usage,
+                             .label = "test.mips" },
+                data
+            ),
+            "texture"
         );
     }
 
@@ -211,8 +218,12 @@ namespace {
 
     uint32_t linearClamp(Device device)
     {
-        const SamplerIndex index = *device.createSampler(
-            SamplerDesc{ .filter = SamplerFilter::Linear, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.linear" }
+        const SamplerIndex index = test::requireCreated(
+            device.createSampler(
+                SamplerDesc{
+                    .filter = SamplerFilter::Linear, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.linear" }
+            ),
+            "sampler"
         );
         return static_cast<uint32_t>(index);
     }
@@ -232,11 +243,14 @@ namespace {
             }
         }
         const auto sampledAs = [&](Format format, Format viewFormat) {
-            const Texture texture = *kit.device.createTexture(
-                TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.compressedFamily" },
-                std::array{ TextureData{ std::as_bytes(std::span(block)), block.size(), 0 } }
+            const Texture texture = test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.compressedFamily" },
+                    std::array{ TextureData{ std::as_bytes(std::span(block)), block.size(), 0 } }
+                ),
+                "texture"
             );
-            const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .format = viewFormat });
+            const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .format = viewFormat }), "view");
             return fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
         };
         const Float4 toLinear = sampledAs(srgbFormat, linearFormat);
@@ -254,10 +268,13 @@ namespace {
     Float4 sampledFetch(test::GpuKit& kit, std::string_view entry, TextureType type, uint32_t layers, TextureType viewType, uint32_t viewLayers)
     {
         const Texture texture = patternTexture(kit.device, type, layers, TextureUsage::None);
-        const ViewIndex view = *kit.device.createView(
-            texture,
-            TextureViewDesc{
-                .type = viewType, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = viewLayers }, .usage = TextureUsage::Sampled }
+        const ViewIndex view = test::requireCreated(
+            kit.device.createView(
+                texture,
+                TextureViewDesc{
+                    .type = viewType, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = viewLayers }, .usage = TextureUsage::Sampled }
+            ),
+            "view"
         );
         return fetch(kit, entry, FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
     }
@@ -275,10 +292,13 @@ namespace {
         CommandList move = kit.list(QueueType::Graphics, "test.storage");
         test::transition(move, texture, Layout::ShaderRead, Layout::ShaderWrite);
         kit.run(std::array{ move });
-        const ViewIndex view = *kit.device.createView(
-            texture,
-            TextureViewDesc{
-                .type = viewType, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = viewLayers }, .usage = TextureUsage::Storage }
+        const ViewIndex view = test::requireCreated(
+            kit.device.createView(
+                texture,
+                TextureViewDesc{
+                    .type = viewType, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = viewLayers }, .usage = TextureUsage::Storage }
+            ),
+            "view"
         );
         return fetch(kit, entry, FetchRoot{ .view = static_cast<uint32_t>(view) });
     }
@@ -337,9 +357,12 @@ namespace {
             }
         }
         const std::vector<std::byte> bytes = bytesOf<uint16_t>(halves);
-        return *device.createTexture(
-            TextureDesc{ .format = Format::RGBA16Float, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "test.quad" },
-            std::array{ TextureData{ bytes, 2 * 4 * sizeof(uint16_t), 0 } }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "test.quad" },
+                std::array{ TextureData{ bytes, 2 * 4 * sizeof(uint16_t), 0 } }
+            ),
+            "texture"
         );
     }
 
@@ -388,29 +411,34 @@ TEST_CASE("AbiCompute loads, stores and reads the ABI version through the root",
     expectedVertices[0] = w;
     const uint32_t version = kAbiVersion + kAlbedo;
     std::memcpy(&expectedInstances[0][1], &version, sizeof(version));
-    CHECK(kit.readBuffer(vertexBuffer) == bytesOf<Float4>(expectedVertices));
-    CHECK(kit.readBuffer(instanceBuffer) == bytesOf<Float4>(expectedInstances));
+    const std::vector<std::byte> vertexBufferBytes = kit.readBuffer(vertexBuffer);
+    CHECK(vertexBufferBytes == bytesOf<Float4>(expectedVertices));
+    const std::vector<std::byte> instanceBufferBytes = kit.readBuffer(instanceBuffer);
+    CHECK(instanceBufferBytes == bytesOf<Float4>(expectedInstances));
 }
 
 TEST_CASE("AbiTextures texture1DMain samples a 1D texture", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "texture1DMain", TextureType::Tex1D, 1, TextureType::Tex1D, 1) == centerValue(0, false, false));
+    const Float4 fetched = sampledFetch(kit, "texture1DMain", TextureType::Tex1D, 1, TextureType::Tex1D, 1);
+    CHECK(fetched == centerValue(0, false, false));
 }
 
 TEST_CASE("AbiTextures texture1DArrayMain samples layer 1 of a 1D array", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "texture1DArrayMain", TextureType::Tex1DArray, 3, TextureType::Tex1DArray, 3) == centerValue(1, false, false));
+    const Float4 fetched = sampledFetch(kit, "texture1DArrayMain", TextureType::Tex1DArray, 3, TextureType::Tex1DArray, 3);
+    CHECK(fetched == centerValue(1, false, false));
 }
 
 TEST_CASE("AbiTextures texture2DMain samples a 2D texture", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "texture2DMain", TextureType::Tex2D, 1, TextureType::Tex2D, 1) == centerValue(0, true, false));
+    const Float4 fetched = sampledFetch(kit, "texture2DMain", TextureType::Tex2D, 1, TextureType::Tex2D, 1);
+    CHECK(fetched == centerValue(0, true, false));
 }
 
 TEST_CASE("AbiTextures texture2DMain samples a linear texture through its sRGB view and the reverse", "[conformance]")
@@ -423,11 +451,14 @@ TEST_CASE("AbiTextures texture2DMain samples a linear texture through its sRGB v
     const float linear = 128.0f / 255.0f;
     const float decoded = std::pow((linear + 0.055f) / 1.055f, 2.4f);
     const auto sampledAs = [&](Format format, Format viewFormat) {
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.family" },
-            std::array{ TextureData{ texels, kEdge * 4, 0 } }
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.family" },
+                std::array{ TextureData{ texels, kEdge * 4, 0 } }
+            ),
+            "texture"
         );
-        const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .format = viewFormat });
+        const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .format = viewFormat }), "view");
         return fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
     };
     const Float4 toLinear = sampledAs(Format::RGBA8Unorm_sRGB, Format::RGBA8Unorm);
@@ -450,11 +481,14 @@ TEST_CASE("AbiTextures texture2DMain samples a BC1 texture through its sRGB view
                                        static_cast<float>((34 << 2) | (34 >> 4)) / 255.0f,
                                        static_cast<float>((9 << 3) | (9 >> 2)) / 255.0f };
     const auto sampledAs = [&](Format format, Format viewFormat) {
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.bc1" },
-            std::array{ TextureData{ block, 8, 0 } }
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.bc1" },
+                std::array{ TextureData{ block, 8, 0 } }
+            ),
+            "texture"
         );
-        const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .format = viewFormat });
+        const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .format = viewFormat }), "view");
         return fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
     };
     // The same bits through each view: the sRGB texture read as linear returns the code, the linear texture read as sRGB
@@ -490,14 +524,16 @@ TEST_CASE("AbiTextures texture2DArrayMain samples layer 1 of a 2D array", "[conf
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "texture2DArrayMain", TextureType::Tex2DArray, 3, TextureType::Tex2DArray, 3) == centerValue(1, true, false));
+    const Float4 fetched = sampledFetch(kit, "texture2DArrayMain", TextureType::Tex2DArray, 3, TextureType::Tex2DArray, 3);
+    CHECK(fetched == centerValue(1, true, false));
 }
 
 TEST_CASE("AbiTextures texture3DMain samples a 3D texture", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "texture3DMain", TextureType::Tex3D, 1, TextureType::Tex3D, 1) == centerValue(0, true, true));
+    const Float4 fetched = sampledFetch(kit, "texture3DMain", TextureType::Tex3D, 1, TextureType::Tex3D, 1);
+    CHECK(fetched == centerValue(0, true, true));
 }
 
 TEST_CASE("AbiTextures textureCubeMain samples the +Z face of a cube", "[conformance]")
@@ -505,14 +541,16 @@ TEST_CASE("AbiTextures textureCubeMain samples the +Z face of a cube", "[conform
     test::requireGpu();
     test::GpuKit kit;
     // The faces are +X, -X, +Y, -Y, +Z, -Z, so direction (0, 0, 1) lies in layer 4.
-    CHECK(sampledFetch(kit, "textureCubeMain", TextureType::Cube, 6, TextureType::Cube, 6) == centerValue(4, true, false));
+    const Float4 fetched = sampledFetch(kit, "textureCubeMain", TextureType::Cube, 6, TextureType::Cube, 6);
+    CHECK(fetched == centerValue(4, true, false));
 }
 
 TEST_CASE("AbiTextures textureCubeArrayMain samples the +Z face of cube 1 of a cube array", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(sampledFetch(kit, "textureCubeArrayMain", TextureType::CubeArray, 12, TextureType::CubeArray, 12) == centerValue(6 + 4, true, false));
+    const Float4 fetched = sampledFetch(kit, "textureCubeArrayMain", TextureType::CubeArray, 12, TextureType::CubeArray, 12);
+    CHECK(fetched == centerValue(6 + 4, true, false));
 }
 
 TEST_CASE("AbiTextures compareMain returns the comparison of a depth texture against 0.5", "[conformance]")
@@ -522,26 +560,32 @@ TEST_CASE("AbiTextures compareMain returns the comparison of a depth texture aga
     const float depth = GENERATE(0.25f, 0.75f);
     CAPTURE(depth);
     test::GpuKit kit;
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2D,
-                     .format = Format::D32Float,
-                     .extent = { kEdge, kEdge, 1 },
-                     .usage = TextureUsage::Sampled | TextureUsage::DepthStencil,
-                     .label = "test.depth" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex2D,
+                         .format = Format::D32Float,
+                         .extent = { kEdge, kEdge, 1 },
+                         .usage = TextureUsage::Sampled | TextureUsage::DepthStencil,
+                         .label = "test.depth" }
+        ),
+        "texture"
     );
     CommandList clear = kit.list(QueueType::Graphics, "test.clearDepth");
     test::transition(clear, texture, Layout::Undefined, Layout::CopyDst);
     clear.clearTexture(texture, {}, ClearValue{ .depth = depth });
     test::transition(clear, texture, Layout::CopyDst, Layout::DepthStencilRead);
     kit.run(std::array{ clear });
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .aspect = TextureAspect::Depth });
-    const SamplerIndex comparison = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Nearest,
-                     .mipFilter = SamplerFilter::Nearest,
-                     .address = SamplerAddress::ClampToEdge,
-                     .compareEnable = true,
-                     .compare = CompareOp::LessOrEqual,
-                     .label = "test.comparison" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .aspect = TextureAspect::Depth }), "view");
+    const SamplerIndex comparison = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{ .filter = SamplerFilter::Nearest,
+                         .mipFilter = SamplerFilter::Nearest,
+                         .address = SamplerAddress::ClampToEdge,
+                         .compareEnable = true,
+                         .compare = CompareOp::LessOrEqual,
+                         .label = "test.comparison" }
+        ),
+        "comparison sampler"
     );
     const Float4 value = fetch(kit, "compareMain", FetchRoot{ .view = static_cast<uint32_t>(view), .comparison = static_cast<uint32_t>(comparison) });
     CHECK(value == Float4{ depth > 0.5f ? 1.0f : 0.0f, 0, 0, 0 });
@@ -551,37 +595,45 @@ TEST_CASE("AbiTextures texture2DMSMain reads a cleared multisample texture", "[c
 {
     test::requireGpu();
     test::GpuKit kit;
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2D,
-                     .format = Format::RGBA8Unorm,
-                     .extent = { kEdge, kEdge, 1 },
-                     .samples = 4,
-                     .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
-                     .label = "test.ms" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex2D,
+                         .format = Format::RGBA8Unorm,
+                         .extent = { kEdge, kEdge, 1 },
+                         .samples = 4,
+                         .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                         .label = "test.ms" }
+        ),
+        "texture"
     );
     clearMultisample(kit, texture, 0);
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{});
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{}), "view");
     // Sample 0 of texel (1, 1), read through `rojoRHI::readSample`, holds the cleared color.
-    CHECK(fetch(kit, "texture2DMSMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == Float4{ 1, 0, 1, 1 });
+    const Float4 fetched = fetch(kit, "texture2DMSMain", FetchRoot{ .view = static_cast<uint32_t>(view) });
+    CHECK(fetched == Float4{ 1, 0, 1, 1 });
 }
 
 TEST_CASE("AbiTextures texture2DMSArrayMain reads a cleared multisample array", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2DArray,
-                     .format = Format::RGBA8Unorm,
-                     .extent = { kEdge, kEdge, 1 },
-                     .layers = 3,
-                     .samples = 4,
-                     .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
-                     .label = "test.msArray" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex2DArray,
+                         .format = Format::RGBA8Unorm,
+                         .extent = { kEdge, kEdge, 1 },
+                         .layers = 3,
+                         .samples = 4,
+                         .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                         .label = "test.msArray" }
+        ),
+        "texture"
     );
     clearMultisample(kit, texture, 1);
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .type = TextureType::Tex2DArray });
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .type = TextureType::Tex2DArray }), "view");
     // Sample 0 of texel (1, 1) of layer 1, read through `rojoRHI::readSample`, holds the cleared color.
-    CHECK(fetch(kit, "texture2DMSArrayMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == Float4{ 1, 0, 1, 1 });
+    const Float4 fetched = fetch(kit, "texture2DMSArrayMain", FetchRoot{ .view = static_cast<uint32_t>(view) });
+    CHECK(fetched == Float4{ 1, 0, 1, 1 });
 }
 
 TEST_CASE("AbiTextures texture2DMSSizeMain and texture2DMSArraySizeMain read a multisample view's size", "[conformance]")
@@ -596,41 +648,48 @@ TEST_CASE("AbiTextures texture2DMSSizeMain and texture2DMSArraySizeMain read a m
         SKIP("the device does not report this sample count for RGBA8Unorm");
     }
     const auto create = [&](TextureType type, uint32_t width, uint32_t height, uint32_t layers) {
-        return *kit.device.createTexture(
-            TextureDesc{ .type = type,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { width, height, 1 },
-                         .layers = layers,
-                         .samples = samples,
-                         .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
-                         .label = "test.msSize" }
+        return test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = type,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { width, height, 1 },
+                             .layers = layers,
+                             .samples = samples,
+                             .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                             .label = "test.msSize" }
+            ),
+            "texture"
         );
     };
     // Sides unequal to each other and to every count, so a swapped width, height or count fails whichever counts run.
     // The clear moves every layer to ShaderRead, where the view is read.
     const Texture single = create(TextureType::Tex2D, 8, 5, 1);
     clearMultisample(kit, single, 0);
-    const ViewIndex singleView = *kit.device.createView(single, TextureViewDesc{});
-    CHECK(fetch(kit, "texture2DMSSizeMain", FetchRoot{ .view = static_cast<uint32_t>(singleView) }) == Float4{ 8, 5, static_cast<float>(samples), 0 });
+    const ViewIndex singleView = test::requireCreated(kit.device.createView(single, TextureViewDesc{}), "single view");
+    const Float4 fetched = fetch(kit, "texture2DMSSizeMain", FetchRoot{ .view = static_cast<uint32_t>(singleView) });
+    CHECK(fetched == Float4{ 8, 5, static_cast<float>(samples), 0 });
 
     const Texture array = create(TextureType::Tex2DArray, 8, 5, 3);
     clearMultisample(kit, array, 0);
-    const ViewIndex arrayView = *kit.device.createView(array, TextureViewDesc{ .type = TextureType::Tex2DArray });
-    CHECK(fetch(kit, "texture2DMSArraySizeMain", FetchRoot{ .view = static_cast<uint32_t>(arrayView) }) == Float4{ 8, 5, 3, static_cast<float>(samples) });
+    const ViewIndex arrayView = test::requireCreated(kit.device.createView(array, TextureViewDesc{ .type = TextureType::Tex2DArray }), "array view");
+    const Float4 fetched2 = fetch(kit, "texture2DMSArraySizeMain", FetchRoot{ .view = static_cast<uint32_t>(arrayView) });
+    CHECK(fetched2 == Float4{ 8, 5, 3, static_cast<float>(samples) });
 }
 
 TEST_CASE("AbiTextures rwTexture1DMain reads texel 1 of a 1D storage texture", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(storageFetch(kit, "rwTexture1DMain", TextureType::Tex1D, 1, TextureType::Tex1D, 1) == texelValue(0, 1, 0, 0));
+    const Float4 fetched = storageFetch(kit, "rwTexture1DMain", TextureType::Tex1D, 1, TextureType::Tex1D, 1);
+    CHECK(fetched == texelValue(0, 1, 0, 0));
 }
 
 TEST_CASE("AbiTextures rwTexture1DArrayMain reads texel 1 of layer 1 of a 1D array", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(storageFetch(kit, "rwTexture1DArrayMain", TextureType::Tex1DArray, 3, TextureType::Tex1DArray, 3) == texelValue(1, 1, 0, 0));
+    const Float4 fetched = storageFetch(kit, "rwTexture1DArrayMain", TextureType::Tex1DArray, 3, TextureType::Tex1DArray, 3);
+    CHECK(fetched == texelValue(1, 1, 0, 0));
 }
 
 TEST_CASE("AbiTextures rwTexture2DMain reads texel (1, 1) of a 2D storage texture and writes it to (0, 0)", "[conformance]")
@@ -655,7 +714,8 @@ TEST_CASE("AbiTextures rwTexture2DArrayMain reads texel (1, 1) of layer 1 of a 2
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(storageFetch(kit, "rwTexture2DArrayMain", TextureType::Tex2DArray, 3, TextureType::Tex2DArray, 3) == texelValue(1, 1, 1, 0));
+    const Float4 fetched = storageFetch(kit, "rwTexture2DArrayMain", TextureType::Tex2DArray, 3, TextureType::Tex2DArray, 3);
+    CHECK(fetched == texelValue(1, 1, 1, 0));
 }
 
 TEST_CASE("AbiTextures reads a Storage-only texture under declared-access validation", "[conformance]")
@@ -668,15 +728,20 @@ TEST_CASE("AbiTextures reads a Storage-only texture under declared-access valida
 #endif
     test::GpuKit kit(2, false, kValidation);
     constexpr SubresourceRange kRange{ .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = 2 };
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2DArray,
-                     .format = Format::RGBA16Float,
-                     .extent = { 2, 2, 1 },
-                     .layers = 2,
-                     .usage = TextureUsage::Storage,
-                     .label = "test.storageRead" }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex2DArray,
+                         .format = Format::RGBA16Float,
+                         .extent = { 2, 2, 1 },
+                         .layers = 2,
+                         .usage = TextureUsage::Storage,
+                         .label = "test.storageRead" }
+        ),
+        "texture"
     );
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .type = TextureType::Tex2DArray, .range = kRange, .usage = TextureUsage::Storage });
+    const ViewIndex view = test::requireCreated(
+        kit.device.createView(texture, TextureViewDesc{ .type = TextureType::Tex2DArray, .range = kRange, .usage = TextureUsage::Storage }), "view"
+    );
     const ShaderLibrary library = loadLibrary(kit.device, "AbiTextures");
     const Pipeline pipeline = computeOf(kit.device, library, "rwTexture2DArrayMain");
     const std::array<uint32_t, 4> untouched{ 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
@@ -708,14 +773,16 @@ TEST_CASE("AbiTextures reads a Storage-only texture under declared-access valida
                                                     .dstAccess = Access::CopyRead } };
     list.barrier({}, bufferBarriers, {});
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(output) == bytesOf<float>(Float4{ 7, 3, 1, 1 }));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf<float>(Float4{ 7, 3, 1, 1 }));
 }
 
 TEST_CASE("AbiTextures rwTexture3DMain reads texel (1, 1, 1) of a 3D storage texture", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    CHECK(storageFetch(kit, "rwTexture3DMain", TextureType::Tex3D, 1, TextureType::Tex3D, 1) == texelValue(0, 1, 1, 1));
+    const Float4 fetched = storageFetch(kit, "rwTexture3DMain", TextureType::Tex3D, 1, TextureType::Tex3D, 1);
+    CHECK(fetched == texelValue(0, 1, 1, 1));
 }
 
 TEST_CASE("AbiTextures texture2DMain samples a view of mip 1 alone", "[conformance]")
@@ -723,11 +790,16 @@ TEST_CASE("AbiTextures texture2DMain samples a view of mip 1 alone", "[conforman
     test::requireGpu();
     test::GpuKit kit;
     const Texture texture = mipPatternTexture(kit.device, TextureUsage::None);
-    const ViewIndex view = *kit.device.createView(
-        texture,
-        TextureViewDesc{ .type = TextureType::Tex2D, .range = { .baseMip = 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1 }, .usage = TextureUsage::Sampled }
+    const ViewIndex view = test::requireCreated(
+        kit.device.createView(
+            texture,
+            TextureViewDesc{
+                .type = TextureType::Tex2D, .range = { .baseMip = 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1 }, .usage = TextureUsage::Sampled }
+        ),
+        "view"
     );
-    CHECK(fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) }) == centerValue(1, true, false));
+    const Float4 fetched = fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
+    CHECK(fetched == centerValue(1, true, false));
 }
 
 TEST_CASE("AbiTextures rwTexture2DMain reads and writes mip 1 through a storage view of that mip alone", "[conformance]")
@@ -741,11 +813,16 @@ TEST_CASE("AbiTextures rwTexture2DMain reads and writes mip 1 through a storage 
     CommandList toWrite = kit.list(QueueType::Graphics, "test.mip1.toWrite");
     test::transition(toWrite, texture, Layout::ShaderRead, Layout::ShaderWrite, kMip1);
     kit.run(std::array{ toWrite });
-    const ViewIndex view = *kit.device.createView(
-        texture,
-        TextureViewDesc{ .type = TextureType::Tex2D, .range = { .baseMip = 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1 }, .usage = TextureUsage::Storage }
+    const ViewIndex view = test::requireCreated(
+        kit.device.createView(
+            texture,
+            TextureViewDesc{
+                .type = TextureType::Tex2D, .range = { .baseMip = 1, .mipCount = 1, .baseLayer = 0, .layerCount = 1 }, .usage = TextureUsage::Storage }
+        ),
+        "view"
     );
-    CHECK(fetch(kit, "rwTexture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view) }) == texelValue(1, 1, 1, 0));
+    const Float4 fetched = fetch(kit, "rwTexture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view) });
+    CHECK(fetched == texelValue(1, 1, 1, 0));
     CommandList toCopy = kit.list(QueueType::Graphics, "test.mip1.toCopy");
     test::transition(toCopy, texture, Layout::ShaderWrite, Layout::CopySrc, kMip1);
     test::transition(toCopy, texture, Layout::ShaderRead, Layout::CopySrc, kMip0);
@@ -755,8 +832,11 @@ TEST_CASE("AbiTextures rwTexture2DMain reads and writes mip 1 through a storage 
     const Float4 written = texelValue(1, 1, 1, 0);
     const std::array<uint16_t, 4> writtenBits{ halfOf(written[0]), halfOf(written[1]), halfOf(written[2]), halfOf(written[3]) };
     std::memcpy(expectedMip1.data(), writtenBits.data(), sizeof(writtenBits));
-    CHECK(kit.readTexture(texture, TextureRegion{ .mip = 1, .extent = { kEdge, kEdge, 1 } }, Format::RGBA16Float) == expectedMip1);
-    CHECK(kit.readTexture(texture, TextureRegion{ .mip = 0, .extent = { 2 * kEdge, 2 * kEdge, 1 } }, Format::RGBA16Float) == mipPattern(0));
+    const std::vector<std::byte> textureBytes = kit.readTexture(texture, TextureRegion{ .mip = 1, .extent = { kEdge, kEdge, 1 } }, Format::RGBA16Float);
+    CHECK(textureBytes == expectedMip1);
+    const std::vector<std::byte> textureBytes2 =
+        kit.readTexture(texture, TextureRegion{ .mip = 0, .extent = { 2 * kEdge, 2 * kEdge, 1 } }, Format::RGBA16Float);
+    CHECK(textureBytes2 == mipPattern(0));
 }
 
 TEST_CASE("AbiNonUniform loadMain loads through a buffer that differs between the threads of a wave", "[conformance]")
@@ -780,7 +860,8 @@ TEST_CASE("AbiNonUniform loadMain loads through a buffer that differs between th
     {
         expected[thread] = (thread & 1) != 0 ? odd[thread] : even[thread];
     }
-    CHECK(kit.readBuffer(output) == bytesOf<Uint4>(expected));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf<Uint4>(expected));
 }
 
 TEST_CASE("AbiNonUniform storeMain stores through a buffer that differs between the threads of a wave", "[conformance]")
@@ -803,8 +884,10 @@ TEST_CASE("AbiNonUniform storeMain stores through a buffer that differs between 
     {
         ((thread & 1) != 0 ? expectedOdd : expectedEven)[thread] = Uint4{ thread, 0, 0, 1 };
     }
-    CHECK(kit.readBuffer(evenBuffer) == bytesOf<Uint4>(expectedEven));
-    CHECK(kit.readBuffer(oddBuffer) == bytesOf<Uint4>(expectedOdd));
+    const std::vector<std::byte> evenBufferBytes = kit.readBuffer(evenBuffer);
+    CHECK(evenBufferBytes == bytesOf<Uint4>(expectedEven));
+    const std::vector<std::byte> oddBufferBytes = kit.readBuffer(oddBuffer);
+    CHECK(oddBufferBytes == bytesOf<Uint4>(expectedOdd));
 }
 
 TEST_CASE("AbiNonUniform atomicMain adds to a buffer that differs between the threads of a wave", "[conformance]")
@@ -825,8 +908,10 @@ TEST_CASE("AbiNonUniform atomicMain adds to a buffer that differs between the th
     // and the old words its threads saw are 0 to that count less one, in some order.
     std::vector<uint32_t> expectedWords(zeros.size(), 0);
     expectedWords[3] = kThreads / 2;
-    CHECK(kit.readBuffer(evenBuffer) == bytesOf<uint32_t>(expectedWords));
-    CHECK(kit.readBuffer(oddBuffer) == bytesOf<uint32_t>(expectedWords));
+    const std::vector<std::byte> evenBufferBytes = kit.readBuffer(evenBuffer);
+    CHECK(evenBufferBytes == bytesOf<uint32_t>(expectedWords));
+    const std::vector<std::byte> oddBufferBytes = kit.readBuffer(oddBuffer);
+    CHECK(oddBufferBytes == bytesOf<uint32_t>(expectedWords));
     const std::vector<std::byte> bytes = kit.readBuffer(output);
     std::vector<uint32_t> olds(kThreads);
     std::memcpy(olds.data(), bytes.data(), olds.size() * sizeof(uint32_t));
@@ -851,8 +936,8 @@ TEST_CASE("AbiNonUniform textureMain loads through a view that differs between t
 {
     test::requireGpu();
     test::GpuKit kit;
-    const ViewIndex evenView = *kit.device.createView(quadTexture(kit.device, { 0.0f, 0.0f, 0.0f, 4.0f }), TextureViewDesc{});
-    const ViewIndex oddView = *kit.device.createView(quadTexture(kit.device, { 7.0f, 7.0f, 7.0f, 7.0f }), TextureViewDesc{});
+    const ViewIndex evenView = test::requireCreated(kit.device.createView(quadTexture(kit.device, { 0.0f, 0.0f, 0.0f, 4.0f }), TextureViewDesc{}), "even view");
+    const ViewIndex oddView = test::requireCreated(kit.device.createView(quadTexture(kit.device, { 7.0f, 7.0f, 7.0f, 7.0f }), TextureViewDesc{}), "odd view");
     const std::vector<Float4> untouched(kThreads, Float4{ -1.0f, -1.0f, -1.0f, -1.0f });
     const Buffer output = kit.buffer(kThreads * sizeof(Float4), Memory::Gpu, BufferUsage::ShaderWrite, bytesOf<Float4>(untouched));
     runNonUniform(
@@ -866,7 +951,8 @@ TEST_CASE("AbiNonUniform textureMain loads through a view that differs between t
     {
         expected[thread] = (thread & 1) != 0 ? Float4{ 7, 7, 7, 7 } : Float4{ 0, 0, 0, 0 };
     }
-    CHECK(float4sOf(kit.readBuffer(output)) == expected);
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(float4sOf(outputBytes) == expected);
 }
 
 TEST_CASE("AbiNonUniform wTextureMain stores through a view that differs between the threads of a wave", "[conformance]")
@@ -874,8 +960,11 @@ TEST_CASE("AbiNonUniform wTextureMain stores through a view that differs between
     test::requireGpu();
     test::GpuKit kit;
     const auto storage = [&] {
-        return *kit.device.createTexture(
-            TextureDesc{ .format = Format::RGBA16Float, .extent = { kThreads, 1, 1 }, .usage = TextureUsage::Storage, .label = "test.nonUniformStorage" }
+        return test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float, .extent = { kThreads, 1, 1 }, .usage = TextureUsage::Storage, .label = "test.nonUniformStorage" }
+            ),
+            "texture"
         );
     };
     const std::array<Texture, 2> textures{ storage(), storage() };
@@ -887,8 +976,8 @@ TEST_CASE("AbiNonUniform wTextureMain stores through a view that differs between
         test::transition(clear, texture, Layout::CopyDst, Layout::ShaderWrite);
     }
     kit.run(std::array{ clear });
-    const ViewIndex evenView = *kit.device.createView(textures[0], TextureViewDesc{ .usage = TextureUsage::Storage });
-    const ViewIndex oddView = *kit.device.createView(textures[1], TextureViewDesc{ .usage = TextureUsage::Storage });
+    const ViewIndex evenView = test::requireCreated(kit.device.createView(textures[0], TextureViewDesc{ .usage = TextureUsage::Storage }), "even view");
+    const ViewIndex oddView = test::requireCreated(kit.device.createView(textures[1], TextureViewDesc{ .usage = TextureUsage::Storage }), "odd view");
     runNonUniform(kit, "wTextureMain", NonUniformRoot{ .evenView = static_cast<uint32_t>(evenView), .oddView = static_cast<uint32_t>(oddView) });
     CommandList toCopy = kit.list(QueueType::Graphics, "test.toCopy");
     for (const Texture texture : textures)
@@ -906,7 +995,8 @@ TEST_CASE("AbiNonUniform wTextureMain stores through a view that differs between
         {
             std::memcpy(&expected[size_t{ x } * 4], written.data(), sizeof(written));
         }
-        CHECK(kit.readTexture(textures[parity], TextureRegion{ .extent = { kThreads, 1, 1 } }, Format::RGBA16Float) == bytesOf<uint16_t>(expected));
+        const std::vector<std::byte> texturesBytes = kit.readTexture(textures[parity], TextureRegion{ .extent = { kThreads, 1, 1 } }, Format::RGBA16Float);
+        CHECK(texturesBytes == bytesOf<uint16_t>(expected));
     }
 }
 
@@ -916,12 +1006,19 @@ TEST_CASE("AbiNonUniform samplerMain samples through a sampler that differs betw
     test::GpuKit kit;
     // At the centre of a 2x2 texture whose texels hold 0, 0, 0 and 4, the linear sampler returns their mean, 1, and the
     // nearest sampler one of the texels, never 1.
-    const ViewIndex view = *kit.device.createView(quadTexture(kit.device, { 0.0f, 0.0f, 0.0f, 4.0f }), TextureViewDesc{});
-    const SamplerIndex linear = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Linear, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.linear" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(quadTexture(kit.device, { 0.0f, 0.0f, 0.0f, 4.0f }), TextureViewDesc{}), "view");
+    const SamplerIndex linear = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{ .filter = SamplerFilter::Linear, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.linear" }
+        ),
+        "linear sampler"
     );
-    const SamplerIndex nearest = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.nearest" }
+    const SamplerIndex nearest = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{
+                .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.nearest" }
+        ),
+        "nearest sampler"
     );
     const std::vector<Float4> untouched(kThreads, Float4{ -1.0f, -1.0f, -1.0f, -1.0f });
     const Buffer output = kit.buffer(kThreads * sizeof(Float4), Memory::Gpu, BufferUsage::ShaderWrite, bytesOf<Float4>(untouched));

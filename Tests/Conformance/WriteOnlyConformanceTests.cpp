@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -60,21 +61,25 @@ namespace {
 
     std::vector<std::byte> writeThrough(test::GpuKit& kit, const TextureDesc& desc, std::string_view entry, const ClearColor& sentinel, const Float4& value)
     {
-        const Texture texture = *kit.device.createTexture(desc);
+        const Texture texture = test::requireCreated(kit.device.createTexture(desc), "texture");
         CommandList clear = kit.list(QueueType::Graphics, "test.sentinel");
         test::transition(clear, texture, Layout::Undefined, Layout::CopyDst);
         clear.clearTexture(texture, {}, ClearValue{ .color = sentinel });
         test::transition(clear, texture, Layout::CopyDst, Layout::ShaderWrite);
         kit.run(std::array{ clear });
 
-        const ViewIndex view = *kit.device.createView(
-            texture,
-            TextureViewDesc{
-                .type = desc.type, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = desc.layers }, .usage = TextureUsage::Storage }
+        const ViewIndex view = test::requireCreated(
+            kit.device.createView(
+                texture,
+                TextureViewDesc{
+                    .type = desc.type, .range = { .baseMip = 0, .mipCount = 1, .baseLayer = 0, .layerCount = desc.layers }, .usage = TextureUsage::Storage }
+            ),
+            "view"
         );
         const std::vector<std::byte> blob = test::shaderLibraryFile("AbiWriteOnly");
-        const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "AbiWriteOnly");
-        const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.writeOnly" });
+        const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "AbiWriteOnly"), "shader library");
+        const Pipeline pipeline =
+            test::requireCreated(kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.writeOnly" }), "pipeline");
         CommandList list = kit.list(QueueType::Graphics, "test.writeOnly");
         list.setPipeline(pipeline);
         list.pushRoot(WriteRoot{ .view = static_cast<uint32_t>(view), .pad0 = 0, .pad1 = 0, .pad2 = 0, .value = value });

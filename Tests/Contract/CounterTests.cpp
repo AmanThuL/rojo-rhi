@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -164,11 +165,11 @@ TEST_CASE("each heap-slot write counts one descriptor write", "[contract]")
     PassKit kit;
     const Texture texture = kit.texture();
     const Counters before = kit.device.counters();
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{});
-    const SamplerIndex sampler = *kit.device.createSampler(SamplerDesc{});
-    const IndexRange views = *kit.device.reserveViews(1);
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{}), "view");
+    const SamplerIndex sampler = test::requireCreated(kit.device.createSampler(SamplerDesc{}), "sampler");
+    const IndexRange views = test::requireCreated(kit.device.reserveViews(1), "view range");
     kit.device.writeView(views, 0, texture, TextureViewDesc{});
-    const IndexRange samplers = *kit.device.reserveSamplers(1);
+    const IndexRange samplers = test::requireCreated(kit.device.reserveSamplers(1), "sampler range");
     kit.device.writeSampler(samplers, 0, SamplerDesc{});
     CHECK(kit.device.counters().descriptorWrites == before.descriptorWrites + 4);
     kit.device.destroy(view);
@@ -182,7 +183,7 @@ TEST_CASE("each heap-slot write counts one descriptor write", "[contract]")
 TEST_CASE("a submission and a fence query count native queue and host calls", "[contract]")
 {
     PassKit kit;
-    const Fence fence = *kit.device.createFence(0, "counter.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "counter.fence"), "fence");
     const Counters before = kit.device.counters();
     kit.list.end();
     const std::array<CommandList, 1> lists{ kit.list };
@@ -246,8 +247,12 @@ TEST_CASE("a device without debugMarkers sends two native calls fewer for a scop
         kit.destroyDevice();
         return recorded;
     };
-    CHECK(calls(true, false) == calls(false, false) + 2);
-    CHECK(calls(true, true) >= calls(false, true) + 2);
+    const uint64_t scopeWithMarkers = calls(true, false);
+    const uint64_t scopeWithout = calls(false, false);
+    CHECK(scopeWithMarkers == scopeWithout + 2);
+    const uint64_t passWithMarkers = calls(true, true);
+    const uint64_t passWithout = calls(false, true);
+    CHECK(passWithMarkers >= passWithout + 2);
 }
 
 TEST_CASE("a device created with enableCapture sends a scope's two marker calls, as one with debugMarkers does", "[contract][capture]")
@@ -256,7 +261,7 @@ TEST_CASE("a device created with enableCapture sends a scope's two marker calls,
     // capturer, PIX's on D3D12, whose messages every later device of the process reports, so it runs in the capture entry.
     const auto calls = [](DeviceDesc desc) {
         desc.pipelineCacheData = false;
-        Device device = *createDevice(desc);
+        Device device = test::requireCreated(createDevice(desc), "device");
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "counted.list");
         const Counters before = device.counters();
@@ -271,8 +276,10 @@ TEST_CASE("a device created with enableCapture sends a scope's two marker calls,
         return recorded;
     };
     const uint64_t plain = calls(DeviceDesc{});
-    CHECK(calls(DeviceDesc{ .enableCapture = true }) == plain + 2);
-    CHECK(calls(DeviceDesc{ .debugMarkers = true }) == plain + 2);
+    const uint64_t withCapture = calls(DeviceDesc{ .enableCapture = true });
+    CHECK(withCapture == plain + 2);
+    const uint64_t withMarkers = calls(DeviceDesc{ .debugMarkers = true });
+    CHECK(withMarkers == plain + 2);
 }
 
 TEST_CASE("an unmarked, untimed scope between two dependent copies changes nothing the validation tracker judges", "[contract]")

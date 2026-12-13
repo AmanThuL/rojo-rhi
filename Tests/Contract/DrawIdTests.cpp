@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/DrawIdSequences.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -51,8 +52,12 @@ namespace {
         uint32_t next = 0;
         // Made here rather than by `kit.target`, which moves its texture inside `kit.list`: the fresh list is submitted
         // before that one, so the list that renders records the move, in every build.
-        const Texture target = *kit.device.createTexture(
-            TextureDesc{ .format = kFormat, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.drawIdTarget" }
+        const Texture target = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{
+                    .format = kFormat, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.drawIdTarget" }
+            ),
+            "target texture"
         );
         test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
         const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
@@ -83,7 +88,7 @@ TEST_CASE("the drawid sequences record with reading and non-reading pipelines, d
     PassKit kit(QueueType::Graphics, true);
 #endif
     const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "test.drawOracle");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "test.drawOracle"), "library");
     const Pipeline reading = oraclePipeline(kit.device, library, "oracleVertexMain", "oracleFragmentMain");
     const Pipeline quiet = oraclePipeline(kit.device, library, "fullscreenVertexMain", "solidFragmentMain");
     for (const test::DrawIdSequence& sequence : test::drawIdSequences())
@@ -111,7 +116,7 @@ TEST_CASE("pipelines from a library 1.0.4 packaged, with no drawid line, record 
 #else
     PassKit kit(QueueType::Graphics, true);
 #endif
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(old, "test.drawOracle104");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(old, "test.drawOracle104"), "library");
     const Pipeline reading = oraclePipeline(kit.device, library, "oracleVertexMain", "oracleFragmentMain");
     const Pipeline quiet = oraclePipeline(kit.device, library, "fullscreenVertexMain", "solidFragmentMain");
     for (const test::DrawIdSequence& sequence : test::drawIdSequences())

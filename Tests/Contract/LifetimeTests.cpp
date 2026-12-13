@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -147,8 +148,8 @@ TEST_CASE("a recycled list does not keep the swapchain images of its earlier fra
     SKIP("validation exists only in a Debug build");
 #else
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" }), "swapchain");
     // Each frame's list reuses the slot of the list `framesInFlight` frames before it: the first presented an image, and every
     // later one names none.
     for (uint32_t frame = 0; frame < 2 * DeviceDesc{}.framesInFlight + 1; ++frame)

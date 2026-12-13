@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/FencePins.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -56,8 +57,10 @@ TEST_CASE("Device::queue returns the same queue for a type on every call", "[con
 TEST_CASE("a new fence reports its initial value", "[contract]")
 {
     Device device = makeDevice();
-    CHECK(device.completedValue(makeFence(device, 0)) == 0);
-    CHECK(device.completedValue(makeFence(device, 41)) == 41);
+    const Fence zero = makeFence(device, 0);
+    const Fence forty = makeFence(device, 41);
+    CHECK(device.completedValue(zero) == 0);
+    CHECK(device.completedValue(forty) == 41);
     destroyDevice(device);
 }
 
@@ -192,7 +195,7 @@ TEST_CASE("a fence destroyed while another thread waits on it releases nothing u
     for (const bool validation : validations)
     {
         INFO("validation " << validation);
-        Device device = *createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false }), "device");
         const Fence fence = makeFence(device, 0);
         std::atomic<bool> done{ false };
         bool reached = true;

@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -50,8 +50,10 @@ on the matching side.
 
 Accesses of one render pass to its own attachments are ordered by the pass, and accesses within
 one draw or dispatch are the shader's own business; every other pair of uses of the same memory
-in which at least one writes, or between which a texture changes layout, needs a barrier. The
-upscaler states its own uses in [upscaling](12-upscaling.md).
+in which at least one writes, or between which a texture changes layout, needs a barrier. For
+a texture the unit of memory is a subresource, the unit a texture barrier names: two copies into
+disjoint regions of one mip level and layer are two writes of the same memory. The upscaler states
+its own uses in [upscaling](12-upscaling.md).
 
 ## Vocabulary
 
@@ -61,8 +63,8 @@ of its member bits.
 The queue-type rules below (`VU-rojo-sync-0001`, `VU-rojo-sync-0006` and `VU-rojo-sync-0007`) rest
 on the restrictions D3D12's enhanced barriers place on each queue type, and they stay conservative.
 Every stage and layout they allow records on its queue type without a debug-layer or GPU-based
-validation message, verified on WARP (evidence) and
-on one GPU (the hardware run).
+validation message, verified on WARP and
+on one GPU.
 
 ### `Stage`
 

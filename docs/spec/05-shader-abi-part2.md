@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -10,11 +10,11 @@ functions in [part 5](05-shader-abi-part5.md). Every function lives in namespace
 1](05-shader-abi.md#model) explains, each entry states its requirements as normative prose, because
 no tier can diagnose a shader's use of them.
 
-Where a cell does not say `unverified`, the D3D12 lowerings below are verified on WARP and on one
-GPU: the ABI conformance cases ran them on both
-(evidence, the hardware
-run), and the project's Windows build checks the
-DXIL of each existing heap fetch and of the raw accesses.
+Where a cell does not say `unverified`, the D3D12 lowerings below are verified
+on WARP and
+on one GPU: the ABI conformance cases ran them on
+both, and the project's Windows build checks the DXIL of each existing heap fetch and of the raw
+accesses.
 
 ## Divergence
 
@@ -63,9 +63,9 @@ every store's or atomic add's `index + 1`. DXC keeps the qualifier through that 
 the `uint2` pack and unpack, so `load`, texture and sampler fetches carry it from the helper, and
 drops it through the addition, so the store or atomic add marks its own index, which is correct for
 a uniform index too.
-The project's Windows build checks the DXIL handle flag of each fetch kind. Spike 1
-measured the fetch as costly (the
-result): a uniform base is 19%
+The project's Windows build checks the DXIL handle flag of each fetch kind. On an RTX 3080 Ti the
+fetch measured as costly: a
+uniform base is 19%
 over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot data
 belongs in root fields and heap indices, and an `Addr` hop is for bulk and cold data.
 
@@ -98,7 +98,7 @@ members; and `base` is dynamically uniform across the wave or marked with `rojoR
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Lowering | `device T*` load | `ByteAddressBuffer` from `ResourceDescriptorHeap[index]`, then `LoadAligned<T>` at offset: one raw access for a 2- or 4-component vector `T`, or a struct member at a multiple of its size, 4-byte accesses otherwise | `PhysicalStorageBuffer` load |
-| Cost | native | costly: one descriptor fetch per base; on an RTX 3080 Ti, spike 1 measured +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
+| Cost | native | costly: one descriptor fetch per base; measured on an RTX 3080 Ti at +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
 
 ### `rojoRHI::store`
 
@@ -125,16 +125,15 @@ uniform across the wave or marked with `rojoRHI::nonUniform`.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Lowering | `device T*` store | `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(index + 1)]`, then `StoreAligned<T>` at offset: one raw access for a 2- or 4-component vector `T`, or a struct member at a multiple of its size, 4-byte accesses otherwise | `PhysicalStorageBuffer` store |
-| Cost | native | costly: one descriptor fetch per base; on an RTX 3080 Ti, spike 1 measured +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
+| Cost | native | costly: one descriptor fetch per base; measured on an RTX 3080 Ti at +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
 
 ## Heap indices
 
 On Metal 4 a heap index reads an 8-byte resource ID from a hidden table the backend binds at a
-reserved slot: one extra load. Spike 2
-kept this documented table over the consecutive `base + i` IDs of a texture view pool, which skip
-the load but rest on undocumented ID arithmetic and a handle pun MSL does not define
-(spike 2). The interface would be the same
-either way.
+reserved slot: one extra load. A prototype
+compared this documented table with the consecutive `base + i` IDs of a texture view pool, which
+skip the load but rest on undocumented ID arithmetic and a handle pun MSL does not define, and the
+table was kept. The interface would be the same either way.
 
 ### `rojoRHI::texture`
 

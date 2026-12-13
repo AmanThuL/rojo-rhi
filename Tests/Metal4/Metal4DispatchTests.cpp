@@ -12,6 +12,7 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -55,14 +56,14 @@ namespace {
     Pipeline standardCompute(Device device)
     {
         const std::vector<std::byte> blob = test::standardLibrary();
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.library");
-        return *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" }), "pipeline");
     }
 
     void finish(Device device, CommandList list)
     {
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -72,7 +73,7 @@ namespace {
 
 TEST_CASE("a dispatch after setPipeline sends one call, and a second one more", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline pipeline = standardCompute(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -96,9 +97,9 @@ TEST_CASE("a dispatch after setPipeline sends one call, and a second one more", 
 
 TEST_CASE("a dispatch after an unequal-pattern fill sets the caller's pipeline again, once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline pipeline = standardCompute(device);
-    const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.setPipeline(pipeline);
@@ -118,7 +119,7 @@ TEST_CASE("a dispatch after an unequal-pattern fill sets the caller's pipeline a
 
 TEST_CASE("a dispatch on an encoder opened after a scope boundary sets the caller's pipeline again", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline pipeline = standardCompute(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -137,7 +138,7 @@ TEST_CASE("a dispatch on an encoder opened after a scope boundary sets the calle
 
 TEST_CASE("a zero-group dispatch opens no encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline pipeline = standardCompute(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -160,10 +161,11 @@ TEST_CASE("a zero-group dispatch opens no encoder", "[metal4]")
 
 TEST_CASE("a compute pipeline carries the threadgroup size its library declares", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::shaderLibraryFile("DispatchOracle");
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.oracle");
-    const Pipeline pipeline = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" }, .label = "test.grid" });
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.oracle"), "shader library");
+    const Pipeline pipeline =
+        test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" }, .label = "test.grid" }), "pipeline");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const MTL::Size threads = stateOf(list, pipeline)->computeThreads;
@@ -176,7 +178,7 @@ TEST_CASE("a compute pipeline carries the threadgroup size its library declares"
 
 TEST_CASE("a pending barrier waits through a zero-group dispatch and is emitted once, before the next real one", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline pipeline = standardCompute(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");

@@ -7,7 +7,8 @@ program of your own that links the library. It assumes C++ and a terminal, and n
 RojoRHI. The [README](../../README.md) gives the platform table and the short form of these
 commands; this page is the full path, one platform at a time.
 
-RojoRHI builds one backend per build, chosen when xmake configures:
+RojoRHI builds one backend per build, chosen when xmake configures from the list below. In it, T1
+names the project's conformance cases, which run on a GPU and check its results on the CPU.
 
 - `metal4`, the Metal 4 backend, on macOS, where it is the default.
 - `d3d12`, the Direct3D 12 backend, on Windows, is implemented and conformant (T1) on one GPU, an
@@ -44,7 +45,7 @@ On every host: [xmake](https://xmake.io), Git, and Python 3 on `PATH` as `python
   `Unsupported` and a message that names both fixes: install the SDK, or configure with
   `--rojorhi_vulkan_debug=off`, which builds Debug without the layer.
 
-The build requires xmake 3.0.5 or newer and refuses older versions. The runs of this guide used
+The build requires xmake 3.0.5 or newer and refuses older versions. This guide was checked with
 xmake v3.1.2 on macOS and Windows; CI builds with the latest xmake release.
 
 The device floor of each backend, checked when a device is created, is in
@@ -144,10 +145,9 @@ or, for Vulkan:
 xmake f -m debug -y --rojorhi_backend=vulkan --rojorhi_examples=y
 ```
 
-A window opens with one rotating triangle; closing it ends the program. On the macOS run of this
-guide, the build printed a Slang warning, `writable resources in non-void vertex function`, for
-`Triangle.slang`, and a line saying DXIL was skipped because the probe could not load `dxc`;
-neither stopped the build.
+A window opens with one rotating triangle; closing it ends the program. On macOS the build may
+print a Slang warning, `writable resources in non-void vertex function`, for `Triangle.slang`, and
+a line saying DXIL was skipped because the probe could not load `dxc`; neither stops the build.
 
 [`Examples/02_Triangle`](../../Examples/02_Triangle/main.cpp) is the shortest program that
 presents, and it shows the model the rest of the interface follows:
@@ -173,14 +173,14 @@ presents, and it shows the model the rest of the interface follows:
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.1, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.2, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.3.1
+git -C RojoRHI checkout v1.3.2
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.3.1"
+git commit -m "Add RojoRHI v1.3.2"
 ```
 
 Fetch RojoRHI's dependencies from inside the submodule. **The `-P .` rule:** xmake takes as the
@@ -219,7 +219,18 @@ target("MyRenderer")
     end
 ```
 
-Your code includes the one public header as `<rojoRHI/RHI.h>`. A first `Source/main.cpp` opens a
+A target that has shaders adds the `rojorhi.slang` rule, which compiles each `.slang` file against
+the RojoRHI module and writes a header holding each library as `embedded::k<File>Library`:
+
+```lua
+    add_rules("rojorhi.slang")
+    add_files("Source/*.slang")
+    set_values("slang.moduledir", path.join(os.scriptdir(), "RojoRHI/Shaders/RojoRHI"))
+    set_values("slang.slangc", path.join(os.scriptdir(), "RojoRHI/ThirdParty/slang/bin/slangc"))
+    set_values("slang.embed", "Shaders.h")
+```
+
+On Windows the compiler is `slangc.exe`. Your code includes the one public header as `<rojoRHI/RHI.h>`. A first `Source/main.cpp` opens a
 device, destroys it and exits:
 
 ```cpp
@@ -259,8 +270,23 @@ xmake test RojoRHITests/contract -P .
 To build them from your own project instead, add `add_requires("catch2 3.x")` to its
 `xmake.lua`, which the tests use, and run `xmake build RojoRHITests` at its root.
 
-A CMake project adds RojoRHI from a release tree instead; [the CMake
-guide](cmake-consumer.md) has both forms and its options.
+A build that has no xmake packages its Slang entry files with `Tools/package_shaders.py`, which
+writes the libraries the `rojorhi.slang` rule does, byte for byte, by the same compiler commands:
+
+```
+python3 RojoRHI/Tools/package_shaders.py --slangc RojoRHI/ThirdParty/slang/bin/slangc \
+  --module-dir RojoRHI/Shaders/RojoRHI -I Shaders/Modules --precise Lit \
+  --out build/Shaders Shaders/*.slang
+```
+
+`--slangc` names your Slang compiler (`slangc.exe` on Windows; `RojoRHI/ThirdParty/slang/bin/slangc`
+after `xmake setup`). Repeat `--target` per library: `null`, `vulkan`, `d3d12` or `metal4` (default:
+null and vulkan; `d3d12` needs a slangc that loads DXC). `--precise NAME` is `slang.precise_files`.
+`metal4` needs macOS with its Metal toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+
+`Templates/Starter/` is the quickest start: a project to copy out of the release tree, with the
+build files for xmake and for CMake and a README with the steps. A CMake project adds RojoRHI
+from a release tree instead; [the CMake guide](cmake-consumer.md) has both forms and its options.
 
 ## 6. Where to read next
 

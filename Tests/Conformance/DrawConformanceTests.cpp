@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -101,7 +102,7 @@ namespace {
     ShaderLibrary loadLibrary(Device device, std::string_view name)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
-        return *device.loadShaderLibrary(blob, name);
+        return test::requireCreated(device.loadShaderLibrary(blob, name), "shader library");
     }
 
     Pipeline pipelineOf(Device device, GraphicsPipelineDesc desc, const ColorTarget& target = ColorTarget{ .format = Format::RGBA16Float })
@@ -119,8 +120,11 @@ namespace {
 
     Texture targetOf(Device device, Format format = Format::RGBA16Float, TextureUsage usage = TextureUsage::RenderTarget)
     {
-        return *device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2D, .format = format, .extent = { kEdge, kEdge, 1 }, .usage = usage, .label = "test.target" }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D, .format = format, .extent = { kEdge, kEdge, 1 }, .usage = usage, .label = "test.target" }
+            ),
+            "texture"
         );
     }
 
@@ -498,10 +502,10 @@ TEST_CASE("depth bias moves a D32Float depth by the constant term", "[conformanc
     GraphicsPipelineDesc desc{ .vertex = { oracle.library, "fullscreenVertexMain" }, .depthStencil = write, .depthFormat = Format::D32Float };
     desc.raster.depthBias = true;
     desc.label = "test.biased";
-    const Pipeline biased = *kit.device.createPipeline(desc);
+    const Pipeline biased = test::requireCreated(kit.device.createPipeline(desc), "biased pipeline");
     desc.raster.depthBias = false;
     desc.label = "test.plain";
-    const Pipeline plain = *kit.device.createPipeline(desc);
+    const Pipeline plain = test::requireCreated(kit.device.createPipeline(desc), "plain pipeline");
     const Texture depth = targetOf(kit.device, Format::D32Float, TextureUsage::DepthStencil);
     CommandList list = kit.list(QueueType::Graphics, "test.draw");
     test::transition(list, depth, Layout::Undefined, Layout::DepthStencilWrite);
@@ -785,8 +789,10 @@ TEST_CASE("state set before the pass's first draw applies to that draw", "[confo
     const std::array<std::array<float, 4>, 3> texels{ std::array{ 0.25f, 0.5f, 0.75f, 1.0f },
                                                       std::array{ 2.0f, 4.0f, 8.0f, 16.0f },
                                                       std::array{ 0.125f, 1.5f, 3.0f, 0.5f } };
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
     struct FragmentRoot
     {
         uint32_t view;
@@ -803,10 +809,14 @@ TEST_CASE("state set before the pass's first draw applies to that draw", "[confo
             halves[channel] = halfOf(texels[i][channel]);
         }
         const std::array data{ TextureData{ std::as_bytes(std::span(halves)), sizeof(halves), 0 } };
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+            ),
+            "texture"
         );
-        roots[i] = FragmentRoot{ static_cast<uint32_t>(*kit.device.createView(texture, {})), static_cast<uint32_t>(sampler), 0, 0 };
+        roots[i] =
+            FragmentRoot{ static_cast<uint32_t>(test::requireCreated(kit.device.createView(texture, {}), "view")), static_cast<uint32_t>(sampler), 0, 0 };
     }
     const std::array targets{ targetOf(kit.device), targetOf(kit.device) };
     CommandList list = kit.list(QueueType::Graphics, "test.draw");

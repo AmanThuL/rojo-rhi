@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -38,8 +39,8 @@ namespace {
     Pipeline oraclePipeline(Device device)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile("DispatchOracle");
-        const ShaderLibrary library = *device.loadShaderLibrary(blob, "DispatchOracle");
-        return *device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" }, .label = "test.gridMain" });
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "DispatchOracle"), "shader library");
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" }, .label = "test.gridMain" }), "pipeline");
     }
 
     std::vector<std::byte> bytesOf(std::span<const Cell> cells)
@@ -95,7 +96,8 @@ TEST_CASE("dispatch covers groups times the library's threadgroup size, every th
     list.dispatch(3, 2, 2);
     kit.run(std::array{ list });
     // The sixteen cells past the grid keep their value: no thread of another group wrote there.
-    CHECK(kit.readBuffer(output) == bytesOf(expectedGrid(3, 2, 2, kUntouched, cells + 16)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(expectedGrid(3, 2, 2, kUntouched, cells + 16)));
 }
 
 TEST_CASE("dispatchIndirect reads its group counts from a GPU-written record", "[conformance]")
@@ -132,7 +134,8 @@ TEST_CASE("dispatchIndirect reads its group counts from a GPU-written record", "
     list.dispatchIndirect(kit.device.address(args));
     kit.run(std::array{ list });
     const std::vector<Cell> expected = zero ? std::vector<Cell>(cells + 16, kUntouched) : expectedGrid(2, 3, 1, kUntouched, cells + 16);
-    CHECK(kit.readBuffer(output) == bytesOf(expected));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(expected));
 }
 
 TEST_CASE("a root changed between dispatches reaches each its own", "[conformance]")
@@ -151,8 +154,10 @@ TEST_CASE("a root changed between dispatches reaches each its own", "[conformanc
     list.dispatch(1, 1, 1);
     kit.run(std::array{ list });
     const std::vector<std::byte> expected = bytesOf(expectedGrid(1, 1, 1, kUntouched, cells));
-    CHECK(kit.readBuffer(first) == expected);
-    CHECK(kit.readBuffer(second) == expected);
+    const std::vector<std::byte> firstBytes = kit.readBuffer(first);
+    CHECK(firstBytes == expected);
+    const std::vector<std::byte> secondBytes = kit.readBuffer(second);
+    CHECK(secondBytes == expected);
 }
 
 TEST_CASE("a fill between two dispatches leaves the second with the caller's pipeline and root", "[conformance]")
@@ -182,7 +187,8 @@ TEST_CASE("a fill between two dispatches leaves the second with the caller's pip
     kit.run(std::array{ list });
     // The fill cleared everything, then the second dispatch wrote its grid again through the same root.
     const Cell filled{ kFill, kFill, kFill, kFill };
-    CHECK(kit.readBuffer(output) == bytesOf(expectedGrid(1, 1, 1, filled, cells)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(expectedGrid(1, 1, 1, filled, cells)));
 }
 
 TEST_CASE("dispatches record on Compute lists as on Graphics lists", "[conformance]")
@@ -199,5 +205,6 @@ TEST_CASE("dispatches record on Compute lists as on Graphics lists", "[conforman
     list.pushRoot(rootOf(kit.device, output, 2, 1));
     list.dispatch(2, 1, 1);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(output) == bytesOf(expectedGrid(2, 1, 1, kUntouched, cells)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(expectedGrid(2, 1, 1, kUntouched, cells)));
 }

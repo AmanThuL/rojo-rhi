@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -67,7 +68,7 @@ namespace {
         {
             data.push_back(TextureData{ sub.padded, sub.bytesPerRow, sub.bytesPerImage });
         }
-        texture = *device.createTexture(desc, data);
+        texture = test::requireCreated(device.createTexture(desc, data), "texture");
         return subresources;
     }
 
@@ -94,7 +95,8 @@ namespace {
                                             .extent = { std::max(desc.extent.width >> mip, 1u),
                                                         std::max(desc.extent.height >> mip, 1u),
                                                         desc.type == TextureType::Tex3D ? std::max(desc.extent.depth >> mip, 1u) : 1u } };
-                CHECK(kit.readTexture(texture, region, desc.format) == subresources[layer * desc.mips + mip].tight);
+                const std::vector<std::byte> textureBytes = kit.readTexture(texture, region, desc.format);
+                CHECK(textureBytes == subresources[layer * desc.mips + mip].tight);
             }
         }
     }
@@ -106,15 +108,18 @@ TEST_CASE("a Gpu buffer's initial data, dedicated and placed, reads back through
     test::GpuKit kit;
     const std::vector<std::byte> dedicatedBytes = test::pattern(1024, 1);
     const Buffer dedicated = kit.buffer(1024, Memory::Gpu, BufferUsage::None, dedicatedBytes);
-    CHECK(kit.readBuffer(dedicated) == dedicatedBytes);
+    const std::vector<std::byte> dedicatedBytes2 = kit.readBuffer(dedicated);
+    CHECK(dedicatedBytes2 == dedicatedBytes);
 
     const PlacementRequirements requirements = kit.device.placementRequirements(BufferDesc{ .size = 1024 });
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" }), "heap");
     const std::vector<std::byte> placedBytes = test::pattern(1024, 2);
     // Placed one alignment into the heap, so its data does not start at the heap's start.
     const Buffer placed = kit.buffer(1024, Memory::Gpu, BufferUsage::None, placedBytes, Placement{ heap, requirements.alignment });
-    CHECK(kit.readBuffer(placed) == placedBytes);
-    CHECK(kit.readBuffer(placed, QueueType::Copy) == placedBytes);
+    const std::vector<std::byte> placedBytes2 = kit.readBuffer(placed);
+    CHECK(placedBytes2 == placedBytes);
+    const std::vector<std::byte> placedBytes3 = kit.readBuffer(placed, QueueType::Copy);
+    CHECK(placedBytes3 == placedBytes);
 }
 
 TEST_CASE("a texture's initial data reads back from every mip and layer", "[conformance]")

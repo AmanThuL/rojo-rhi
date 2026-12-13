@@ -7,6 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Core/Swapchains.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,9 +20,14 @@ namespace {
     // Stand-ins for native surfaces: the tests never dereference them.
     std::array<int, 2> g_surfaces = {};
 
+    SwapchainDesc swapchainDesc(uint32_t imageCount = 3, std::string_view label = "core.swapchain")
+    {
+        return SwapchainDesc{ .nativeSurface = &g_surfaces[0], .imageCount = imageCount, .maxLatency = 1, .label = label };
+    }
+
     Swapchain makeSwapchain(Device device, uint32_t imageCount = 3, std::string_view label = "core.swapchain")
     {
-        return *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surfaces[0], .imageCount = imageCount, .maxLatency = 1, .label = label });
+        return test::requireCreated(device.createSwapchain(swapchainDesc(imageCount, label)), "swapchain");
     }
 
     void acquireAndPresent(Device device, Swapchain swapchain)
@@ -40,15 +46,18 @@ namespace {
 
 TEST_CASE("a swapchain's record keeps its description with every image available", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Swapchain swapchain = *device.createSwapchain(
-        SwapchainDesc{ .nativeSurface = &g_surfaces[0],
-                       .format = Format::RGBA16Float,
-                       .colorSpace = ColorSpace::ExtendedLinear,
-                       .imageCount = 2,
-                       .mode = PresentMode::Mailbox,
-                       .maxLatency = 2,
-                       .label = "core.swapchain" }
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Swapchain swapchain = test::requireCreated(
+        device.createSwapchain(
+            SwapchainDesc{ .nativeSurface = &g_surfaces[0],
+                           .format = Format::RGBA16Float,
+                           .colorSpace = ColorSpace::ExtendedLinear,
+                           .imageCount = 2,
+                           .mode = PresentMode::Mailbox,
+                           .maxLatency = 2,
+                           .label = "core.swapchain" }
+        ),
+        "swapchain"
     );
     const core::SwapchainCore& record = core::coreOf(swapchain);
     CHECK(record.label == "core.swapchain");
@@ -66,7 +75,7 @@ TEST_CASE("a swapchain's record keeps its description with every image available
 
 TEST_CASE("an unlabelled swapchain takes the default label", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain swapchain = makeSwapchain(device, 3, "");
     CHECK(core::coreOf(swapchain).label == "rojorhi.swapchain.unnamed");
     destroyDevice(device);
@@ -74,7 +83,7 @@ TEST_CASE("an unlabelled swapchain takes the default label", "[core]")
 
 TEST_CASE("an acquired image is a RenderTarget texture record labelled after the swapchain", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -96,7 +105,7 @@ TEST_CASE("an acquired image is a RenderTarget texture record labelled after the
 
 TEST_CASE("acquire hands the images out in order and wraps", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device, 3);
     for (const uint32_t expected : { 0u, 1u, 2u, 0u, 1u })
     {
@@ -111,7 +120,7 @@ TEST_CASE("acquire hands the images out in order and wraps", "[core]")
 
 TEST_CASE("present makes the image available and its handle stale", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -125,7 +134,7 @@ TEST_CASE("present makes the image available and its handle stale", "[core]")
 
 TEST_CASE("destroying a swapchain releases the image it holds", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture image = swapchain.acquire();
@@ -137,7 +146,7 @@ TEST_CASE("destroying a swapchain releases the image it holds", "[core]")
 
 TEST_CASE("resize changes the extent the next image has", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     swapchain.resize({ 320, 200 });
     device.beginFrame();
@@ -153,7 +162,7 @@ TEST_CASE("resize changes the extent the next image has", "[core]")
 
 TEST_CASE("the core keeps the requested extent and gates images at the texture limit", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     const core::SwapchainCore& record = core::coreOf(swapchain);
     const Extent2D startExtent = record.extent;
@@ -183,7 +192,7 @@ TEST_CASE("the core keeps the requested extent and gates images at the texture l
 
 TEST_CASE("an image acquired again after a present is a different texture of the same swapchain", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device, 2);
     acquireAndPresent(device, swapchain);
     acquireAndPresent(device, swapchain);
@@ -194,7 +203,7 @@ TEST_CASE("an image acquired again after a present is a different texture of the
 
 TEST_CASE("an acquired image's texture carries the backend's payload from its allocation", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     int payload = 0;
     device.beginFrame();
@@ -207,7 +216,7 @@ TEST_CASE("an acquired image's texture carries the backend's payload from its al
 
 TEST_CASE("checkAcquireImage refuses no valid acquire and leaves the swapchain unchanged", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     acquireAndPresent(device, swapchain);
     device.beginFrame();
@@ -247,9 +256,9 @@ TEST_CASE("one surface registers under two distinct non-null displays and re-reg
 TEST_CASE("VU-rojo-present-0002 a surface the backend's predicate rejects creates a swapchain", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0002", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         core::coreOf(device).setSurfaceCheck([](const void*) { return false; });
-        (void)makeSwapchain(device);
+        (void)device.createSwapchain(swapchainDesc());
     });
 }
 

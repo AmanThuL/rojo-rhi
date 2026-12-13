@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -88,7 +89,9 @@ TEST_CASE("indirect commands read arguments only the CPU wrote with no barrier",
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Buffer args = *kit.device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::IndirectArgs, .label = "test.args" }, kZeroArgs);
+    const Buffer args = test::requireCreated(
+        kit.device.createBuffer(BufferDesc{ .size = kBytes, .usage = BufferUsage::IndirectArgs, .label = "test.args" }, kZeroArgs), "args buffer"
+    );
     const Buffer indices = kit.initializedBuffer(BufferUsage::Index, kZeroIndices);
     const Addr records = kit.device.address(args);
     const Addr count = kit.device.address(args, kCountOffset);

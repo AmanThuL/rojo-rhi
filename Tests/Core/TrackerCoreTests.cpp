@@ -9,6 +9,7 @@
 #include "Core/Tracker/Tracker.h"
 #include "Core/Tracker/TrackerLog.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -140,8 +141,10 @@ TEST_CASE("a loaded color attachment reads, and a cleared one does not unless a 
     const std::array<ColorAttachment, 2> colors{ ColorAttachment{ .texture = loaded, .load = LoadOp::Load },
                                                  ColorAttachment{ .texture = cleared, .load = LoadOp::Clear } };
     kit.list.beginRenderPass(test::fullPass(colors));
-    CHECK(useAt(kit.list, before).access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
-    CHECK(useAt(kit.list, before + 1).access == Access::ColorAttachmentWrite);
+    const core::UseEvent useAtBefore = useAt(kit.list, before);
+    CHECK(useAtBefore.access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
+    const core::UseEvent useAtBefore1 = useAt(kit.list, before + 1);
+    CHECK(useAtBefore1.access == Access::ColorAttachmentWrite);
     kit.list.endRenderPass();
     kit.finish();
 #endif
@@ -165,8 +168,10 @@ TEST_CASE("a draw whose pipeline blends a color target adds the read to that att
     kit.list.setViewport({ .width = static_cast<float>(PassKit::kSize), .height = static_cast<float>(PassKit::kSize) });
     kit.list.setScissor({ 0, 0, PassKit::kSize, PassKit::kSize });
     kit.list.draw(3);
-    CHECK(useAt(kit.list, before).access == Access::ColorAttachmentWrite);
-    CHECK(useAt(kit.list, before + 1).access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
+    const core::UseEvent useAtBefore = useAt(kit.list, before);
+    CHECK(useAtBefore.access == Access::ColorAttachmentWrite);
+    const core::UseEvent useAtBefore1 = useAt(kit.list, before + 1);
+    CHECK(useAtBefore1.access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
     kit.list.endRenderPass();
     kit.finish();
 #endif
@@ -197,12 +202,16 @@ TEST_CASE("a depth test pass writes depth only when a draw's pipeline writes dep
         kit.finish();
         return access;
     };
-    CHECK(record({ .depthTest = true }, Format::D32Float) == Access::DepthStencilRead);
-    CHECK(record({ .depthTest = true, .depthWrite = true }, Format::D32Float) == (Access::DepthStencilRead | Access::DepthStencilWrite));
+    const Access depthTested = record({ .depthTest = true }, Format::D32Float);
+    CHECK(depthTested == Access::DepthStencilRead);
+    const Access depthWritten = record({ .depthTest = true, .depthWrite = true }, Format::D32Float);
+    CHECK(depthWritten == (Access::DepthStencilRead | Access::DepthStencilWrite));
     // A stencil operation other than Keep writes; a stencil test that only keeps does not.
     const StencilFaceState replace{ .pass = StencilOp::Replace };
-    CHECK(record({ .stencilTest = true, .front = replace }, Format::D32FloatS8) == (Access::DepthStencilRead | Access::DepthStencilWrite));
-    CHECK(record({ .stencilTest = true }, Format::D32FloatS8) == Access::DepthStencilRead);
+    const Access stencilReplaced = record({ .stencilTest = true, .front = replace }, Format::D32FloatS8);
+    CHECK(stencilReplaced == (Access::DepthStencilRead | Access::DepthStencilWrite));
+    const Access stencilKept = record({ .stencilTest = true }, Format::D32FloatS8);
+    CHECK(stencilKept == Access::DepthStencilRead);
 #endif
 }
 
@@ -230,25 +239,32 @@ TEST_CASE("the load and store operations of a depth attachment decide whether th
     constexpr Access kTested = Access::DepthStencilRead;
     constexpr Access kWritten = Access::DepthStencilRead | Access::DepthStencilWrite;
     const DepthAttachment keep{ .load = LoadOp::Load, .store = StoreOp::Store, .stencilLoad = LoadOp::Load, .stencilStore = StoreOp::Store };
-    CHECK(access(keep) == kTested);
+    const Access keptAccess = access(keep);
+    CHECK(keptAccess == kTested);
     DepthAttachment cleared = keep;
     cleared.load = LoadOp::Clear;
-    CHECK(access(cleared) == kWritten);
+    const Access clearedAccess = access(cleared);
+    CHECK(clearedAccess == kWritten);
     DepthAttachment discarded = keep;
     discarded.load = LoadOp::DontCare;
-    CHECK(access(discarded) == kWritten);
+    const Access discardedAccess = access(discarded);
+    CHECK(discardedAccess == kWritten);
     DepthAttachment dropped = keep;
     dropped.store = StoreOp::DontCare;
-    CHECK(access(dropped) == kWritten);
+    const Access droppedAccess = access(dropped);
+    CHECK(droppedAccess == kWritten);
     DepthAttachment stencilCleared = keep;
     stencilCleared.stencilLoad = LoadOp::Clear;
-    CHECK(access(stencilCleared) == kWritten);
+    const Access stencilClearedAccess = access(stencilCleared);
+    CHECK(stencilClearedAccess == kWritten);
     DepthAttachment stencilDropped = keep;
     stencilDropped.stencilStore = StoreOp::DontCare;
-    CHECK(access(stencilDropped) == kWritten);
+    const Access stencilDroppedAccess = access(stencilDropped);
+    CHECK(stencilDroppedAccess == kWritten);
     // A depth-only format ignores the stencil fields, which default to DontCare.
     const DepthAttachment depthOnly{ .load = LoadOp::Load, .store = StoreOp::Store };
-    CHECK(access(depthOnly) == kTested);
+    const Access depthOnlyAccess = access(depthOnly);
+    CHECK(depthOnlyAccess == kTested);
 #endif
 }
 
@@ -271,7 +287,8 @@ TEST_CASE("a stencil operation with the stencil test off adds no write", "[core]
     kit.list.setViewport({ .width = static_cast<float>(PassKit::kSize), .height = static_cast<float>(PassKit::kSize) });
     kit.list.setScissor({ 0, 0, PassKit::kSize, PassKit::kSize });
     kit.list.draw(3);
-    CHECK(useAt(kit.list, before + 1).access == Access::DepthStencilRead);
+    const core::UseEvent useAtBefore1 = useAt(kit.list, before + 1);
+    CHECK(useAtBefore1.access == Access::DepthStencilRead);
     kit.list.endRenderPass();
     kit.finish();
 #endif
@@ -303,10 +320,14 @@ TEST_CASE("a resolve target between two blended color attachments does not shift
     kit.list.setViewport({ .width = static_cast<float>(PassKit::kSize), .height = static_cast<float>(PassKit::kSize) });
     kit.list.setScissor({ 0, 0, PassKit::kSize, PassKit::kSize });
     kit.list.draw(3);
-    CHECK(useAt(kit.list, before).access == Access::ColorAttachmentWrite);
-    CHECK(useAt(kit.list, before + 1).access == Access::Resolve);
-    CHECK(useAt(kit.list, before + 2).access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
-    CHECK(useAt(kit.list, before + 3).access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
+    const core::UseEvent useAtBefore = useAt(kit.list, before);
+    CHECK(useAtBefore.access == Access::ColorAttachmentWrite);
+    const core::UseEvent useAtBefore1 = useAt(kit.list, before + 1);
+    CHECK(useAtBefore1.access == Access::Resolve);
+    const core::UseEvent useAtBefore2 = useAt(kit.list, before + 2);
+    CHECK(useAtBefore2.access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
+    const core::UseEvent useAtBefore3 = useAt(kit.list, before + 3);
+    CHECK(useAtBefore3.access == (Access::ColorAttachmentRead | Access::ColorAttachmentWrite));
     kit.list.endRenderPass();
     kit.finish();
 #endif
@@ -400,8 +421,8 @@ TEST_CASE("the tracker follows a texture from creation through submission to des
 TEST_CASE("the tracker follows a swapchain image from acquire to present", "[core]")
 {
 #ifndef NDEBUG
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface, .label = "core.swapchain" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface, .label = "core.swapchain" }), "swapchain");
     device.beginFrame();
     const Texture image = swapchain.acquire();
     CHECK(core::coreOf(device).tracker().layoutOf(image, 0, 0) == Layout::Undefined);

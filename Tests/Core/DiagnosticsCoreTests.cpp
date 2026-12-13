@@ -8,6 +8,7 @@
 #include "Core/Recording.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -140,8 +141,9 @@ TEST_CASE("a device without validation keeps no declaration", "[core]")
 TEST_CASE("a declaration no longer waits once the list is acquired again", "[core]")
 {
 #ifndef NDEBUG
-    Device device = *createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "core.buffer" });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    const Buffer buffer =
+        test::requireCreated(device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "core.buffer" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     const std::array<ResourceAccess, 1> accesses{ ResourceAccess{ .buffer = buffer, .stage = Stage::ComputeShader, .access = Access::ShaderRead } };
@@ -163,7 +165,7 @@ TEST_CASE("a declaration no longer waits once the list is acquired again", "[cor
 
 TEST_CASE("a scope's label is copied while recording on a device with scope timings", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     std::string label = "temporary.label";
@@ -181,7 +183,7 @@ TEST_CASE("a scope's label is copied while recording on a device with scope timi
 
 TEST_CASE("a scope that repeats the list's last label shares its copy", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     const std::string first = "repeated.label";
@@ -206,7 +208,7 @@ TEST_CASE("a scope that repeats the list's last label shares its copy", "[core]"
 
 TEST_CASE("a device without scope timings keeps the caller's label and copies none", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     const std::string label = "untimed.label";
@@ -224,7 +226,7 @@ TEST_CASE("a device without scope timings keeps the caller's label and copies no
 
 TEST_CASE("the reported labels live in device storage that outlives the frame arena until the next beginFrame", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     list.beginScope("kept.label");
@@ -250,7 +252,7 @@ TEST_CASE("the reported labels live in device storage that outlives the frame ar
 
 TEST_CASE("a scope recorded on a list of each queue type is reported with that queue", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     for (const QueueType type : { QueueType::Copy, QueueType::Compute, QueueType::Graphics })
     {
@@ -278,7 +280,7 @@ TEST_CASE("a scope record carries no timestamp until a backend sets one", "[core
 {
     CHECK(core::ScopeRecord{}.timestamp == core::kNoTimestamp);
     CHECK(core::kNoTimestamp == UINT32_MAX);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
     list.beginScope("scope");
@@ -294,7 +296,7 @@ TEST_CASE("the scope-time hook sees each queue's records with the report entries
 {
     const ScopeTimesRecorder recorder;
     const std::vector<ScopeTimesCall>& calls = recorder.calls;
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     hookScopeTimes(device);
     device.beginFrame();
     // The compute list is submitted first; the report still puts Graphics first.
@@ -369,7 +371,7 @@ TEST_CASE("the hook runs before the slot's arena is rewound", "[core]")
 {
     const ScopeTimesRecorder recorder;
     const std::vector<ScopeTimesCall>& calls = recorder.calls;
-    Device device = *createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     hookScopeTimes(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
@@ -390,7 +392,7 @@ TEST_CASE("a device without scope timings still records its lists' scopes but ca
 {
     const ScopeTimesRecorder recorder;
     const std::vector<ScopeTimesCall>& calls = recorder.calls;
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     hookScopeTimes(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
@@ -411,7 +413,7 @@ TEST_CASE("a device without scope timings still records its lists' scopes but ca
 
 TEST_CASE("a capture the hook accepts is in progress until endCapture", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).setCaptureAvailable(captureAvailable);
     REQUIRE(device.beginCapture("capture.trace").has_value());
     CHECK(core::coreOf(device).capturing());
@@ -424,7 +426,7 @@ TEST_CASE("a capture the hook accepts is in progress until endCapture", "[core]"
 
 TEST_CASE("a capture the hook refuses returns its error and starts nothing", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).setCaptureAvailable(captureRefused);
     const Result<void> first = device.beginCapture("capture.trace");
     REQUIRE_FALSE(first.has_value());
@@ -436,7 +438,7 @@ TEST_CASE("a capture the hook refuses returns its error and starts nothing", "[c
 
 TEST_CASE("beginCapture names the device when the hook refuses", "[core]")
 {
-    Device device = *createDevice({ .label = "core.capture.device", .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .label = "core.capture.device", .pipelineCacheData = false }), "device");
     core::coreOf(device).setCaptureAvailable(captureRefused);
     const Result<void> result = device.beginCapture("capture.trace");
     REQUIRE_FALSE(result.has_value());
@@ -448,7 +450,7 @@ TEST_CASE("beginCapture names the device when the hook refuses", "[core]")
 
 TEST_CASE("without a hook beginCapture is unsupported", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Result<void> result = device.beginCapture("capture.trace");
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().category == ErrorCategory::Unsupported);
@@ -458,7 +460,7 @@ TEST_CASE("without a hook beginCapture is unsupported", "[core]")
 TEST_CASE("VU-rojo-diag-0008 a capture starts while this device's capture is in progress", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-diag-0008", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         core::coreOf(device).setCaptureAvailable(captureAvailable);
         (void)device.beginCapture("capture.trace");
         (void)device.beginCapture("capture.trace");

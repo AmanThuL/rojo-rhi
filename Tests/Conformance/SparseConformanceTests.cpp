@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -36,26 +37,30 @@ namespace {
 
     Heap makeHeap(test::GpuKit& kit)
     {
-        return *kit.device.createHeap(HeapDesc{ .size = kHeapTiles * kTile, .memory = Memory::Gpu, .label = "test.sparse.heap" });
+        return test::requireCreated(kit.device.createHeap(HeapDesc{ .size = kHeapTiles * kTile, .memory = Memory::Gpu, .label = "test.sparse.heap" }), "heap");
     }
 
     Buffer makeSparseBuffer(test::GpuKit& kit, uint64_t tiles)
     {
-        return *kit.device.createBuffer(
-            BufferDesc{ .size = tiles * kTile, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" }
+        return test::requireCreated(
+            kit.device.createBuffer(BufferDesc{ .size = tiles * kTile, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" }),
+            "buffer"
         );
     }
 
     Texture makeSparseTexture(test::GpuKit& kit)
     {
-        return *kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2DArray,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { kEdge, kEdge, 1 },
-                         .mips = 10,
-                         .layers = 2,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = "test.sparse.texture" }
+        return test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2DArray,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { kEdge, kEdge, 1 },
+                             .mips = 10,
+                             .layers = 2,
+                             .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                             .label = "test.sparse.texture" }
+            ),
+            "texture"
         );
     }
 
@@ -83,19 +88,22 @@ namespace {
 
     Texture makeSparseTarget(test::GpuKit& kit, Format format, TextureUsage usage)
     {
-        return *kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2D,
-                         .format = format,
-                         .extent = { kEdge, kEdge, 1 },
-                         .usage = usage | TextureUsage::Sparse,
-                         .label = "test.sparse.target" }
+        return test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = format,
+                             .extent = { kEdge, kEdge, 1 },
+                             .usage = usage | TextureUsage::Sparse,
+                             .label = "test.sparse.target" }
+            ),
+            "texture"
         );
     }
 
     ShaderLibrary loadOracle(test::GpuKit& kit)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
-        return *kit.device.loadShaderLibrary(blob, "DrawOracle");
+        return test::requireCreated(kit.device.loadShaderLibrary(blob, "DrawOracle"), "shader library");
     }
 } // namespace
 
@@ -116,7 +124,8 @@ TEST_CASE("a mapped sparse buffer tile holds what a copy wrote", "[conformance]"
     list.barrier(std::array{ copyWriteToRead() });
     list.copyBuffer(sparse, 0, readback, 0, 2 * kTile);
     kit.run(std::array{ list });
-    CHECK(kit.read(readback) == bytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == bytes);
 }
 
 TEST_CASE("a heap tile mapped into a second sparse buffer reads the first one's data", "[conformance]")
@@ -142,7 +151,8 @@ TEST_CASE("a heap tile mapped into a second sparse buffer reads the first one's 
     read.barrier(std::array{ copyWriteToRead() });
     read.copyBuffer(second, 0, readback, 0, kTile);
     kit.run(std::array{ read });
-    CHECK(kit.read(readback) == bytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == bytes);
 }
 
 TEST_CASE("a mapped texture region holds what copyBufferToTexture wrote", "[conformance]")
@@ -225,7 +235,7 @@ TEST_CASE("a mapping on the compute queue, ordered by a fence, is seen by a grap
     requirePlacementSparse(kit);
     const Heap heap = makeHeap(kit);
     const Buffer sparse = makeSparseBuffer(kit, 1);
-    const Fence mapped = *kit.device.createFence(0, "test.mapped");
+    const Fence mapped = test::requireCreated(kit.device.createFence(0, "test.mapped"), "mapped fence");
     Queue compute = kit.device.queue(QueueType::Compute);
     compute.mapTiles(std::array{ TileMapping{ .buffer = sparse, .bufferSize = kTile, .heap = heap } });
     // An empty submission after the mapping signals once the mapping has executed.
@@ -239,7 +249,8 @@ TEST_CASE("a mapping on the compute queue, ordered by a fence, is seen by a grap
     list.barrier(std::array{ copyWriteToRead() });
     list.copyBuffer(sparse, 0, readback, 0, kTile);
     kit.run(std::array{ list }, std::array{ FenceValue{ mapped, 1 } });
-    CHECK(kit.read(readback) == bytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == bytes);
 }
 
 TEST_CASE("a mapping applies after the work submitted before it on its queue", "[conformance]")
@@ -380,9 +391,12 @@ TEST_CASE("a render target tile newly mapped over another resource's memory rend
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ TileMapping{ .texture = texture, .region = tile, .heap = heap } });
     const ShaderLibrary library = loadOracle(kit);
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline solid = *kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = targets, .label = "test.solid" }
+    const Pipeline solid = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = targets, .label = "test.solid" }
+        ),
+        "solid pipeline"
     );
     const Rect2D area{ 0, 0, shape.width, shape.height };
     CommandList list = kit.list(QueueType::Graphics, "test.render");
@@ -441,11 +455,14 @@ TEST_CASE("a depth tile newly mapped renders after a discard", "[conformance]")
     const TextureRegion tile{ .extent = { shape.width, shape.height, 1 } };
     kit.device.queue(QueueType::Graphics).mapTiles(std::array{ TileMapping{ .texture = texture, .region = tile, .heap = heap } });
     const ShaderLibrary library = loadOracle(kit);
-    const Pipeline write = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
-                              .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
-                              .depthFormat = Format::D32Float,
-                              .label = "test.depth" }
+    const Pipeline write = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
+                                  .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
+                                  .depthFormat = Format::D32Float,
+                                  .label = "test.depth" }
+        ),
+        "write pipeline"
     );
     const Rect2D area{ 0, 0, shape.width, shape.height };
     CommandList list = kit.list(QueueType::Graphics, "test.render");

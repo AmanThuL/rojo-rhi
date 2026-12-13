@@ -11,6 +11,7 @@
 #include "Core/Records.h"
 #include "Metal4Device.h"
 #include "Metal4Resources.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -62,7 +63,7 @@ namespace {
 
 TEST_CASE("frame data lands in a resident Shared page at the address uploadFrameData returns", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -103,7 +104,7 @@ TEST_CASE("frame data lands in a resident Shared page at the address uploadFrame
 
 TEST_CASE("a page is reused, not recreated, when its slot comes round again", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> bytes = pattern(64, 7);
     std::vector<MTL::Buffer*> pages;
     std::vector<uint64_t> growths;
@@ -129,7 +130,7 @@ TEST_CASE("a page is reused, not recreated, when its slot comes round again", "[
 
 TEST_CASE("an upload larger than a standard page gets a page of its own size", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const std::vector<std::byte> bytes = pattern((2u << 20) + 5, 3);
@@ -144,7 +145,7 @@ TEST_CASE("an upload larger than a standard page gets a page of its own size", "
 
 TEST_CASE("each upload is its page's GPU address plus its offset, across the pages a list claims", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     // Over half a standard page, so each large upload claims a new page; a small one follows in the same page.
@@ -174,7 +175,7 @@ TEST_CASE("each upload is its page's GPU address plus its offset, across the pag
 
 TEST_CASE("an upload's address is aligned to the alignment asked, from 16 bytes to above a page's host alignment", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const std::vector<std::byte> bytes = pattern(40, 5);

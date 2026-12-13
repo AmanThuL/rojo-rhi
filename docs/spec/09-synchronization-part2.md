@@ -1,13 +1,13 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
 in [part 1](09-synchronization.md). Where no sentence says *unverified*, its D3D12 lowerings are
-verified on WARP (evidence) and by T1 on one GPU
-(the hardware run).
+verified on WARP and
+by T1 on one GPU.
 
 Each barrier kind exists for a reason. A global barrier orders memory by stage and access with no
 resource, and any buffer hazard can be expressed with one. A buffer barrier names a buffer and a
@@ -164,12 +164,11 @@ A barrier cannot say that its sources lie in an earlier submission. D3D12 has or
 already, since an `ExecuteCommandLists` call completes as a full sync, and hand-written code may
 write `D3D12_BARRIER_SYNC_NONE` before and no global barrier. The backend does not know at recording
 which submission a source lies in, so it sends the source syncs and the global barrier every time.
-Against native code that omits them, a composed frame's GPU time read +0.12% on that GPU (round
-4), within its budget. On the CPU, the
-lowering of each such global barrier read 34.04 ns in one probe session on that machine (the
-probes), over the 5 ns floor of a call's budget.
-Metal 4 and Vulkan need the sources in
-either case.
+Against native code that omits them, a composed frame's GPU time
+read +0.12% on that GPU, within its
+budget. On the CPU, the lowering of each such global barrier
+read 34.04 ns in one session on that machine, over
+the 5 ns floor of a call's budget. Metal 4 and Vulkan need the sources in either case.
 
 ### `CommandList::barrier`
 

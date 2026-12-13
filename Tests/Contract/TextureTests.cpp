@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -90,7 +91,9 @@ TEST_CASE("two textures have different handles", "[contract]")
 {
     Device device = makeDevice();
     const TextureDesc desc{ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled };
-    CHECK(makeTexture(device, desc) != makeTexture(device, desc));
+    const Texture first = makeTexture(device, desc);
+    const Texture second = makeTexture(device, desc);
+    CHECK(first != second);
     destroyDevice(device);
 }
 
@@ -181,7 +184,7 @@ TEST_CASE("a texture is placed in a Gpu heap at its required alignment and the h
     Device device = makeDevice();
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 32, 32, 1 }, .usage = TextureUsage::Sampled };
     const PlacementRequirements requirements = device.placementRequirements(desc);
-    const Heap heap = *device.createHeap({ .size = requirements.size * 2 + requirements.alignment });
+    const Heap heap = test::requireCreated(device.createHeap({ .size = requirements.size * 2 + requirements.alignment }), "heap");
     const Texture first = makeTexture(device, desc, {}, { heap, 0 });
     const Texture second = makeTexture(
         device, desc, {}, { heap, requirements.size + (requirements.alignment - requirements.size % requirements.alignment) % requirements.alignment }
@@ -233,7 +236,8 @@ TEST_CASE("two live views have different indices", "[contract]")
     std::set<ViewIndex> seen;
     for (int i = 0; i < 16; ++i)
     {
-        CHECK(seen.insert(makeView(device, texture)).second);
+        const ViewIndex view = makeView(device, texture);
+        CHECK(seen.insert(view).second);
     }
     destroyDevice(device);
 }
@@ -247,13 +251,15 @@ TEST_CASE("a destroyed view's index is not handed out before the frame that dest
     device.destroy(released);
     for (int i = 0; i < 8; ++i)
     {
-        CHECK(makeView(device, texture) != released);
+        const ViewIndex view = makeView(device, texture);
+        CHECK(view != released);
     }
     device.endFrame();
     device.beginFrame();
     for (int i = 0; i < 8; ++i)
     {
-        CHECK(makeView(device, texture) != released);
+        const ViewIndex view = makeView(device, texture);
+        CHECK(view != released);
     }
     device.endFrame();
     destroyDevice(device);

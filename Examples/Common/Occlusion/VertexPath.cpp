@@ -2,11 +2,11 @@
 /// @file VertexPath.cpp
 /// @brief Builds the scene pipeline and records a counted indirect vertex draw.
 //----------------------------------------------------------------------------------------------------------------------
-#include "VertexPath.h"
+#include "Common/Occlusion/VertexPath.h"
 
 #include "Common/Example.h"
 #include "Common/Scene/Scene.h"
-#include "Roots.h"
+#include "Common/Occlusion/Roots.h"
 
 #include <array>
 
@@ -15,9 +15,10 @@ using example::check;
 using example::Mat4;
 using example::Vec3;
 
-VertexPath::VertexPath(Device device, ShaderLibrary library, const SceneResources& scene) : m_device(device), m_scene(scene)
+namespace occlusion {
+VertexPath::VertexPath(Device device, ShaderLibrary library, const SceneResources& scene, Format colorFormat) : m_device(device), m_scene(scene)
 {
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = colorFormat } };
     m_pipeline = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "sceneVertex" },
@@ -59,3 +60,4 @@ void VertexPath::destroy()
 {
     m_device.destroy(m_pipeline);
 }
+} // namespace occlusion

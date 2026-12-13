@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -126,8 +127,9 @@ TEST_CASE("VU-rojo-device-0007 an upscaler is destroyed while an unsubmitted lis
 TEST_CASE("VU-rojo-present-0019 a list recorded before a present is submitted after it", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0019", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-        Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+        Swapchain swapchain =
+            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList first = device.acquireCommandList(QueueType::Graphics, "test.first");

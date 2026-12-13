@@ -6,6 +6,7 @@
 
 #include "Metal4Device.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -50,55 +51,67 @@ namespace {
         }
     }
 
+    // Routes messages to `collectWarning` for its scope and clears the callback on every exit, so a failed creation under it cannot
+    // leave the callback set for the next case.
+    class WarningScope
+    {
+      public:
+        WarningScope()
+        {
+            setMessageCallback(collectWarning, nullptr);
+        }
+
+        WarningScope(const WarningScope&) = delete;
+
+        WarningScope& operator=(const WarningScope&) = delete;
+
+        ~WarningScope()
+        {
+            setMessageCallback(nullptr, nullptr);
+        }
+    };
+
     ShaderLibrary loadStandard(Device& device)
     {
-        const Result<ShaderLibrary> library = device.loadShaderLibrary(test::standardLibrary(), "test.standard");
-        REQUIRE(library.has_value());
-        return *library;
+        return test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     }
 
     Pipeline createRender(Device& device, ShaderLibrary library)
     {
-        const Result<Pipeline> pipeline = device.createPipeline(
-            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = "test.render" }
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = "test.render" }
+            ),
+            "render pipeline"
         );
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
-        return *pipeline;
     }
 
     Pipeline createMesh(Device& device, ShaderLibrary library)
     {
-        const Result<Pipeline> pipeline = device.createPipeline(
-            GraphicsPipelineDesc{
-                .task = { library, "tsMain" }, .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = "test.mesh" }
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .task = { library, "tsMain" }, .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = "test.mesh" }
+            ),
+            "mesh pipeline"
         );
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
-        return *pipeline;
     }
 
     Pipeline createCompute(Device& device, ShaderLibrary library)
     {
-        const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
-        return *pipeline;
+        return test::requireCreated(
+            device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" }), "compute pipeline"
+        );
     }
 
     std::vector<std::byte> harvest(Device& device)
     {
-        Result<std::vector<std::byte>> data = device.pipelineCacheData();
-        INFO((data ? std::string() : data.error().message));
-        REQUIRE(data.has_value());
-        return std::move(*data);
+        return test::requireCreated(device.pipelineCacheData(), "pipeline cache data");
     }
 
     Device deviceWith(std::span<const std::byte> blob)
     {
-        Result<Device> device = createDevice(DeviceDesc{ .pipelineCache = blob });
-        REQUIRE(device.has_value());
-        return *device;
+        return test::requireCreated(createDevice(DeviceDesc{ .pipelineCache = blob }), "device");
     }
 
     Device deviceWarnings(std::span<const std::byte> blob, std::vector<std::string>& warnings)
@@ -108,17 +121,18 @@ namespace {
             gWarnings.clear();
         }
         setMessageCallback(collectWarning, nullptr);
-        Result<Device> device = createDevice(DeviceDesc{ .pipelineCache = blob });
+        // The callback is cleared before requireCreated can throw.
+        const Result<Device> created = createDevice(DeviceDesc{ .pipelineCache = blob });
         setMessageCallback(nullptr, nullptr);
-        REQUIRE(device.has_value());
+        const Device device = test::requireCreated(created, "device");
         const std::lock_guard lock(gMessageMutex);
         warnings = gWarnings;
-        return *device;
+        return device;
     }
 
     std::vector<std::byte> renderBlob()
     {
-        Device device = *createDevice();
+        Device device = test::requireCreated(createDevice(), "device");
         createRender(device, loadStandard(device));
         std::vector<std::byte> blob = harvest(device);
         destroyDevice(device);
@@ -275,7 +289,7 @@ namespace {
 
 TEST_CASE("a second device created with the first's blob counts a hit for each pipeline", "[metal4]")
 {
-    Device first = *createDevice();
+    Device first = test::requireCreated(createDevice(), "device");
     const ShaderLibrary library = loadStandard(first);
     createRender(first, library);
     createMesh(first, library);
@@ -321,7 +335,7 @@ TEST_CASE("a blob covers the pipelines it served as hits", "[metal4]")
 
 TEST_CASE("a second pipelineCacheData on one device still covers the pipelines the first covered", "[metal4]")
 {
-    Device first = *createDevice();
+    Device first = test::requireCreated(createDevice(), "device");
     const ShaderLibrary library = loadStandard(first);
     createRender(first, library);
     const std::vector<std::byte> early = harvest(first);
@@ -333,8 +347,10 @@ TEST_CASE("a second pipelineCacheData on one device still covers the pipelines t
 
     // The idle harvest is the late blob again, with one archive section for each serialization.
     CHECK(idle == late);
-    CHECK(archiveLines(early) == 1);
-    CHECK(archiveLines(late) == 2);
+    const size_t earlyLines = archiveLines(early);
+    const size_t lateLines = archiveLines(late);
+    CHECK(earlyLines == 1);
+    CHECK(lateLines == 2);
 
     // The first blob holds the render pipeline alone.
     Device second = deviceWith(early);
@@ -537,7 +553,7 @@ TEST_CASE("pipelineCacheData beside the compilation of distinct pipelines loses 
             .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = color, .depthFormat = kDepths[n / 8], .label = "test.render"
         };
     };
-    Device device = *createDevice();
+    Device device = test::requireCreated(createDevice(), "device");
     const ShaderLibrary library = loadStandard(device);
     std::atomic<int> running = 4;
     std::atomic<int> failures = 0;
@@ -573,14 +589,14 @@ TEST_CASE("pipelineCacheData beside the compilation of distinct pipelines loses 
     Device later = deviceWith(blob);
     const ShaderLibrary again = loadStandard(later);
     const std::array<ColorTarget, 1> color = { ColorTarget{ .format = kFormats[23 % 8] } };
-    REQUIRE(later.createPipeline(desc(again, color, 23)).has_value());
+    (void)test::requireCreated(later.createPipeline(desc(again, color, 23)), "pipeline");
     CHECK(later.counters().pipelineCacheHits == 1);
     destroyDevice(later);
 }
 
 TEST_CASE("a device that created no pipeline returns a blob a later device accepts", "[metal4]")
 {
-    Device first = *createDevice();
+    Device first = test::requireCreated(createDevice(), "device");
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
     // The backend's kernels compile on a compiler of their own, so the blob is the header alone.
@@ -601,7 +617,7 @@ TEST_CASE("a device that created no pipeline returns a blob a later device accep
 
 TEST_CASE("a device created with pipelineCacheData cleared returns zero bytes, which a later device takes as no cache", "[metal4]")
 {
-    Device first = *createDevice({ .pipelineCacheData = false });
+    Device first = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     // No serializer at all, not one whose blob is withheld: a serializer would leave a gpuarchiver directory.
     CHECK(DeviceImpl::of(first).compiler->pipelineDataSetSerializer() == nullptr);
     createRender(first, loadStandard(first));
@@ -626,10 +642,10 @@ TEST_CASE("a device created with pipelineCacheData cleared is served hits from a
         gWarnings.clear();
     }
     setMessageCallback(collectWarning, nullptr);
-    Result<Device> made = createDevice(DeviceDesc{ .pipelineCache = blob, .pipelineCacheData = false });
+    // The callback is cleared before requireCreated can throw.
+    const Result<Device> made = createDevice(DeviceDesc{ .pipelineCache = blob, .pipelineCacheData = false });
     setMessageCallback(nullptr, nullptr);
-    REQUIRE(made.has_value());
-    Device device = *made;
+    Device device = test::requireCreated(made, "device");
     {
         const std::lock_guard lock(gMessageMutex);
         CHECK(gWarnings.empty());
@@ -637,7 +653,8 @@ TEST_CASE("a device created with pipelineCacheData cleared is served hits from a
     createRender(device, loadStandard(device));
     CHECK(device.counters().pipelineCacheHits == 1);
     CHECK(device.counters().pipelineCacheMisses == 0);
-    CHECK(harvest(device).empty());
+    const std::vector<std::byte> harvested = harvest(device);
+    CHECK(harvested.empty());
     destroyDevice(device);
 }
 
@@ -645,7 +662,7 @@ TEST_CASE("two devices alive at once keep their own caches", "[metal4]")
 {
     const std::vector<std::byte> blob = renderBlob();
     Device cached = deviceWith(blob);
-    Device plain = *createDevice();
+    Device plain = test::requireCreated(createDevice(), "device");
     createRender(plain, loadStandard(plain));
     createRender(cached, loadStandard(cached));
     CHECK(plain.counters().pipelineCacheHits == 0);
@@ -708,12 +725,11 @@ TEST_CASE("a pipeline compiled again with rasterization the other way is a hit",
     // with it, so the hit is the second compile's.
     const auto vertexOnly = [](Device& device) {
         const ShaderLibrary library = loadStandard(device);
-        const Result<Pipeline> pipeline =
-            device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = kColor, .label = "test.vsOnly" });
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
+        (void)test::requireCreated(
+            device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .colors = kColor, .label = "test.vsOnly" }), "vertex pipeline"
+        );
     };
-    Device first = *createDevice();
+    Device first = test::requireCreated(createDevice(), "device");
     vertexOnly(first);
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
@@ -746,10 +762,11 @@ TEST_CASE("an archive whose file disappeared is one warning and every later pipe
         const std::lock_guard lock(gMessageMutex);
         gWarnings.clear();
     }
-    setMessageCallback(collectWarning, nullptr);
-    createRender(device, library);
-    createRender(device, library);
-    setMessageCallback(nullptr, nullptr);
+    {
+        const WarningScope scope;
+        createRender(device, library);
+        createRender(device, library);
+    }
     {
         const std::lock_guard lock(gMessageMutex);
         CHECK(gWarnings.size() == 1);
@@ -785,7 +802,7 @@ TEST_CASE("createDevice keeps an archive file older than a minute while a lock i
 TEST_CASE("createDevice keeps an unlocked archive file younger than a minute", "[metal4]")
 {
     const StrayFile stray(false, false);
-    Device device = *createDevice();
+    Device device = test::requireCreated(createDevice(), "device");
     CHECK(std::filesystem::exists(stray.path()));
     destroyDevice(device);
 }
@@ -806,7 +823,7 @@ TEST_CASE("a second device's createDevice keeps the first device's archive file"
     const std::filesystem::path archive = userTemporaryDirectory() / added[0];
     backdate(archive);
 
-    Device second = *createDevice();
+    Device second = test::requireCreated(createDevice(), "device");
     CHECK(std::filesystem::exists(archive));
     createRender(first, loadStandard(first));
     CHECK(first.counters().pipelineCacheHits == 1);

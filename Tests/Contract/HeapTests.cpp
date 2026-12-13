@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>
@@ -113,7 +115,7 @@ TEST_CASE("a heap is destroyed after the buffers placed in it", "[contract]")
     Device device = makeDevice();
     const BufferDesc desc{ .size = 64 };
     const Heap heap = makeHeap(device, { .size = device.placementRequirements(desc).size });
-    const Buffer buffer = *device.createBuffer(desc, {}, { heap, 0 });
+    const Buffer buffer = test::requireCreated(device.createBuffer(desc, {}, { heap, 0 }), "buffer");
     device.destroy(buffer);
     device.destroy(heap);
     destroyDevice(device);
@@ -124,8 +126,8 @@ TEST_CASE("a heap is destroyed once its resources were destroyed and recreated",
     Device device = makeDevice();
     const BufferDesc desc{ .size = 64 };
     const Heap heap = makeHeap(device, { .size = device.placementRequirements(desc).size });
-    device.destroy(*device.createBuffer(desc, {}, { heap, 0 }));
-    device.destroy(*device.createBuffer(desc, {}, { heap, 0 }));
+    device.destroy(test::requireCreated(device.createBuffer(desc, {}, { heap, 0 }), "buffer"));
+    device.destroy(test::requireCreated(device.createBuffer(desc, {}, { heap, 0 }), "buffer"));
     device.destroy(heap);
     destroyDevice(device);
 }
@@ -135,6 +137,6 @@ TEST_CASE("destroyDevice releases a heap that still holds placed buffers", "[con
     Device device = makeDevice();
     const BufferDesc desc{ .size = 64 };
     const Heap heap = makeHeap(device, { .size = device.placementRequirements(desc).size });
-    (void)device.createBuffer(desc, {}, { heap, 0 });
+    (void)test::requireCreated(device.createBuffer(desc, {}, { heap, 0 }), "placed buffer");
     destroyDevice(device);
 }

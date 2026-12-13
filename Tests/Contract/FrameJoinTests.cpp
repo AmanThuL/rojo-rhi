@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -50,7 +51,7 @@ TEST_CASE("compute work of a frame is joined into its graphics work by a fence w
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
@@ -65,7 +66,7 @@ TEST_CASE("an earlier graphics submission's wait joins compute work into the fra
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
@@ -82,8 +83,8 @@ TEST_CASE("the graphics submissions of a frame together join its compute and cop
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence computed = *kit.device.createFence(0, "test.computed");
-    const Fence copied = *kit.device.createFence(0, "test.copied");
+    const Fence computed = test::requireCreated(kit.device.createFence(0, "test.computed"), "computed fence");
+    const Fence copied = test::requireCreated(kit.device.createFence(0, "test.copied"), "copied fence");
     const std::array<FenceValue, 1> computeDone{ FenceValue{ computed, 1 } };
     const std::array<FenceValue, 1> copyDone{ FenceValue{ copied, 1 } };
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, computeDone);
@@ -103,7 +104,7 @@ TEST_CASE("compute work is joined into the frame through a wait of the copy queu
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> computeDone{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> copyDone{ FenceValue{ fence, 2 } };
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, computeDone);
@@ -120,7 +121,7 @@ TEST_CASE("a submission with no lists to the compute queue is joined into the fr
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     kit.device.queue(QueueType::Compute).submit({}, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
@@ -135,7 +136,7 @@ TEST_CASE("a frame with no compute or copy work ends, after a frame whose work w
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     submitTo(kit.device, computeWork(kit), QueueType::Compute, {}, done);
     submitTo(kit.device, kit.list, QueueType::Graphics, done);
@@ -158,7 +159,7 @@ TEST_CASE("a submission with no lists made between frames belongs to no frame", 
     PassKit kit(QueueType::Graphics, true);
     submitTo(kit.device, kit.list, QueueType::Graphics);
     kit.device.endFrame();
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     kit.device.queue(QueueType::Compute).submit({}, {}, done);
     kit.device.beginFrame();

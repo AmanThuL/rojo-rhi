@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -37,17 +38,23 @@ namespace {
             SKIP(missing);
         }
         SparseSet set;
-        set.heap = *kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.sparse.heap" });
-        set.buffer =
-            *kit.device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" });
-        set.texture = *kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2DArray,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { 512, 512, 1 },
-                         .mips = 10,
-                         .layers = 2,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = "test.sparse.texture" }
+        set.heap =
+            test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.sparse.heap" }), "sparse heap");
+        set.buffer = test::requireCreated(
+            kit.device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse.buffer" }),
+            "sparse buffer"
+        );
+        set.texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2DArray,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 512, 512, 1 },
+                             .mips = 10,
+                             .layers = 2,
+                             .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                             .label = "test.sparse.texture" }
+            ),
+            "sparse texture"
         );
         set.shape = kit.device.tileShape(set.texture);
         return set;
@@ -152,7 +159,7 @@ TEST_CASE("VU-rojo-sparse-0013 a sparse texture written and remapped on Graphics
         PassKit kit(QueueType::Graphics, true);
         const SparseSet set = sparse(kit);
         const Buffer source = kit.buffer(BufferUsage::None, 65536);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, set.texture, Layout::Undefined, Layout::General);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -173,7 +180,7 @@ TEST_CASE("VU-rojo-sparse-0013 a copy on Compute targets a texture tile Graphics
         PassKit kit(QueueType::Graphics, true);
         const SparseSet set = sparse(kit);
         const Buffer source = kit.buffer(BufferUsage::None, 65536);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         CommandList move = kit.device.acquireCommandList(QueueType::Compute, "test.move");
         test::transition(move, set.texture, Layout::Undefined, Layout::General);
@@ -244,7 +251,7 @@ TEST_CASE("VU-rojo-sparse-0014 a newly mapped buffer tile is first used on anoth
         PassKit kit(QueueType::Graphics, true);
         const SparseSet set = sparse(kit);
         const Buffer source = kit.buffer(BufferUsage::None, kBytes);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> mapped{ FenceValue{ fence, 1 } };
         kit.device.queue(QueueType::Graphics).mapTiles(std::array{ bufferTile(set) });
         kit.device.queue(QueueType::Graphics).submit({}, {}, mapped);
@@ -257,7 +264,7 @@ TEST_CASE("VU-rojo-sparse-0014 a newly mapped buffer tile is first used on anoth
 namespace {
     bool packsMipTail()
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const char* missing = !device.capabilities().placementSparse                  ? "the device reports no placement sparse resources"
                               : !device.formatCapabilities(Format::RGBA8Unorm).sparse ? "the device reports no sparse RGBA8Unorm textures"
                                                                                       : nullptr;
@@ -266,14 +273,17 @@ namespace {
             destroyDevice(device);
             SKIP(missing);
         }
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2DArray,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { 512, 512, 1 },
-                         .mips = 10,
-                         .layers = 2,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = "test.sparse.probe" }
+        const Texture texture = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2DArray,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 512, 512, 1 },
+                             .mips = 10,
+                             .layers = 2,
+                             .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                             .label = "test.sparse.probe" }
+            ),
+            "probe texture"
         );
         const bool packs = device.tileShape(texture).mipTailFirst < 10;
         device.destroy(texture);

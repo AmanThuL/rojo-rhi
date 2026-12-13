@@ -84,6 +84,11 @@ namespace example {
         return !glfwWindowShouldClose(m_window);
     }
 
+    void Window::requestClose()
+    {
+        glfwSetWindowShouldClose(m_window, GLFW_TRUE);
+    }
+
     rojoRHI::Extent2D Window::extent() const
     {
         int width = 0;

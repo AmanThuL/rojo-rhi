@@ -10,6 +10,7 @@
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -56,7 +57,7 @@ namespace {
 
     void submitAndWait(Device device, CommandList list, QueueType type = QueueType::Graphics)
     {
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -84,8 +85,11 @@ namespace {
     void runCountedDraw(test::PassKit& kit)
     {
         const std::vector<std::byte> zeroes(16 * sizeof(DrawIndirectArgs), std::byte{ 0 });
-        const Buffer args = *kit.device.createBuffer(
-            BufferDesc{ .size = zeroes.size(), .usage = BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, .label = "test.args" }, zeroes
+        const Buffer args = test::requireCreated(
+            kit.device.createBuffer(
+                BufferDesc{ .size = zeroes.size(), .usage = BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, .label = "test.args" }, zeroes
+            ),
+            "buffer"
         );
         kit.readyToDraw();
         kit.list.drawIndirect(kit.device.address(args), 16);
@@ -111,8 +115,9 @@ TEST_CASE("a graphics list carries the dispatch stage in a barrier until a count
     core::RecordCounts before = countsOf(kit.list);
     kit.list.end();
     // barrierAfterStages, endEncoding and endCommandBuffer: no updateFence.
-    CHECK(countsOf(kit.list).nativeBarriers == before.nativeBarriers + 1);
-    CHECK(countsOf(kit.list).nativeRecordCalls == before.nativeRecordCalls + 3);
+    const core::RecordCounts& counts = countsOf(kit.list);
+    CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
+    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
     submitAndWait(kit.device, kit.list);
     kit.device.beginFrame();
     kit.list = kit.device.acquireCommandList(QueueType::Graphics, "test.unfenced");
@@ -121,7 +126,8 @@ TEST_CASE("a graphics list carries the dispatch stage in a barrier until a count
     kit.list.dispatch(1, 1, 1);
     CHECK_FALSE(encodersOf(kit.list).carryWaited());
     // The dispatch alone, on the encoder setPipeline opened: no waitForFence.
-    CHECK(countsOf(kit.list).nativeRecordCalls - calls == 1);
+    const core::RecordCounts& counts2 = countsOf(kit.list);
+    CHECK(counts2.nativeRecordCalls - calls == 1);
     // A counted draw in this frame leaves this frame's lists as they are.
     runCountedDraw(kit);
     // From the next frame on, the closing batch's dispatch stage goes through the fence and a dispatch waits on it.
@@ -129,8 +135,9 @@ TEST_CASE("a graphics list carries the dispatch stage in a barrier until a count
     before = countsOf(kit.list);
     kit.list.end();
     // updateFence, endEncoding and endCommandBuffer: no barrier.
-    CHECK(countsOf(kit.list).nativeBarriers == before.nativeBarriers);
-    CHECK(countsOf(kit.list).nativeRecordCalls == before.nativeRecordCalls + 3);
+    const core::RecordCounts& counts3 = countsOf(kit.list);
+    CHECK(counts3.nativeBarriers == before.nativeBarriers);
+    CHECK(counts3.nativeRecordCalls == before.nativeRecordCalls + 3);
     submitAndWait(kit.device, kit.list);
     kit.device.beginFrame();
     kit.list = kit.device.acquireCommandList(QueueType::Graphics, "test.fenced");
@@ -139,7 +146,8 @@ TEST_CASE("a graphics list carries the dispatch stage in a barrier until a count
     kit.list.dispatch(1, 1, 1);
     CHECK(encodersOf(kit.list).carryWaited());
     // waitForFence, then the dispatch.
-    CHECK(countsOf(kit.list).nativeRecordCalls - calls == 2);
+    const core::RecordCounts& counts4 = countsOf(kit.list);
+    CHECK(counts4.nativeRecordCalls - calls == 2);
     kit.list.end();
     submitAndWait(kit.device, kit.list);
     kit.destroyDevice();
@@ -152,7 +160,8 @@ TEST_CASE("a pass's encoder stays open after endRenderPass and a barrier after i
     emptyPass(list, kit.target());
     CHECK(encodersOf(list).lingering());
     CHECK(encodersOf(list).renderEncoder() == nullptr);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == 1);
     list.barrier(std::array{ global(Stage::ColorAttachment, Access::ColorAttachmentWrite, Stage::ComputeShader, Access::ShaderRead) });
     CHECK(encodersOf(list).lingering());
     CHECK(barriersOf(list).deferredDestination == 0);
@@ -164,7 +173,8 @@ TEST_CASE("a pass's encoder stays open after endRenderPass and a barrier after i
     list.copyBuffer(a, 0, b, 0, 128);
     CHECK_FALSE(encodersOf(list).lingering());
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.encodersOpened == 2);
     list.end();
     submitAndWait(kit.device, list);
     kit.destroyDevice();
@@ -186,9 +196,10 @@ TEST_CASE("a pass's closing batch whose sources its opening barrier waited for i
         const core::RecordCounts before = countsOf(list);
         list.end();
         // updateFence, endEncoding and endCommandBuffer: no barrier and no trailing encoder.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+        const core::RecordCounts& counts = countsOf(list);
+        CHECK(counts.encodersOpened == before.encodersOpened);
+        CHECK(counts.nativeBarriers == before.nativeBarriers);
+        CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
     }
     SECTION("into a render stage: a producer barrier on the encoder")
     {
@@ -196,9 +207,10 @@ TEST_CASE("a pass's closing batch whose sources its opening barrier waited for i
         const core::RecordCounts before = countsOf(list);
         list.end();
         // barrierAfterStages, endEncoding and endCommandBuffer.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+        const core::RecordCounts& counts2 = countsOf(list);
+        CHECK(counts2.encodersOpened == before.encodersOpened);
+        CHECK(counts2.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts2.nativeRecordCalls == before.nativeRecordCalls + 3);
     }
     SECTION("into Copy: the fence for the dispatch stage and a producer barrier for the rest")
     {
@@ -206,9 +218,10 @@ TEST_CASE("a pass's closing batch whose sources its opening barrier waited for i
         const core::RecordCounts before = countsOf(list);
         list.end();
         // updateFence, barrierAfterStages, endEncoding and endCommandBuffer.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 4);
+        const core::RecordCounts& counts3 = countsOf(list);
+        CHECK(counts3.encodersOpened == before.encodersOpened);
+        CHECK(counts3.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts3.nativeRecordCalls == before.nativeRecordCalls + 4);
     }
     CHECK_FALSE(encodersOf(list).lingering());
     CHECK(barriersOf(list).pendingDestination == 0);
@@ -233,9 +246,10 @@ TEST_CASE("a closing batch whose sources may lie before the closing encoder take
         list.end();
         // endEncoding; the trailing encoder's factory, label, queue-level barrier, updateFence and endEncoding; then
         // endCommandBuffer. No producer barrier holds back later dispatches.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened + 1);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 1 + 4 + label + 1);
+        const core::RecordCounts& counts = countsOf(list);
+        CHECK(counts.encodersOpened == before.encodersOpened + 1);
+        CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 1 + 4 + label + 1);
     }
     SECTION("into Copy")
     {
@@ -243,9 +257,10 @@ TEST_CASE("a closing batch whose sources may lie before the closing encoder take
         const core::RecordCounts before = countsOf(list);
         list.end();
         // As above, with a producer barrier for the blit and fragment stages.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened + 1);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 2);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 1 + 5 + label + 1);
+        const core::RecordCounts& counts2 = countsOf(list);
+        CHECK(counts2.encodersOpened == before.encodersOpened + 1);
+        CHECK(counts2.nativeBarriers == before.nativeBarriers + 2);
+        CHECK(counts2.nativeRecordCalls == before.nativeRecordCalls + 1 + 5 + label + 1);
     }
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
@@ -256,9 +271,9 @@ TEST_CASE("Compute and Copy lists carry a covered closing batch with a producer 
 {
     const QueueType type = GENERATE(QueueType::Compute, QueueType::Copy);
     CAPTURE(static_cast<int>(type));
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(type, "test.list");
     const GlobalBarrier copyToCopy = global(Stage::Copy, Access::CopyWrite, Stage::Copy, Access::CopyRead | Access::CopyWrite);
@@ -268,9 +283,10 @@ TEST_CASE("Compute and Copy lists carry a covered closing batch with a producer 
     const core::RecordCounts before = countsOf(list);
     list.end();
     // barrierAfterStages, endEncoding and endCommandBuffer, on the encoder that ran the copy.
-    CHECK(countsOf(list).encodersOpened == before.encodersOpened);
-    CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-    CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == before.encodersOpened);
+    CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
+    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(device, list, type);
     destroyDevice(device);
@@ -299,11 +315,12 @@ TEST_CASE("a closing batch into IndirectArgs is carried by a producer barrier th
     }
     const core::RecordCounts before = countsOf(list);
     list.end();
-    CHECK(countsOf(list).encodersOpened == before.encodersOpened);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == before.encodersOpened);
     // A counted draw's kernels read records, so an IndirectArgs destination holds them back with the producer barrier; a
     // ComputeShader destination reaches only the dispatches that wait on the carry fence.
-    CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + (arguments ? 1 : 0));
-    CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+    CHECK(counts.nativeBarriers == before.nativeBarriers + (arguments ? 1 : 0));
+    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
     submitAndWait(kit.device, list);
     kit.destroyDevice();
 }
@@ -319,11 +336,13 @@ TEST_CASE("a graphics compute encoder waits on the carry fence once, before its 
     uint64_t before = countsOf(list).nativeRecordCalls;
     list.dispatch(1, 1, 1);
     // waitForFence, then the dispatch.
-    CHECK(countsOf(list).nativeRecordCalls - before == 2);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == 2);
     CHECK(encodersOf(list).carryWaited());
     before = countsOf(list).nativeRecordCalls;
     list.dispatch(1, 1, 1);
-    CHECK(countsOf(list).nativeRecordCalls - before == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 1);
     // A copy runs in the blit stage, which the fence does not carry: a new encoder that only copies does not wait.
     list.beginScope("test.copies");
     const Buffer a = kit.buffer(BufferUsage::None, 256);
@@ -336,7 +355,8 @@ TEST_CASE("a graphics compute encoder waits on the carry fence once, before its 
     before = countsOf(list).nativeRecordCalls;
     list.dispatch(1, 1, 1);
     // The open (factory, label, table), the pipeline, waitForFence and the dispatch.
-    CHECK(countsOf(list).nativeRecordCalls - before == 2 + label + 1 + 1 + 1);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 2 + label + 1 + 1 + 1);
     CHECK(encodersOf(list).carryWaited());
     list.endScope();
     list.end();
@@ -351,8 +371,11 @@ TEST_CASE("a counted draw's kernels encoder does not wait on the carry fence, an
         test::PassKit kit(QueueType::Graphics, false, true);
         CommandList list = kit.list;
         const std::vector<std::byte> zeroes(16 * sizeof(DrawIndirectArgs), std::byte{ 0 });
-        const Buffer args = *kit.device.createBuffer(
-            BufferDesc{ .size = zeroes.size(), .usage = BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, .label = "test.args" }, zeroes
+        const Buffer args = test::requireCreated(
+            kit.device.createBuffer(
+                BufferDesc{ .size = zeroes.size(), .usage = BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, .label = "test.args" }, zeroes
+            ),
+            "buffer"
         );
         kit.readyToDraw();
         list.drawIndirect(kit.device.address(args), 16);
@@ -370,7 +393,8 @@ TEST_CASE("a counted draw's kernels encoder does not wait on the carry fence, an
         list.setPipeline(kit.compute());
         const uint64_t before = countsOf(list).nativeRecordCalls;
         list.dispatch(1, 1, 1);
-        CHECK(countsOf(list).nativeRecordCalls - before == 1);
+        const core::RecordCounts& counts = countsOf(list);
+        CHECK(counts.nativeRecordCalls - before == 1);
         CHECK_FALSE(encodersOf(list).carryWaited());
         list.end();
         submitAndWait(kit.device, list, QueueType::Compute);
@@ -400,17 +424,19 @@ TEST_CASE("a closing batch whose visibility includes ResourceAlias keeps the dis
     if (covered)
     {
         // barrierAfterStages to the dispatch stage on the pass's encoder, endEncoding and endCommandBuffer: no updateFence.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+        const core::RecordCounts& counts = countsOf(list);
+        CHECK(counts.encodersOpened == before.encodersOpened);
+        CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
     }
     else
     {
         // endEncoding; the trailing encoder's factory, label, queue-level barrier, barrierAfterStages and endEncoding; then
         // endCommandBuffer: no updateFence.
-        CHECK(countsOf(list).encodersOpened == before.encodersOpened + 1);
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 2);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 1 + 4 + label + 1);
+        const core::RecordCounts& counts2 = countsOf(list);
+        CHECK(counts2.encodersOpened == before.encodersOpened + 1);
+        CHECK(counts2.nativeBarriers == before.nativeBarriers + 2);
+        CHECK(counts2.nativeRecordCalls == before.nativeRecordCalls + 1 + 4 + label + 1);
     }
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(kit.device, list);
@@ -446,14 +472,16 @@ TEST_CASE("a producer barrier for a kept batch folds into the carry at end", "[m
         {
             // updateFence of the stages the carry and the kept batch name, endEncoding and endCommandBuffer: no barrier, so no
             // later counted draw's kernels are held back.
-            CHECK(countsOf(list).nativeBarriers == before.nativeBarriers);
-            CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+            const core::RecordCounts& counts = countsOf(list);
+            CHECK(counts.nativeBarriers == before.nativeBarriers);
+            CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 3);
         }
         else
         {
             // One barrierAfterStages for both, endEncoding and endCommandBuffer.
-            CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-            CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+            const core::RecordCounts& counts2 = countsOf(list);
+            CHECK(counts2.nativeBarriers == before.nativeBarriers + 1);
+            CHECK(counts2.nativeRecordCalls == before.nativeRecordCalls + 3);
         }
     }
     SECTION("a kept visibility the fence cannot flush keeps its barrier on a fenced list")
@@ -462,15 +490,17 @@ TEST_CASE("a producer barrier for a kept batch folds into the carry at end", "[m
         list.end();
         // The carry's own part still goes through the fence; the kept work goes in a barrierAfterStages with its visibility.
         // Unfenced, both were one barrier already.
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + (fenced ? 4 : 3));
+        const core::RecordCounts& counts3 = countsOf(list);
+        CHECK(counts3.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts3.nativeRecordCalls == before.nativeRecordCalls + (fenced ? 4 : 3));
     }
     SECTION("a destination of IndirectArgs sends the dispatch stage to a barrier, which then names the kept work too")
     {
         CommandListImpl::of(list).encoders.barriers().argsNamed = true;
         list.end();
-        CHECK(countsOf(list).nativeBarriers == before.nativeBarriers + 1);
-        CHECK(countsOf(list).nativeRecordCalls == before.nativeRecordCalls + 3);
+        const core::RecordCounts& counts4 = countsOf(list);
+        CHECK(counts4.nativeBarriers == before.nativeBarriers + 1);
+        CHECK(counts4.nativeRecordCalls == before.nativeRecordCalls + 3);
     }
     CHECK(barriersOf(list).keptDestination == 0);
     CHECK(barriersOf(list).pendingDestination == 0);

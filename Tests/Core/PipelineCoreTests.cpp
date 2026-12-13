@@ -8,6 +8,7 @@
 #include "Core/Pipelines.h"
 #include "Support/Backend.h"
 #include "Support/Null/NullLibrary.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -22,7 +23,7 @@ namespace {
     ShaderLibrary loadStandard(Device device)
     {
         const std::vector<std::byte> blob = test::standardLibrary();
-        return *device.loadShaderLibrary(blob, "core.library");
+        return test::requireCreated(device.loadShaderLibrary(blob, "core.library"), "standard library");
     }
 
     const core::PipelineRecord& recordOf(Device device, Pipeline pipeline)
@@ -49,7 +50,7 @@ namespace {
 
 TEST_CASE("a shader library's record keeps its label and entries", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
     const core::ShaderLibraryRecord* record = core::coreOf(device).pool<ShaderLibrary>().lookup(library).record;
     REQUIRE(record != nullptr);
@@ -65,16 +66,16 @@ TEST_CASE("a shader library's record keeps its label and entries", "[core]")
 
 TEST_CASE("a shader library without a label is recorded as rojorhi.shaderlibrary.unnamed", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, ""), "library");
     CHECK(core::coreOf(device).pool<ShaderLibrary>().lookup(library).record->label == "rojorhi.shaderlibrary.unnamed");
     destroyDevice(device);
 }
 
 TEST_CASE("a graphics pipeline's record keeps its attachments, samples, stages and class", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
     const std::array<ColorTarget, 2> colors{ ColorTarget{ .format = Format::RGBA16Float }, ColorTarget{ .format = Format::R8Unorm } };
     GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" },
@@ -85,7 +86,7 @@ TEST_CASE("a graphics pipeline's record keeps its attachments, samples, stages a
                                .samples = 4,
                                .label = "core.pipeline" };
     desc.raster.depthBias = true;
-    const core::PipelineRecord& record = recordOf(device, *device.createPipeline(desc));
+    const core::PipelineRecord& record = recordOf(device, test::requireCreated(device.createPipeline(desc), "line pipeline"));
     CHECK(record.label == "core.pipeline");
     CHECK(record.kind == core::PipelineKind::Graphics);
     CHECK(record.stages == (core::stageBit(core::ShaderStage::Vertex) | core::stageBit(core::ShaderStage::Fragment)));
@@ -99,10 +100,12 @@ TEST_CASE("a graphics pipeline's record keeps its attachments, samples, stages a
 
 TEST_CASE("a mesh pipeline's record holds the task and mesh stages", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
-    const core::PipelineRecord& record =
-        recordOf(device, *device.createPipeline(GraphicsPipelineDesc{ .task = { library, "tsMain" }, .mesh = { library, "msMain" } }));
+    const core::PipelineRecord& record = recordOf(
+        device,
+        test::requireCreated(device.createPipeline(GraphicsPipelineDesc{ .task = { library, "tsMain" }, .mesh = { library, "msMain" } }), "mesh pipeline")
+    );
     CHECK(record.stages == (core::stageBit(core::ShaderStage::Task) | core::stageBit(core::ShaderStage::Mesh)));
     CHECK(record.colors.empty());
     CHECK(record.depthFormat == Format::Undefined);
@@ -111,9 +114,10 @@ TEST_CASE("a mesh pipeline's record holds the task and mesh stages", "[core]")
 
 TEST_CASE("a compute pipeline's record is compute with only the compute stage and no label", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
-    const core::PipelineRecord& record = recordOf(device, *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }));
+    const core::PipelineRecord& record =
+        recordOf(device, test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }), "compute pipeline"));
     CHECK(record.label == "rojorhi.pipeline.unnamed");
     CHECK(record.kind == core::PipelineKind::Compute);
     CHECK(record.stages == core::stageBit(core::ShaderStage::Compute));
@@ -122,33 +126,48 @@ TEST_CASE("a compute pipeline's record is compute with only the compute stage an
 
 TEST_CASE("a pipeline reads the draw identifier when its vertex, task or mesh entry is named, and records the mesh entry's own", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary vertexNamed = *device.loadShaderLibrary(library("drawid vsMain\n"), "core.vertexNamed");
-    const ShaderLibrary taskNamed = *device.loadShaderLibrary(library("drawid tsMain\n"), "core.taskNamed");
-    const ShaderLibrary meshNamed = *device.loadShaderLibrary(library("drawid msMain\n"), "core.meshNamed");
-    const ShaderLibrary none = *device.loadShaderLibrary(library("drawid\n"), "core.none");
-    const ShaderLibrary old = *device.loadShaderLibrary(library(""), "core.old");
-    const auto vertex = [&](ShaderLibrary l) { return *device.createPipeline(GraphicsPipelineDesc{ .vertex = { l, "vsMain" }, .fragment = { l, "fsMain" } }); };
-    const auto mesh = [&](ShaderLibrary l) {
-        return *device.createPipeline(GraphicsPipelineDesc{ .task = { l, "tsMain" }, .mesh = { l, "msMain" }, .fragment = { l, "fsMain" } });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary vertexNamed =
+        test::requireCreated(device.loadShaderLibrary(library("drawid vsMain\n"), "core.vertexNamed"), "vertex named shader library");
+    const ShaderLibrary taskNamed = test::requireCreated(device.loadShaderLibrary(library("drawid tsMain\n"), "core.taskNamed"), "task named shader library");
+    const ShaderLibrary meshNamed = test::requireCreated(device.loadShaderLibrary(library("drawid msMain\n"), "core.meshNamed"), "mesh named shader library");
+    const ShaderLibrary none = test::requireCreated(device.loadShaderLibrary(library("drawid\n"), "core.none"), "none shader library");
+    const ShaderLibrary old = test::requireCreated(device.loadShaderLibrary(library(""), "core.old"), "old shader library");
+    const auto vertex = [&](ShaderLibrary l) {
+        return test::requireCreated(device.createPipeline(GraphicsPipelineDesc{ .vertex = { l, "vsMain" }, .fragment = { l, "fsMain" } }), "vertex pipeline");
     };
-    CHECK(pipelineReads(device, vertex(vertexNamed)));
-    CHECK_FALSE(pipelineReads(device, vertex(none)));
-    CHECK_FALSE(pipelineReads(device, vertex(taskNamed)));
+    const auto mesh = [&](ShaderLibrary l) {
+        return test::requireCreated(
+            device.createPipeline(GraphicsPipelineDesc{ .task = { l, "tsMain" }, .mesh = { l, "msMain" }, .fragment = { l, "fsMain" } }), "mesh pipeline"
+        );
+    };
+    const Pipeline vertexOfVertexNamed = vertex(vertexNamed);
+    const Pipeline vertexOfNone = vertex(none);
+    const Pipeline vertexOfTaskNamed = vertex(taskNamed);
+    CHECK(pipelineReads(device, vertexOfVertexNamed));
+    CHECK_FALSE(pipelineReads(device, vertexOfNone));
+    CHECK_FALSE(pipelineReads(device, vertexOfTaskNamed));
     // A task and mesh pipeline reads when either entry is named.
-    CHECK(pipelineReads(device, mesh(taskNamed)));
-    CHECK(pipelineReads(device, mesh(meshNamed)));
-    CHECK_FALSE(pipelineReads(device, mesh(vertexNamed)));
-    CHECK_FALSE(pipelineReads(device, mesh(none)));
+    const Pipeline meshOfTaskNamed = mesh(taskNamed);
+    const Pipeline meshOfMeshNamed = mesh(meshNamed);
+    const Pipeline meshOfVertexNamed = mesh(vertexNamed);
+    const Pipeline meshOfNone = mesh(none);
+    CHECK(pipelineReads(device, meshOfTaskNamed));
+    CHECK(pipelineReads(device, meshOfMeshNamed));
+    CHECK_FALSE(pipelineReads(device, meshOfVertexNamed));
+    CHECK_FALSE(pipelineReads(device, meshOfNone));
     // The mesh entry's own fact, which Vulkan's refusal reads, is set only where the mesh entry is named.
-    CHECK(recordOf(device, mesh(meshNamed)).meshReadsDrawId);
-    CHECK_FALSE(recordOf(device, mesh(taskNamed)).meshReadsDrawId);
-    CHECK_FALSE(recordOf(device, mesh(none)).meshReadsDrawId);
-    CHECK(recordOf(device, mesh(old)).meshReadsDrawId);
-    CHECK_FALSE(recordOf(device, vertex(vertexNamed)).meshReadsDrawId);
+    const Pipeline meshOfOld = mesh(old);
+    CHECK(recordOf(device, meshOfMeshNamed).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, meshOfTaskNamed).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, meshOfNone).meshReadsDrawId);
+    CHECK(recordOf(device, meshOfOld).meshReadsDrawId);
+    CHECK_FALSE(recordOf(device, vertexOfVertexNamed).meshReadsDrawId);
     // A library without the line takes every entry to read.
-    CHECK(pipelineReads(device, vertex(old)));
-    CHECK(pipelineReads(device, mesh(old)));
-    CHECK_FALSE(pipelineReads(device, *device.createPipeline(ComputePipelineDesc{ .compute = { old, "csMain" } })));
+    const Pipeline vertexOfOld = vertex(old);
+    CHECK(pipelineReads(device, vertexOfOld));
+    CHECK(pipelineReads(device, meshOfOld));
+    const Pipeline computeOfOld = test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { old, "csMain" } }), "compute pipeline");
+    CHECK_FALSE(pipelineReads(device, computeOfOld));
     destroyDevice(device);
 }

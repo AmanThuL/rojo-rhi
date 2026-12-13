@@ -13,6 +13,7 @@
 #include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/D3D12/D3D12Waits.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -90,23 +91,17 @@ namespace {
 
     Device makeDevice()
     {
-        Result<Device> created = createDevice({});
-        REQUIRE(created.has_value());
-        return *created;
+        return test::requireCreated(createDevice({}), "device");
     }
 
     Fence makeFence(Device device, std::string_view label)
     {
-        Result<Fence> created = device.createFence(0, label);
-        REQUIRE(created.has_value());
-        return *created;
+        return test::requireCreated(device.createFence(0, label), "fence");
     }
 
     Buffer makeWritable(Device device, uint64_t size, std::string_view label)
     {
-        Result<Buffer> created = device.createBuffer({ .size = size, .usage = BufferUsage::ShaderWrite, .label = label });
-        REQUIRE(created.has_value());
-        return *created;
+        return test::requireCreated(device.createBuffer({ .size = size, .usage = BufferUsage::ShaderWrite, .label = label }), "writable buffer");
     }
 
     ID3D12Resource* resourceOf(Device device, Buffer buffer)
@@ -395,8 +390,9 @@ TEST_CASE("a fill past 2 GiB dispatches once per window, writes no descriptor an
     }
     REQUIRE(created.has_value());
     const Buffer buffer = *created;
-    const Buffer readback = *device.createBuffer({ .size = kTail, .memory = Memory::Readback, .label = "test.tail" });
-    const Buffer seam = *device.createBuffer({ .size = kTail, .memory = Memory::Readback, .label = "test.seam" });
+    const Buffer readback =
+        test::requireCreated(device.createBuffer({ .size = kTail, .memory = Memory::Readback, .label = "test.tail" }), "tail readback buffer");
+    const Buffer seam = test::requireCreated(device.createBuffer({ .size = kTail, .memory = Memory::Readback, .label = "test.seam" }), "seam readback buffer");
     const Fence done = makeFence(device, "test.done");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.graphics");

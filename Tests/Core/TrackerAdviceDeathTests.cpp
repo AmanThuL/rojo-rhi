@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -24,8 +25,12 @@ TEST_CASE("an over-synchronized list that is also invalid dies with the hazard's
         "tracker advice:",
         [] {
             PassKit kit(QueueType::Compute, true);
-            const Buffer first = *kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "advice.first" });
-            const Buffer second = *kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "advice.second" });
+            const Buffer first = test::requireCreated(
+                kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "advice.first" }), "first buffer"
+            );
+            const Buffer second = test::requireCreated(
+                kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "advice.second" }), "second buffer"
+            );
             const std::array<ResourceAccess, 1> writeFirst{ ResourceAccess{ .buffer = first, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } };
             const std::array<ResourceAccess, 1> writeSecond{ ResourceAccess{ .buffer = second, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } };
             const std::array<BufferBarrier, 1> barriers{ BufferBarrier{ .buffer = first,

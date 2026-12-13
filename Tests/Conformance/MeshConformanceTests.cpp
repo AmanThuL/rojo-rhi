@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -210,7 +211,7 @@ namespace {
         explicit Oracle(test::GpuKit& created) : kit(created)
         {
             const std::vector<std::byte> blob = test::shaderLibraryFile("MeshOracle");
-            library = *kit.device.loadShaderLibrary(blob, "MeshOracle");
+            library = test::requireCreated(kit.device.loadShaderLibrary(blob, "MeshOracle"), "shader library");
         }
 
         // `taskless` drops the task entry and takes the mesh entry that reads the drawId itself.
@@ -233,9 +234,15 @@ namespace {
 
         Texture target(Format format) const
         {
-            return *kit.device.createTexture(
-                TextureDesc{
-                    .type = TextureType::Tex2D, .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+            return test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .type = TextureType::Tex2D,
+                                 .format = format,
+                                 .extent = { kEdge, kEdge, 1 },
+                                 .usage = TextureUsage::RenderTarget,
+                                 .label = "test.target" }
+                ),
+                "texture"
             );
         }
 
@@ -455,15 +462,18 @@ TEST_CASE("each stage of an indirect mesh draw reads the root recorded before it
     test::GpuKit kit;
     requireMeshTasksIndirect(kit.device);
     const std::vector<std::byte> blob = test::shaderLibraryFile("MeshRootOracle");
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "MeshRootOracle");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "MeshRootOracle"), "shader library");
     const Format format = Format::RGBA16Float;
     const std::array targets{ ColorTarget{ .format = format } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .task = { library, "rootTaskMain" },
-                              .mesh = { library, "rootMeshMain" },
-                              .fragment = { library, "rootFragmentMain" },
-                              .colors = targets,
-                              .label = "test.meshRootOracle" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .task = { library, "rootTaskMain" },
+                                  .mesh = { library, "rootMeshMain" },
+                                  .fragment = { library, "rootFragmentMain" },
+                                  .colors = targets,
+                                  .label = "test.meshRootOracle" }
+        ),
+        "pipeline"
     );
     std::array<float, kTexels> row{};
     for (uint32_t i = 0; i < kTexels; ++i)
@@ -471,12 +481,17 @@ TEST_CASE("each stage of an indirect mesh draw reads the root recorded before it
         row[i] = static_cast<float>(kTexelBase + i);
     }
     const std::array data{ TextureData{ std::as_bytes(std::span(row)), sizeof(row), 0 } };
-    const Texture sampled = *kit.device.createTexture(
-        TextureDesc{ .format = Format::R32Float, .extent = { kTexels, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.row" }, data
+    const Texture sampled = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::R32Float, .extent = { kTexels, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.row" }, data
+        ),
+        "sampled texture"
     );
-    const ViewIndex view = *kit.device.createView(sampled, {});
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
+    const ViewIndex view = test::requireCreated(kit.device.createView(sampled, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
     MeshRoot root = kRoot;
     root.view = static_cast<uint32_t>(view);
     root.sampler = static_cast<uint32_t>(sampler);
@@ -485,8 +500,10 @@ TEST_CASE("each stage of an indirect mesh draw reads the root recorded before it
     other.taskBias = 600;
     other.meshShift = 3000;
     other.fragmentBias = 50;
-    const Texture target =
-        *kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" });
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }),
+        "target texture"
+    );
     // drawIds 5 to 20 for the first draw and 25 to 40 for the second, so the texel each draw samples differs from its drawId
     // and a draw that took the other's root shows it.
     std::array<std::vector<DrawMeshTasksIndirectArgs>, 2> records{ meshRecords(maxCount, 5), meshRecords(maxCount, 25) };

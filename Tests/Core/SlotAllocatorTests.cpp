@@ -7,6 +7,8 @@
 #include "Core/DeviceCore.h"
 #include "Core/SlotAllocator.h"
 #include "Core/Textures.h"
+#include "DrainOnExit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -393,12 +395,19 @@ TEST_CASE("abandon returns a newly allocated slot to the free list at once witho
 TEST_CASE("abandonView restores the texture view count and frees the slot at once", "[core]")
 {
     DeviceCore core{ rojoRHI::DeviceDesc{} };
+    const rojoRHI::test::DrainOnExit drain{ core };
     core.capabilities().maxViews = 2;
-    const rojoRHI::Texture kept = *addTexture(
-        core, TextureRecord{ .label = "test.kept", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+    const rojoRHI::Texture kept = rojoRHI::test::requireCreated(
+        addTexture(
+            core, TextureRecord{ .label = "test.kept", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+        ),
+        "kept texture"
     );
-    const rojoRHI::Texture solo = *addTexture(
-        core, TextureRecord{ .label = "test.solo", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+    const rojoRHI::Texture solo = rojoRHI::test::requireCreated(
+        addTexture(
+            core, TextureRecord{ .label = "test.solo", .format = rojoRHI::Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = rojoRHI::TextureUsage::Sampled }
+        ),
+        "solo texture"
     );
     REQUIRE(addView(core, kept, nullptr).has_value());
 
@@ -418,12 +427,12 @@ TEST_CASE("abandonView restores the texture view count and frees the slot at onc
 
     // Destroying the texture is allowed because abandoning its view restored its view count to zero.
     destroyTexture(core, solo);
-    core.beginDestroy();
 }
 
 TEST_CASE("abandonSampler frees the slot at once and restores the descriptor write count", "[core]")
 {
     DeviceCore core{ rojoRHI::DeviceDesc{} };
+    const rojoRHI::test::DrainOnExit drain{ core };
     core.capabilities().maxSamplers = 2;
     REQUIRE(addSampler(core, nullptr).has_value());
 
@@ -439,6 +448,4 @@ TEST_CASE("abandonSampler frees the slot at once and restores the descriptor wri
     CHECK(core.counters().descriptorWrites == writesBefore);
     CHECK(core.counters().nativeCreateCalls == createsBefore + 1);
     CHECK(addSampler(core, nullptr) == *sampler);
-
-    core.beginDestroy();
 }

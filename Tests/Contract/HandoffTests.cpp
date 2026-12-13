@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -53,7 +54,7 @@ TEST_CASE("a texture handed from Graphics to Compute in ShaderRead is read there
 #else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture();
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderRead);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -72,11 +73,15 @@ TEST_CASE("a texture created with data and sampled on Graphics is read on Comput
     PassKit kit(QueueType::Graphics, true);
     const std::vector<std::byte> texels(static_cast<size_t>(PassKit::kSize) * PassKit::kSize * 4);
     const std::array<TextureData, 1> initial{ TextureData{ .bytes = texels, .bytesPerRow = PassKit::kSize * 4 } };
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
-        initial
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{
+                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
+            initial
+        ),
+        "texture"
     );
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> sampled{ FenceValue{ fence, 1 } };
     // The texture starts in ShaderRead, which the Graphics and Compute queues share, so neither queue needs a barrier.
     dispatchWith(kit, kit.list, texture, Access::ShaderRead);
@@ -95,7 +100,7 @@ TEST_CASE("a texture handed from Graphics to Compute in ShaderWrite is moved the
 #else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderWrite);
     dispatchWith(kit, kit.list, texture, Access::ShaderWrite);
@@ -117,7 +122,7 @@ TEST_CASE("a new texture uploaded on Copy is read on Graphics in General and the
     const Texture texture = kit.texture();
     const Buffer staging = kit.buffer(BufferUsage::None, 64 * 1024);
     const Buffer readback = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> uploaded{ FenceValue{ fence, 1 } };
     // A Copy list finds a new texture in General, so it uploads with no barrier and hands the texture over in General.
     CommandList copy = kit.device.acquireCommandList(QueueType::Copy, "test.copy");
@@ -138,7 +143,7 @@ TEST_CASE("Compute discards a texture handed over from Graphics before writing i
 #else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> read{ FenceValue{ fence, 1 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderRead);
     dispatchWith(kit, kit.list, texture, Access::ShaderRead);
@@ -158,7 +163,7 @@ TEST_CASE("a texture handed to Compute and back to Graphics follows the handoff 
 #else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 2 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderWrite);
@@ -180,9 +185,9 @@ TEST_CASE("a swapchain image handed to Compute in General and back is presented"
 {
 #ifndef NDEBUG
     void* const nativeSurface = test::surface();
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-    Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" }), "swapchain");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> handled{ FenceValue{ fence, 2 } };
     device.beginFrame();
@@ -210,7 +215,7 @@ TEST_CASE("Compute discards a texture handed over from Graphics in ColorAttachme
 #else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::RenderTarget | TextureUsage::Storage);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> rendered{ FenceValue{ fence, 1 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ColorAttachment);
     const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = texture } };
@@ -232,18 +237,23 @@ TEST_CASE("Compute discards a placed render target after a buffer used its memor
     SKIP("validation exists only in a Debug build");
 #else
     PassKit kit(QueueType::Graphics, true);
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm,
-                     .extent = { PassKit::kSize, PassKit::kSize, 1 },
-                     .usage = TextureUsage::RenderTarget | TextureUsage::Storage,
-                     .label = "test.placed.texture" },
-        {},
-        Placement{ .heap = heap }
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm,
+                         .extent = { PassKit::kSize, PassKit::kSize, 1 },
+                         .usage = TextureUsage::RenderTarget | TextureUsage::Storage,
+                         .label = "test.placed.texture" },
+            {},
+            Placement{ .heap = heap }
+        ),
+        "texture"
     );
-    const Buffer buffer =
-        *kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" }, {}, Placement{ .heap = heap });
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Buffer buffer = test::requireCreated(
+        kit.device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" }, {}, Placement{ .heap = heap }),
+        "buffer"
+    );
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> rendered{ FenceValue{ fence, 1 } };
     test::transition(kit.list, texture, Layout::Undefined, Layout::ColorAttachment);
     const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = texture } };

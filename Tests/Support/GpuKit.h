@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -73,6 +74,8 @@ namespace rojoRHI::test {
         Fence m_fence;
         uint64_t m_value = 0;
         std::vector<Acquired> m_lists;
+        int m_exceptionsAtCreation = std::uncaught_exceptions(); // A kit built while an exception unwinds is not itself unwinding.
+        size_t m_unsubmitted = 0;                                // The lists acquired through `list` and not yet submitted by `run`.
         std::vector<Sized> m_buffers;
     };
 

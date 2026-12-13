@@ -6,6 +6,8 @@
 
 #include "Core/DeviceCore.h"
 #include "Core/Textures.h"
+#include "DrainOnExit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -46,6 +48,20 @@ namespace {
         hooks.buffer = onBuffer;
         hooks.texture = onTexture;
         return hooks;
+    }
+
+    struct FrameAtRelease
+    {
+        std::vector<std::string> buffers;
+        core::DeviceCore* core = nullptr;
+        bool frameOpenAtRelease = true;
+    };
+
+    void onBufferFrame(void* context, core::BufferRecord& record)
+    {
+        auto* seen = static_cast<FrameAtRelease*>(context);
+        seen->buffers.push_back(record.label);
+        seen->frameOpenAtRelease = seen->core->frameOpen();
     }
 
     struct Waits
@@ -115,7 +131,7 @@ TEST_CASE("the record of a Buffer and of a Texture are separate types a backend 
 TEST_CASE("the retire hook sees each released record exactly once, at the frame it retires", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     const Buffer buffer = core.pool<Buffer>().allocate({ "test.buffer" });
@@ -143,7 +159,7 @@ TEST_CASE("the retire hook sees each released record exactly once, at the frame 
 TEST_CASE("destroying a device drains live and pending records through the hook once", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     const Buffer released = core.pool<Buffer>().allocate({ "pending.buffer" });
@@ -158,7 +174,7 @@ TEST_CASE("destroying a device drains live and pending records through the hook 
 TEST_CASE("a type with no hook retires its record without one", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen)); // Buffer and Texture have hooks; Fence has none.
     const Fence fence = core.pool<Fence>().allocate({ "test.fence" });
@@ -172,7 +188,7 @@ TEST_CASE("a type with no hook retires its record without one", "[core]")
 TEST_CASE("the core is empty by the time it is destroyed", "[core]")
 {
     Seen seen;
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(hooksFor(seen));
     core.pool<Buffer>().allocate({ "live.buffer" });
@@ -182,7 +198,7 @@ TEST_CASE("the core is empty by the time it is destroyed", "[core]")
 
 TEST_CASE("a type with no hook is released without one", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks({});
     core.pool<Fence>().allocate({ "test.fence" });
@@ -192,7 +208,7 @@ TEST_CASE("a type with no hook is released without one", "[core]")
 
 TEST_CASE("capability and format queries read the tables the core keeps", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     CHECK(&device.capabilities() == &core.capabilities());
     core.setFormatCapabilities(Format::R8Unorm, FormatCapabilities{ .sampled = true });
@@ -235,28 +251,61 @@ TEST_CASE("beginFrame waits for the frame whose slot it reuses before it retires
     core.beginDestroy();
 }
 
+TEST_CASE("the drain guard leaves a core with no open frame drained", "[core]")
+{
+    Seen seen;
+    core::DeviceCore core{ DeviceDesc{ .framesInFlight = 2 } };
+    core.setRetireHooks(hooksFor(seen));
+    {
+        const test::DrainOnExit drain{ core };
+        core.pool<Buffer>().allocate({ "guard.closed" });
+    }
+    CHECK_FALSE(core.frameOpen());
+    CHECK(core.pool<Buffer>().empty());
+    CHECK(seen.buffers == std::vector<std::string>{ "guard.closed" });
+}
+
+TEST_CASE("the drain guard ends an open frame before it drains the core", "[core]")
+{
+    FrameAtRelease seen;
+    core::DeviceCore core{ DeviceDesc{ .framesInFlight = 2 } };
+    seen.core = &core;
+    core.setRetireHooks({ .context = &seen, .buffer = onBufferFrame });
+    {
+        const test::DrainOnExit drain{ core };
+        core.pool<Buffer>().allocate({ "guard.open" });
+        core.beginFrame();
+    }
+    CHECK_FALSE(core.frameOpen());
+    CHECK(core.pool<Buffer>().empty());
+    CHECK(seen.buffers == std::vector<std::string>{ "guard.open" });
+    CHECK_FALSE(seen.frameOpenAtRelease);
+}
+
 TEST_CASE("the view and sampler hooks receive slot payloads at retirement and at destruction", "[core]")
 {
     std::array<int, 4> payload{};
     Payloads seen;
-    core::DeviceCore core{ DeviceDesc{ .framesInFlight = 2 } };
-    core.setRetireHooks({ .context = &seen, .view = onView, .sampler = onSampler });
-    const auto frame = [&core] { return core.releaseFrame(); };
-    const uint32_t view = *core.views().allocate(8, 0, &payload[0]);
-    REQUIRE(core.views().allocate(8, 0, &payload[1]).has_value());
-    const uint32_t sampler = *core.samplers().allocate(8, 0, &payload[2]);
-    REQUIRE(core.samplers().allocate(8, 0, &payload[3]).has_value());
-    core.beginFrame();
-    REQUIRE(core.views().release(view, frame).has_value());
-    REQUIRE(core.samplers().release(sampler, frame).has_value());
-    core.endFrame();
-    runFrames(core, 1);
-    CHECK(seen.views.empty());
-    CHECK(seen.samplers.empty());
-    runFrames(core, 1);
-    CHECK(seen.views == std::vector<void*>{ &payload[0] });
-    CHECK(seen.samplers == std::vector<void*>{ &payload[2] });
-    core.beginDestroy();
+    {
+        core::DeviceCore core{ DeviceDesc{ .framesInFlight = 2 } };
+        const test::DrainOnExit drain{ core };
+        core.setRetireHooks({ .context = &seen, .view = onView, .sampler = onSampler });
+        const auto frame = [&core] { return core.releaseFrame(); };
+        const uint32_t view = *core.views().allocate(8, 0, &payload[0]);
+        REQUIRE(core.views().allocate(8, 0, &payload[1]).has_value());
+        const uint32_t sampler = *core.samplers().allocate(8, 0, &payload[2]);
+        REQUIRE(core.samplers().allocate(8, 0, &payload[3]).has_value());
+        core.beginFrame();
+        REQUIRE(core.views().release(view, frame).has_value());
+        REQUIRE(core.samplers().release(sampler, frame).has_value());
+        core.endFrame();
+        runFrames(core, 1);
+        CHECK(seen.views.empty());
+        CHECK(seen.samplers.empty());
+        runFrames(core, 1);
+        CHECK(seen.views == std::vector<void*>{ &payload[0] });
+        CHECK(seen.samplers == std::vector<void*>{ &payload[2] });
+    }
     CHECK(seen.views == std::vector<void*>{ &payload[0], &payload[1] });
     CHECK(seen.samplers == std::vector<void*>{ &payload[2], &payload[3] });
 }
@@ -266,9 +315,10 @@ TEST_CASE("a placement into a range a racing release took writes nothing and mov
     core::DeviceCore core{ DeviceDesc{ .framesInFlight = 2 } };
     core.capabilities().maxViews = 8;
     core.capabilities().maxSamplers = 8;
+    const test::DrainOnExit drain{ core };
     const Texture texture = core.pool<Texture>().allocate({ "placed.texture" });
-    const IndexRange views = *core::reserveViews(core, 2);
-    const IndexRange samplers = *core::reserveSamplers(core, 2);
+    const IndexRange views = test::requireCreated(core::reserveViews(core, 2), "views");
+    const IndexRange samplers = test::requireCreated(core::reserveSamplers(core, 2), "samplers");
     core::releaseRange(core, views);
     core::releaseRange(core, samplers);
     const uint64_t writes = core.counters().descriptorWrites;
@@ -277,5 +327,4 @@ TEST_CASE("a placement into a range a racing release took writes nothing and mov
     CHECK_FALSE(core::placeSampler(core, samplers, 0, &payload));
     CHECK(core.pool<Texture>().lookup(texture).record->views == 0);
     CHECK(core.counters().descriptorWrites == writes);
-    core.beginDestroy();
 }

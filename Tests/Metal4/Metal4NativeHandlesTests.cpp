@@ -10,6 +10,7 @@
 #include "Metal4Recording.h"
 #include "Metal4Resources.h"
 #include "NativeHandles.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -27,17 +28,21 @@ using namespace rojoRHI;
 // left out one of the backend's own, would hide a difference from the gate.
 TEST_CASE("the native lookups return the objects the backend made, and null for a destroyed handle", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
 
-    const Buffer buffer = *device.createBuffer(BufferDesc{ .size = 256, .memory = Memory::Gpu, .label = "test.buffer" });
+    const Buffer buffer = test::requireCreated(device.createBuffer(BufferDesc{ .size = 256, .memory = Memory::Gpu, .label = "test.buffer" }), "buffer");
     CHECK(metal4::nativeBuffer(device, buffer) == metal4::bufferPayload(impl.core, buffer)->buffer);
-    const Texture texture = *device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+    const Texture texture = test::requireCreated(
+        device.createTexture(
+            TextureDesc{
+                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }
+        ),
+        "texture"
     );
     CHECK(metal4::nativeTexture(device, texture) == static_cast<MTL::Texture*>(impl.core.pool<Texture>().native(texture)));
     CHECK(metal4::nativeQueue(device, QueueType::Graphics) == impl.queues[static_cast<size_t>(QueueType::Graphics)].native);
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 65536, .label = "test.heap" });
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 65536, .label = "test.heap" }), "heap");
     CHECK(metal4::nativeHeap(device, heap) == static_cast<MTL::Heap*>(impl.core.pool<Heap>().native(heap)));
 
     device.beginFrame();
@@ -69,7 +74,7 @@ TEST_CASE("the native lookups return the objects the backend made, and null for 
 // A partial walk, one kind or one slot of several, would still compare equal by presence, so the set is checked exactly.
 TEST_CASE("the indirect command buffer lookup returns every slot of every kind the lists hold", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     CHECK(metal4::nativeIndirectCommandBuffers(device).empty());
 
@@ -95,7 +100,7 @@ TEST_CASE("the indirect command buffer lookup returns every slot of every kind t
 
 TEST_CASE("the timestamp heap lookup returns the counter heaps a timed scope made", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     CHECK(metal4::nativeTimestampHeaps(device).empty());
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.timed");

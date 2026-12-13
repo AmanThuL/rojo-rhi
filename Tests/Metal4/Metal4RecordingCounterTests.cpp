@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -25,15 +27,28 @@ namespace {
 
     struct Fixture
     {
-        Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
         uint32_t measures = 0;
         Buffer source;
         Buffer target;
 
         Fixture()
         {
-            source = *device.createBuffer({ .size = kBytes * kHigh, .usage = BufferUsage::ShaderWrite, .label = "test.source" });
-            target = *device.createBuffer({ .size = kBytes * kHigh, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+            // A constructor that throws never runs its destructor, so a failed creation destroys the device here.
+            try
+            {
+                source = test::requireCreated(
+                    device.createBuffer({ .size = kBytes * kHigh, .usage = BufferUsage::ShaderWrite, .label = "test.source" }), "source buffer"
+                );
+                target = test::requireCreated(
+                    device.createBuffer({ .size = kBytes * kHigh, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "target buffer"
+                );
+            }
+            catch (...)
+            {
+                destroyDevice(device);
+                throw;
+            }
         }
 
         ~Fixture()
@@ -48,6 +63,8 @@ namespace {
         // The counters' growth from before the list is acquired to after the wait.
         Counters measure(QueueType type, uint32_t count, const std::function<void(CommandList, uint32_t)>& record)
         {
+            // Created before the frame and the list open: a failed creation unwinds into a destructor that destroys the device.
+            const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
             device.beginFrame();
             const Counters before = device.counters();
             // A label new to every measure makes every acquisition set it, so the fixed calls of a low and a high count match.
@@ -57,7 +74,6 @@ namespace {
                 record(list, index);
             }
             list.end();
-            const Fence fence = *device.createFence(0, "test.done");
             const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
             device.queue(type).submit(std::array{ list }, {}, signal);
             REQUIRE(device.wait({ fence, 1 }, UINT64_MAX));
@@ -91,8 +107,10 @@ TEST_CASE("uploadFrameData of 256 bytes makes no native call", "[metal4]")
     const auto record = [&](CommandList list, uint32_t) { list.uploadFrameData(bytes); };
     const Counters low = fixture.measure(QueueType::Graphics, kLow, record);
     const Counters high = fixture.measure(QueueType::Graphics, kHigh, record);
-    CHECK(perOperation(low, high, &Counters::nativeRecordCalls) == 0);
-    CHECK(perOperation(low, high, &Counters::nativeSubmitCalls) == 0);
+    const uint64_t records = perOperation(low, high, &Counters::nativeRecordCalls);
+    const uint64_t submits = perOperation(low, high, &Counters::nativeSubmitCalls);
+    CHECK(records == 0);
+    CHECK(submits == 0);
 }
 
 TEST_CASE("copyBuffer of 256 bytes is one native call", "[metal4]")
@@ -101,7 +119,8 @@ TEST_CASE("copyBuffer of 256 bytes is one native call", "[metal4]")
     const auto record = [&](CommandList list, uint32_t index) { list.copyBuffer(fixture.source, index * kBytes, fixture.target, index * kBytes, kBytes); };
     const Counters low = fixture.measure(QueueType::Graphics, kLow, record);
     const Counters high = fixture.measure(QueueType::Graphics, kHigh, record);
-    CHECK(perOperation(low, high, &Counters::nativeRecordCalls) == 1);
+    const uint64_t records = perOperation(low, high, &Counters::nativeRecordCalls);
+    CHECK(records == 1);
 }
 
 TEST_CASE("an equal-byte fill is one native call and an unequal one five once the encoder holds the kernel pipeline", "[metal4]")
@@ -109,13 +128,14 @@ TEST_CASE("an equal-byte fill is one native call and an unequal one five once th
     Fixture fixture;
     const auto equal = [&](CommandList list, uint32_t index) { list.fillBuffer(fixture.target, index * kBytes, kBytes, 0x5A5A5A5Au); };
     const auto unequal = [&](CommandList list, uint32_t index) { list.fillBuffer(fixture.target, index * kBytes, kBytes, 0x01020304u); };
-    CHECK(
-        perOperation(fixture.measure(QueueType::Graphics, kLow, equal), fixture.measure(QueueType::Graphics, kHigh, equal), &Counters::nativeRecordCalls) == 1
-    );
-    CHECK(
-        perOperation(fixture.measure(QueueType::Graphics, kLow, unequal), fixture.measure(QueueType::Graphics, kHigh, unequal), &Counters::nativeRecordCalls) ==
-        5
-    );
+    const Counters equalLow = fixture.measure(QueueType::Graphics, kLow, equal);
+    const Counters equalHigh = fixture.measure(QueueType::Graphics, kHigh, equal);
+    const uint64_t equalCalls = perOperation(equalLow, equalHigh, &Counters::nativeRecordCalls);
+    CHECK(equalCalls == 1);
+    const Counters unequalLow = fixture.measure(QueueType::Graphics, kLow, unequal);
+    const Counters unequalHigh = fixture.measure(QueueType::Graphics, kHigh, unequal);
+    const uint64_t unequalCalls = perOperation(unequalLow, unequalHigh, &Counters::nativeRecordCalls);
+    CHECK(unequalCalls == 5);
 }
 
 TEST_CASE("a copy and a Copy-to-Copy global barrier are two native calls and one native barrier, on a Graphics and on a Compute list", "[metal4]")
@@ -129,8 +149,10 @@ TEST_CASE("a copy and a Copy-to-Copy global barrier are two native calls and one
     {
         const Counters low = fixture.measure(type, kLow, record);
         const Counters high = fixture.measure(type, kHigh, record);
-        CHECK(perOperation(low, high, &Counters::nativeRecordCalls) == 2);
-        CHECK(perOperation(low, high, &Counters::nativeBarriers) == 1);
+        const uint64_t records = perOperation(low, high, &Counters::nativeRecordCalls);
+        const uint64_t barriers = perOperation(low, high, &Counters::nativeBarriers);
+        CHECK(records == 2);
+        CHECK(barriers == 1);
     }
 }
 
@@ -139,6 +161,8 @@ TEST_CASE("a submission of one list signalling one fence is two native submit ca
     Fixture fixture;
     // K lists of one copy each are recorded first; the submissions alone are counted.
     const auto submitCount = [&](uint32_t count) {
+        // Created before the frame and the lists open, for the same reason as in measure.
+        const Fence fence = test::requireCreated(fixture.device.createFence(0, "test.done"), "fence");
         fixture.device.beginFrame();
         std::vector<CommandList> lists;
         for (uint32_t index = 0; index < count; ++index)
@@ -148,7 +172,6 @@ TEST_CASE("a submission of one list signalling one fence is two native submit ca
             list.end();
             lists.push_back(list);
         }
-        const Fence fence = *fixture.device.createFence(0, "test.done");
         const uint64_t before = fixture.device.counters().nativeSubmitCalls;
         for (uint32_t index = 0; index < count; ++index)
         {

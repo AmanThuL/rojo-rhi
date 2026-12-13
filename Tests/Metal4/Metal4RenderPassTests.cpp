@@ -12,6 +12,7 @@
 #include "Support/GpuKit.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -112,8 +113,11 @@ namespace {
 
     Texture makeTexture(Device device, Format format, TextureUsage usage = TextureUsage::RenderTarget, uint32_t samples = 1)
     {
-        return *device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2D, .format = format, .extent = { 16, 16, 1 }, .samples = samples, .usage = usage, .label = "test.target" }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D, .format = format, .extent = { 16, 16, 1 }, .samples = samples, .usage = usage, .label = "test.target" }
+            ),
+            "texture"
         );
     }
 
@@ -125,7 +129,7 @@ namespace {
     void finish(Device device, CommandList list)
     {
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -142,22 +146,24 @@ namespace {
 
 TEST_CASE("beginRenderPass closes the compute encoder, pushes the pass's debug group and opens no encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     list.copyBuffer(a, 0, b, 0, 256);
     REQUIRE(encodersOf(list).kind() == metal4::EncoderKind::Compute);
-    REQUIRE(countsOf(list).nativeRecordCalls == 2 + 2 + label + 1);
+    const core::RecordCounts& counts = countsOf(list);
+    REQUIRE(counts.nativeRecordCalls == 2 + 2 + label + 1);
     const std::array colors{ ColorAttachment{ .texture = target } };
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
     // The compute encoder ends (1), and the pass's group (1) goes on the command buffer; its begin timestamp waits for the
     // pass's first encoder.
-    CHECK(countsOf(list).nativeRecordCalls == 5 + label + 2);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == 5 + label + 2);
+    CHECK(counts2.encodersOpened == 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::None);
     REQUIRE(stateOf(list).scopeLabels.size() == 1);
     CHECK(textOf(stateOf(list).scopeLabels.back()) == "test.pass");
@@ -172,22 +178,24 @@ TEST_CASE("beginRenderPass closes the compute encoder, pushes the pass's debug g
 
 TEST_CASE("a pass with no command opens its render encoder at endRenderPass", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
-    CHECK(countsOf(list).nativeRecordCalls == 2 + 1);
-    CHECK(countsOf(list).encodersOpened == 0);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls == 2 + 1);
+    CHECK(counts.encodersOpened == 0);
     // The factory and the label, the begin and end timestamps on the encoder, and the pass's group popped on the command
     // buffer; the encoder draws nothing, so it binds no table, and stays open, running no further command, until the next
     // encoder or `end`.
     list.endRenderPass();
-    CHECK(countsOf(list).nativeRecordCalls == 3 + 4 + label);
-    CHECK(countsOf(list).encodersOpened == 1);
-    CHECK(countsOf(list).nativeBarriers == 0);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == 3 + 4 + label);
+    CHECK(counts2.encodersOpened == 1);
+    CHECK(counts2.nativeBarriers == 0);
     CHECK(encodersOf(list).lingering());
     CHECK(encodersOf(list).renderEncoder() == nullptr);
     CHECK(stateOf(list).scopeLabels.empty());
@@ -199,7 +207,7 @@ TEST_CASE("a pass with no command opens its render encoder at endRenderPass", "[
 
 TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve attachments set theirs at the end", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     // An empty pass's encoder records its factory, label when encoders carry one and the pass's two timestamps, then the
@@ -210,12 +218,14 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
     {
         const std::array stored{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm), .load = LoadOp::Clear } };
         list.beginRenderPass(passOf(stored));
-        CHECK(endPassCalls(list) == base);
+        const uint64_t ended = endPassCalls(list);
+        CHECK(ended == base);
         color = colorOf(list, 0);
         CHECK(color->storeAction() == MTL::StoreActionStore);
         const std::array discarded{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm), .store = StoreOp::DontCare } };
         list.beginRenderPass(passOf(discarded));
-        CHECK(endPassCalls(list) == base + 1);
+        const uint64_t ended2 = endPassCalls(list);
+        CHECK(ended2 == base + 1);
         CHECK(color->storeAction() == MTL::StoreActionUnknown);
         for (const StoreOp store : { StoreOp::Store, StoreOp::DontCare })
         {
@@ -224,7 +234,8 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
                                                         .store = store,
                                                         .resolve = makeTexture(device, Format::RGBA8Unorm) } };
             list.beginRenderPass(passOf(resolved));
-            CHECK(endPassCalls(list) == base + 1);
+            const uint64_t ended3 = endPassCalls(list);
+            CHECK(ended3 == base + 1);
             CHECK(color->storeAction() == MTL::StoreActionUnknown);
             CHECK(holdsResolve(color));
         }
@@ -235,26 +246,30 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
             eight[i] = ColorAttachment{ .texture = makeTexture(device, Format::R8Unorm), .store = i % 4 == 1 ? StoreOp::DontCare : StoreOp::Store };
         }
         list.beginRenderPass(passOf(eight));
-        CHECK(endPassCalls(list) == base + 2);
+        const uint64_t ended4 = endPassCalls(list);
+        CHECK(ended4 == base + 2);
     }
     SECTION("depth and stencil attachments")
     {
         list.beginRenderPass(
             passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil), .load = LoadOp::Clear })
         );
-        CHECK(endPassCalls(list) == base);
+        const uint64_t ended5 = endPassCalls(list);
+        CHECK(ended5 == base);
         CHECK(depthOf(list)->storeAction() == MTL::StoreActionStore);
         list.beginRenderPass(
             passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil), .store = StoreOp::DontCare })
         );
-        CHECK(endPassCalls(list) == base + 1);
+        const uint64_t ended6 = endPassCalls(list);
+        CHECK(ended6 == base + 1);
         // A format without stencil ignores the stencil fields, whose defaults discard.
         CHECK_FALSE(holdsTexture(stencilOf(list)));
         // The stencil operations default to DontCare, so a depth-stencil pass that stores depth sets the stencil's alone.
         list.beginRenderPass(
             passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil), .load = LoadOp::Clear })
         );
-        CHECK(endPassCalls(list) == base + 1);
+        const uint64_t ended7 = endPassCalls(list);
+        CHECK(ended7 == base + 1);
         // Depth discarded and stencil stored.
         list.beginRenderPass(passOf(
             {},
@@ -264,7 +279,8 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
                              .stencilLoad = LoadOp::Clear,
                              .stencilStore = StoreOp::Store }
         ));
-        CHECK(endPassCalls(list) == base + 1);
+        const uint64_t ended8 = endPassCalls(list);
+        CHECK(ended8 == base + 1);
         CHECK(depthOf(list)->storeAction() == MTL::StoreActionUnknown);
         CHECK(stencilOf(list)->storeAction() == MTL::StoreActionStore);
         list.beginRenderPass(passOf(
@@ -272,7 +288,8 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
             DepthAttachment{
                 .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil), .store = StoreOp::DontCare, .stencilStore = StoreOp::DontCare }
         ));
-        CHECK(endPassCalls(list) == base + 2);
+        const uint64_t ended9 = endPassCalls(list);
+        CHECK(ended9 == base + 2);
     }
     finish(device, list);
     destroyDevice(device);
@@ -280,7 +297,7 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
 
 TEST_CASE("the render encoder is labelled after the pass, or after the innermost scope open inside it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -290,17 +307,20 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
     // The scope opens the encoder before its own group goes on it.
     list.beginScope("test.a");
-    CHECK(renderLabel(list) == std::string(label != 0 ? "test.pass" : ""));
+    const std::string actualLabel = renderLabel(list);
+    CHECK(actualLabel == std::string(label != 0 ? "test.pass" : ""));
     metal4::splitPass(CommandListImpl::of(list));
     list.beginScope("test.b");
-    CHECK(renderLabel(list) == std::string(label != 0 ? "test.a" : ""));
+    const std::string nestedLabel = renderLabel(list);
+    CHECK(nestedLabel == std::string(label != 0 ? "test.a" : ""));
     list.endScope();
     list.endScope();
     list.endRenderPass();
     // An unnamed pass takes the default label.
     list.beginRenderPass(passOf(colors));
     list.beginScope({});
-    CHECK(renderLabel(list) == std::string(label != 0 ? "rojorhi.pass.unnamed" : ""));
+    const std::string unnamedLabel = renderLabel(list);
+    CHECK(unnamedLabel == std::string(label != 0 ? "rojorhi.pass.unnamed" : ""));
     list.endScope();
     list.endRenderPass();
     list.endScope();
@@ -310,40 +330,44 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
 
 TEST_CASE("a scope inside a pass opens the render encoder and its debug group goes on the encoder", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
-    REQUIRE(countsOf(list).nativeRecordCalls == 3);
+    const core::RecordCounts& counts = countsOf(list);
+    REQUIRE(counts.nativeRecordCalls == 3);
     // The factory and the label, the pass's begin timestamp, then the group pushed on the encoder and the scope's begin
     // timestamp; no table, since nothing draws.
     list.beginScope("test.inner");
-    CHECK(countsOf(list).nativeRecordCalls == 3 + 4 + label);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == 3 + 4 + label);
+    CHECK(counts2.encodersOpened == 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
     CHECK(drawOf(list).passGroups == 1);
     REQUIRE(stateOf(list).scopeLabels.size() == 2);
     CHECK(textOf(stateOf(list).scopeLabels.back()) == "test.inner");
     // The end timestamp, then the group pops from the encoder, which stays open.
     list.endScope();
-    CHECK(countsOf(list).nativeRecordCalls == 7 + label + 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls == 7 + label + 2);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
     CHECK(drawOf(list).passGroups == 0);
     CHECK(stateOf(list).scopeLabels.size() == 1);
     // endRenderPass finds the encoder open: the pass's end timestamp, endEncoding and its group.
     list.endRenderPass();
-    CHECK(countsOf(list).nativeRecordCalls == 9 + label + 2);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeRecordCalls == 9 + label + 2);
+    CHECK(counts4.encodersOpened == 1);
     finish(device, list);
     destroyDevice(device);
 }
 
 TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pass groups", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -353,31 +377,37 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
     list.beginScope("test.a");
     list.beginScope("test.b");
     // The encoder draws nothing, so it binds no table.
-    REQUIRE(countsOf(list).nativeRecordCalls == 3 + 4 + label + 2);
+    const core::RecordCounts& counts = countsOf(list);
+    REQUIRE(counts.nativeRecordCalls == 3 + 4 + label + 2);
     const MTL::RenderPassColorAttachmentDescriptor* color = colorOf(list, 0);
     CHECK(color->loadAction() == MTL::LoadActionClear);
     CHECK(color->storeAction() == MTL::StoreActionUnknown);
     // Both groups pop from the encoder, the attachment stores and the encoder ends.
     metal4::splitPass(CommandListImpl::of(list));
-    CHECK(countsOf(list).nativeRecordCalls == 9 + label + 2 + 1 + 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls == 9 + label + 2 + 1 + 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::None);
     CHECK(drawOf(list).resuming);
     CHECK(drawOf(list).passGroups == 2);
     // Nothing is open, so a second split does nothing.
     metal4::splitPass(CommandListImpl::of(list));
-    CHECK(countsOf(list).nativeRecordCalls == 13 + label);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls == 13 + label);
     // The scope boundary resumes the pass: the factory and the label, both groups again, then the end timestamp and the
     // pop. The split wrote no timestamp.
     list.endScope();
-    CHECK(countsOf(list).nativeRecordCalls == 13 + label + 1 + label + 2 + 2);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeRecordCalls == 13 + label + 1 + label + 2 + 2);
+    CHECK(counts4.encodersOpened == 2);
     CHECK(color->loadAction() == MTL::LoadActionLoad);
-    CHECK(renderLabel(list) == std::string(label != 0 ? "test.b" : ""));
+    const std::string actualLabel = renderLabel(list);
+    CHECK(actualLabel == std::string(label != 0 ? "test.b" : ""));
     list.endScope();
     // The outer scope's end timestamp and pop; the caller's DontCare at the end, the pass's end timestamp, endEncoding and
     // its group.
     list.endRenderPass();
-    CHECK(countsOf(list).nativeRecordCalls == 18 + 2 * label + 2 + 1 + 1 + 1);
+    const core::RecordCounts& counts5 = countsOf(list);
+    CHECK(counts5.nativeRecordCalls == 18 + 2 * label + 2 + 1 + 1 + 1);
     CHECK_FALSE(drawOf(list).resuming);
     // The next pass loads as its caller asks.
     list.beginRenderPass(passOf(colors));
@@ -389,7 +419,7 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
 
 TEST_CASE("a barrier pending before the pass is emitted by the render encoder for the render stages", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -400,23 +430,27 @@ TEST_CASE("a barrier pending before the pass is emitted by the render encoder fo
     REQUIRE(barriers.pendingDestination == (metal4::kComputeStages | metal4::kRenderStages));
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
-    CHECK(countsOf(list).nativeBarriers == 0);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeBarriers == 0);
     // The encoder's opening barrier holds back every render stage.
     list.beginScope("test.inner");
-    CHECK(countsOf(list).nativeBarriers == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeBarriers == 1);
     CHECK(barriers.openDestination == metal4::kRenderStages);
     CHECK(barriers.pendingDestination == metal4::kComputeStages);
     list.endScope();
     list.endRenderPass();
     // The encoder ran only its load and store actions, so the stages in which it ran nothing are owed again.
-    CHECK(countsOf(list).nativeBarriers == 1);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeBarriers == 1);
     CHECK(barriers.pendingDestination == (metal4::kComputeStages | (metal4::kRenderStages & ~MTL::StageFragment)));
     // The pass's encoder waited for every source and carries the rest at end; the All destination names IndirectArgs, so
     // one barrier holds back every stage left, the dispatch stage included.
     list.end();
-    CHECK(countsOf(list).nativeBarriers == 2);
-    CHECK(countsOf(list).encodersOpened == 1);
-    const Fence fence = *device.createFence(0, "test.done");
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeBarriers == 2);
+    CHECK(counts4.encodersOpened == 1);
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
     device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(device.wait({ fence, 1 }, UINT64_MAX));
     device.endFrame();
@@ -425,7 +459,7 @@ TEST_CASE("a barrier pending before the pass is emitted by the render encoder fo
 
 TEST_CASE("a second pass reuses the list's descriptor and clears attachments the first had", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     CHECK(drawOf(list).descriptor == nullptr);
@@ -473,7 +507,7 @@ TEST_CASE("a second pass reuses the list's descriptor and clears attachments the
 TEST_CASE("a split keeps the attachment's cleared and drawn contents across the resumed encoder", "[metal4]")
 {
     test::GpuKit kit(2, true);
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const ClearColor clear{ 1.0f, 0.0f, 0.2f, 0.6f };
     const std::array<std::byte, 4> texel{ std::byte{ 255 }, std::byte{ 0 }, std::byte{ 51 }, std::byte{ 153 } };
     const TextureDesc desc{ .type = TextureType::Tex2D,
@@ -483,37 +517,51 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
                             .label = "test.target" };
     const std::vector<std::byte> initial = test::pattern(16 * 16 * 4, 7);
     const std::array data{ TextureData{ initial, 16 * 4, 0 } };
-    const Texture target = *kit.device.createTexture(desc, data);
-    CommandList list = kit.list(QueueType::Graphics, "test.split");
+    const Texture target = test::requireCreated(kit.device.createTexture(desc, data), "texture");
+    // Everything that creates comes before the list: a failed creation unwinds into the kit's destructor, which ends the frame, and a
+    // list acquired and not submitted would still be open.
     std::array<ColorAttachment, 1> colors{};
     Texture read = target;
+    Texture multisample;
+    bool multisampled = false;
     uint32_t samples = 1;
     SECTION("a stored attachment")
     {
-        test::transition(list, target, Layout::ShaderRead, Layout::ColorAttachment);
         colors[0] = ColorAttachment{ .texture = target, .load = LoadOp::Clear, .clear = clear };
     }
     SECTION("a multisample attachment resolved at the end")
     {
-        const Texture multisample = *kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex2D,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { 16, 16, 1 },
-                         .samples = 4,
-                         .usage = TextureUsage::RenderTarget,
-                         .label = "test.ms" }
+        multisample = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 16, 16, 1 },
+                             .samples = 4,
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.ms" }
+            ),
+            "multisample texture"
         );
-        test::transition(list, multisample, Layout::Undefined, Layout::ColorAttachment);
-        test::transition(list, target, Layout::ShaderRead, Layout::ColorAttachment);
+        multisampled = true;
         colors[0] = ColorAttachment{ .texture = multisample, .load = LoadOp::Clear, .store = StoreOp::DontCare, .clear = clear, .resolve = target };
         samples = 4;
     }
     // A fullscreen triangle that writes alpha alone, 1.0 exactly, so a resolve of covered texels is exact too: over the left
     // half before the split, over the lower half after it.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm, .writeMask = ColorWriteMask::A } };
-    const Pipeline alpha = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = targets, .samples = samples, .label = "test.alpha" }
+    const Pipeline alpha = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = targets, .samples = samples, .label = "test.alpha" }
+        ),
+        "pipeline"
     );
+    CommandList list = kit.list(QueueType::Graphics, "test.split");
+    if (multisampled)
+    {
+        test::transition(list, multisample, Layout::Undefined, Layout::ColorAttachment);
+    }
+    test::transition(list, target, Layout::ShaderRead, Layout::ColorAttachment);
     list.beginRenderPass(passOf(colors));
     list.setPipeline(alpha);
     list.setViewport(Viewport{ .width = 16.0f, .height = 16.0f });
@@ -529,7 +577,8 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
     list.draw(3);
     list.endScope();
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == 2);
     test::transition(list, read, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     std::vector<std::byte> expected;
@@ -544,7 +593,9 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
             }
         }
     }
-    CHECK(kit.readTexture(read, TextureRegion{ .extent = { 16, 16, 1 } }, Format::RGBA8Unorm) == expected);
+    // readTexture creates a readback buffer through test::requireCreated and can end the case, so it is evaluated before the CHECK.
+    const std::vector<std::byte> actual = kit.readTexture(read, TextureRegion{ .extent = { 16, 16, 1 } }, Format::RGBA8Unorm);
+    CHECK(actual == expected);
 }
 
 TEST_CASE("an RGB9E5Float target stores the shared exponent with an R|G|B write mask", "[metal4]")
@@ -553,18 +604,20 @@ TEST_CASE("an RGB9E5Float target stores the shared exponent with an R|G|B write 
     constexpr Format kFormat = Format::RGB9E5Float;
     // Chapter 15: RGB9E5Float is rendered to on Metal 4, so a missing capability fails the case.
     REQUIRE(kit.device.formatCapabilities(kFormat).colorAttachment);
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const std::array targets{ ColorTarget{ .format = kFormat, .writeMask = ColorWriteMask::R | ColorWriteMask::G | ColorWriteMask::B } };
-    const Result<Pipeline> pipeline = kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.sharedexponent" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = targets, .label = "test.sharedexponent" }
+        ),
+        "pipeline"
     );
-    REQUIRE(pipeline.has_value());
     const Texture target = makeTexture(kit.device, kFormat);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     CommandList list = kit.list(QueueType::Graphics, "test.sharedexponent");
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
     list.beginRenderPass(passOf(colors));
-    list.setPipeline(*pipeline);
+    list.setPipeline(pipeline);
     list.setViewport(Viewport{ .width = 16.0f, .height = 16.0f });
     list.setScissor(Rect2D{ 0, 0, 16, 16 });
     list.draw(3);
@@ -583,7 +636,7 @@ TEST_CASE("an RGB9E5Float target stores the shared exponent with an R|G|B write 
 
 TEST_CASE("the descriptor takes each pass's attachment values though it is set only where they change", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Texture first = makeTexture(device, Format::RGBA8Unorm);
     const Texture second = makeTexture(device, Format::RGBA8Unorm);
     const Texture depth = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil);
@@ -668,7 +721,7 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
         CHECK(drawOf(list).colorHeld[0].texture == nullptr);
         CHECK(drawOf(list).depthHeld.texture == nullptr);
         CHECK(drawOf(list).stencilHeld.texture == nullptr);
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
@@ -684,7 +737,7 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
 
 TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pass that changes only clearUint", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::R32Uint);
     const Texture floatTarget = makeTexture(device, Format::RGBA8Unorm);
     // The float clears are equal, so only the member an unsigned format takes tells the passes apart.
@@ -710,7 +763,7 @@ TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pas
     list.endRenderPass();
     CHECK(colorOf(list, 0)->clearColor().red == 7.0);
     list.end();
-    const Fence fence = *device.createFence(0, "test.done");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
     device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(device.wait({ fence, 1 }, UINT64_MAX));
     device.endFrame();
@@ -719,7 +772,7 @@ TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pas
 
 TEST_CASE("end empties the list's descriptor so it keeps no texture alive in the pool", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const std::array colors{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
@@ -742,8 +795,9 @@ TEST_CASE("end empties the list's descriptor so it keeps no texture alive in the
     CHECK_FALSE(holdsTexture(stencilOf(list)));
     // Descriptor setters are no message to a command buffer, encoder or table: end counts only the pass's endEncoding and
     // endCommandBuffer.
-    CHECK(countsOf(list).nativeRecordCalls == calls + 2);
-    const Fence fence = *device.createFence(0, "test.done");
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls == calls + 2);
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
     device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(device.wait({ fence, 1 }, UINT64_MAX));
     device.endFrame();

@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -26,7 +27,7 @@ namespace {
     ShaderLibrary loadLibrary(Device device, std::string_view name)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
-        return *device.loadShaderLibrary(blob, name);
+        return test::requireCreated(device.loadShaderLibrary(blob, name), "shader library");
     }
 
     // `value` is zero or a normal half-precision value held exactly.
@@ -72,10 +73,14 @@ TEST_CASE("AbiVertex stores vertexIndex, a zero-based instanceIndex and drawId 0
     const ShaderLibrary library = loadLibrary(kit.device, "AbiVertex");
     // No fragment entry and no depth format: the pipeline does not rasterize, so only the stores are observable.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline =
-        *kit.device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vertexMain" }, .colors = targets, .label = "test.abiVertex" });
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vertexMain" }, .colors = targets, .label = "test.abiVertex" }), "pipeline"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
     );
     constexpr uint64_t kOutputBytes = uint64_t{ kVertices } * kInstances * 4 * sizeof(uint32_t);
     const Buffer output = kit.buffer(kOutputBytes, Memory::Gpu, BufferUsage::ShaderWrite);
@@ -124,20 +129,31 @@ TEST_CASE("AbiFragment samples a view and adds drawId 0 through the oracle verte
     const ShaderLibrary oracle = loadLibrary(kit.device, "DrawOracle");
     const ShaderLibrary fragment = loadLibrary(kit.device, "AbiFragment");
     const std::array targets{ ColorTarget{ .format = Format::RGBA16Float } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+        ),
+        "pipeline"
     );
     const std::array<uint16_t, 4> texel{ halfOf(0.25f), halfOf(0.5f), halfOf(0.75f), halfOf(1.0f) };
     const std::array data{ TextureData{ std::as_bytes(std::span(texel)), sizeof(texel), 0 } };
-    const Texture sampled = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+    const Texture sampled = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+        ),
+        "sampled texture"
     );
-    const ViewIndex view = *kit.device.createView(sampled, {});
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(sampled, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
     );
     CommandList list = kit.list(QueueType::Graphics, "test.abiFragment");
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
@@ -187,10 +203,14 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
     test::GpuKit kit;
     const ShaderLibrary library = loadLibrary(kit.device, "AbiVertex");
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline =
-        *kit.device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vertexMain" }, .colors = targets, .label = "test.abiVertex" });
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vertexMain" }, .colors = targets, .label = "test.abiVertex" }), "pipeline"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
     );
     constexpr uint64_t kOutputBytes = uint64_t{ kVertices } * kInstances * 4 * sizeof(uint32_t);
     const Buffer output = kit.buffer(kOutputBytes, Memory::Gpu, BufferUsage::ShaderWrite);
@@ -268,20 +288,31 @@ TEST_CASE("AbiFragment adds the record's drawId", "[conformance]")
     const ShaderLibrary oracle = loadLibrary(kit.device, "DrawOracle");
     const ShaderLibrary fragment = loadLibrary(kit.device, "AbiFragment");
     const std::array targets{ ColorTarget{ .format = Format::RGBA16Float } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+        ),
+        "pipeline"
     );
     const std::array<uint16_t, 4> texel{ halfOf(0.25f), halfOf(0.5f), halfOf(0.75f), halfOf(1.0f) };
     const std::array data{ TextureData{ std::as_bytes(std::span(texel)), sizeof(texel), 0 } };
-    const Texture sampled = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+    const Texture sampled = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA16Float, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data
+        ),
+        "sampled texture"
     );
-    const ViewIndex view = *kit.device.createView(sampled, {});
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(sampled, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
     );
     // Two instances of one record: the oracle places them 64 rows apart in the drawId's column.
     const std::vector<DrawIndirectArgs> records(maxCount, DrawIndirectArgs{ .drawId = kDrawId, .vertexCount = 3, .instanceCount = 2, .firstInstance = 9 });
@@ -328,12 +359,15 @@ TEST_CASE("AbiMesh's portable mesh entry covers exactly the pixels of the draws'
     constexpr uint32_t kEdge = 16;
     const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .task = { library, "taskMain" },
-                              .mesh = { library, "meshPortableMain" },
-                              .fragment = { library, "fragmentMain" },
-                              .colors = targets,
-                              .label = "test.abiMeshPortable" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .task = { library, "taskMain" },
+                                  .mesh = { library, "meshPortableMain" },
+                                  .fragment = { library, "fragmentMain" },
+                                  .colors = targets,
+                                  .label = "test.abiMeshPortable" }
+        ),
+        "pipeline"
     );
     // Groups beyond the first carry the same identifier, so they cover the same pixel: a draw shows as one pixel. The
     // fifth record, alone, is pixel (5, 2), so a decode that kept only the row would show.
@@ -372,8 +406,11 @@ TEST_CASE("AbiMesh's portable mesh entry covers exactly the pixels of the draws'
     CommandList list = kit.list(QueueType::Graphics, "test.abiMeshPortable");
     for (const Case& form : cases)
     {
-        const Texture target = *kit.device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        const Texture target = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+            ),
+            "target texture"
         );
         drawn.push_back(target);
         const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
@@ -453,8 +490,11 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
         REQUIRE(created.has_value());
     }
     const Pipeline pipeline = *created;
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
     );
     const std::array<DrawMeshTasksIndirectArgs, 4> records{
         DrawMeshTasksIndirectArgs{ .drawId = 3, .x = 1, .y = 1, .z = 1 },
@@ -481,7 +521,7 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
     list.drawMeshTasksIndirect(kit.device.address(args), 4);
     list.endRenderPass();
     list.end();
-    const Fence fence = *kit.device.createFence(0, "test.abiMesh");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.abiMesh"), "fence");
     kit.device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(kit.device.wait({ fence, 1 }, UINT64_MAX));
 #endif

@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""Package a consumer's Slang entry files into RojoRHI shader libraries, without xmake.
+
+  python3 Tools/package_shaders.py --slangc PATH --module-dir DIR [-I DIR]... [--precise NAME]...
+      [--target {null,vulkan,d3d12,metal4}]... --out DIR ENTRY.slang...
+
+The libraries are the ones the xmake rule `rojorhi.slang` (xmake/slang.lua) writes, byte for byte for the
+same inputs, by the same compiler commands and `Tools/shader_library.py` invocations, in the same order:
+
+  <name>.nulllib, <name>.vklib    the Null and Vulkan libraries (the default targets)
+  <name>.d3d12lib                 the D3D12 library, only for --target d3d12
+  <name>.metal4lib                the Metal 4 library, only for --target metal4
+
+Besides them, --out holds what the rule keeps beside its libraries: <name>.metal and <name>.metal.json (the
+MSL and the reflection every library reads), <name>.spv, <name>.<entry>.spv for each entry of a file of
+several, and <name>.dxil, or <name>.<entry>.dxil for a file of several, for d3d12, and <name>.metallib,
+the compiled Metal library the .metal4lib carries, for metal4.
+
+--module-dir holds RojoRHI.slang, whose ABI version stamps each library, and is the first -I directory,
+before each -I in order. --precise NAME names an entry file, by its basename without the extension, whose
+compiles keep every multiply and add rounded (as `slang.precise_files` does). Every run rebuilds every
+output it writes and leaves the rest of --out, such as an earlier run's other targets, alone.
+Paths reach slangc and shader_library.py as given on the command line, and the working directory is the
+caller's, as xmake runs the rule's tools from the project root.
+
+--target metal4 needs a macOS host with the Metal toolchain (`xcrun -f metal` finds it; `xcodebuild
+-downloadComponent MetalToolchain` installs it) and is refused on any other host, as the rule skips its
+metallibs there. Its .metal4lib equals the rule's byte for byte, as every target's library does.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+
+DEFAULT_TARGETS = ("null", "vulkan")
+TARGETS = ("null", "vulkan", "d3d12", "metal4")
+METAL_FLAGS = ["-sdk", "macosx", "metal", "-std=metal4.0", "-mmacosx-version-min=26.0"]
+METAL_PRECISE_FLAGS = ["-fno-fast-math", "-ffp-contract=off"]
+SPIRV_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-capability", "spvDescriptorHeapEXT"]
+LIBRARY_TOOL = Path(__file__).resolve().with_name("shader_library.py")
+# The rule runs it on each .metal right after slangc: the .metal kept beside the libraries is the rewritten one,
+# and a writable [[buffer(N)]] parameter fails here as it fails there.
+READONLY_TOOL = Path(__file__).resolve().with_name("metal_readonly_buffers.py")
+ATTRIBUTE = re.compile(r"\[\s*shader\s*\(\s*\"([A-Za-z0-9]+)\"\s*\)\s*\]")
+DECLARED_NAME = re.compile(r"\S\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+PROBE_SOURCE = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid probeMain() {}\n'
+
+
+class PackageError(Exception):
+    """An input or a tool run that stops the packaging."""
+
+
+class Entry(NamedTuple):
+    name: str
+    stage: str
+
+
+class Result(NamedTuple):
+    returncode: int
+    stderr: str
+
+
+Runner = Callable[[Sequence[str]], Result]
+
+
+def run_process(argv: Sequence[str]) -> Result:
+    try:
+        completed = subprocess.run(
+            list(argv), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8", errors="replace"
+        )
+    except OSError as error:
+        raise PackageError(f"cannot run {argv[0]}: {error}") from error
+    return Result(completed.returncode, completed.stderr)
+
+
+def skip_brackets(text: str, start: int) -> int | None:
+    """The index after the bracket group that follows whitespace at `start`, or None when none does."""
+    index = start
+    while index < len(text) and text[index].isspace():
+        index += 1
+    if index >= len(text) or text[index] != "[":
+        return None
+    depth = 0
+    for position in range(index, len(text)):
+        if text[position] == "[":
+            depth += 1
+        elif text[position] == "]":
+            depth -= 1
+            if depth == 0:
+                return position + 1
+    return None
+
+
+def entry_points(text: str, source: str) -> list[Entry]:
+    """The [shader("stage")] entries of a source text, as the rule reads them, comments removed first."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"//[^\n]*", "", text)
+    entries: list[Entry] = []
+    init = 0
+    while True:
+        attribute = ATTRIBUTE.search(text, init)
+        if attribute is None:
+            break
+        stage = attribute.group(1)
+        tail = attribute.end()
+        while (after := skip_brackets(text, tail)) is not None:
+            tail = after
+        end = re.compile(r"[^(;{}]*\(").match(text, tail)
+        declared = DECLARED_NAME.search(text[tail : end.end() - 1]) if end else None
+        if declared is None:
+            raise PackageError(
+                f"no function declaration (return type, name, `(`) follows the [shader(\"{stage}\")] attribute in {source}"
+            )
+        entries.append(Entry(declared.group(1), stage))
+        init = attribute.end()
+    return entries
+
+
+def include_args(module_dir: str, include_dirs: Sequence[str]) -> list[str]:
+    result = ["-I", module_dir]
+    for directory in include_dirs:
+        result += ["-I", directory]
+    return result
+
+
+def msl_argv(slangc: str, base: list[str], reflection: str, msl: str) -> list[str]:
+    return [slangc, *base, "-D", "ROJORHI_TARGET_METAL", "-target", "metal", "-warnings-as-errors", "40100",
+            "-reflection-json", reflection, "-o", msl]  # fmt: skip
+
+
+def spirv_argv(slangc: str, base: list[str], spv: str, entry: Entry | None = None) -> list[str]:
+    selected = ["-entry", entry.name, "-stage", entry.stage] if entry else []
+    return [slangc, *base, "-D", "ROJORHI_TARGET_SPIRV", "-target", "spirv", *selected, *SPIRV_FLAGS, "-o", spv]
+
+
+def dxil_argv(slangc: str, base: list[str], entry: Entry, dxil: str, precise: bool) -> list[str]:
+    dxc_args = ["-Xdxc", "-Gis"] if precise else []
+    return [slangc, *base, "-D", "ROJORHI_TARGET_HLSL", "-target", "dxil", "-profile", "sm_6_6",
+            "-entry", entry.name, "-stage", entry.stage, "-o", dxil, *dxc_args]  # fmt: skip
+
+
+def probe_argv(slangc: str, probe: str, output: str) -> list[str]:
+    return [slangc, probe, "-D", "ROJORHI_TARGET_HLSL", "-target", "dxil", "-entry", "probeMain",
+            "-stage", "compute", "-o", output]  # fmt: skip
+
+
+def library_argv(python: str, tool: str, library_format: str, module: str, reflection: str, spv: str,
+                 pairs: list[str], out: str, msl: str | None = None) -> list[str]:  # fmt: skip
+    head = [python, tool, "--format", library_format, "--module", module, "--reflection", reflection, "--spirv", spv]
+    return [*head, *(["--msl", msl] if msl else []), *pairs, "--out", out]
+
+
+def metallib_argv(msl: str, metallib: str, precise: bool) -> list[str]:
+    return ["xcrun", *METAL_FLAGS, *(METAL_PRECISE_FLAGS if precise else []), "-o", metallib, msl]
+
+
+def metal4_library_argv(python: str, tool: str, module: str, reflection: str, spv: str, msl: str,
+                        metallib: str, out: str) -> list[str]:  # fmt: skip
+    return [python, tool, "--module", module, "--reflection", reflection, "--spirv", spv, "--msl", msl,
+            "--metallib", metallib, "--out", out]  # fmt: skip
+
+
+def run_checked(run: Runner, label: str, argv: Sequence[str]) -> str:
+    result = run(argv)
+    if result.returncode != 0:
+        raise PackageError(f"{label} failed for {' '.join(argv)}\n{result.stderr}")
+    return result.stderr
+
+
+def check_dxil(run: Runner, slangc: str) -> None:
+    """The rule's probe: one known-good DXIL compile, so a slangc without a DXC fails before any shader."""
+    with tempfile.TemporaryDirectory(prefix="rojorhi-probe-") as scratch:
+        probe = str(Path(scratch) / "DxilProbe.slang")
+        Path(probe).write_text(PROBE_SOURCE)
+        result = run(probe_argv(slangc, probe, str(Path(scratch) / "DxilProbe.dxil")))
+    if result.returncode != 0:
+        lines = [line for line in result.stderr.splitlines() if line.strip()]
+        reason = next((line for line in lines if "failed to load" in line), lines[0] if lines else "unknown")
+        raise PackageError(
+            f"the DXIL probe compile failed ({reason}); a d3d12 target requires DXIL; "
+            "place the pinned DXC beside slangc (xmake setup does)"
+        )
+
+
+def check_metal(run: Runner, host: str | None = None) -> None:
+    """The rule's `has_metal`: a macOS host where `xcrun -f metal` succeeds. A metal4 target that fails it is refused.
+
+    The host defaults to `sys.platform` read at the call, not at definition, so a test can patch it.
+    """
+    if (sys.platform if host is None else host) != "darwin":
+        raise PackageError("a metal4 target requires a macOS host: the host is not macOS")
+    try:
+        result = run(["xcrun", "-f", "metal"])
+    except PackageError:
+        result = Result(1, "")
+    if result.returncode != 0:
+        raise PackageError(
+            "a metal4 target requires the Metal toolchain: `xcrun -f metal` found no Metal toolchain "
+            "(`xcodebuild -downloadComponent MetalToolchain` installs it)"
+        )
+
+
+def file_outputs(name: str, entries: Sequence[Entry]) -> list[str]:
+    """Every name an entry file writes, as dxil_names and spirv_names of xmake/slang.lua give them."""
+    outputs = [
+        f"{name}.{extension}"
+        for extension in ("metal", "metal.json", "spv", "vklib", "nulllib", "d3d12lib", "metallib", "metal4lib")
+    ]
+    if len(entries) == 1:
+        outputs.append(f"{name}.dxil")
+    else:
+        outputs += [f"{name}.{entry.name}.spv" for entry in entries]
+        outputs += [f"{name}.{entry.name}.dxil" for entry in entries]
+    return outputs
+
+
+def run_outputs(name: str, entries: Sequence[Entry], targets: Sequence[str]) -> list[str]:
+    """The names one run writes for a file: the MSL, reflection and SPIR-V always, then each target's own."""
+    outputs = [f"{name}.metal", f"{name}.metal.json", f"{name}.spv"]
+    if "vulkan" in targets or "null" in targets:
+        if len(entries) > 1:
+            outputs += [f"{name}.{entry.name}.spv" for entry in entries]
+        for suffix, target in (("vklib", "vulkan"), ("nulllib", "null")):
+            if target in targets:
+                outputs.append(f"{name}.{suffix}")
+    if "d3d12" in targets:
+        outputs += [f"{name}.dxil"] if len(entries) == 1 else [f"{name}.{entry.name}.dxil" for entry in entries]
+        outputs.append(f"{name}.d3d12lib")
+    if "metal4" in targets:
+        outputs += [f"{name}.metallib", f"{name}.metal4lib"]
+    return outputs
+
+
+def check_sources(sources: Sequence[str], precise: Sequence[str]) -> dict[str, list[Entry]]:
+    """The entries of each source, after the rule's refusals: shared basenames, no entry, unknown precise name."""
+    owners: dict[str, str] = {}
+    entries_of: dict[str, list[Entry]] = {}
+    for source in sources:
+        name = Path(source).stem
+        if name.lower() in owners:
+            raise PackageError(f"'{owners[name.lower()]}' and '{source}' share output basename '{name}'")
+        owners[name.lower()] = source
+    for source in sources:
+        try:
+            text = Path(source).read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise PackageError(f"cannot read {source}: {error}") from error
+        entries_of[source] = entry_points(text, source)
+        if not entries_of[source]:
+            raise PackageError(
+                f'{source} declares no [shader("...")] entry point; pass only entry files and reach shared '
+                "modules through -I"
+            )
+    names = {Path(source).stem for source in sources}
+    for name in precise:
+        if name not in names:
+            raise PackageError(f"--precise names '{name}', which is not one of the entry files")
+    writers: dict[str, str] = {}
+    for source in sources:
+        for output in file_outputs(Path(source).stem, entries_of[source]):
+            key = output.lower()
+            if key in writers:
+                raise PackageError(f"{writers[key]} and {source} both write {output}")
+            writers[key] = source
+    return entries_of
+
+
+def package_file(source: str, entries: list[Entry], *, slangc: str, module: str, out: Path, includes: list[str],
+                 precise: bool, targets: Sequence[str], run: Runner, python: str = sys.executable,
+                 tool: str = str(LIBRARY_TOOL), readonly_tool: str = str(READONLY_TOOL)) -> None:  # fmt: skip
+    """Compiles one entry file and packages its libraries, the rule's commands in the rule's order."""
+    name = Path(source).stem
+    base = [source, *includes, *(["-fp-mode", "precise"] if precise else [])]
+
+    def output(file: str) -> str:
+        return str(out / file)
+
+    def clear() -> None:
+        for file in run_outputs(name, entries, targets):
+            (out / file).unlink(missing_ok=True)
+
+    def slang(label: str, argv: list[str]) -> None:
+        warnings = run_checked(run, label, argv)
+        if warnings.strip():
+            print(warnings, end="" if warnings.endswith("\n") else "\n", file=sys.stderr)
+
+    # Nothing of an earlier run stays beside what this run writes, and a failure leaves none of it; outputs of
+    # a target this run does not build are left alone.
+    clear()
+    try:
+        msl, reflection, spv = output(f"{name}.metal"), output(f"{name}.metal.json"), output(f"{name}.spv")
+        slang("slangc", msl_argv(slangc, base, reflection, msl))
+        slang("metal_readonly_buffers", [python, readonly_tool, msl])
+        slang("slangc", spirv_argv(slangc, base, spv))
+        pairs: list[str] = []
+        if "vulkan" in targets or "null" in targets:
+            for entry in entries:
+                module_file = spv if len(entries) == 1 else output(f"{name}.{entry.name}.spv")
+                if len(entries) > 1:
+                    slang("slangc", spirv_argv(slangc, base, module_file, entry))
+                pairs += ["--spirv-entry", f"{entry.name}={module_file}"]
+        if "vulkan" in targets:
+            library = output(f"{name}.vklib")
+            slang("shader_library", library_argv(python, tool, "vulkan", module, reflection, spv, pairs, library))
+        if "null" in targets:
+            library = output(f"{name}.nulllib")
+            slang("shader_library", library_argv(python, tool, "null", module, reflection, spv, pairs, library, msl))
+        if "metal4" in targets:
+            # Keep the rule's name, <name>.metallib: the Metal compiler derives the metallib's UUID from its
+            # inputs, the output's basename included, so another name changes the bytes and breaks the identity.
+            metallib, library = output(f"{name}.metallib"), output(f"{name}.metal4lib")
+            slang("metal", metallib_argv(msl, metallib, precise))
+            slang("shader_library", metal4_library_argv(python, tool, module, reflection, spv, msl, metallib, library))
+        if "d3d12" in targets:
+            dxil_pairs: list[str] = []
+            for entry in entries:
+                dxil = output(f"{name}.dxil" if len(entries) == 1 else f"{name}.{entry.name}.dxil")
+                slang("slangc", dxil_argv(slangc, base, entry, dxil, precise))
+                dxil_pairs += ["--dxil", f"{entry.name}={dxil}"]
+            library = output(f"{name}.d3d12lib")
+            slang("shader_library", library_argv(python, tool, "d3d12", module, reflection, spv, dxil_pairs, library))
+    except BaseException:
+        clear()
+        raise
+
+
+def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: Sequence[str], targets: Sequence[str],
+            out: Path, sources: Sequence[str], run: Runner = run_process) -> None:  # fmt: skip
+    module = str(Path(module_dir) / "RojoRHI.slang")
+    if not os.path.dirname(slangc):
+        slangc = os.path.join(".", slangc)  # a bare name would be looked up on PATH, not run from here
+    if not Path(slangc).is_file():
+        raise PackageError(f"{slangc} is missing")
+    if not Path(module).is_file():
+        raise PackageError(f"{module} is missing")
+    for directory in include_dirs:
+        if not Path(directory).is_dir():
+            raise PackageError(f"-I '{directory}' is not an existing directory")
+    sources = sorted(sources)
+    entries_of = check_sources(sources, precise)
+    if "metal4" in targets:  # the rule's probe order: Metal first, so a refused host runs and writes nothing
+        check_metal(run)
+    if "d3d12" in targets:
+        check_dxil(run, slangc)
+    out.mkdir(parents=True, exist_ok=True)
+    includes = include_args(module_dir, include_dirs)
+    for source in sources:
+        package_file(source, entries_of[source], slangc=slangc, module=module, out=out, includes=includes,
+                     precise=Path(source).stem in precise, targets=targets, run=run)  # fmt: skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--slangc", required=True, help="the Slang compiler")
+    parser.add_argument("--module-dir", required=True, help="directory holding RojoRHI.slang, the first -I")
+    parser.add_argument("-I", dest="include_dirs", action="append", default=[], metavar="DIR", help="include directory")
+    parser.add_argument("--precise", action="append", default=[], metavar="NAME", help="entry file kept precise")
+    parser.add_argument(
+        "--target", action="append", default=[], metavar="{null,vulkan,d3d12,metal4}",
+        help="library to write, once for each (default: null and vulkan)",
+    )  # fmt: skip
+    parser.add_argument("--out", required=True, type=Path, help="directory to write to")
+    parser.add_argument("entries", nargs="+", metavar="ENTRY.slang", help="entry files")
+    args = parser.parse_args(argv)
+    for target in args.target:
+        if target not in TARGETS:
+            parser.error(f"--target '{target}' is not one of {', '.join(TARGETS)}")
+    targets = tuple(dict.fromkeys(args.target)) or DEFAULT_TARGETS
+    try:
+        package(args.slangc, args.module_dir, args.include_dirs, args.precise, targets, args.out, args.entries,
+                run_process)  # fmt: skip
+    except (PackageError, OSError) as error:
+        print(f"package_shaders: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

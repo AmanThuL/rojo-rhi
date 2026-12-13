@@ -20,15 +20,17 @@ Each frame records one render pass into an offscreen 256x256 `RGBA8Unorm` colour
 3. Repeat `K` times: push a 64-byte root block, then record an indexed draw of 3 `UInt16` indices.
 4. End the render pass and end the command list.
 
-The native D3D12 arm, following the harness's C2, binds the pipeline, viewport and scissor
-rectangle before it begins the render pass, which D3D12 allows; the calls are the same.
+The native D3D12 arm binds the pipeline, viewport and scissor rectangle before it begins the
+render pass, as the project's own measurement of this workload does and D3D12 allows; the calls
+are the same.
 
 Only the host recording span (steps 1 to 4) is timed, using the host monotonic clock
 (`mach_absolute_time` on macOS, `QueryPerformanceCounter` on Windows). After the clock stops, the
 command list is submitted and the frame is waited on so one frame completes before the next begins.
 
-On D3D12 the harness's C2 records two timestamp queries and a resolve inside the span of both its
-arms, its RojoRHI arm through submission timing; neither public arm records them.
+On D3D12 the project's own measurement of this workload records two timestamp queries and a
+resolve inside the span of both its arms, its RojoRHI arm through submission timing; neither arm
+here records them.
 
 This workload represents the common recording path of a renderer: a tight CPU loop that pushes
 per-draw root data and emits indexed draws with minimal state change. Because each repetition does
@@ -78,8 +80,8 @@ read back the target and verify every pixel before any timing starts:
 python3 Measure/IndexedDraw/run.py --check
 ```
 
-If either arm disagrees with the expected pixels or exits non-zero, the script stops before timing.
-To check one arm by hand without running the full sweep:
+If either arm disagrees with the expected pixels or exits non-zero, the script stops before timing;
+if both pass, the same command goes on to time. To check an arm without timing anything:
 
 ```sh
 # macOS
@@ -98,7 +100,8 @@ processes per arm, interleaving RojoRHI and native process by process (`rojorhi`
 `rojorhi`, `native`, ...). Each process runs 50 warm-up frames followed by 200 measured frames.
 
 All raw per-frame nanoseconds, per-process medians, summaries, driver git tree metadata, the
-measured executable's path, SHA-256 digest and build mode, backend name and host hardware details
+measured executable's path (relative to the repository root, or just its file name when it lies
+outside it), SHA-256 digest and build mode, backend name and host hardware details
 are written to `indexed-draw-results.json` by default (override with `--out PATH`, or point to a
 specific binary with `--executable PATH`).
 
@@ -145,3 +148,28 @@ quiet.
 Your figures are yours: absolute nanoseconds and the difference between arms depend on your CPU,
 GPU, driver, OS version, compiler and thermal state. For the project's published figures and
 methodology across all workloads, read [docs/performance.md](../performance.md).
+
+## Published timings
+
+Raw timings measured from a release live in `Measure/IndexedDraw/Results/`, one file per backend.
+Each is the unchanged output of `run.py`, measured from a clean checkout of the release tag its
+`driverTree` names, on the machine its `machine` fields describe. You can compare your own run's
+paired difference with one, reading it the same way as your own: the difference per draw together
+with its 95% interval. This guide quotes no figure from them. The figures the project states about
+performance are on [the performance page](../performance.md). A backend with no file there has not
+yet been measured from a release.
+
+Every figure in such a file follows from its raw samples. Each process's median is the median of
+its `cpuNs`. For each `K`, the paired differences are RojoRHI minus native, process by process.
+The arms' medians, the paired differences' median, the interquartile ranges and the quiet flag
+come from the process medians directly. Only the 95% interval comes from the bootstrap, with the
+resample count and seed in `config`. Each per-draw figure is the per-list figure divided by `K`.
+You can recompute them all without a GPU or a build:
+
+```
+python3 Measure/IndexedDraw/run.py --summarize Measure/IndexedDraw/Results/metal4.json
+```
+
+It prints the figures as a run does and times nothing. For each stored figure that differs from its
+recomputation, it names `K`, the statistic, and the stored and recomputed values, and it exits
+non-zero.

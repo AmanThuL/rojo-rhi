@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Core/Formats.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -23,17 +24,20 @@ namespace {
 
 TEST_CASE("a texture's record keeps its description, label and initial byte count", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::array<std::byte, 64> bytes = {};
     const TextureData data{ bytes, 16, 0 };
-    const Texture texture = *device.createTexture(
-        { .type = TextureType::Tex2DArray,
-          .format = Format::RGBA8Unorm,
-          .extent = { 4, 4, 1 },
-          .layers = 1,
-          .usage = TextureUsage::Sampled,
-          .label = "test.texture" },
-        std::span(&data, 1)
+    const Texture texture = test::requireCreated(
+        device.createTexture(
+            { .type = TextureType::Tex2DArray,
+              .format = Format::RGBA8Unorm,
+              .extent = { 4, 4, 1 },
+              .layers = 1,
+              .usage = TextureUsage::Sampled,
+              .label = "test.texture" },
+            std::span(&data, 1)
+        ),
+        "texture"
     );
     const core::TextureRecord& record = recordOf(device, texture);
     CHECK(record.label == "test.texture");
@@ -47,19 +51,23 @@ TEST_CASE("a texture's record keeps its description, label and initial byte coun
 
 TEST_CASE("a texture without a label is recorded as rojorhi.texture.unnamed, and a placed one as placed", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc desc{ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled };
-    CHECK(recordOf(device, *device.createTexture(desc)).label == "rojorhi.texture.unnamed");
-    const Heap heap = *device.createHeap({ .size = 1 << 20 });
-    CHECK(recordOf(device, *device.createTexture(desc, {}, { heap, 0 })).label == "rojorhi.texture.placed.unnamed");
+    const Texture unplaced = test::requireCreated(device.createTexture(desc), "unplaced texture");
+    CHECK(recordOf(device, unplaced).label == "rojorhi.texture.unnamed");
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1 << 20 }), "heap");
+    const Texture placed = test::requireCreated(device.createTexture(desc, {}, { heap, 0 }), "placed texture");
+    CHECK(recordOf(device, placed).label == "rojorhi.texture.placed.unnamed");
     destroyDevice(device);
 }
 
 TEST_CASE("a placed texture counts against its heap until it is destroyed", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Heap heap = *device.createHeap({ .size = 1 << 20 });
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }, {}, { heap, 0 });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1 << 20 }), "heap");
+    const Texture texture = test::requireCreated(
+        device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }, {}, { heap, 0 }), "texture"
+    );
     CHECK(core::coreOf(device).pool<Heap>().lookup(heap).record->placedResources == 1);
     device.destroy(texture);
     CHECK(core::coreOf(device).pool<Heap>().lookup(heap).record->placedResources == 0);
@@ -68,10 +76,11 @@ TEST_CASE("a placed texture counts against its heap until it is destroyed", "[co
 
 TEST_CASE("a texture counts its live views and stops counting a destroyed one at once", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
-    const ViewIndex first = *device.createView(texture, {});
-    const ViewIndex second = *device.createView(texture, {});
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
+    const ViewIndex first = test::requireCreated(device.createView(texture, {}), "first view");
+    const ViewIndex second = test::requireCreated(device.createView(texture, {}), "second view");
     CHECK(recordOf(device, texture).views == 2);
     device.destroy(first);
     CHECK(recordOf(device, texture).views == 1);
@@ -82,22 +91,24 @@ TEST_CASE("a texture counts its live views and stops counting a destroyed one at
 
 TEST_CASE("a format with storage writes alone takes Storage usage and a Storage view", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     // RG16Float on the Metal 4 floor: written through the write-only accessors, never read through a Storage view.
     core::coreOf(device).setFormatCapabilities(
         Format::RG16Float, FormatCapabilities{ .sampled = true, .filterLinear = true, .storageWrite = true, .colorAttachment = true }
     );
-    const Texture texture = *device.createTexture({ .format = Format::RG16Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::Storage });
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::RG16Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::Storage }), "texture");
     CHECK(device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }).has_value());
     destroyDevice(device);
 }
 
 TEST_CASE("a full view heap is an out-of-memory error result and a retired slot frees room", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().maxViews = 2;
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
-    const ViewIndex first = *device.createView(texture, {});
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
+    const ViewIndex first = test::requireCreated(device.createView(texture, {}), "first view");
     REQUIRE(device.createView(texture, {}).has_value());
     const Result<ViewIndex> full = device.createView(texture, {});
     REQUIRE_FALSE(full.has_value());
@@ -118,10 +129,11 @@ TEST_CASE("a full view heap is an out-of-memory error result and a retired slot 
 
 TEST_CASE("a retired view slot is reused", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
     device.beginFrame();
-    const ViewIndex first = *device.createView(texture, {});
+    const ViewIndex first = test::requireCreated(device.createView(texture, {}), "first view");
     device.destroy(first);
     device.endFrame();
     for (uint32_t frame = 0; frame < core::coreOf(device).framesInFlight(); ++frame)
@@ -130,7 +142,8 @@ TEST_CASE("a retired view slot is reused", "[core]")
         device.endFrame();
     }
     device.beginFrame();
-    CHECK(*device.createView(texture, {}) == first);
+    const ViewIndex reused = test::requireCreated(device.createView(texture, {}), "reused view");
+    CHECK(reused == first);
     device.endFrame();
     destroyDevice(device);
 }

@@ -8,6 +8,7 @@
 #include "Metal4Device.h"
 #include "Metal4Resources.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -39,7 +40,7 @@ namespace {
 
 TEST_CASE("a Metal 4 device names its adapter and its Apple family", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     CHECK_FALSE(caps.adapterName.empty());
@@ -70,7 +71,7 @@ TEST_CASE("a Metal 4 device names its adapter and its Apple family", "[metal4]")
 
 TEST_CASE("the limits a Metal 4 device reports come from the device", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     const Limits& limits = caps.limits;
@@ -93,7 +94,7 @@ TEST_CASE("the limits a Metal 4 device reports come from the device", "[metal4]"
 
 TEST_CASE("the floor check refuses a device below any floor item it reports", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const metal4::FloorReport met = metal4::floorReport(nativeOf(device));
     CHECK(metal4::checkFloor(met).has_value());
     // Each item exactly at its floor is accepted.
@@ -127,7 +128,7 @@ TEST_CASE("the floor check refuses a device below any floor item it reports", "[
 
 TEST_CASE("the format table follows the device's BC, float-filtering and sample-count support", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     const bool bc = native->supportsBCTextureCompression();
     CHECK(device.formatCapabilities(Format::BC1Unorm).sampled == bc);
@@ -168,7 +169,7 @@ TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 
         { Format::BC7Unorm, "BC7Unorm" },
         { Format::BC7Unorm_sRGB, "BC7Unorm_sRGB" },
     } };
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const auto& [format, name] : kFormats)
     {
         INFO(name);
@@ -188,7 +189,7 @@ TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 
 
 TEST_CASE("the format table narrows storage, R32Float resolve and depth filtering as the Apple family tables state", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     for (const Format format : { Format::BGRA8Unorm, Format::RGB10A2Unorm, Format::RG16Float })
     {
@@ -217,7 +218,7 @@ TEST_CASE("the format table narrows storage, R32Float resolve and depth filterin
 
 TEST_CASE("the device reports no conservative raster, upload in device memory and mesh tasks on Apple9", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     const Capabilities& caps = device.capabilities();
     CHECK_FALSE(caps.conservativeRaster);
@@ -228,7 +229,7 @@ TEST_CASE("the device reports no conservative raster, upload in device memory an
 
 TEST_CASE("placementSparse follows the device, and a format is sparse when the device tiles its 2D textures at 64 KiB", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = nativeOf(device);
     CHECK(device.capabilities().placementSparse == native->supportsPlacementSparse());
     for (uint32_t value = 1; value < core::kFormatCount; ++value)
@@ -249,7 +250,7 @@ TEST_CASE("frames past the first framesInFlight wait on the frame event", "[meta
 {
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
     const Counters start = device.counters();
     runFrames(device, framesInFlight);
     const Counters early = device.counters();
@@ -274,8 +275,8 @@ TEST_CASE("frames past the first framesInFlight wait on the frame event", "[meta
 
 TEST_CASE("two devices pace their frames independently", "[metal4]")
 {
-    Device first = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
-    Device second = *createDevice({ .framesInFlight = 3, .pipelineCacheData = false });
+    Device first = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    Device second = test::requireCreated(createDevice({ .framesInFlight = 3, .pipelineCacheData = false }), "device");
     CHECK(DeviceImpl::of(first).frameEvent != DeviceImpl::of(second).frameEvent);
     const Counters firstStart = first.counters();
     const Counters secondStart = second.counters();
@@ -299,7 +300,7 @@ TEST_CASE("two devices pace their frames independently", "[metal4]")
 
 TEST_CASE("the view and sampler tables are resident Shared buffers of maxViews and maxSamplers entries", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     const Capabilities& caps = device.capabilities();
     REQUIRE(impl.viewTable != nullptr);

@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages and its per-file
@@ -109,7 +109,7 @@ entry files that would write one output name, as `Foo.slang` with an entry `bar`
 
 The `[precision]` conformance case runs `AbiPrecise` on `(1 + 2^-23) * (1 - 2^-23) - 1`, which is 0
 when the product is rounded and -2^-46 when it is fused, and passes on Metal 4. D3D12 builds the
-precise DXIL, which WARP 1.0.13 runs exactly and WARP 1.0.21, the pinned software adapter, runs
-fused (evidence). On WARP the case therefore
-accepts either result and skips on the fused one; the exact result waits for a hardware adapter
-(the hardware run).
+precise DXIL, which WARP 1.0.13 runs exactly and WARP 1.0.21, the pinned software adapter,
+runs fused. On WARP the case therefore accepts
+either result and skips on the fused one; on any other adapter it requires the exact result, which
+one GPU returned.

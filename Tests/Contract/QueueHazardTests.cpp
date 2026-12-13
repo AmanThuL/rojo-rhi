@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -38,13 +39,13 @@ namespace {
 
     [[maybe_unused]] Heap makeHeap(PassKit& kit)
     {
-        return *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        return test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     }
 
     [[maybe_unused]] Buffer placedBuffer(PassKit& kit, Heap heap)
     {
         const BufferDesc desc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" };
-        return *kit.device.createBuffer(desc, {}, Placement{ .heap = heap });
+        return test::requireCreated(kit.device.createBuffer(desc, {}, Placement{ .heap = heap }), "placed buffer");
     }
 
     // Joins the compute and copy work into the frame's graphics work, then ends the frame and destroys the device.
@@ -64,7 +65,7 @@ TEST_CASE("a buffer written on Graphics is read on Compute after a fence wait", 
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
     const Buffer other = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
     CommandList compute = kit.device.acquireCommandList(QueueType::Compute, "test.compute");
@@ -83,7 +84,7 @@ TEST_CASE("a buffer read on Compute is written on Graphics after a fence wait", 
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
     const Buffer other = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> read{ FenceValue{ fence, 1 } };
     CommandList compute = kit.device.acquireCommandList(QueueType::Compute, "test.compute");
     compute.copyBuffer(buffer, 0, other, 0, kBytes);
@@ -103,7 +104,7 @@ TEST_CASE("placed buffers over the same bytes are used on two queues after a fen
     const Heap heap = makeHeap(kit);
     const Buffer first = placedBuffer(kit, heap);
     const Buffer second = placedBuffer(kit, heap);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> used{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(first, 0, kBytes, 0);
     CommandList compute = kit.device.acquireCommandList(QueueType::Compute, "test.compute");
@@ -122,7 +123,7 @@ TEST_CASE("a submission is ordered through an earlier submission's wait on the s
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
     const Buffer other = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, written);
@@ -143,7 +144,7 @@ TEST_CASE("a CPU wait that returns true orders the work before it ahead of a sub
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
     const Buffer other = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, written);
@@ -163,7 +164,7 @@ TEST_CASE("a completed value the CPU read orders the work before it ahead of a s
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
     const Buffer other = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, written);
@@ -215,7 +216,7 @@ TEST_CASE("a fence round trip through another queue orders a same-queue pair wit
 #else
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> returned{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
@@ -238,7 +239,7 @@ TEST_CASE("a texture moved by a barrier with no destination is read on the same 
     const Buffer staging = storage(kit);
     const Buffer readback = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
     const TextureRegion region{ .extent = { PassKit::kSize, 1, 1 } };
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> signalled{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> returned{ FenceValue{ fence, 2 } };
     const std::array<TextureBarrier, 1> toWrite{ TextureBarrier{
@@ -293,7 +294,7 @@ TEST_CASE("one fence signalled from two queues orders a wait after every value a
     const Buffer first = storage(kit);
     const Buffer second = storage(kit);
     const Buffer third = storage(kit);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> one{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> two{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(graphicsWritten, 0, kBytes, 0);
@@ -319,7 +320,7 @@ TEST_CASE("three queues submit while another thread waits on and reads their fen
     SKIP("validation exists only in a Debug build");
 #else
     constexpr uint64_t kRounds = 32;
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     constexpr std::array<QueueType, 3> kQueues{ QueueType::Graphics, QueueType::Compute, QueueType::Copy };
     std::array<Buffer, 3> sources{};
@@ -327,9 +328,9 @@ TEST_CASE("three queues submit while another thread waits on and reads their fen
     std::array<Fence, 3> fences{};
     for (size_t index = 0; index < kQueues.size(); ++index)
     {
-        sources[index] = *device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.source" });
-        buffers[index] = *device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.buffer" });
-        fences[index] = *device.createFence(0, "test.fence");
+        sources[index] = test::requireCreated(device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.source" }), "source buffer");
+        buffers[index] = test::requireCreated(device.createBuffer(BufferDesc{ .size = kBytes, .label = "test.buffer" }), "buffer");
+        fences[index] = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     }
     std::atomic<bool> submitting{ true };
     // Each queue copies into its own buffer every round, behind a barrier from the previous round's copy, and signals its
@@ -398,7 +399,7 @@ TEST_CASE("a placed buffer's first use after another buffer's use the CPU observ
     const Heap heap = makeHeap(kit);
     const Buffer first = placedBuffer(kit, heap);
     const Buffer second = placedBuffer(kit, heap);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> used{ FenceValue{ fence, 1 } };
     kit.list.fillBuffer(first, 0, kBytes, 0);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, used);
@@ -418,12 +419,16 @@ TEST_CASE("a placed texture's discard after a use a fence orders before it needs
     PassKit kit(QueueType::Graphics, true);
     const Heap heap = makeHeap(kit);
     const Buffer buffer = placedBuffer(kit, heap);
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Storage, .label = "test.placed" },
-        {},
-        Placement{ .heap = heap }
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{
+                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Storage, .label = "test.placed" },
+            {},
+            Placement{ .heap = heap }
+        ),
+        "placed texture"
     );
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> filled{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> returned{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
@@ -453,7 +458,7 @@ TEST_CASE("a new texture uploaded on Copy is read on Graphics after a fence wait
     const Texture uploaded = kit.texture();
     const Buffer staging = storage(kit);
     const Buffer readback = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> uploadedValue{ FenceValue{ fence, 1 } };
     const TextureRegion region{ .extent = { PassKit::kSize, 1, 1 } };
     // A Copy list finds a new texture in General, so its first barrier on it keeps General, the only texture barrier the
@@ -483,7 +488,7 @@ TEST_CASE("a texture is moved on Compute after a fence orders the Graphics reads
     const Texture shared = kit.texture();
     const Buffer graphicsCopy = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
     const Buffer computeCopy = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> read{ FenceValue{ fence, 1 } };
     const TextureRegion region{ .extent = { PassKit::kSize, 1, 1 } };
     const std::array<TextureBarrier, 1> toGeneral{ TextureBarrier{ .texture = shared,
@@ -516,13 +521,17 @@ TEST_CASE("a buffer is filled on Compute over a placed texture Graphics moved, a
 #else
     PassKit kit(QueueType::Graphics, true);
     const Heap heap = makeHeap(kit);
-    const Texture placed = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Storage, .label = "test.placed" },
-        {},
-        Placement{ .heap = heap }
+    const Texture placed = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{
+                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Storage, .label = "test.placed" },
+            {},
+            Placement{ .heap = heap }
+        ),
+        "placed texture"
     );
     const Buffer buffer = placedBuffer(kit, heap);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
     test::transition(kit.list, placed, Layout::Undefined, Layout::General);
     submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -538,8 +547,8 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics after a wait on
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     device.queue(QueueType::Compute).submit({}, {}, first);
@@ -554,9 +563,9 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics after a wait on
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
-    const Fence other = *device.createFence(0, "test.other");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+    const Fence other = test::requireCreated(device.createFence(0, "test.other"), "other fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> chained{ FenceValue{ other, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
@@ -574,8 +583,8 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics after the CPU w
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     device.queue(QueueType::Compute).submit({}, {}, first);
@@ -591,8 +600,8 @@ TEST_CASE("a fence signalled on Copy, then Compute, then Graphics is ordered thr
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> one{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> two{ FenceValue{ fence, 2 } };
     const std::array<FenceValue, 1> three{ FenceValue{ fence, 3 } };
@@ -609,8 +618,8 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics after an earlie
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     device.queue(QueueType::Compute).submit({}, {}, first);
@@ -628,8 +637,8 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics once completedV
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     device.queue(QueueType::Compute).submit({}, {}, first);
@@ -651,8 +660,8 @@ TEST_CASE("a new fence on Graphics carries no signal history of a destroyed fenc
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence old = *device.createFence(0, "test.old");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence old = test::requireCreated(device.createFence(0, "test.old"), "old fence");
     const std::array<FenceValue, 1> signalled{ FenceValue{ old, 1 } };
     device.queue(QueueType::Compute).submit({}, {}, signalled);
     REQUIRE(device.wait({ old, 1 }, UINT64_MAX));
@@ -663,7 +672,7 @@ TEST_CASE("a new fence on Graphics carries no signal history of a destroyed fenc
         device.endFrame();
     }
     // The slot may be reused, but the handle's generation differs, so the new fence's first signal is its first.
-    const Fence fresh = *device.createFence(0, "test.fresh");
+    const Fence fresh = test::requireCreated(device.createFence(0, "test.fresh"), "fresh fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fresh, 1 } };
     device.queue(QueueType::Graphics).submit({}, {}, first);
     CHECK(device.wait({ fresh, 1 }, UINT64_MAX));
@@ -676,9 +685,9 @@ TEST_CASE("a fence signalled on Compute is signalled on Graphics through a Copy 
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
-    const Fence relay = *device.createFence(0, "test.relay");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+    const Fence relay = test::requireCreated(device.createFence(0, "test.relay"), "relay fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> relayed{ FenceValue{ relay, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
@@ -695,9 +704,9 @@ TEST_CASE("a fence signalled on Compute with a sibling is signalled on Graphics 
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
-    const Fence sibling = *device.createFence(0, "test.sibling");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+    const Fence sibling = test::requireCreated(device.createFence(0, "test.sibling"), "sibling fence");
     const std::array<FenceValue, 2> both{ FenceValue{ sibling, 1 }, FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> later{ FenceValue{ sibling, 2 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
@@ -716,8 +725,8 @@ TEST_CASE("a fence signalled last in a retired frame on Graphics is signalled on
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     device.beginFrame();
@@ -740,8 +749,8 @@ TEST_CASE("a wait below the last value of a fence that skipped values is on its 
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> two{ FenceValue{ fence, 2 } };
     const std::array<FenceValue, 1> one{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> three{ FenceValue{ fence, 3 } };
@@ -758,9 +767,9 @@ TEST_CASE("a second Copy wait on a fence's own value keeps the first relay's ord
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice({ .validation = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
-    const Fence relay = *device.createFence(0, "test.relay");
+    Device device = test::requireCreated(createDevice({ .validation = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+    const Fence relay = test::requireCreated(device.createFence(0, "test.relay"), "relay fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> relayed{ FenceValue{ relay, 1 } };
     const std::array<FenceValue, 1> relayedAgain{ FenceValue{ relay, 2 } };

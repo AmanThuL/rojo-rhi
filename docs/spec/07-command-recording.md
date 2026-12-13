@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -249,7 +249,7 @@ Metal 4 and D3D12 render passes carry no render area.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL4::RenderPassDescriptor`, one per list, on whose attachments a pass sets only the values that differ from what they hold; no render area | `BeginRenderPass` arguments; no render area | `VkRenderingInfo` with `renderArea` |
-| Cost | native: a pass shaped like the list's last sets its textures alone, which took about 70 ns off a pass of C1 at K 1 (Apple M3 Max, Release, 2026-10-20) | native | native |
+| Cost | native: a pass shaped like the list's last sets its textures alone, which took about 70 ns off the pass of a list that records one draw with a root block (Apple M3 Max, Release, 2026-10-20) | native | native |
 
 ### `CommandList::beginRenderPass`
 

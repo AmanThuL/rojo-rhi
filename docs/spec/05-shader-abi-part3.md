@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This part defines the vertex-stage input struct and the built-ins that give the draw's vertex,
 instance and draw identifiers one definition on every target. The model, the layout rules and the
@@ -10,9 +10,9 @@ divergence markers are in [part 2](05-shader-abi-part2.md). Every function lives
 `rojoRHI`. Each entry states its requirements as normative prose, because no tier can diagnose a
 shader's use of them (see [part 1](05-shader-abi.md#model)).
 
-The D3D12 lowerings below are verified on WARP and on one GPU: the draw, indirect, mesh and graphics
-ABI conformance cases ran them on both (evidence,
-the hardware run).
+The D3D12 lowerings below are verified on WARP and
+on one GPU: the draw, indirect, mesh and graphics
+ABI conformance cases ran them on both.
 
 ## Built-ins
 
@@ -74,7 +74,7 @@ Requirements: `ids` is the unmodified `VertexIds` parameter of a vertex entry po
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | `[[vertex_id]]` minus `[[base_vertex]]` | `SV_VertexID`, which excludes the base vertex; verified on WARP (evidence) and on one GPU (the hardware run) | the raw `VertexIndex` minus `BaseVertex`, subtracted once |
+| Lowering | `[[vertex_id]]` minus `[[base_vertex]]` | `SV_VertexID`, which excludes the base vertex; verified on WARP and on one GPU | the raw `VertexIndex` minus `BaseVertex`, subtracted once |
 | Cost | cheap: one subtract | native: verified on WARP and on one GPU | cheap: one subtract |
 
 ### `rojoRHI::instanceIndex`

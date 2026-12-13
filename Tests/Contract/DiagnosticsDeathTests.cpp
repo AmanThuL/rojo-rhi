@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -280,7 +281,7 @@ TEST_CASE("VU-rojo-diag-0007 a list ends with a declaration no draw followed", "
 TEST_CASE("VU-rojo-diag-0009 the capture path is empty", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-diag-0009", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)device.beginCapture("");
     });
 }
@@ -288,7 +289,7 @@ TEST_CASE("VU-rojo-diag-0009 the capture path is empty", "[contract][death]")
 TEST_CASE("VU-rojo-diag-0010 endCapture is called with no capture in progress", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-diag-0010", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         device.endCapture();
     });
 }

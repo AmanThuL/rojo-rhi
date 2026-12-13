@@ -8,6 +8,7 @@
 #include "Core/Memory.h"
 #include "Core/Textures.h"
 #include "Core/Upscalers.h"
+#include "DrainOnExit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -72,6 +73,7 @@ namespace {
 TEST_CASE("a buffer that finds its table full is OutOfMemory and leaves no record, placement, tracking or count", "[core]")
 {
     core::DeviceCore core{ DeviceDesc{ .validation = true }, kSmallPool };
+    const test::DrainOnExit drain{ core };
     const Heap kept = core.pool<Heap>().allocate({ .label = "full.kept", .size = 4096 });
     const Heap spare = core.pool<Heap>().allocate({ .label = "full.spare", .size = 4096 });
     REQUIRE(core::addBuffer(core, bufferRecord()).has_value());
@@ -91,12 +93,12 @@ TEST_CASE("a buffer that finds its table full is OutOfMemory and leaves no recor
     CHECK(core.tracker().heapSegmentCount(spare) == std::nullopt);
     CHECK(core.tracker().segmentCount(Buffer{}) == std::nullopt);
 #endif
-    core.beginDestroy();
 }
 
 TEST_CASE("a texture that finds its table full is OutOfMemory and leaves no record, placement, tracking or count", "[core]")
 {
     core::DeviceCore core{ DeviceDesc{ .validation = true }, kSmallPool };
+    const test::DrainOnExit drain{ core };
     const Heap kept = core.pool<Heap>().allocate({ .label = "full.kept", .size = 4096 });
     const Heap spare = core.pool<Heap>().allocate({ .label = "full.spare", .size = 4096 });
     REQUIRE(core::addTexture(core, textureRecord()).has_value());
@@ -116,12 +118,12 @@ TEST_CASE("a texture that finds its table full is OutOfMemory and leaves no reco
     CHECK(core.tracker().heapSegmentCount(spare) == std::nullopt);
     CHECK(core.tracker().aliasMarkCount(Texture{}) == std::nullopt);
 #endif
-    core.beginDestroy();
 }
 
 TEST_CASE("a frame-arena page that finds the buffer table full is OutOfMemory and counts nothing", "[core]")
 {
     core::DeviceCore core{ DeviceDesc{}, kSmallPool };
+    const test::DrainOnExit drain{ core };
     REQUIRE(core::addFrameArenaPage(core, bufferRecord()).has_value());
     REQUIRE(core::addFrameArenaPage(core, bufferRecord()).has_value());
     const CreationCounts before = creationCounts(core);
@@ -131,13 +133,13 @@ TEST_CASE("a frame-arena page that finds the buffer table full is OutOfMemory an
     CHECK(full.error().category == ErrorCategory::OutOfMemory);
     CHECK(core.pool<Buffer>().liveCount() == 2);
     CHECK(creationCounts(core) == before);
-    core.beginDestroy();
 }
 
 TEST_CASE("an upscaler that finds its table full is OutOfMemory and counts nothing", "[core]")
 {
     static constexpr std::array<UpscalerSupport, 1> kOffered = { { { UpscalerKind::FSR, 0.5f, 1.0f } } };
     core::DeviceCore core{ DeviceDesc{}, kSmallPool };
+    const test::DrainOnExit drain{ core };
     core.capabilities().upscalers = kOffered;
     const UpscalerDesc desc{ .kind = UpscalerKind::FSR,
                              .input = { 40, 30 },
@@ -157,5 +159,4 @@ TEST_CASE("an upscaler that finds its table full is OutOfMemory and counts nothi
     CHECK(full.error().message == "the upscaler table of 2 objects is full");
     CHECK(core.pool<Upscaler>().liveCount() == 2);
     CHECK(creationCounts(core) == before);
-    core.beginDestroy();
 }

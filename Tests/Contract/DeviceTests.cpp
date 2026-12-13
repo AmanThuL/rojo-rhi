@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -57,7 +58,7 @@ TEST_CASE("DeviceDesc::pipelineCacheData is set by default and the device record
     for (const bool record : { true, false })
     {
         CAPTURE(record);
-        Device device = *createDevice({ .pipelineCacheData = record });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = record }), "device");
         CHECK(core::coreOf(device).recordsPipelines() == record);
         destroyDevice(device);
     }
@@ -287,11 +288,12 @@ TEST_CASE("destroy accepts a live handle of every resource type", "[contract]")
 TEST_CASE("destroy accepts a view index createView returned and a sampler index on a live device", "[contract]")
 {
     Device device = makeDevice();
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
-    device.destroy(*device.createView(texture, {}));
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
+    device.destroy(test::requireCreated(device.createView(texture, {}), "view"));
     device.destroy(texture);
     CHECK(core::coreOf(device).views().assignedCount() == 0);
-    device.destroy(*device.createSampler({}));
+    device.destroy(test::requireCreated(device.createSampler({}), "sampler"));
     CHECK(core::coreOf(device).samplers().assignedCount() == 0);
     destroyDevice(device);
 }

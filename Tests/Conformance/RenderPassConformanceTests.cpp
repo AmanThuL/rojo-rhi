@@ -8,6 +8,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -47,7 +48,7 @@ namespace {
             bytes.push_back(test::pattern(row * extent.height, seed + index));
             data.push_back(TextureData{ bytes.back(), row, 0 });
         }
-        texture = *device.createTexture(desc, data, placement);
+        texture = test::requireCreated(device.createTexture(desc, data, placement), "texture");
         return bytes;
     }
 
@@ -129,7 +130,8 @@ TEST_CASE("a pass with Clear and Store writes the clear color to each color form
     list.endRenderPass();
     test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(format.texel, 16 * 8));
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == repeated(format.texel, 16 * 8));
 }
 
 TEST_CASE("two passes on one unsigned-integer target that differ only in clearUint each write their own clear", "[conformance]")
@@ -137,7 +139,7 @@ TEST_CASE("two passes on one unsigned-integer target that differ only in clearUi
     test::requireGpu();
     test::GpuKit kit;
     const TextureDesc desc{ .format = Format::R32Uint, .extent = { 16, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" };
-    const Texture texture = *kit.device.createTexture(desc);
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc), "texture");
     constexpr uint32_t kPitch = 256;
     const Buffer first = kit.buffer(uint64_t{ kPitch } * desc.extent.height, Memory::Readback);
     // The float clears are equal, so only the member an unsigned format takes tells the passes apart.
@@ -162,7 +164,8 @@ TEST_CASE("two passes on one unsigned-integer target that differ only in clearUi
         firstRows.insert(firstRows.end(), padded.begin() + row * kPitch, padded.begin() + row * kPitch + desc.extent.width * 4);
     }
     CHECK(firstRows == repeated(bytesOf(std::array<uint32_t, 1>{ 7 }), 16 * 8));
-    CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(bytesOf(std::array<uint32_t, 1>{ 16'777'216 }), 16 * 8));
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == repeated(bytesOf(std::array<uint32_t, 1>{ 16'777'216 }), 16 * 8));
 }
 
 TEST_CASE("a pass with Load and Store keeps the attachment's contents", "[conformance]")
@@ -181,7 +184,8 @@ TEST_CASE("a pass with Load and Store keeps the attachment's contents", "[confor
     list.endRenderPass();
     test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(readSubresource(kit, texture, desc, 0, 0) == initial[0]);
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == initial[0]);
 }
 
 TEST_CASE("a pass clears only the mip and layer it names, and a cube face as a layer", "[conformance]")
@@ -205,8 +209,10 @@ TEST_CASE("a pass clears only the mip and layer it names, and a cube face as a l
         {
             // One alignment into its heap, so the texture does not start at the heap's start.
             const PlacementRequirements requirements = kit.device.placementRequirements(desc);
-            placement = Placement{ *kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" }),
-                                   requirements.alignment };
+            placement = Placement{
+                test::requireCreated(kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" }), "heap"),
+                requirements.alignment
+            };
         }
         Texture texture;
         const std::vector<std::vector<std::byte>> initial = fillTexture(kit.device, desc, 4, 30, texture, placement);
@@ -236,7 +242,8 @@ TEST_CASE("a pass clears only the mip and layer it names, and a cube face as a l
                 const Extent3D extent = mipExtent(desc, mip);
                 const std::vector<std::byte> expected =
                     mip == 1 && layer == 2 ? repeated(texel, uint64_t{ extent.width } * extent.height) : initial[layer * desc.mips + mip];
-                CHECK(readSubresource(kit, texture, desc, mip, layer) == expected);
+                const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, mip, layer);
+                CHECK(textureBytes == expected);
             }
         }
     }
@@ -268,7 +275,8 @@ TEST_CASE("a pass clears only the mip and layer it names, and a cube face as a l
         for (uint32_t face = 0; face < 6; ++face)
         {
             CAPTURE(face);
-            CHECK(readSubresource(kit, texture, desc, 0, face) == (face == 4 ? repeated(texel, 8 * 8) : initial[face]));
+            const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, face);
+            CHECK(textureBytes == (face == 4 ? repeated(texel, 8 * 8) : initial[face]));
         }
     }
 }
@@ -303,7 +311,8 @@ TEST_CASE("a pass clears every color attachment it names, with its own clear col
     for (uint32_t i = 0; i < 8; ++i)
     {
         CAPTURE(i);
-        CHECK(readSubresource(kit, textures[i], desc, 0, 0) == repeated(bytesOf(texels[i]), 8 * 8));
+        const std::vector<std::byte> texturesBytes = readSubresource(kit, textures[i], desc, 0, 0);
+        CHECK(texturesBytes == repeated(bytesOf(texels[i]), 8 * 8));
     }
 }
 
@@ -321,7 +330,7 @@ TEST_CASE("a pass with Clear and a resolve target writes the clear color to the 
     TextureDesc multisampleDesc = desc;
     multisampleDesc.samples = 4;
     multisampleDesc.label = "test.multisample";
-    const Texture multisample = *kit.device.createTexture(multisampleDesc);
+    const Texture multisample = test::requireCreated(kit.device.createTexture(multisampleDesc), "multisample texture");
     CommandList list = kit.list(QueueType::Graphics, "test.pass");
     test::transition(list, multisample, Layout::Undefined, Layout::ColorAttachment);
     test::transition(list, resolve, Layout::ShaderRead, Layout::ColorAttachment);
@@ -330,7 +339,8 @@ TEST_CASE("a pass with Clear and a resolve target writes the clear color to the 
     list.endRenderPass();
     test::transition(list, resolve, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(readSubresource(kit, resolve, desc, 0, 0) == repeated(bytesOf(kUnormTexel), 16 * 16));
+    const std::vector<std::byte> resolveBytes = readSubresource(kit, resolve, desc, 0, 0);
+    CHECK(resolveBytes == repeated(bytesOf(kUnormTexel), 16 * 16));
 }
 
 TEST_CASE("a pass clears a D32Float depth attachment to its clear depth", "[conformance]")
@@ -348,7 +358,8 @@ TEST_CASE("a pass clears a D32Float depth attachment to its clear depth", "[conf
     list.endRenderPass();
     test::transition(list, texture, Layout::DepthStencilWrite, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(bytesOf(std::array<float, 1>{ 0.375f }), 16 * 8));
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == repeated(bytesOf(std::array<float, 1>{ 0.375f }), 16 * 8));
 }
 
 TEST_CASE("a pass with a D32FloatS8 attachment clears depth and stencil under the validation layer", "[conformance]")
@@ -358,13 +369,18 @@ TEST_CASE("a pass with a D32FloatS8 attachment clears depth and stencil under th
     const TextureDesc desc{
         .type = TextureType::Tex2D, .format = Format::D32FloatS8, .extent = { 16, 16, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth"
     };
-    const Texture texture = *kit.device.createTexture(desc);
-    const std::array colorTargets{ ColorAttachment{
-        .texture = *kit.device.createTexture(
-            TextureDesc{
-                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.color" }
-        ),
-        .load = LoadOp::Clear } };
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc), "depth texture");
+    const std::array colorTargets{ ColorAttachment{ .texture = test::requireCreated(
+                                                        kit.device.createTexture(
+                                                            TextureDesc{ .type = TextureType::Tex2D,
+                                                                         .format = Format::RGBA8Unorm,
+                                                                         .extent = { 16, 16, 1 },
+                                                                         .usage = TextureUsage::RenderTarget,
+                                                                         .label = "test.color" }
+                                                        ),
+                                                        "color texture"
+                                                    ),
+                                                    .load = LoadOp::Clear } };
     CommandList list = kit.list(QueueType::Graphics, "test.pass");
     test::transition(list, texture, Layout::Undefined, Layout::DepthStencilWrite);
     test::transition(list, colorTargets[0].texture, Layout::Undefined, Layout::ColorAttachment);
@@ -413,5 +429,6 @@ TEST_CASE("back-to-back passes on one target with a barrier between them keep th
     list.endRenderPass();
     test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(bytesOf(kUnormTexel), 16 * 16));
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == repeated(bytesOf(kUnormTexel), 16 * 16));
 }

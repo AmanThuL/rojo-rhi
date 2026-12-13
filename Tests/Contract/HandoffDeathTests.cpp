@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -42,7 +43,7 @@ TEST_CASE("VU-rojo-sync-0025 a depth texture handed from Graphics to Compute in 
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
         PassKit kit(QueueType::Graphics, true);
         const Texture texture = kit.texture(Format::D32Float, TextureUsage::DepthStencil | TextureUsage::Sampled);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::DepthStencilRead);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -59,7 +60,7 @@ TEST_CASE("VU-rojo-sync-0025 a texture handed from Graphics to Copy in ShaderRea
         PassKit kit(QueueType::Graphics, true);
         const Texture texture = kit.texture();
         const Buffer readback = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderRead);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -75,7 +76,7 @@ TEST_CASE("VU-rojo-sync-0025 Copy's first barrier on a texture handed from Graph
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
         PassKit kit(QueueType::Graphics, true);
         const Texture texture = kit.texture();
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::CopyDst);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -93,7 +94,7 @@ TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a texture handed over in
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
         PassKit kit(QueueType::Graphics, true);
         const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderRead);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);
@@ -106,9 +107,10 @@ TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a texture handed over in
 TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a swapchain image handed over in General starts from ShaderRead", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-        Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
-        const Fence fence = *device.createFence(0, "test.fence");
+        Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+        Swapchain swapchain =
+            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };
         device.beginFrame();
         const Texture image = swapchain.acquire();
@@ -128,13 +130,16 @@ TEST_CASE("VU-rojo-sync-0025 Copy's first barrier on a texture created with data
         PassKit kit(QueueType::Graphics, true);
         const std::vector<std::byte> texels(static_cast<size_t>(PassKit::kSize) * PassKit::kSize * 4);
         const std::array<TextureData, 1> initial{ TextureData{ .bytes = texels, .bytesPerRow = PassKit::kSize * 4 } };
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{
-                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
-            initial
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{
+                    .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
+                initial
+            ),
+            "texture"
         );
         const Buffer staging = kit.buffer(BufferUsage::None, 64 * 1024);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> sampled{ FenceValue{ fence, 1 } };
         // Initial data leaves the texture in ShaderRead, and the Graphics queue samples it there with no barrier.
         dispatchWith(kit, kit.list, texture, Access::ShaderRead);
@@ -154,7 +159,7 @@ TEST_CASE("VU-rojo-queue-0005 a texture moved on Graphics after the value Comput
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0005", [] {
         PassKit kit(QueueType::Graphics, true);
         const Texture texture = kit.texture();
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::ShaderRead);
         submitTo(kit.device, kit.list, QueueType::Graphics, {}, moved);

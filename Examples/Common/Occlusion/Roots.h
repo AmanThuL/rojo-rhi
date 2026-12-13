@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Roots.h
-/// @brief Declares the root structs the shaders of this example read through rojoRHI::root<T>().
+/// @brief Declares the root structs the occlusion-culling shaders read through rojoRHI::root<T>().
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
@@ -79,5 +79,3 @@ struct alignas(16) MeshletRoot
 };
 static_assert(sizeof(MeshletRoot) == 192);
 
-// The build checks these roots against the shaders' layout on every target (ShaderLayout.h is generated).
-#include "ShaderLayout.h"

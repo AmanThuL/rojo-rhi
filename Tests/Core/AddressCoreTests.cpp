@@ -78,6 +78,7 @@ TEST_CASE("an arena page's record holds the frame of the list that claimed it in
     const uint64_t claimed = 0;
 #endif
     CHECK(device.pool<Buffer>().lookup(page).record->arenaFrame == claimed);
-    CHECK(device.pool<Buffer>().lookup(kit.buffer(BufferUsage::None)).record->arenaFrame == 0);
+    const Buffer unused = kit.buffer(BufferUsage::None);
+    CHECK(device.pool<Buffer>().lookup(unused).record->arenaFrame == 0);
     kit.finish();
 }

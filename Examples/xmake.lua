@@ -1,7 +1,9 @@
--- The examples: one executable per directory, each with its own main.cpp and Slang shaders, sharing
--- the window, overlay, frame loop, camera and math in Common/, and the procedural scene in
--- Common/Scene/. They build on the metal4, d3d12 and vulkan backends, the last on Windows only, with
--- `xmake f --rojorhi_examples=y`, and need GLFW, which xmake fetches.
+-- The examples: one executable per directory, each with its own main.cpp and any Slang shaders of
+-- its own, sharing the window, overlay, frame loop, camera and math in Common/, the procedural scene
+-- in Common/Scene/ and the two-phase occlusion culling in Common/Occlusion/, whose shaders each
+-- example opting in below compiles into itself. They build on the metal4, d3d12 and vulkan
+-- backends, the last on Windows only, with `xmake f --rojorhi_examples=y`, and need GLFW, which
+-- xmake fetches.
 option("rojorhi_examples")
     set_default(false)
     set_showmenu(true)
@@ -36,7 +38,7 @@ target_end()
 target("RojoRHIExampleCommon")
     set_kind("static")
     set_default(false)
-    add_files("Common/*.cpp", "Common/Scene/*.cpp")
+    add_files("Common/*.cpp", "Common/Scene/*.cpp", "Common/Occlusion/*.cpp")
     add_includedirs(".", {public = true})
     add_deps("RojoRHI", "RojoRHIImGui", "RojoRHIExampleImGuiGlfw")
     add_packages("glfw", {public = true})
@@ -45,7 +47,7 @@ target("RojoRHIExampleCommon")
     end
 target_end()
 
--- Writes the layout probe of an example, generated from its own shaders: every rojoRHI::root<T>() type, copied
+-- Writes the layout probe of an example, generated from its own and its shared shaders: every rojoRHI::root<T>() type, copied
 -- with its struct text, so a root cannot drift from a hand-kept copy. The probe is not a shader source of the
 -- example. The add_orders below runs its before_build ahead of rojorhi.shader_layout's, which reads the probe;
 -- add_rules order alone does not decide it. Each build of an example runs only its own probe.
@@ -56,6 +58,10 @@ rule("rojorhi.example_layout_probe")
         local tool = path.join(path.directory(os.scriptdir()), "Tools", "example_layout_probe.py")
         assert(os.isfile(tool), format("rojorhi.example_layout_probe: %s is missing", tool))
         local sources = os.files(path.join(os.scriptdir(), target:name(), "*.slang"))
+        -- The shared shaders of an opted-in example (see shared_dirs below) are read for their roots too.
+        for _, shared in ipairs(table.wrap(target:values("example.shared_dirs"))) do
+            table.join2(sources, os.files(path.join(os.scriptdir(), "Common", shared, "*.slang")))
+        end
         table.sort(sources)
         local probe = path.join(config.builddir(), "rojorhi", target:name(), "LayoutProbe.slang")
         -- As in rojorhi.slang: python3, else a Python 3 named python, as python.org installs it on Windows.
@@ -76,6 +82,14 @@ rule("rojorhi.example_layout_probe")
 
 add_orders("rojorhi.example_layout_probe", "rojorhi.shader_layout")
 
+-- Shared Slang under Common/: an example listed here compiles that directory's entry files into its own
+-- libraries and Shaders.h, and its layout probe reads their roots. The directory's C++ is built once, in
+-- RojoRHIExampleCommon: it takes the loaded libraries from the example and includes no generated header.
+local shared_dirs = {
+    ["10_OcclusionCulling"] = {"Occlusion"},
+    ["12_ComposedFrame"] = {"Occlusion"},
+}
+
 for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
     local name = path.filename(dir)
     target(name)
@@ -84,7 +98,14 @@ for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
         add_files(path.join(name, "*.cpp"))
         add_deps("RojoRHIExampleCommon")
         add_rules("rojorhi.slang")
-        add_files(path.join(name, "*.slang"))
+        -- An example whose shaders all live in shared code has no .slang of its own, and add_files warns on no match.
+        if #os.files(path.join(examples_dir, name, "*.slang")) > 0 then
+            add_files(path.join(name, "*.slang"))
+        end
+        for _, shared in ipairs(shared_dirs[name] or {}) do
+            add_files(path.join("Common", shared, "*.slang"))
+        end
+        set_values("example.shared_dirs", table.unpack(shared_dirs[name] or {}))
         set_values("slang.moduledir", path.join(component_dir, "Shaders/RojoRHI"))
         set_values("slang.slangc", path.join(thirdparty_dir, is_host("windows") and "slang/bin/slangc.exe" or "slang/bin/slangc"))
         set_values("slang.embed", "Shaders.h")

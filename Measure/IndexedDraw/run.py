@@ -3,7 +3,8 @@
 
 Runs RojoRHI and native code in separate processes, interleaved (RojoRHI,
 native, RojoRHI, native, ...), writes every raw frame sample and per-process
-median to one JSON file, and prints per-draw and per-list summaries.
+median to one JSON file, and prints per-draw and per-list summaries. With --summarize FILE it
+recomputes a results file's figures from its raw samples instead, and times nothing.
 """
 
 from __future__ import annotations
@@ -134,8 +135,10 @@ def bootstrap_median_interval(
     population = [float(d) for d in deltas]
     n = len(population)
     rng = random.Random(seed)
+    # Each index is int(random() * n): Python keeps random()'s sequence for a seed across
+    # versions, which rng.choices does not promise, so a stored interval stays recomputable.
     boot_medians = sorted(
-        float(statistics.median(rng.choices(population, k=n)))
+        float(statistics.median([population[int(rng.random() * n)] for _ in range(n)]))
         for _ in range(resamples)
     )
     low_index = int(0.025 * resamples)
@@ -314,6 +317,19 @@ def find_executable(repo_root: Path) -> Path | None:
     return None
 
 
+def recorded_executable_path(executable: Path, repo_root: Path) -> str:
+    """Return the executable's path as recorded in results: private to no machine.
+
+    Inside the repository it is relative to the root, with forward slashes; outside, only the
+    file name is kept, so the results name no volume, home directory or user.
+    """
+    resolved = executable.resolve()
+    try:
+        return resolved.relative_to(repo_root.resolve()).as_posix()
+    except ValueError:
+        return resolved.name
+
+
 def run_check(executable: Path, k: int) -> bool:
     """Run the executable's --check mode for both arms; return True when both exit 0."""
     for arm in ("rojorhi", "native"):
@@ -385,6 +401,148 @@ def run_arm_process(
         temp_path.unlink(missing_ok=True)
 
 
+def _field(container: Any, key: str, where: str) -> Any:
+    """Return container[key], refusing a container that is not an object or lacks the key."""
+    if not isinstance(container, dict):
+        raise ValueError(f"{where} is not an object")
+    if key not in container:
+        raise ValueError(f"{where} has no {key!r}")
+    return container[key]
+
+
+# The largest integer a double holds exactly: a count or seed above it is not one a run writes.
+_MAX_EXACT_INT = 2**53
+
+
+def _exact_int(value: Any, where: str, minimum: int) -> int:
+    """Return value when it is a JSON integer (not a boolean) from minimum to 2**53."""
+    if type(value) is not int or not minimum <= value <= _MAX_EXACT_INT:
+        raise ValueError(f"{where} is not an integer from {minimum} to 2**53: {value!r}")
+    return value
+
+
+def _finite_number(value: Any, where: str) -> float:
+    """Return value as a float when it is a finite JSON number (not a boolean)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where} is not a number: {value!r}")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{where} is out of a double's range") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{where} is not finite: {value!r}")
+    return number
+
+
+def _non_empty_list(value: Any, where: str) -> list[Any]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{where} is not a non-empty list")
+    return value
+
+
+def _same(stored: Any, recomputed: Any) -> bool:
+    """Compare a stored JSON value with its recomputation; a boolean equals only a boolean."""
+    if isinstance(stored, bool) or isinstance(recomputed, bool):
+        return type(stored) is type(recomputed) and stored == recomputed
+    return stored == recomputed
+
+
+def summarize_document(document: Any) -> tuple[list[Summary], list[str]]:
+    """Recompute every K's summary from a results document's raw frame samples.
+
+    Uses the functions a run uses. Returns the recomputed summaries and one line for each stored
+    figure that is not equal to its recomputation, naming K, the statistic, the stored value and
+    the recomputed one (or "absent" for a stored summary group or field a run does not write): a
+    process median recomputed from its samples, and each summary statistic recomputed from those
+    medians (the interval with the document's bootstrap resamples and seed). Raises ValueError for
+    a document that is not a results file.
+    """
+    config = _field(document, "config", "the document")
+    resamples = _exact_int(_field(config, "bootstrapResamples", "config"), "bootstrapResamples", 40)
+    seed = _exact_int(_field(config, "bootstrapSeed", "config"), "bootstrapSeed", 0)
+    summaries: list[Summary] = []
+    mismatches: list[str] = []
+    for result in _non_empty_list(_field(document, "results", "the document"), "results"):
+        k = _exact_int(_field(result, "k", "a result"), "a result's k", 1)
+        processes = _non_empty_list(_field(result, "processes", f"K = {k}"), f"K = {k} processes")
+        stored = _field(result, "summary", f"K = {k}")
+        if not isinstance(stored, dict):
+            raise ValueError(f"K = {k} summary is not an object")
+        medians: dict[str, list[float]] = {"rojorhi": [], "native": []}
+        for process in processes:
+            index = _exact_int(_field(process, "index", f"K = {k} process"), "a process index", 0)
+            for arm, arm_medians in medians.items():
+                where = f"K = {k}, process {index} {arm}"
+                record = _field(process, arm, where)
+                samples = _non_empty_list(_field(record, "cpuNs", where), f"{where} cpuNs")
+                recomputed = median([_finite_number(x, f"{where} cpuNs") for x in samples])
+                held = _field(record, "medianNs", where)
+                _finite_number(held, f"{where} medianNs")
+                if not _same(held, recomputed):
+                    mismatches.append(
+                        f"{where} medianNs: stored {held!r}, recomputed {recomputed!r}"
+                    )
+                arm_medians.append(recomputed)
+        summary = summarize_k(
+            k=k,
+            rojorhi_medians=medians["rojorhi"],
+            native_medians=medians["native"],
+            resamples=resamples,
+            seed=seed,
+        )
+        summaries.append(summary)
+        expected = json.loads(json.dumps(summary.to_dict()))
+        for group, value in expected.items():
+            fields = value if isinstance(value, dict) else {"": value}
+            stored_group = stored.get(group)
+            for name, recomputed in fields.items():
+                statistic = f"{group}.{name}" if name else group
+                if isinstance(value, dict):
+                    held = stored_group.get(name) if isinstance(stored_group, dict) else None
+                else:
+                    held = stored_group
+                if not _same(held, recomputed):
+                    mismatches.append(
+                        f"K = {k}, {statistic}: stored {held!r}, recomputed {recomputed!r}"
+                    )
+        # A stored group or field that a run does not write has no recomputation: name it too.
+        for group, held_group in stored.items():
+            if group not in expected:
+                mismatches.append(f"K = {k}, {group}: stored {held_group!r}, recomputed absent")
+            elif isinstance(expected[group], dict) and isinstance(held_group, dict):
+                for name, held in held_group.items():
+                    if name not in expected[group]:
+                        mismatches.append(
+                            f"K = {k}, {group}.{name}: stored {held!r}, recomputed absent"
+                        )
+    return summaries, mismatches
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def run_summarize(path: Path) -> int:
+    """Print the figures a results file's raw samples give; fail if any stored figure differs."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        document = json.loads(text, parse_constant=_refuse_constant)
+        summaries, mismatches = summarize_document(document)
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot read {path} as a results file: {exc!r}", file=sys.stderr)
+        return 1
+    for summary in summaries:
+        print(format_summary(summary))
+    for line in mismatches:
+        print(line, file=sys.stderr)
+    if mismatches:
+        count = len(mismatches)
+        print(f"{path}: {count} stored figure(s) not equal to recomputed", file=sys.stderr)
+        return 1
+    print(f"{path}: every stored figure equals its recomputation")
+    return 0
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -431,6 +589,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Verify both arms' readback before timing and stop on any mismatch",
     )
     parser.add_argument(
+        "--summarize",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Recompute a results file's figures from its raw samples; times nothing",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=DEFAULT_OUT,
@@ -442,6 +607,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parents[2]
+
+    if args.summarize is not None:
+        return run_summarize(args.summarize)
 
     if args.processes < MIN_PROCESSES:
         print(
@@ -559,7 +727,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "workload": "indexed-draw-root-block",
         "driverTree": detect_tree(repo_root),
         "executable": {
-            "path": str(executable),
+            "path": recorded_executable_path(executable, repo_root),
             "sha256": file_sha256(executable),
             "build": build,
         },

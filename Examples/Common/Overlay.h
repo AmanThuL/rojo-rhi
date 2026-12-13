@@ -20,6 +20,16 @@ namespace example {
         Overlay(const Overlay&) = delete;
         Overlay& operator=(const Overlay&) = delete;
 
+        // One line of the example's own table, drawn under the counters.
+        struct Row
+        {
+            std::string name;
+            uint64_t value = 0;
+        };
+
+        // Sets the table the next `newFrame` draws under `title`; an empty `rows` draws none.
+        void setRows(std::string title, std::vector<Row> rows);
+
         // Call before destroyDevice, outside a frame.
         void shutdown();
 
@@ -52,5 +62,7 @@ namespace example {
         rojoRHI::Counters m_previousCounters;
         rojoRHI::Counters m_deltaCounters;
         bool m_hasCounters = false;
+        std::string m_rowsTitle;
+        std::vector<Row> m_rows;
     };
 } // namespace example

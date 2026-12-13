@@ -2,6 +2,7 @@
 
 #include "Base/Assert.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -33,7 +34,7 @@ TEST_CASE("VU-rojo-cmd-0002 reaches stderr while a callback keeps every message"
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0002", [] {
         rojoRHI::setMessageCallback(keepEveryMessage, nullptr);
-        rojoRHI::Device device = *rojoRHI::createDevice({ .pipelineCacheData = false });
+        rojoRHI::Device device = rojoRHI::test::requireCreated(rojoRHI::createDevice({ .pipelineCacheData = false }), "device");
         device.beginFrame();
         rojoRHI::CommandList list = device.acquireCommandList(rojoRHI::QueueType::Graphics, "test.list");
         list.end();

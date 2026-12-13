@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 namespace rojoRHI::test {
@@ -116,10 +117,18 @@ namespace rojoRHI::test {
         device.endFrame();
         device.beginFrame();
         m_lists.clear();
+        m_unsubmitted = 0;
     }
 
     GpuKit::~GpuKit()
     {
+        if (std::uncaught_exceptions() > m_exceptionsAtCreation && m_unsubmitted != 0)
+        {
+            // A failed check or a SKIP is unwinding the case with a list the kit cannot know was submitted: a case may submit its
+            // lists straight to a queue. Ending the frame could trip VU-rojo-device-0005 and abort the process, so this case leaks its
+            // device instead. A case that passes tears down as always.
+            return;
+        }
         device.endFrame();
         destroyDevice(device);
     }
@@ -128,6 +137,7 @@ namespace rojoRHI::test {
     {
         const CommandList list = device.acquireCommandList(type, label);
         m_lists.push_back(Acquired{ list, type });
+        ++m_unsubmitted;
         return list;
     }
 
@@ -151,6 +161,7 @@ namespace rojoRHI::test {
             }
             const std::array<FenceValue, 1> signal{ FenceValue{ m_fence, ++m_value } };
             device.queue(type).submit(lists.subspan(first, last - first), waits, signal);
+            m_unsubmitted -= last - first;
             previous = signal;
             waits = previous;
             joined = type == QueueType::Graphics;

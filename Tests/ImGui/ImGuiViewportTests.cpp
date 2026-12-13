@@ -7,6 +7,7 @@
 
 #include "ImGuiRender.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -172,47 +173,73 @@ namespace {
         g_windows.assign(1, FakeWindow{ .pos = ImVec2(0.0f, 0.0f), .size = ImVec2(float(kEdge), float(kEdge)) });
         g_surfaces = {};
         g_framebufferScale = ImVec2(1.0f, 1.0f);
-        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
-        context = ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(float(kEdge), float(kEdge));
-        io.DeltaTime = 1.0f / 60.0f;
-        io.IniFilename = nullptr;
-        io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
-        io.ConfigViewportsNoAutoMerge = true;
-        io.BackendPlatformName = "rojorhi.test";
-        io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports;
+        device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
+        try
+        {
+            target = test::requireCreated(
+                device.createTexture(
+                    TextureDesc{ .format = Format::RGBA8Unorm,
+                                 .extent = { kEdge, kEdge, 1 },
+                                 .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
+                                 .label = "imgui.target" }
+                ),
+                "imgui target"
+            );
+            context = ImGui::CreateContext();
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(float(kEdge), float(kEdge));
+            io.DeltaTime = 1.0f / 60.0f;
+            io.IniFilename = nullptr;
+            io.ConfigFlags |= ImGuiConfigFlags_ViewportsEnable;
+            io.ConfigViewportsNoAutoMerge = true;
+            io.BackendPlatformName = "rojorhi.test";
+            io.BackendFlags |= ImGuiBackendFlags_PlatformHasViewports;
 
-        ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
-        ImGuiPlatformMonitor monitor;
-        monitor.MainSize = monitor.WorkSize = ImVec2(4096.0f, 4096.0f);
-        platformIo.Monitors.push_back(monitor);
-        platformIo.Platform_CreateWindow = platformCreateWindow;
-        platformIo.Platform_DestroyWindow = platformDestroyWindow;
-        platformIo.Platform_ShowWindow = platformShowWindow;
-        platformIo.Platform_SetWindowPos = platformSetWindowPos;
-        platformIo.Platform_GetWindowPos = platformGetWindowPos;
-        platformIo.Platform_SetWindowSize = platformSetWindowSize;
-        platformIo.Platform_GetWindowSize = platformGetWindowSize;
-        platformIo.Platform_GetWindowFramebufferScale = platformGetWindowFramebufferScale;
-        platformIo.Platform_GetWindowFocus = platformGetWindowFocus;
-        platformIo.Platform_GetWindowMinimized = platformGetWindowMinimized;
-        platformIo.Platform_SetWindowTitle = platformSetWindowTitle;
-        ImGuiViewport* main = ImGui::GetMainViewport();
-        main->PlatformHandle = handleOf(0);
-        main->PlatformHandleRaw = main->PlatformHandle;
+            ImGuiPlatformIO& platformIo = ImGui::GetPlatformIO();
+            ImGuiPlatformMonitor monitor;
+            monitor.MainSize = monitor.WorkSize = ImVec2(4096.0f, 4096.0f);
+            platformIo.Monitors.push_back(monitor);
+            platformIo.Platform_CreateWindow = platformCreateWindow;
+            platformIo.Platform_DestroyWindow = platformDestroyWindow;
+            platformIo.Platform_ShowWindow = platformShowWindow;
+            platformIo.Platform_SetWindowPos = platformSetWindowPos;
+            platformIo.Platform_GetWindowPos = platformGetWindowPos;
+            platformIo.Platform_SetWindowSize = platformSetWindowSize;
+            platformIo.Platform_GetWindowSize = platformGetWindowSize;
+            platformIo.Platform_GetWindowFramebufferScale = platformGetWindowFramebufferScale;
+            platformIo.Platform_GetWindowFocus = platformGetWindowFocus;
+            platformIo.Platform_GetWindowMinimized = platformGetWindowMinimized;
+            platformIo.Platform_SetWindowTitle = platformSetWindowTitle;
+            ImGuiViewport* main = ImGui::GetMainViewport();
+            main->PlatformHandle = handleOf(0);
+            main->PlatformHandleRaw = main->PlatformHandle;
 
-        target = *device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm,
-                         .extent = { kEdge, kEdge, 1 },
-                         .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
-                         .label = "imgui.target" }
-        );
-        // The host pass is RGBA8Unorm, so the platform windows use the adapter's second pipeline.
-        const Result<void> initialized = imgui::init(
-            imgui::InitDesc{ .device = device, .colorFormat = Format::RGBA8Unorm, .surfaces = { .create = createSurface, .destroy = destroySurface } }
-        );
-        REQUIRE(initialized);
+            // The host pass is RGBA8Unorm, so the platform windows use the adapter's second pipeline.
+            const Result<void> initialized = imgui::init(
+                imgui::InitDesc{ .device = device, .colorFormat = Format::RGBA8Unorm, .surfaces = { .create = createSurface, .destroy = destroySurface } }
+            );
+            REQUIRE(initialized);
+        }
+        catch (...)
+        {
+            if (context != nullptr)
+            {
+                ImGuiIO& io = ImGui::GetIO();
+                io.BackendPlatformName = nullptr;
+                io.BackendFlags &= ~ImGuiBackendFlags_PlatformHasViewports;
+                ImGui::GetPlatformIO().ClearPlatformHandlers();
+            }
+            if (target.bits != 0)
+            {
+                device.destroy(target);
+            }
+            if (context != nullptr)
+            {
+                ImGui::DestroyContext(context);
+            }
+            destroyDevice(device);
+            throw;
+        }
     }
 
     Host::~Host()

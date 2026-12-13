@@ -6,12 +6,13 @@
 
 #include "Common/Math.h"
 #include "Common/Scene/Scene.h"
-#include "VertexPath.h"
+#include "Common/Occlusion/VertexPath.h"
 
 #include <rojoRHI/RHI.h>
 
 #include <cstdint>
 
+namespace occlusion {
 class MeshletPath
 {
   public:
@@ -33,7 +34,12 @@ class MeshletPath
     };
 
     MeshletPath(
-        rojoRHI::Device device, rojoRHI::ShaderLibrary geometry, rojoRHI::ShaderLibrary shading, const SceneResources& scene, const scene::MeshSet& meshSet
+        rojoRHI::Device device,
+        rojoRHI::ShaderLibrary geometry,
+        rojoRHI::ShaderLibrary shading,
+        const SceneResources& scene,
+        const scene::MeshSet& meshSet,
+        rojoRHI::Format colorFormat = rojoRHI::Format::BGRA8Unorm
     );
 
     rojoRHI::Buffer meshMeshlets() const
@@ -70,3 +76,4 @@ class MeshletPath
     rojoRHI::Buffer m_meshletTriangles;
     uint32_t m_maxTaskGroups = 0;
 };
+} // namespace occlusion

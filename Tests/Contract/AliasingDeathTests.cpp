@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,13 +21,13 @@ namespace {
 
     Heap makeHeap(PassKit& kit)
     {
-        return *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        return test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     }
 
     Buffer placedBuffer(PassKit& kit, Heap heap, uint64_t offset)
     {
         const BufferDesc desc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" };
-        return *kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset });
+        return test::requireCreated(kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset }), "buffer");
     }
 
     Texture placedTexture(PassKit& kit, Heap heap, uint64_t offset)
@@ -34,7 +35,7 @@ namespace {
         const TextureDesc desc{
             .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.placed.texture"
         };
-        return *kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset });
+        return test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset }), "texture");
     }
 
     void global(CommandList list, Stage srcStage, Access srcAccess, Stage dstStage, Access dstAccess)
@@ -174,7 +175,7 @@ namespace {
     Texture placedTarget(PassKit& kit, Heap heap, uint64_t offset, uint32_t size)
     {
         const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { size, size, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.placed.target" };
-        return *kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset });
+        return test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset }), "texture");
     }
 
     void discardAndClear(CommandList list, Texture texture, Stage srcStage, uint32_t size)
@@ -270,7 +271,7 @@ TEST_CASE("VU-rojo-sync-0017 a placed texture's use of one mip does not exempt a
                                 .mips = 2,
                                 .usage = TextureUsage::RenderTarget,
                                 .label = "test.placed.mips" };
-        const Texture texture = *kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = 0 });
+        const Texture texture = test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = 0 }), "texture");
         const Buffer buffer = placedBuffer(kit, heap, 0);
         discardMips(kit.list, texture, {}, Stage::None);
         renderMip(kit.list, texture, 0, LoadOp::Clear);
@@ -299,8 +300,8 @@ TEST_CASE("VU-rojo-cmd-0072 a placed texture is cleared on Graphics, with no dis
         const TextureDesc desc{
             .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Storage, .label = "test.placed.texture"
         };
-        const Texture texture = *kit.device.createTexture(desc, {}, Placement{ .heap = heap });
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Texture texture = test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap }), "texture");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
         const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
         kit.list.fillBuffer(earlier, 0, kBytes, 0);
@@ -325,7 +326,7 @@ TEST_CASE("VU-rojo-cmd-0007 a placed render target is drawn to on Graphics, with
         const Heap heap = makeHeap(kit);
         const Texture texture = placedTexture(kit, heap, 0);
         const Buffer buffer = placedBuffer(kit, heap, 0);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> rendered{ FenceValue{ fence, 1 } };
         const std::array<FenceValue, 1> filled{ FenceValue{ fence, 2 } };
         test::transition(kit.list, texture, Layout::Undefined, Layout::ColorAttachment);

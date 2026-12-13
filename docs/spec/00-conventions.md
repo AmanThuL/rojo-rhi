@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -13,6 +13,11 @@ uses. It defines no interface of its own.
 The reference specifies the public C++ interface of RojoRHI, namespace `rojoRHI`, headers rooted at
 `<rojoRHI/...>`, at the API version stated in each chapter head. An entry's semantics and valid
 usage bind every backend; its mapping table records how each backend lowers it.
+
+The reference names three tiers of the project's tests. T1 is conformance: cases that run on a GPU,
+read their results back and compare them with a CPU oracle, the same cases on every backend. T2 is
+the overhead measurement against hand-written native code. T3 is the shader ABI: the module
+compiled for each backend, its shared layouts checked and its shaders run.
 
 Metal 4, through metal-cpp, is the backend RojoRHI implements and verifies on hardware. The D3D12
 column of every mapping table describes the D3D12 backend, which is implemented and conformant (T1)
@@ -29,8 +34,8 @@ one on that GPU alone. Until the Metal 4 backend implements the API version a ch
 describes, its Metal 4 column is also a designed mapping, checked against the native API rather than
 against shipped code.
 
-The Null recording backend, which arrives with the validation tracker, implements every entry
-without a GPU for contract tests. It is a test backend, never a shipping one, and has no column.
+The Null backend implements every entry without a GPU for contract tests. It is a test backend,
+never a shipping one, and has no column.
 
 ## Chapter head
 
@@ -40,20 +45,20 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.3.1
+**API version**: 1.3.2
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
-- `**Status**` takes the values the documentation convention defines. A chapter is `Proposed`
-  while open for decision and `Accepted` once binding. A chapter that waits on a measurement names
-  it after the value, as in `Proposed (until spike 2 reports)`.
+- `**Status**` is `Proposed` while a chapter is open for decision and `Accepted` once binding. A
+  chapter that waits on a measurement names it after the value, as in
+  `Proposed (until the indexing measurement reports)`.
 - `**API version**` is the Semantic Versioning 2.0 version of the interface the chapter describes,
   the same version `ROJORHI_VERSION_*` reports (see [fundamentals](01-fundamentals.md)). A chapter
   that changes an entry states the version that change ships in.
 - A chapter holding no entries (this one, the appendices, reserved chapters) adds
   `**Entries**: none` to its head.
-- A chapter that would exceed the 300-line documentation budget is split into `NN-<topic>.md` and
-  `NN-<topic>-part2.md`; both carry the full head.
+- A chapter longer than 300 lines is split into `NN-<topic>.md` and `NN-<topic>-part2.md`; both
+  carry the full head.
 
 ## Entry grammar
 
@@ -96,7 +101,7 @@ The project's build checks the `**API version**` line of each head and that it e
 `ROJORHI_VERSION_*` defines of `RHI.h`, that a chapter holds entries or declares `**Entries**:
 none`, each entry's signature block, valid-usage bullets and `Cost` row, and that entry names and
 identifiers are unique across every chapter. The title and `**Status**` lines are held by review and
-by the project policy check, not by the build.
+by a check outside the build.
 
 ## Valid usage
 
@@ -124,9 +129,8 @@ handle, is stated as normative prose in the entry, not as a rule.
   queues or lifetimes are checked by the validation tracker, which non-Release (Debug) builds
   enable per device through `DeviceDesc::validation`; such a rule says so. The tiers are defined in
   [fundamentals](01-fundamentals.md).
-- **Coverage.** Every identifier is to be named by at least one test that violates it and asserts
-  the reported diagnostic. The tool that fails the build on an untested identifier arrives with the
-  Null test backend.
+- **Coverage.** Every identifier is named by at least one test that violates it and asserts the
+  reported diagnostic, or is listed as pending; the project's checks fail on any other.
 
 ## Mapping tables and cost classes
 
@@ -134,11 +138,11 @@ A mapping table names, per backend, the concrete native calls and types an entry
 metal-cpp names such as `MTL4::CommandQueue`, D3D12 names such as
 `ID3D12Device::CreateCommittedResource`, Vulkan names such as `vkCreateBuffer`. A cell that rests on
 a native behaviour not yet confirmed against the native documentation or a run says `unverified` in
-its note. A D3D12 lowering or rule without the marker is verified by the runs the WARP
-evidence records and by T1 on one GPU (the hardware
-run); one that rests on a vendor's or a driver's
-behaviour keeps the marker until a hardware run settles it. A D3D12 `Cost` cell stays a design
-estimate until the T2 round on hardware.
+its note. A D3D12 lowering or rule without the marker is verified
+on WARP and
+by T1 on one GPU; one that rests on a vendor's or a
+driver's behaviour keeps the marker until a hardware run settles it. A D3D12 `Cost` cell stays a
+design estimate until a T2 measurement on hardware times its entry.
 
 The `Cost` row gives one cost class per backend. A cell starts with the class, optionally followed
 by a colon and a short note. There are exactly four classes:

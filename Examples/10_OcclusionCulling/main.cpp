@@ -4,11 +4,14 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include "Common/Example.h"
 #include "Common/Math.h"
+#include "Common/Occlusion/MeshletPath.h"
+#include "Common/Occlusion/Occlusion.h"
+#include "Common/Occlusion/Roots.h"
+#include "Common/Occlusion/VertexPath.h"
 #include "Common/Scene/Scene.h"
-#include "MeshletPath.h"
-#include "Roots.h"
 #include "Shaders.h"
-#include "VertexPath.h"
+// Checks every root above against the shaders' layout, once per example (the build generates it).
+#include "ShaderLayout.h"
 
 #include <algorithm>
 #include <array>
@@ -29,163 +32,8 @@ using namespace rojoRHI;
 using example::check;
 using example::Mat4;
 using example::Vec3;
-
-namespace {
-    struct DepthPyramid
-    {
-        Texture depth;
-        Texture pyramid;
-        IndexRange views;
-        uint32_t mipCount;
-    };
-
-    constexpr uint32_t kDepthView = 0;
-    constexpr uint32_t kWholePyramidView = 1;
-
-    uint32_t sampledMipView(uint32_t mip)
-    {
-        return 2 + 2 * mip;
-    }
-
-    uint32_t storageMipView(uint32_t mip)
-    {
-        return sampledMipView(mip) + 1;
-    }
-
-    DepthPyramid createDepthPyramid(Device device, Extent2D size)
-    {
-        const uint32_t mipCount = std::bit_width(std::max(size.width, size.height));
-        const Texture depth = check(
-            device.createTexture(
-                { .format = Format::D32Float,
-                  .extent = { size.width, size.height, 1 },
-                  .usage = TextureUsage::DepthStencil | TextureUsage::Sampled,
-                  .label = "depth" }
-            ),
-            "createTexture"
-        );
-        const Texture pyramid = check(
-            device.createTexture(
-                { .format = Format::R32Float,
-                  .extent = { size.width, size.height, 1 },
-                  .mips = mipCount,
-                  .usage = TextureUsage::Sampled | TextureUsage::Storage,
-                  .label = "depth-pyramid" }
-            ),
-            "createTexture"
-        );
-        const IndexRange views = check(device.reserveViews(sampledMipView(mipCount)), "reserveViews");
-        device.writeView(views, kDepthView, depth, { .aspect = TextureAspect::Depth });
-        device.writeView(views, kWholePyramidView, pyramid, {});
-        for (uint32_t mip = 0; mip < mipCount; ++mip)
-        {
-            const SubresourceRange range{ .baseMip = mip, .mipCount = 1 };
-            device.writeView(views, sampledMipView(mip), pyramid, { .range = range });
-            device.writeView(views, storageMipView(mip), pyramid, { .range = range, .usage = TextureUsage::Storage });
-        }
-        return { depth, pyramid, views, mipCount };
-    }
-
-    void destroyDepthPyramid(Device device, const DepthPyramid& depth)
-    {
-        // Release the views before their textures; both releases wait for the frames that used them.
-        device.release(depth.views);
-        device.destroy(depth.pyramid);
-        device.destroy(depth.depth);
-    }
-
-    CullBuffers createCullBuffers(Device device, uint32_t phase, uint64_t recordSize)
-    {
-        // The draw consumes records and count as indirect arguments and visibleInstances as its compacted instance indices.
-        // Records are sized for the selected path's record, so the draw's reads span every byte the cull writes and the
-        // frame's reuse barrier, whose source is those reads, orders each write after the last frame's.
-        const Buffer records = check(
-            device.createBuffer(
-                { .size = scene::kInstanceCount * recordSize,
-                  .usage = BufferUsage::ShaderWrite | BufferUsage::IndirectArgs,
-                  .label = std::format("records.{}", phase) }
-            ),
-            "createBuffer"
-        );
-        const Buffer visibleInstances = check(
-            device.createBuffer(
-                { .size = scene::kInstanceCount * sizeof(uint32_t), .usage = BufferUsage::ShaderWrite, .label = std::format("visible-instances.{}", phase) }
-            ),
-            "createBuffer"
-        );
-        const Buffer count = check(
-            device.createBuffer(
-                { .size = sizeof(uint32_t), .usage = BufferUsage::ShaderWrite | BufferUsage::IndirectArgs, .label = std::format("count.{}", phase) }
-            ),
-            "createBuffer"
-        );
-        return { records, visibleInstances, count };
-    }
-
-    std::array<BufferBarrier, 3> drawBarriers(const CullBuffers& cull, Stage visibleInstancesStage)
-    {
-        return {
-            BufferBarrier{ .buffer = cull.records,
-                           .srcStage = Stage::ComputeShader,
-                           .srcAccess = Access::ShaderWrite,
-                           .dstStage = Stage::IndirectArgs,
-                           .dstAccess = Access::IndirectArgs },
-            BufferBarrier{ .buffer = cull.visibleInstances,
-                           .srcStage = Stage::ComputeShader,
-                           .srcAccess = Access::ShaderWrite,
-                           .dstStage = visibleInstancesStage,
-                           .dstAccess = Access::ShaderRead },
-            BufferBarrier{ .buffer = cull.count,
-                           .srcStage = Stage::ComputeShader,
-                           .srcAccess = Access::ShaderWrite,
-                           .dstStage = Stage::IndirectArgs,
-                           .dstAccess = Access::IndirectArgs },
-        };
-    }
-
-    void buildPyramid(CommandList list, Pipeline reduce, const DepthPyramid& depth, Extent2D extent, Stage pyramidReadStages)
-    {
-        list.setPipeline(reduce);
-        Extent2D sourceSize = extent;
-        Extent2D destinationSize = extent;
-        uint32_t sourceView = kDepthView;
-        Texture source = depth.depth;
-        SubresourceRange sourceRange{};
-        for (uint32_t mip = 0; mip < depth.mipCount; ++mip)
-        {
-            const SubresourceRange destinationRange{ .baseMip = mip, .mipCount = 1 };
-            list.pushRoot(
-                PyramidRoot{ .sourceView = depth.views.base + sourceView,
-                             .destinationView = depth.views.base + storageMipView(mip),
-                             .sourceSize = { sourceSize.width, sourceSize.height },
-                             .destinationSize = { destinationSize.width, destinationSize.height } }
-            );
-            const std::array accesses{
-                ResourceAccess{ .texture = source, .range = sourceRange, .stage = Stage::ComputeShader, .access = Access::ShaderRead },
-                ResourceAccess{ .texture = depth.pyramid, .range = destinationRange, .stage = Stage::ComputeShader, .access = Access::ShaderWrite },
-            };
-            list.declareAccess(accesses);
-            list.dispatch((destinationSize.width + 7) / 8, (destinationSize.height + 7) / 8, 1);
-
-            // The next reduction, the second cull and the meshlet task stage sample this mip after the storage writes finish.
-            const std::array toSample{ TextureBarrier{ .texture = depth.pyramid,
-                                                       .range = destinationRange,
-                                                       .srcStage = Stage::ComputeShader,
-                                                       .srcAccess = Access::ShaderWrite,
-                                                       .dstStage = pyramidReadStages,
-                                                       .dstAccess = Access::ShaderRead,
-                                                       .oldLayout = Layout::ShaderWrite,
-                                                       .newLayout = Layout::ShaderRead } };
-            list.barrier({}, {}, toSample);
-
-            source = depth.pyramid;
-            sourceRange = destinationRange;
-            sourceView = sampledMipView(mip);
-            sourceSize = destinationSize;
-            destinationSize = { std::max(1u, sourceSize.width / 2), std::max(1u, sourceSize.height / 2) };
-        }
-    }
-} // namespace
+using occlusion::CullBuffers;
+using occlusion::DepthPyramid;
 
 int main(int argc, char** argv)
 {
@@ -284,8 +132,8 @@ int main(int argc, char** argv)
 
     ShaderLibrary meshletLibrary{};
     ShaderLibrary meshletShadingLibrary{};
-    std::optional<MeshletPath> meshletPath;
-    std::optional<VertexPath> vertexPath;
+    std::optional<occlusion::MeshletPath> meshletPath;
+    std::optional<occlusion::VertexPath> vertexPath;
     if (useMeshlets)
     {
         meshletLibrary = check(device.loadShaderLibrary(embedded::kMeshletPathLibrary, "meshlet-path"), "loadShaderLibrary");
@@ -293,7 +141,7 @@ int main(int argc, char** argv)
         // declarations in a fragment function.
         meshletShadingLibrary = check(device.loadShaderLibrary(embedded::kMeshletShadingLibrary, "meshlet-shading"), "loadShaderLibrary");
         meshletPath.emplace(
-            device, meshletLibrary, meshletShadingLibrary, MeshletPath::SceneResources{ vertices, instances, materials, materialViews, sampler }, meshSet
+            device, meshletLibrary, meshletShadingLibrary, occlusion::MeshletPath::SceneResources{ vertices, instances, materials, materialViews, sampler }, meshSet
         );
         // A record launches x task groups with y = z = 1, so both the per-dimension and the total limit bound x.
         const uint32_t taskGroupLimit = std::min(caps.limits.maxMeshTaskGroups, caps.limits.maxMeshTaskGroupsTotal);
@@ -305,28 +153,21 @@ int main(int argc, char** argv)
     }
     else
     {
-        vertexPath.emplace(device, library, VertexPath::SceneResources{ vertices, indices, meshes, instances, materials, materialViews, sampler });
+        vertexPath.emplace(device, library, occlusion::VertexPath::SceneResources{ vertices, indices, meshes, instances, materials, materialViews, sampler });
     }
     const Stage visibleInstancesStage = useMeshlets ? Stage::TaskShader : Stage::VertexShader;
     const Stage pyramidReadStages = useMeshlets ? (Stage::ComputeShader | Stage::TaskShader) : Stage::ComputeShader;
     const uint64_t recordSize = useMeshlets ? sizeof(DrawMeshTasksIndirectArgs) : sizeof(DrawIndexedIndirectArgs);
-    const CullBuffers phase1 = createCullBuffers(device, 1, recordSize);
-    const CullBuffers phase2 = createCullBuffers(device, 2, recordSize);
-    const std::vector<uint32_t> initialVisibility(scene::kInstanceCount);
-    const Buffer visibility = check(
-        device.createBuffer(
-            { .size = initialVisibility.size() * sizeof(uint32_t), .usage = BufferUsage::ShaderWrite, .label = "visibility" },
-            std::as_bytes(std::span(initialVisibility))
-        ),
-        "createBuffer"
-    );
+    const CullBuffers phase1 = occlusion::createCullBuffers(device, 1, recordSize);
+    const CullBuffers phase2 = occlusion::createCullBuffers(device, 2, recordSize);
+    const Buffer visibility = occlusion::createVisibilityBuffer(device);
 
     using PhaseCounts = std::array<uint32_t, 2>;
     const uint32_t framesInFlight = deviceDesc.framesInFlight;
     const Buffer readback =
         check(device.createBuffer({ .size = framesInFlight * sizeof(PhaseCounts), .memory = Memory::Readback, .label = "readback" }), "createBuffer");
     std::vector<uint64_t> copiedFrames(framesInFlight);
-    DepthPyramid depth = createDepthPyramid(device, initial);
+    DepthPyramid depth = occlusion::createDepthPyramid(device, initial);
     uint64_t frame = 0;
     double lastReportTime = window.time();
     example::runFrames(
@@ -336,8 +177,8 @@ int main(int argc, char** argv)
         initial,
         [&](Extent2D size) {
             // The old range is deferred, so the new size gets fresh slots even if a frame still holds the old indices.
-            destroyDepthPyramid(device, depth);
-            depth = createDepthPyramid(device, size);
+            occlusion::destroyDepthPyramid(device, depth);
+            depth = occlusion::createDepthPyramid(device, size);
         },
         [&](Texture image, Extent2D extent) {
             const uint32_t slot = uint32_t(frame % framesInFlight);
@@ -378,7 +219,7 @@ int main(int argc, char** argv)
                               .visibleInstances = device.address(output.visibleInstances),
                               .count = device.address(output.count),
                               .instanceCount = scene::kInstanceCount,
-                              .pyramidView = depth.views.base + kWholePyramidView,
+                              .pyramidView = depth.views.base + occlusion::kWholePyramidView,
                               .pyramidSize = { extent.width, extent.height },
                               .mipCount = depth.mipCount,
                               .recordKind = useMeshlets ? 1u : 0u }
@@ -450,7 +291,7 @@ int main(int argc, char** argv)
                                                         .dstAccess = Access::DepthStencilRead | Access::DepthStencilWrite,
                                                         .oldLayout = Layout::Undefined,
                                                         .newLayout = Layout::DepthStencilWrite } };
-            list.barrier({}, drawBarriers(phase1, visibleInstancesStage), toRender1);
+            list.barrier({}, occlusion::drawBarriers(phase1, visibleInstancesStage), toRender1);
 
             const ClearColor clearColor{ 0.58f, 0.72f, 0.88f, 1.0f };
             const std::array clearAttachments{ ColorAttachment{ .texture = image, .load = LoadOp::Clear, .store = StoreOp::Store, .clear = clearColor } };
@@ -489,7 +330,7 @@ int main(int argc, char** argv)
             // Phase 1 finishes reading the old visibility before phase 2 overwrites it.
             const std::array toVisibilityWrite{ BufferBarrier{ .buffer = visibility, .srcStage = Stage::ComputeShader, .dstStage = Stage::ComputeShader } };
             list.barrier({}, toVisibilityWrite, toPyramid);
-            buildPyramid(list, reduce, depth, extent, pyramidReadStages);
+            occlusion::buildPyramid(list, reduce, depth, extent, pyramidReadStages);
             list.endScope();
 
             list.beginScope("cull2");
@@ -513,7 +354,7 @@ int main(int argc, char** argv)
                                                         .dstAccess = Access::DepthStencilRead | Access::DepthStencilWrite,
                                                         .oldLayout = Layout::DepthStencilRead,
                                                         .newLayout = Layout::DepthStencilWrite } };
-            list.barrier({}, drawBarriers(phase2, visibleInstancesStage), toRender2);
+            list.barrier({}, occlusion::drawBarriers(phase2, visibleInstancesStage), toRender2);
 
             const std::array loadAttachments{ ColorAttachment{ .texture = image, .load = LoadOp::Load, .store = StoreOp::Store } };
             list.beginRenderPass(
@@ -525,7 +366,7 @@ int main(int argc, char** argv)
             if (useMeshlets)
             {
                 meshletPath->draw(
-                    list, extent, viewProj, eye, clearColor, phase2, { depth.pyramid, depth.views.base + kWholePyramidView, extent, depth.mipCount }
+                    list, extent, viewProj, eye, clearColor, phase2, { depth.pyramid, depth.views.base + occlusion::kWholePyramidView, extent, depth.mipCount }
                 );
             }
             else
@@ -566,7 +407,7 @@ int main(int argc, char** argv)
         [&](Extent2D) { ++frame; }
     );
 
-    destroyDepthPyramid(device, depth);
+    occlusion::destroyDepthPyramid(device, depth);
     device.destroy(readback);
     device.destroy(visibility);
     for (const CullBuffers& phase : { phase1, phase2 })

@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,7 +21,7 @@ using rojoRHI::test::UpscaleKit;
 namespace {
     template<typename Change> void createWith(Change change)
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         UpscalerDesc desc = UpscaleKit::defaultDesc();
         change(desc);
         (void)device.createUpscaler(desc);
@@ -29,7 +30,7 @@ namespace {
     // Skips the case unless the default device lists XeSS.
     void requireXess()
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         const auto upscalers = device.capabilities().upscalers;
         const bool listed = std::ranges::find(upscalers, UpscalerKind::XeSS, &UpscalerSupport::kind) != upscalers.end();
         destroyDevice(device);
@@ -524,7 +525,7 @@ TEST_CASE("VU-rojo-upscale-0011 the output is also the exposure input", "[contra
     desc.outputFormat = Format::R16Float;
     // The output, in the exposure's format, stands in as the exposure. It is not 1x1, but VU-rojo-upscale-0011 is checked before
     // the exposure's own rule. Creation may refuse the output format, and the case then skips.
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Result<Upscaler> created = device.createUpscaler(desc);
     if (!created)
     {
@@ -629,8 +630,8 @@ TEST_CASE("VU-rojo-upscale-0017 a second thread creates an XeSS upscaler while o
 {
     requireXess();
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        (void)*device.createUpscaler(xessDesc());
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        (void)test::requireCreated(device.createUpscaler(xessDesc()), "XeSS upscaler");
         onAnotherThread([&] { (void)device.createUpscaler(xessDesc()); });
     });
 }
@@ -648,8 +649,8 @@ TEST_CASE("VU-rojo-upscale-0017 a second thread creates a device while an XeSS u
 {
     requireXess();
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        (void)*device.createUpscaler(xessDesc());
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        (void)test::requireCreated(device.createUpscaler(xessDesc()), "XeSS upscaler");
         onAnotherThread([] { (void)createDevice({ .pipelineCacheData = false }); });
     });
 }
@@ -658,8 +659,8 @@ TEST_CASE("VU-rojo-upscale-0017 a second thread's beginFrame releases an XeSS up
 {
     requireXess();
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
-        Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
-        device.destroy(*device.createUpscaler(xessDesc()));
+        Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
+        device.destroy(test::requireCreated(device.createUpscaler(xessDesc()), "XeSS upscaler"));
         onAnotherThread([&] {
             for (int frame = 0; frame < 4; ++frame)
             {
@@ -674,8 +675,8 @@ TEST_CASE("VU-rojo-upscale-0017 a second thread's destroyDevice releases an XeSS
 {
     requireXess();
     ROJORHI_EXPECT_DEATH("VU-rojo-upscale-0017", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        (void)*device.createUpscaler(xessDesc());
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        (void)test::requireCreated(device.createUpscaler(xessDesc()), "XeSS upscaler");
         onAnotherThread([&] { destroyDevice(device); });
     });
 }
@@ -685,7 +686,7 @@ TEST_CASE("VU-rojo-upscale-0018 an upscale's content is one texel below a DLSS o
     // The first listed DLSS or XeSS kind whose smallest content is above one texel in an axis.
     std::optional<UpscalerKind> chosen;
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         for (const UpscalerSupport& support : device.capabilities().upscalers)
         {
             if (support.kind != UpscalerKind::DLSS && support.kind != UpscalerKind::XeSS)

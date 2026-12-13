@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,6 +41,18 @@ TEST_CASE("VU-rojo-abi-0001 setRoot is given the null address", "[contract][deat
         PassKit kit;
         kit.list.setRoot(Addr{});
     });
+}
+
+TEST_CASE("A failed rule prints its statement and where the reference defines it", "[contract][death]")
+{
+    const auto body = [] {
+        PassKit kit;
+        kit.list.setRoot(Addr{});
+    };
+    ROJORHI_EXPECT_ABORT(
+        "VU-rojo-abi-0001: setRoot was given the null address\n  Rule: `root` is not a null address.\n  Read: docs/spec/05-shader-abi.md#commandlistsetroot",
+        body
+    );
 }
 
 TEST_CASE("VU-rojo-abi-0002 setRoot is given an address not 256 bytes aligned", "[contract][death]")
@@ -255,7 +268,7 @@ TEST_CASE("VU-rojo-cmd-0027 drawMeshTasks is recorded before a viewport and scis
 
 TEST_CASE("VU-rojo-cmd-0028 drawMeshTasks launches more groups than a dimension allows", "[contract][death]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t limit = device.capabilities().limits.maxMeshTaskGroups;
     destroyDevice(device);
     if (limit == UINT32_MAX)
@@ -317,7 +330,7 @@ TEST_CASE("VU-rojo-cmd-0030 dispatch is recorded after a render pass unbound the
 
 TEST_CASE("VU-rojo-cmd-0031 dispatch launches more groups than a dimension allows", "[contract][death]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t limit = device.capabilities().limits.maxDispatchGroups;
     destroyDevice(device);
     if (limit == UINT32_MAX)
@@ -522,7 +535,7 @@ TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount of ze
 
 TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount above the limit with a small buffer", "[contract][death]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const bool indirect = device.capabilities().meshTasksIndirect;
     destroyDevice(device);
     if (!indirect)

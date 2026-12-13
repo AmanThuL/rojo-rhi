@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -159,8 +159,8 @@ offset arithmetic, so a consumer may suballocate inside one large buffer. In sha
 `typealias Addr = uint2;`, never a struct, and every `Addr` field in a root block sits at an
 8-byte-aligned offset (see [shader ABI](05-shader-abi.md)). Because the D3D12 form is not a virtual
 address, structs shared with shaders carry `Addr`, never a raw 64-bit pointer, and only the shader
-module dereferences it. Spike 1 measured `Addr` chasing on D3D12 as costly (the
-result), so the reference
+module dereferences it. `Addr` chasing on D3D12
+measured as costly on an RTX 3080 Ti, so the reference
 recommends root fields and heap indices for per-draw hot data.
 
 A shader never dereferences the null address, and it writes through an address only into a buffer
@@ -194,7 +194,7 @@ precedes the destruction, and no tier diagnoses the shader-side access.
 |---|---|---|---|
 | Representation | GPU virtual address | raw-buffer heap index in `lo` (a load uses `index`, a store `index + 1`) and 32-bit byte offset in `hi`; descriptor slot 0 is reserved so the zero `Addr` is null | buffer device address |
 | Dereference | `device T*` load | `ByteAddressBuffer` from `ResourceDescriptorHeap[index]`, then `LoadAligned<T>` at the offset | `PhysicalStorageBuffer` load |
-| Cost | native | costly: one descriptor fetch per base, `NonUniformResourceIndex` when divergent; on an RTX 3080 Ti, spike 1 measured +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
+| Cost | native | costly: one descriptor fetch per base, `NonUniformResourceIndex` when divergent; measured on an RTX 3080 Ti at +19% over a root SRV for a uniform base, +1.6% for a wave-uniform one and 4.8 times for a divergent one | native |
 
 ### `Device::address`
 ```cpp

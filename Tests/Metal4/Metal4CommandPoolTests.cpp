@@ -7,6 +7,7 @@
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,7 +41,7 @@ namespace {
         record(list, count);
         const uint64_t opened = counter - before;
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -61,10 +62,11 @@ namespace {
 
 TEST_CASE("a dispatch opens a command pool only under the validation layer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.library");
-    const Pipeline pipeline = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
+    const Pipeline pipeline =
+        test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" }), "pipeline");
     checkPoolsPerCommand(
         device,
         [&](CommandList list, uint32_t count) {
@@ -81,9 +83,9 @@ TEST_CASE("a dispatch opens a command pool only under the validation layer", "[m
 
 TEST_CASE("a buffer copy and a fill open a command pool only under the validation layer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer source = *device.createBuffer({ .size = 256, .label = "test.source" });
-    const Buffer target = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer source = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.source" }), "buffer");
+    const Buffer target = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "buffer");
     checkPoolsPerCommand(
         device,
         [&](CommandList list, uint32_t count) {
@@ -120,19 +122,27 @@ TEST_CASE("a buffer copy and a fill open a command pool only under the validatio
 
 TEST_CASE("a draw opens a command pool only under the validation layer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.library");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
     const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+        ),
+        "pipeline"
     );
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     const std::array<uint16_t, 3> values{ 0, 1, 2 };
-    const Buffer indices =
-        *device.createBuffer(BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values)));
+    const Buffer indices = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))),
+        "buffer"
+    );
     checkPoolsPerCommand(
         device,
         [&](CommandList list, uint32_t count) {
@@ -155,7 +165,7 @@ TEST_CASE("a draw opens a command pool only under the validation layer", "[metal
 
 TEST_CASE("the detected flag matches the layer the process runs under", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     // The test, not the library, reads the environment: the layer is on exactly when MTL_DEBUG_LAYER is set to 1. A bare
     // driver device is the only one whose commands open no pool.
     const char* layer = std::getenv("MTL_DEBUG_LAYER");
@@ -166,7 +176,7 @@ TEST_CASE("the detected flag matches the layer the process runs under", "[metal4
 
 TEST_CASE("a scope between encoders and a render pass open their command pools only under the validation layer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     // A scope writes a timestamp on the command buffer at its begin and at its end, between encoders.
     checkPoolsPerCommand(
         device,
@@ -180,8 +190,11 @@ TEST_CASE("a scope between encoders and a render pass open their command pools o
         2,
         Counting::CommandPools
     );
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     // A pass writes its two timestamps on its render encoder, which opens no pool, and ends that encoder once.
     checkPoolsPerCommand(
@@ -202,9 +215,12 @@ TEST_CASE("a scope between encoders and a render pass open their command pools o
 
 TEST_CASE("a render pass opens one pool for its debug group and one around its descriptor and encoder factory", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     const auto passes = [&](CommandList list, uint32_t count) {
         for (uint32_t i = 0; i < count; ++i)
@@ -225,27 +241,39 @@ TEST_CASE("a render pass opens one pool for its debug group and one around its d
 TEST_CASE("counted draws open their kernel and replay command pools only under the validation layer", "[metal4]")
 {
     constexpr uint32_t kRecords = 8;
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.library");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
     const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.pipeline" }
+        ),
+        "pipeline"
     );
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     std::vector<DrawIndirectArgs> draws;
     for (uint32_t i = 0; i < kRecords; ++i)
     {
         draws.push_back(DrawIndirectArgs{ .drawId = i, .vertexCount = 3, .instanceCount = 1 });
     }
-    const Buffer records = *device.createBuffer(
-        BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(draws))
+    const Buffer records = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
+            std::as_bytes(std::span(draws))
+        ),
+        "buffer"
     );
     const std::array<uint32_t, 1> many{ kRecords };
-    const Buffer counts =
-        *device.createBuffer(BufferDesc{ .size = sizeof(many), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(many)));
+    const Buffer counts = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(many), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(many))),
+        "buffer"
+    );
     // Inside one pass, each counted draw runs a kernel dispatch in the batch form and replays the commands it wrote with
     // executeCommandsInBuffer: two command pools.
     checkPoolsPerCommand(
@@ -270,24 +298,30 @@ TEST_CASE("counted draws open their kernel and replay command pools only under t
 
 TEST_CASE("mesh draws open a command pool only under the validation layer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     if (!device.capabilities().meshTasksIndirect)
     {
         destroyDevice(device);
         SKIP("the device has no mesh shaders");
     }
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.library");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
     const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Pipeline pipeline = *device.createPipeline(
-        GraphicsPipelineDesc{ .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.mesh" }
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(GraphicsPipelineDesc{ .mesh = { library, "msMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.mesh" }),
+        "pipeline"
     );
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     const std::array<DrawMeshTasksIndirectArgs, 1> args{ DrawMeshTasksIndirectArgs{ .drawId = 0, .x = 1, .y = 1, .z = 1 } };
-    const Buffer records =
-        *device.createBuffer(BufferDesc{ .size = sizeof(args), .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(args)));
+    const Buffer records = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(args), .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(args))),
+        "buffer"
+    );
     const auto inPass = [&](auto draw) {
         return [&, draw](CommandList list, uint32_t count) {
             const std::array attachments{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
@@ -310,9 +344,12 @@ TEST_CASE("mesh draws open a command pool only under the validation layer", "[me
 
 TEST_CASE("a list empties its pass descriptor's attachments without an autorelease pool", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Texture target = *device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
     );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");

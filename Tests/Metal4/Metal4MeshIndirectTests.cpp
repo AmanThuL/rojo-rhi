@@ -14,6 +14,7 @@
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -104,38 +105,53 @@ namespace {
         {
             // Every case records drawMeshTasksIndirect, which the core refuses on a device without it.
             REQUIRE(device.capabilities().meshTasksIndirect);
-            library = *device.loadShaderLibrary(test::shaderLibraryFile("MeshOracle"), "test.meshOracle");
-            standard = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+            library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("MeshOracle"), "test.meshOracle"), "shader library");
+            standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
             const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-            pipeline = *device.createPipeline(
-                GraphicsPipelineDesc{ .task = { library, "oracleTaskMain" },
-                                      .mesh = { library, "oracleMeshMain" },
-                                      .fragment = { library, "meshFragmentMain" },
-                                      .colors = colors,
-                                      .label = "test.mesh" }
+            pipeline = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{ .task = { library, "oracleTaskMain" },
+                                          .mesh = { library, "oracleMeshMain" },
+                                          .fragment = { library, "meshFragmentMain" },
+                                          .colors = colors,
+                                          .label = "test.mesh" }
+                ),
+                "pipeline"
             );
-            meshOnly = *device.createPipeline(
-                GraphicsPipelineDesc{ .mesh = { standard, "msMain" }, .fragment = { standard, "fsMain" }, .colors = colors, .label = "test.meshOnly" }
+            meshOnly = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{ .mesh = { standard, "msMain" }, .fragment = { standard, "fsMain" }, .colors = colors, .label = "test.meshOnly" }
+                ),
+                "pipeline"
             );
-            target = *device.createTexture(
-                TextureDesc{ .type = TextureType::Tex2D,
-                             .format = Format::RGBA8Unorm,
-                             .extent = { 16, 16, 1 },
-                             .usage = TextureUsage::RenderTarget,
-                             .label = "test.target" }
+            target = test::requireCreated(
+                device.createTexture(
+                    TextureDesc{ .type = TextureType::Tex2D,
+                                 .format = Format::RGBA8Unorm,
+                                 .extent = { 16, 16, 1 },
+                                 .usage = TextureUsage::RenderTarget,
+                                 .label = "test.target" }
+                ),
+                "texture"
             );
             std::vector<DrawMeshTasksIndirectArgs> values;
             for (uint32_t i = 0; i < kRecords; ++i)
             {
                 values.push_back(DrawMeshTasksIndirectArgs{ .drawId = i, .x = 1, .y = 1, .z = 1 });
             }
-            records = *device.createBuffer(
-                BufferDesc{ .size = sizeof(DrawMeshTasksIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
-                std::as_bytes(std::span(values))
+            records = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(DrawMeshTasksIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
+                    std::as_bytes(std::span(values))
+                ),
+                "buffer"
             );
             const uint32_t value = kRecords;
-            count = *device.createBuffer(
-                BufferDesc{ .size = sizeof(value), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&value, 1))
+            count = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(value), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&value, 1))
+                ),
+                "buffer"
             );
         }
 
@@ -186,7 +202,7 @@ namespace {
     void finish(Device device, CommandList list)
     {
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -204,18 +220,21 @@ TEST_CASE("a lone mesh record with a null count is one native indirect draw that
     // The render encoder opens, writes the pass's begin timestamp and replays the state; then the table is bound, the record
     // is bound at buffer(3) and drawn natively.
     list.drawMeshTasksIndirect(fixture.record(), 1);
-    CHECK(callsOf(list) - before == openCalls(list) + kPassBegin + kStateCalls + kTable + 2);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == openCalls(list) + kPassBegin + kStateCalls + kTable + 2);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
-    CHECK(countsOf(list).encodersOpened == 1);
+    CHECK(counts.encodersOpened == 1);
     CHECK(drawOf(list).prefix.empty());
     CHECK(drawOf(list).tableDrawRecord == gpuAddressOf(fixture.record()));
     // The same record again is the draw alone; another record binds it first.
     before = callsOf(list);
     list.drawMeshTasksIndirect(fixture.record(), 1);
-    CHECK(callsOf(list) - before == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 1);
     before = callsOf(list);
     list.drawMeshTasksIndirect(fixture.record(3), 1);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 2);
     CHECK(drawOf(list).tableDrawRecord == gpuAddressOf(fixture.record(3)));
     // A direct mesh draw binds the zero record again.
     list.drawMeshTasks(1, 1, 1);
@@ -224,7 +243,8 @@ TEST_CASE("a lone mesh record with a null count is one native indirect draw that
     list.setPipeline(fixture.meshOnly);
     list.drawMeshTasksIndirect(fixture.record(), 1);
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.encodersOpened == 1);
     CHECK(drawOf(list).icbs.slots(metal4::IcbKind::Mesh) == 0);
     kit.run(std::array{ list });
 }
@@ -238,7 +258,8 @@ TEST_CASE("a mesh draw with a count runs the writer kernel and one native indire
     uint64_t before = callsOf(list);
     // The encoder's open, with no timestamp; the writer kernel waits for the run it starts to end. No indirect command buffer.
     list.drawMeshTasksIndirect(fixture.record(5), 1, fixture.counted());
-    CHECK(callsOf(list) - before == batchOpenCalls(list));
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == batchOpenCalls(list));
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
     CHECK(encodersOf(list).kernelPipeline() == nullptr);
     CHECK(drawOf(list).icbs.slots(metal4::IcbKind::Mesh) == 0);
@@ -255,7 +276,8 @@ TEST_CASE("a mesh draw with a count runs the writer kernel and one native indire
     // end timestamp and its group.
     before = callsOf(list);
     list.endRenderPass();
-    CHECK(callsOf(list) - before == 4 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 2 + 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 4 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 2 + 2);
     CHECK(drawOf(list).tableDrawRecord == gpuAddressOf(fixture.record(5)));
     // The draw ran in the stages its barrier covered, so nothing is owed after the pass.
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
@@ -282,13 +304,15 @@ TEST_CASE("a counted mesh draw that splits a pass leaves the resumed encoder to 
     // first, as kStateCalls counts; then the table, the counted draw's record and draw, and the direct draw's zero record
     // and draw.
     list.drawMeshTasks(1, 1, 1);
-    CHECK(callsOf(list) - before == 4 + 1 + openCalls(list) + 1 + kStateCalls + kTable + 2 + 2);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == 4 + 1 + openCalls(list) + 1 + kStateCalls + kTable + 2 + 2);
     CHECK(drawOf(list).held.meshStages);
     // A mesh pipeline set again on the resumed encoder sends only the pipelines.
     before = callsOf(list);
     list.setPipeline(fixture.meshOnly);
     list.setPipeline(fixture.pipeline);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 2);
     list.endRenderPass();
     kit.run(std::array{ list });
 }
@@ -306,7 +330,8 @@ TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers 
     uint64_t before = callsOf(list);
     // The encoder's open, then the pipeline, the kernel table, the parameters and the dispatch; no timestamp.
     list.drawMeshTasksIndirect(fixture.record(), kRecords, fixture.counted());
-    CHECK(callsOf(list) - before == batchOpenCalls(list) + 4);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == batchOpenCalls(list) + 4);
     CHECK(encodersOf(list).kernelPipeline() == impl.kernels.encodeMesh);
     const metal4::IcbPool& icbs = drawOf(list).icbs;
     REQUIRE(icbs.slots(metal4::IcbKind::Mesh) == 1);
@@ -328,7 +353,8 @@ TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers 
     // A second batch shares the encoder and its kernel: the parameters and the dispatch.
     before = callsOf(list);
     list.drawMeshTasksIndirect(fixture.record(), kRecords);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 2);
     CHECK(icbs.slots(metal4::IcbKind::Mesh) == 2);
     // A pipeline without a task entry: no object threads, and the pipeline joins the prefix.
     list.setPipeline(fixture.meshOnly);
@@ -338,14 +364,15 @@ TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers 
     // each execute, the second pipeline, the pass's end timestamp and its group; the executes bind no table.
     before = callsOf(list);
     list.endRenderPass();
-    CHECK(callsOf(list) - before == 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + 3 + 1 + 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + 3 + 1 + 2);
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
     kit.run(std::array{ list });
 }
 
 TEST_CASE("mesh ICBs are reused across frames like the others", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     std::vector<const MTL::IndirectCommandBuffer*> first;

@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md). Placement is
@@ -25,11 +25,10 @@ first use or barrier there, when no use or barrier on any queue reached it first
 ([`Layout`](09-synchronization.md#layout)).
 
 On Metal 4 a view index reads a CPU-written table of 8-byte `MTL::ResourceID`s that the backend
-binds at a reserved argument-table slot. Spike 2
-measured it against the contiguous
+binds at a reserved argument-table slot. A
+prototype measured it against the contiguous
 `base + i` resource IDs of a `MTL::TextureViewPool`, which is faster on the GPU but rests on
-undocumented ID arithmetic, and kept the documented table
-(spike 2).
+undocumented ID arithmetic, and the documented table was kept.
 
 ### `TextureType`
 ```cpp
@@ -246,7 +245,7 @@ function a shader fetches it with.
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Descriptor | `MTL::TextureViewDescriptor`; an sRGB or linear partner view needs no flag, and the stencil plane of a `Sampled` `D32FloatS8` texture needs `MTL::TextureUsagePixelFormatView` at creation | `D3D12_SHADER_RESOURCE_VIEW_DESC` or `D3D12_UNORDERED_ACCESS_VIEW_DESC`; reinterpretation through castable formats at creation | `VkImageViewCreateInfo`; reinterpretation through `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` and a format list |
-| Layers | `levels` and `slices` of the view, in any view type | layer 0 of a `Tex1D` or `Tex2D` view, multisample or not, and faces 0 to 5 of a `Cube` view take the non-array dimension (`TEXTURE1D`, `TEXTURE2D`, `TEXTURE2DMS`, `TEXTURECUBE`), which names no layer and views slice 0; a later layer of a texture with more layers takes the array dimension with `ArraySize` 1, and a later cube `TEXTURECUBEARRAY` with `First2DArrayFace` at it and `NumCubes` 1; the layer-0 form reads through the non-array function with no dimension-mismatch message under GPU-based validation on an RTX 3080 Ti (the run) | `baseArrayLayer` of `VkImageSubresourceRange`, in any view type |
+| Layers | `levels` and `slices` of the view, in any view type | layer 0 of a `Tex1D` or `Tex2D` view, multisample or not, and faces 0 to 5 of a `Cube` view take the non-array dimension (`TEXTURE1D`, `TEXTURE2D`, `TEXTURE2DMS`, `TEXTURECUBE`), which names no layer and views slice 0; a later layer of a texture with more layers takes the array dimension with `ArraySize` 1, and a later cube `TEXTURECUBEARRAY` with `First2DArrayFace` at it and `NumCubes` 1; the layer-0 form reads through the non-array function with no dimension-mismatch message under GPU-based validation on an RTX 3080 Ti | `baseArrayLayer` of `VkImageSubresourceRange`, in any view type |
 | Aspect | stencil through an `MTL::PixelFormatX32_Stencil8` view | `DXGI_FORMAT_X32_TYPELESS_G8X24_UINT`, with plane slice 1 for a `TEXTURE2D` or `TEXTURE2DARRAY` view; a `TEXTURECUBE`, `TEXTURECUBEARRAY`, `TEXTURE2DMS` or `TEXTURE2DMSARRAY` view has no plane slice, and the format alone selects the stencil plane, which the debug layer accepts on WARP; a shader read through such a view is unverified | `VK_IMAGE_ASPECT_DEPTH_BIT` or `VK_IMAGE_ASPECT_STENCIL_BIT` |
 | Cost | native | native | native |
 

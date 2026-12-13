@@ -6,6 +6,7 @@ This directory holds the library's check macros, logging macros and process-wide
 
 - `ROJORHI_VU` checks valid usage and `ROJORHI_INTERNAL_ASSERT` checks invariants.
 - The logging macros and the process-wide message sink live here.
+- `ValidUsageTable.inc` holds each rule's text, generated from `docs/spec/`, never edited by hand.
 
 ## The rule
 
@@ -16,8 +17,8 @@ with one caller stays with that caller.
 
 - In Release builds both check macros expand to nothing and evaluate neither the condition nor the
   arguments.
-- A failed check reports its identifier and text through the message sink and to standard error,
-  then aborts.
+- A failed check reports its identifier, text and rule through the message sink and to standard
+  error, then aborts.
 - `ROJORHI_INTERNAL_ASSERT` is for an invariant no caller can break and carries no identifier.
 - The sink is one callback behind a mutex, and a message emitted from inside the callback goes to
   standard error.

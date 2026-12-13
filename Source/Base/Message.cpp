@@ -9,6 +9,11 @@
 #include <mutex>
 #include <string>
 
+#ifndef NDEBUG
+#include <algorithm>
+#include <iterator>
+#endif
+
 namespace rojoRHI {
     namespace {
         std::mutex gSinkMutex;
@@ -59,6 +64,41 @@ namespace rojoRHI {
             writeDefault(severity, message);
             return false;
         }
+
+#ifndef NDEBUG
+        struct ValidUsageEntry
+        {
+            std::string_view id;
+            std::string_view statement;
+            std::string_view fix;
+            std::string_view where;
+        };
+
+        // Generated from docs/spec/, sorted by identifier.
+#include "Base/ValidUsageTable.inc"
+
+        constexpr bool validUsageTableIsSorted()
+        {
+            for (std::size_t i = 1; i < std::size(kValidUsageTable); ++i)
+            {
+                if (!(kValidUsageTable[i - 1].id < kValidUsageTable[i].id))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static_assert(validUsageTableIsSorted(), "kValidUsageTable must be strictly sorted by id: regenerate it from docs/spec/");
+
+        const ValidUsageEntry* findValidUsage(std::string_view id)
+        {
+            const auto first = std::begin(kValidUsageTable);
+            const auto last = std::end(kValidUsageTable);
+            const auto it = std::lower_bound(first, last, id, [](const ValidUsageEntry& entry, std::string_view key) { return entry.id < key; });
+            return (it != last && it->id == id) ? &*it : nullptr;
+        }
+#endif
     } // namespace
 
     void setMessageCallback(MessageCallback callback, void* user) noexcept
@@ -83,6 +123,27 @@ namespace rojoRHI {
                 writeDefault(MessageSeverity::Error, message);
             }
         }
+
+#ifndef NDEBUG
+        std::string describeViolation(std::string_view id, std::string_view message)
+        {
+            std::string text;
+            text.append(id).append(": ").append(message);
+            const ValidUsageEntry* entry = findValidUsage(id);
+            if (entry == nullptr)
+            {
+                text += "\n  (not in the reference)";
+                return text;
+            }
+            text.append("\n  Rule: ").append(entry->statement);
+            if (!entry->fix.empty())
+            {
+                text.append("\n  Fix: ").append(entry->fix);
+            }
+            text.append("\n  Read: ").append(entry->where);
+            return text;
+        }
+#endif
 
         bool insideMessageCallback()
         {

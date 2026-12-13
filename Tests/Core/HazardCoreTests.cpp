@@ -9,6 +9,7 @@
 #include "Core/Tracker/Hazards.h"
 #include "Core/Tracker/Tracker.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -200,9 +201,9 @@ TEST_CASE("a placed buffer records its heap range for the tracker", "[core]")
 {
     PassKit kit;
     const BufferDesc desc{ .size = 1024, .label = "test.placed" };
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     const uint64_t offset = 2 * kit.device.placementRequirements(desc).alignment;
-    const Buffer buffer = *kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset });
+    const Buffer buffer = test::requireCreated(kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset }), "buffer");
     const core::BufferRecord* record = core::coreOf(kit.device).pool<Buffer>().checked(buffer, false);
     REQUIRE(record != nullptr);
     CHECK(record->heap == heap);
@@ -218,10 +219,10 @@ TEST_CASE("a placed texture records its heap range for the tracker", "[core]")
     const TextureDesc desc{
         .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.placed"
     };
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     const PlacementRequirements requirements = kit.device.placementRequirements(desc);
     const uint64_t offset = 2 * requirements.alignment;
-    const Texture texture = *kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset });
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap, .offset = offset }), "texture");
     const core::TextureRecord* record = core::coreOf(kit.device).pool<Texture>().checked(texture, false);
     REQUIRE(record != nullptr);
     CHECK(record->heap == heap);
@@ -238,11 +239,11 @@ TEST_CASE("alias marks and heap segments stay bounded while transient buffers ch
     constexpr uint64_t kSlot = 256;
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     const TextureDesc desc{
         .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.idle"
     };
-    const Texture idle = *kit.device.createTexture(desc, {}, Placement{ .heap = heap });
+    const Texture idle = test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap }), "idle texture");
     CommandList list = kit.list;
     for (uint32_t frame = 0; frame < 64; ++frame)
     {
@@ -253,7 +254,8 @@ TEST_CASE("alias marks and heap segments stay bounded while transient buffers ch
         }
         // A new buffer each frame over moving bytes of the idle texture, ordered after the previous buffer's fill.
         const BufferDesc buffer{ .size = kSlot, .usage = BufferUsage::ShaderWrite, .label = "test.transient" };
-        const Buffer transient = *kit.device.createBuffer(buffer, {}, Placement{ .heap = heap, .offset = frame % 4 * kSlot });
+        const Buffer transient =
+            test::requireCreated(kit.device.createBuffer(buffer, {}, Placement{ .heap = heap, .offset = frame % 4 * kSlot }), "transient buffer");
         const std::array<GlobalBarrier, 1> globals{ GlobalBarrier{
             .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } };
         list.barrier(globals);

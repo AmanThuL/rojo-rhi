@@ -92,7 +92,7 @@ namespace rojoRHI::test {
         }
 
         // What a child writes to standard error, on a line of its own, when its setup skips the case. The parent looks for it
-        // without the line's end, which a Windows child writes as \r\n.
+        // without the line's end, which a Windows child writes as \r\n (readFile drops the \r, and a caller of this may still pass raw text).
         constexpr std::string_view kChildSkipped = "rojorhi.death.child-skipped";
         constexpr int kChildSetupFailed = 100;
 
@@ -145,10 +145,23 @@ namespace rojoRHI::test {
             return out;
         }
 
+        // A Windows child's standard error is text mode, which writes each \n as \r\n; the captured text has only \n, so a
+        // marker of several lines matches the same on every platform.
         std::string readFile(const std::filesystem::path& path)
         {
             std::ifstream in(path, std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::string normalized;
+            normalized.reserve(text.size());
+            for (std::size_t i = 0; i < text.size(); ++i)
+            {
+                if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n')
+                {
+                    continue;
+                }
+                normalized += text[i];
+            }
+            return normalized;
         }
 
         // A report is a `VU-rojo-` identifier directly followed by a colon, through the end of its line. The default sink
@@ -420,6 +433,11 @@ namespace rojoRHI::test {
             return DeathRole::Parent;
         }
         return std::string_view(value) == "1" ? DeathRole::Child : DeathRole::Invalid;
+    }
+
+    bool isDeathChild()
+    {
+        return deathRoleOf(std::getenv("ROJORHI_DEATH_CHILD")) == DeathRole::Child;
     }
 
     namespace {

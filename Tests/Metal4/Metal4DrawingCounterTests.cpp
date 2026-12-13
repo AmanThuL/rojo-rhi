@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -43,7 +44,7 @@ namespace {
 
     struct Fixture
     {
-        Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
         uint32_t measures = 0;
         ShaderLibrary library;
         Pipeline pipeline;
@@ -59,47 +60,74 @@ namespace {
 
         Fixture()
         {
-            const std::vector<std::byte> blob = test::standardLibrary();
-            library = *device.loadShaderLibrary(blob, "test.library");
-            const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-            const auto make = [&](RasterState raster, DepthStencilState depthStencil, Format depthFormat, const char* label) {
-                return *device.createPipeline(
-                    GraphicsPipelineDesc{ .vertex = { library, "vsMain" },
-                                          .fragment = { library, "fsMain" },
-                                          .raster = raster,
-                                          .depthStencil = depthStencil,
-                                          .colors = colors,
-                                          .depthFormat = depthFormat,
-                                          .label = label }
-                );
-            };
-            pipeline = make({}, {}, Format::Undefined, "test.pipeline");
-            depthPlain = make({}, {}, Format::D32Float, "test.plain");
-            culled = make({ .cull = CullMode::Back }, { .depthTest = true, .depthWrite = true }, Format::D32Float, "test.culled");
-            computeEntry = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
-            target = *device.createTexture(
-                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
-            );
-            depth = *device.createTexture(
-                TextureDesc{ .format = Format::D32Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth" }
-            );
-            const std::array<uint16_t, 3> values{ 0, 1, 2 };
-            indices = *device.createBuffer(
-                BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))
-            );
-            std::vector<DrawIndirectArgs> draws;
-            for (uint32_t i = 0; i < kRecords; ++i)
+            try
             {
-                draws.push_back(DrawIndirectArgs{ .drawId = i, .vertexCount = 3, .instanceCount = 1 });
+                const std::vector<std::byte> blob = test::standardLibrary();
+                library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
+                const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
+                const auto make = [&](RasterState raster, DepthStencilState depthStencil, Format depthFormat, const char* label) {
+                    return test::requireCreated(
+                        device.createPipeline(
+                            GraphicsPipelineDesc{ .vertex = { library, "vsMain" },
+                                                  .fragment = { library, "fsMain" },
+                                                  .raster = raster,
+                                                  .depthStencil = depthStencil,
+                                                  .colors = colors,
+                                                  .depthFormat = depthFormat,
+                                                  .label = label }
+                        ),
+                        "pipeline"
+                    );
+                };
+                pipeline = make({}, {}, Format::Undefined, "test.pipeline");
+                depthPlain = make({}, {}, Format::D32Float, "test.plain");
+                culled = make({ .cull = CullMode::Back }, { .depthTest = true, .depthWrite = true }, Format::D32Float, "test.culled");
+                computeEntry =
+                    test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" }), "pipeline");
+                target = test::requireCreated(
+                    device.createTexture(
+                        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+                    ),
+                    "texture"
+                );
+                depth = test::requireCreated(
+                    device.createTexture(
+                        TextureDesc{ .format = Format::D32Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth" }
+                    ),
+                    "texture"
+                );
+                const std::array<uint16_t, 3> values{ 0, 1, 2 };
+                indices = test::requireCreated(
+                    device.createBuffer(
+                        BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))
+                    ),
+                    "buffer"
+                );
+                std::vector<DrawIndirectArgs> draws;
+                for (uint32_t i = 0; i < kRecords; ++i)
+                {
+                    draws.push_back(DrawIndirectArgs{ .drawId = i, .vertexCount = 3, .instanceCount = 1 });
+                }
+                records = test::requireCreated(
+                    device.createBuffer(
+                        BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
+                        std::as_bytes(std::span(draws))
+                    ),
+                    "buffer"
+                );
+                const std::array<uint32_t, 1> many{ kRecords };
+                counts = test::requireCreated(
+                    device.createBuffer(
+                        BufferDesc{ .size = sizeof(many), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(many))
+                    ),
+                    "buffer"
+                );
             }
-            records = *device.createBuffer(
-                BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
-                std::as_bytes(std::span(draws))
-            );
-            const std::array<uint32_t, 1> many{ kRecords };
-            counts = *device.createBuffer(
-                BufferDesc{ .size = sizeof(many), .usage = BufferUsage::IndirectArgs, .label = "test.counts" }, std::as_bytes(std::span(many))
-            );
+            catch (...)
+            {
+                destroyDevice(device);
+                throw;
+            }
         }
 
         ~Fixture()
@@ -127,6 +155,8 @@ namespace {
         // Returns the counters' growth from before the list is acquired to after the wait.
         Counters measure(uint32_t count, const Record& open, const std::function<void(CommandList, uint32_t)>& each, const Record& close)
         {
+            // Made before the frame opens: a failed creation unwinds into ~Fixture, which destroys the device, and no frame may be open.
+            const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
             device.beginFrame();
             const Counters before = device.counters();
             // A label new to every measure makes every acquisition set it, so the fixed calls of a low and a high count match.
@@ -140,7 +170,6 @@ namespace {
             // The pinned counts include the timestamp writes of each pass and scope.
             test::requireTimed(list);
             list.end();
-            const Fence fence = *device.createFence(0, "test.done");
             const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
             device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
             REQUIRE(device.wait({ fence, 1 }, UINT64_MAX));

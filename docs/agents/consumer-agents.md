@@ -5,7 +5,7 @@ Generated from `docs/spec/`; do not edit by hand.
 Paste the block below into your project's `AGENTS.md`.
 
 ```markdown
-## RojoRHI (1.3.1)
+## RojoRHI (1.3.2)
 Paths below are inside the RojoRHI checkout (`RojoRHI/` when it is mounted in this project).
 - Include `<rojoRHI/RHI.h>`, and `<rojoRHI/ImGuiAdapter.h>` when the ImGui adapter is linked; the
   include root is spelled exactly `rojoRHI/`. Include no backend header.

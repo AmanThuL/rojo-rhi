@@ -6,6 +6,7 @@
 
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -33,7 +34,7 @@ namespace {
     Texture texture(PassKit& kit, TextureUsage usage, Heap heap = {})
     {
         const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = usage, .label = "test.texture" };
-        return *kit.device.createTexture(desc, {}, Placement{ .heap = heap });
+        return test::requireCreated(kit.device.createTexture(desc, {}, Placement{ .heap = heap }), "texture");
     }
 
     // Orders every stage on both sides.
@@ -47,7 +48,7 @@ namespace {
     Buffer placedBuffer(PassKit& kit, Heap heap)
     {
         const BufferDesc desc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" };
-        return *kit.device.createBuffer(desc, {}, Placement{ .heap = heap });
+        return test::requireCreated(kit.device.createBuffer(desc, {}, Placement{ .heap = heap }), "placed buffer");
     }
 } // namespace
 
@@ -85,7 +86,7 @@ TEST_CASE("VU-rojo-queue-0005 a wait on a fence's initial value orders nothing",
         PassKit kit(QueueType::Graphics, true);
         const Buffer buffer = storage(kit);
         const Buffer other = storage(kit);
-        const Fence fence = *kit.device.createFence(1, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(1, "test.fence"), "fence");
         const std::array<FenceValue, 1> initial{ FenceValue{ fence, 1 } };
         const std::array<FenceValue, 1> written{ FenceValue{ fence, 2 } };
         kit.list.fillBuffer(buffer, 0, kBytes, 0);
@@ -100,7 +101,7 @@ TEST_CASE("VU-rojo-queue-0005 placed buffers over the same bytes are used on two
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0005", [] {
         PassKit kit(QueueType::Graphics, true);
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
         const Buffer first = placedBuffer(kit, heap);
         const Buffer second = placedBuffer(kit, heap);
         kit.list.fillBuffer(first, 0, kBytes, 0);
@@ -148,7 +149,7 @@ TEST_CASE("VU-rojo-queue-0005 a texture is moved on Compute while Graphics reads
         const Texture shared = texture(kit, TextureUsage::Sampled);
         const Buffer graphicsCopy = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
         const Buffer computeCopy = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> moved{ FenceValue{ fence, 1 } };
         const TextureRegion region{ .extent = { PassKit::kSize, 1, 1 } };
         move(kit.list, shared, Layout::Undefined, Layout::General);
@@ -168,7 +169,7 @@ TEST_CASE("VU-rojo-queue-0005 a placed texture is discarded on Compute over byte
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0005", [] {
         PassKit kit(QueueType::Graphics, true);
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
         const Buffer buffer = placedBuffer(kit, heap);
         const Texture placed = texture(kit, TextureUsage::Storage, heap);
         kit.list.fillBuffer(buffer, 0, kBytes, 0);
@@ -183,10 +184,10 @@ TEST_CASE("VU-rojo-queue-0005 a placed texture is used on Compute over bytes a b
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0005", [] {
         PassKit kit(QueueType::Graphics, true);
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
         const Buffer buffer = placedBuffer(kit, heap);
         const Texture placed = texture(kit, TextureUsage::Storage, heap);
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> cleared{ FenceValue{ fence, 1 } };
         // Compute starts the texture, and Graphics fills the buffer over it only after that, as aliasing needs.
         CommandList first = kit.device.acquireCommandList(QueueType::Compute, "test.compute.first");
@@ -209,7 +210,7 @@ TEST_CASE("VU-rojo-queue-0005 a buffer is filled on Compute over a placed textur
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-queue-0005", [] {
         PassKit kit(QueueType::Graphics, true);
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
         const Texture placed = texture(kit, TextureUsage::Storage, heap);
         const Buffer buffer = placedBuffer(kit, heap);
         // The transition writes the texture's heap bytes on Graphics, so the fill on Compute races it.
@@ -229,7 +230,7 @@ TEST_CASE("VU-rojo-sync-0024 a texture moved by a barrier with no destination is
         const Buffer staging = storage(kit);
         const Buffer readback = kit.buffer(BufferUsage::ShaderWrite, 64 * 1024);
         const TextureRegion region{ .extent = { PassKit::kSize, 1, 1 } };
-        const Fence fence = *kit.device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> signalled{ FenceValue{ fence, 1 } };
         const std::array<FenceValue, 1> returned{ FenceValue{ fence, 2 } };
         const std::array<TextureBarrier, 1> toWrite{ TextureBarrier{

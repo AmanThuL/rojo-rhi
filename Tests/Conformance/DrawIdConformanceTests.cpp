@@ -9,6 +9,7 @@
 #include "Support/DrawIdSequences.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -90,7 +91,7 @@ namespace {
         // `blob` is the library DrawOracle compiles to today, or one an earlier release packaged.
         Oracle(test::GpuKit& created, const std::vector<std::byte>& blob) : kit(created)
         {
-            library = *kit.device.loadShaderLibrary(blob, "test.drawOracle");
+            library = test::requireCreated(kit.device.loadShaderLibrary(blob, "test.drawOracle"), "shader library");
             // The oracle's vertex entry reads the identifier and the fullscreen one does not; the latter's pipeline writes no
             // color, so its triangle over the whole target hides nothing.
             reading = pipeline("oracleVertexMain", "oracleFragmentMain", ColorWriteMask::All);
@@ -112,9 +113,15 @@ namespace {
 
         Texture target() const
         {
-            return *kit.device.createTexture(
-                TextureDesc{
-                    .type = TextureType::Tex2D, .format = kFormat, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+            return test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .type = TextureType::Tex2D,
+                                 .format = kFormat,
+                                 .extent = { kEdge, kEdge, 1 },
+                                 .usage = TextureUsage::RenderTarget,
+                                 .label = "test.target" }
+                ),
+                "texture"
             );
         }
 

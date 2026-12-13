@@ -10,6 +10,7 @@
 #include "Metal4Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -32,9 +33,7 @@ namespace {
 
     ShaderLibrary load(Device& device, std::string_view name)
     {
-        const Result<ShaderLibrary> library = device.loadShaderLibrary(test::shaderLibraryFile(name), std::string("test.") + std::string(name));
-        REQUIRE(library.has_value());
-        return *library;
+        return test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile(name), std::string("test.") + std::string(name)), "shader library");
     }
 
     const metal4::PipelineState& stateOf(Device& device, Pipeline pipeline)
@@ -46,19 +45,13 @@ namespace {
 
     Pipeline create(Device& device, const GraphicsPipelineDesc& desc)
     {
-        const Result<Pipeline> pipeline = device.createPipeline(desc);
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
-        return *pipeline;
+        return test::requireCreated(device.createPipeline(desc), "graphics pipeline");
     }
 
     Pipeline createCompute(Device& device, ShaderLibrary library, std::string_view entry)
     {
-        const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" });
         INFO(entry);
-        INFO((pipeline ? std::string() : pipeline.error().message));
-        REQUIRE(pipeline.has_value());
-        return *pipeline;
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" }), "compute pipeline");
     }
 
     GraphicsPipelineDesc standardDesc(ShaderLibrary library, const RasterState& raster = {}, const DepthStencilState& depthStencil = {})
@@ -82,8 +75,8 @@ namespace {
 
 TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and depth-stencil state", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
 
     const Pipeline plain = create(device, standardDesc(library));
     const metal4::PipelineState& base = stateOf(device, plain);
@@ -101,12 +94,22 @@ TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and
 
     for (const auto& [cull, native] : { std::pair{ CullMode::Front, MTL::CullModeFront }, std::pair{ CullMode::Back, MTL::CullModeBack } })
     {
-        CHECK(stateOf(device, create(device, standardDesc(library, { .cull = cull }))).cull == native);
+        const Pipeline culled = create(device, standardDesc(library, { .cull = cull }));
+        const metal4::PipelineState& culledState = stateOf(device, culled);
+        CHECK(culledState.cull == native);
     }
-    CHECK(stateOf(device, create(device, standardDesc(library, { .frontFace = FrontFace::Clockwise }))).winding == MTL::WindingClockwise);
-    CHECK(stateOf(device, create(device, standardDesc(library, { .fill = FillMode::Wireframe }))).fill == MTL::TriangleFillModeLines);
-    CHECK(stateOf(device, create(device, standardDesc(library, { .depthClip = false }))).depthClip == MTL::DepthClipModeClamp);
-    CHECK(stateOf(device, create(device, standardDesc(library, { .depthBias = true }))).depthBias);
+    const Pipeline clockwise = create(device, standardDesc(library, { .frontFace = FrontFace::Clockwise }));
+    const metal4::PipelineState& clockwiseState = stateOf(device, clockwise);
+    CHECK(clockwiseState.winding == MTL::WindingClockwise);
+    const Pipeline wireframe = create(device, standardDesc(library, { .fill = FillMode::Wireframe }));
+    const metal4::PipelineState& wireframeState = stateOf(device, wireframe);
+    CHECK(wireframeState.fill == MTL::TriangleFillModeLines);
+    const Pipeline clamped = create(device, standardDesc(library, { .depthClip = false }));
+    const metal4::PipelineState& clampedState = stateOf(device, clamped);
+    CHECK(clampedState.depthClip == MTL::DepthClipModeClamp);
+    const Pipeline biased = create(device, standardDesc(library, { .depthBias = true }));
+    const metal4::PipelineState& biasedState = stateOf(device, biased);
+    CHECK(biasedState.depthBias);
     for (const auto& [primitive, native] : { std::pair{ PrimitiveClass::Point, MTL::PrimitiveTypePoint },
                                              std::pair{ PrimitiveClass::Line, MTL::PrimitiveTypeLine },
                                              std::pair{ PrimitiveClass::Triangle, MTL::PrimitiveTypeTriangle } })
@@ -123,7 +126,9 @@ TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and
     const StencilFaceState replace{ .pass = StencilOp::Replace };
     GraphicsPipelineDesc points = standardDesc(library, { .cull = CullMode::Back }, { .stencilTest = true, .front = replace, .back = replace });
     points.primitive = PrimitiveClass::Point;
-    CHECK_FALSE(stateOf(device, create(device, points)).setsWinding);
+    const Pipeline pointed = create(device, points);
+    const metal4::PipelineState& pointedState = stateOf(device, pointed);
+    CHECK_FALSE(pointedState.setsWinding);
     const DepthStencilState tested{ .depthTest = true, .depthWrite = true };
     const metal4::PipelineState& depth = stateOf(device, create(device, standardDesc(library, {}, tested)));
     CHECK(depth.depthStencil != nullptr);
@@ -133,9 +138,9 @@ TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and
 
 TEST_CASE("pipelines with equal depth-stencil states share one native state, and one testing neither has none", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const DepthStencilState depth{ .depthTest = true, .depthWrite = true };
     const DepthStencilState less{ .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Less };
     const DepthStencilState stencil{
@@ -158,16 +163,24 @@ TEST_CASE("pipelines with equal depth-stencil states share one native state, and
     CHECK(stenciled != nullptr);
     CHECK(stenciled != first);
     CHECK(stenciled != other);
-    CHECK(stateOf(device, create(device, standardDesc(library))).depthStencil == nullptr);
+    const Pipeline plainAgain = create(device, standardDesc(library));
+    const metal4::PipelineState& plainAgainState = stateOf(device, plainAgain);
+    CHECK(plainAgainState.depthStencil == nullptr);
     // A depth format alone tests nothing.
     GraphicsPipelineDesc untested = standardDesc(library);
     untested.depthFormat = Format::D32Float;
-    CHECK(stateOf(device, create(device, untested)).depthStencil == nullptr);
+    const Pipeline untestedFirst = create(device, untested);
+    const metal4::PipelineState& untestedFirstState = stateOf(device, untestedFirst);
+    CHECK(untestedFirstState.depthStencil == nullptr);
     // A bind of a pipeline that tests nothing sends the device's untested state, Metal's default as an object; one that tests
     // something sends its own.
     REQUIRE(impl.depthStencils.untested() != nullptr);
-    CHECK(stateOf(device, create(device, untested)).boundDepthStencil == impl.depthStencils.untested());
-    CHECK(stateOf(device, create(device, standardDesc(library, {}, depth))).boundDepthStencil == first);
+    const Pipeline untestedAgain = create(device, untested);
+    const metal4::PipelineState& untestedAgainState = stateOf(device, untestedAgain);
+    CHECK(untestedAgainState.boundDepthStencil == impl.depthStencils.untested());
+    const Pipeline testedAgain = create(device, standardDesc(library, {}, depth));
+    const metal4::PipelineState& testedAgainState = stateOf(device, testedAgain);
+    CHECK(testedAgainState.boundDepthStencil == first);
     CHECK(impl.depthStencils.size() == 3);
     // Eight pipelines, and one native creation for each of the three distinct states the cache missed; the untested state was
     // made with the device.
@@ -177,7 +190,7 @@ TEST_CASE("pipelines with equal depth-stencil states share one native state, and
 
 TEST_CASE("the depth-stencil cache counts each native creation and release", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCounts counts;
     metal4::DepthStencilCache cache;
     {
@@ -204,7 +217,7 @@ TEST_CASE("the depth-stencil cache counts each native creation and release", "[m
 TEST_CASE("a compute pipeline's payload holds the library's threadgroup size", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = load(device, "AbiCompute");
     const metal4::PipelineState& state = stateOf(device, createCompute(device, library, "computeMain"));
     CHECK(state.kind == core::PipelineKind::Compute);
@@ -220,7 +233,7 @@ TEST_CASE("a compute pipeline's payload holds the library's threadgroup size", "
 TEST_CASE("a mesh pipeline holds the object and mesh sizes of its library", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = load(device, "AbiMesh");
     const metal4::PipelineState& state =
         stateOf(device, create(device, GraphicsPipelineDesc{ .task = { library, "taskMain" }, .mesh = { library, "meshMain" }, .label = "test.mesh" }));
@@ -239,7 +252,7 @@ TEST_CASE("a mesh pipeline holds the object and mesh sizes of its library", "[me
 TEST_CASE("every conformance entry makes a pipeline", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary textures = load(device, "AbiTextures");
     for (const std::string_view entry : { "texture1DMain",
                                           "texture1DArrayMain",
@@ -280,7 +293,7 @@ TEST_CASE("every conformance entry makes a pipeline", "[metal4]")
     const ShaderLibrary mesh = load(device, "AbiMesh");
     create(device, GraphicsPipelineDesc{ .task = { mesh, "taskMain" }, .mesh = { mesh, "meshMain" }, .colors = kColor, .label = "test.abiMesh" });
 
-    const ShaderLibrary standard = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     // A vertex entry that returns a position with nothing observable to rasterize: Metal refuses it without rasterization,
     // so the second compile rasterizes.
     create(device, GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .colors = kColor, .label = "test.vsOnly" });
@@ -310,8 +323,8 @@ TEST_CASE("every conformance entry makes a pipeline", "[metal4]")
 
 TEST_CASE("createPipeline counts the pipeline and its compile time", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const Counters before = device.counters();
     create(device, standardDesc(library));
     const Counters graphics = device.counters();
@@ -326,8 +339,8 @@ TEST_CASE("createPipeline counts the pipeline and its compile time", "[metal4]")
 
 TEST_CASE("four threads create pipelines at once and share depth-stencil states", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const DepthStencilState depth{ .depthTest = true, .depthWrite = true };
     std::array<std::vector<Pipeline>, 4> created;
     std::vector<std::thread> threads;
@@ -375,9 +388,9 @@ TEST_CASE("four threads create pipelines at once and share depth-stencil states"
 
 TEST_CASE("a destroyed pipeline is released when its frame retires; device teardown releases the depth-stencil states", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     core::DeviceCore& core = DeviceImpl::of(device).core;
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const size_t before = core.pool<Pipeline>().liveCount();
     const Pipeline pipeline = create(device, standardDesc(library, {}, { .depthTest = true }));
     const metal4::PipelineState& state = stateOf(device, pipeline);
@@ -407,8 +420,8 @@ TEST_CASE("a destroyed pipeline is released when its frame retires; device teard
 TEST_CASE("a pipeline whose fragment reads a varying its vertex does not write is DriverFailure", "[metal4]")
 {
     REQUIRE(kMetalLibrariesBuilt);
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary standard = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const ShaderLibrary fragment = load(device, "AbiFragment");
     const size_t before = DeviceImpl::of(device).core.pool<Pipeline>().liveCount();
     const Result<Pipeline> pipeline = device.createPipeline(
@@ -423,8 +436,8 @@ TEST_CASE("a pipeline whose fragment reads a varying its vertex does not write i
 
 TEST_CASE("a mesh pipeline with color targets, a depth format and no fragment entry is DriverFailure", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary standard = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     const Result<Pipeline> refused = device.createPipeline(
         GraphicsPipelineDesc{ .mesh = { standard, "msMain" }, .colors = kColor, .depthFormat = Format::D32Float, .label = "test.meshColorsDepth" }
     );
@@ -475,8 +488,8 @@ TEST_CASE("color targets reach the descriptor with their write masks, blend fact
         descriptor->release();
     }
     // Metal accepts the same targets in a pipeline.
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const ShaderLibrary library = *device.loadShaderLibrary(test::standardLibrary(), "test.standard");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     GraphicsPipelineDesc desc = standardDesc(library);
     desc.colors = targets;
     create(device, desc);

@@ -228,8 +228,10 @@ TEST_CASE("minification and magnification use separate filters", "[conformance]"
 
     // A 4 by 4 texture on an 8 by 8 target gives a footprint of half a texel and a level of minus one. The read pixel
     // has u = 9/16, which gives the first red texel a weight of 3/4 when filtering mip 0.
-    CHECK(oracle.sampleFragment(view, linearMag, 8) == kThreeQuarterRed);
-    CHECK(oracle.sampleFragment(view, nearestMag, 8) == kFilterRed);
+    const Texel sampledTexel = oracle.sampleFragment(view, linearMag, 8);
+    CHECK(sampledTexel == kThreeQuarterRed);
+    const Texel sampledTexel2 = oracle.sampleFragment(view, nearestMag, 8);
+    CHECK(sampledTexel2 == kFilterRed);
 
     // Explicit level 1 is positive and inside the view's mip range. At u = 5/8 the green texel of mip 1 has weight 3/4.
     checkSample(oracle.sample(view, linearMag, { .u = 0.625f, .level = 1.0f }), unormValue(kFilterGreen));
@@ -376,7 +378,8 @@ TEST_CASE("a 1.0 SamplerDesc keeps linear filtering and clamps on every axis", "
     const Texture volume = sampledTexture(kit.device, { 2, 2, 2 }, std::array{ texelData(kAxisTexels, 2, 2) }, TextureType::Tex3D);
     const ViewIndex volumeView = requireValue(kit.device.createView(volume, TextureViewDesc{ .type = TextureType::Tex3D }));
 
-    CHECK(oracle.sampleFragment(view, sampler, 8) == kThreeQuarterRed);
+    const Texel sampledTexel = oracle.sampleFragment(view, sampler, 8);
+    CHECK(sampledTexel == kThreeQuarterRed);
     checkSample(oracle.sample(view, sampler, { .u = 0.625f, .level = 1.0f }), unormValue(kThreeQuarterGreen), kGreenBlendTolerance);
 
     // Clamp selects texel (1, 0, 1). Repeat and MirrorRepeat would each select the opposite end on any axis.

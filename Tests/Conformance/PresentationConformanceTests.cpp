@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -80,7 +81,7 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
     // whether or not one comes between the acquire and the present.
     const bool submit = GENERATE(false, true);
     CAPTURE(imageCount, maxLatency, framesInFlight, submit);
-    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
     Swapchain swapchain =
         requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = imageCount, .maxLatency = maxLatency }));
@@ -91,7 +92,7 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
 TEST_CASE("a swapchain resized between frames goes on acquiring and presenting", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
     Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1) }));
     presentFrames(device, swapchain, 6, true);
@@ -116,7 +117,7 @@ TEST_CASE("a swapchain resized between frames goes on acquiring and presenting",
 TEST_CASE("two swapchains acquire and present in the same frames", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
     Queue graphics = device.queue(QueueType::Graphics);
     Swapchain first = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2) }));
@@ -148,7 +149,7 @@ TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents
 #else
     constexpr bool kValidation = true;
 #endif
-    Device device = *createDevice({ .validation = kValidation, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .validation = kValidation, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
     Queue graphics = device.queue(QueueType::Graphics);
     // The test surfaces start at 256 by 256, the extent a new swapchain takes (chapter 11).

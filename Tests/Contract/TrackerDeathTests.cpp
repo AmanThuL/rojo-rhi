@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -41,8 +42,9 @@ TEST_CASE("VU-rojo-sync-0013 a texture barrier starts from a layout the texture 
 TEST_CASE("VU-rojo-present-0014 the first barrier on an acquired image starts from a layout other than Undefined", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0014", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-        Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+        Swapchain swapchain =
+            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -152,10 +154,13 @@ TEST_CASE("VU-rojo-sync-0006 a texture used by a Copy list is not in General", "
         PassKit kit(QueueType::Copy, true);
         const std::vector<std::byte> texels(static_cast<size_t>(PassKit::kSize) * PassKit::kSize * 4);
         const std::array<TextureData, 1> initial{ TextureData{ .bytes = texels, .bytesPerRow = PassKit::kSize * 4 } };
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{
-                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
-            initial
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{
+                    .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" },
+                initial
+            ),
+            "initialized texture"
         );
         const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
         // Initial data leaves the texture in ShaderRead, which permits no copy, and a Copy list takes no barrier out of it.
@@ -194,8 +199,9 @@ TEST_CASE("VU-rojo-sync-0004 a declared read is made to a texture in CopyDst", "
 TEST_CASE("VU-rojo-present-0018 an image is presented in a layout other than Present", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0018", [] {
-        Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
-        Swapchain swapchain = *device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
+        Swapchain swapchain =
+            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -215,12 +221,15 @@ TEST_CASE("VU-rojo-sync-0006 is reported before the entry rule for a placed text
         // A Copy list finds only a texture that is neither placed nor Sparse in General. This one is placed in a fresh heap, so
         // no earlier use of its memory reports VU-rojo-sync-0017 first, and it stays in Undefined, which breaks
         // VU-rojo-cmd-0067 as well.
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
-        const Texture texture = *kit.device.createTexture(
-            TextureDesc{
-                .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.placed" },
-            {},
-            Placement{ .heap = heap, .offset = 0 }
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
+        const Texture texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{
+                    .format = Format::RGBA8Unorm, .extent = { PassKit::kSize, PassKit::kSize, 1 }, .usage = TextureUsage::Sampled, .label = "test.placed" },
+                {},
+                Placement{ .heap = heap, .offset = 0 }
+            ),
+            "placed texture"
         );
         kit.list.copyBufferToTexture(buffer, kLayout, texture, kRegion);
         kit.finish();

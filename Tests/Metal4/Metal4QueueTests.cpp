@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Metal4Device.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -46,13 +47,13 @@ namespace {
 
 TEST_CASE("a fence's event starts at the fence's initial value and carries its label", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence named = *device.createFence(7, "test.fence");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence named = test::requireCreated(device.createFence(7, "test.fence"), "fence");
     MTL::SharedEvent* event = eventOf(device, named);
     REQUIRE(event != nullptr);
     CHECK(event->signaledValue() == 7);
     CHECK(labelOf(event) == "test.fence");
-    const Fence unnamed = *device.createFence(0, "");
+    const Fence unnamed = test::requireCreated(device.createFence(0, ""), "fence");
     CHECK(eventOf(device, unnamed)->signaledValue() == 0);
     CHECK(labelOf(eventOf(device, unnamed)) == "rojorhi.fence.unnamed");
     CHECK(eventOf(device, unnamed) != event);
@@ -61,8 +62,8 @@ TEST_CASE("a fence's event starts at the fence's initial value and carries its l
 
 TEST_CASE("completedValue reports what the event has reached once the GPU signals it", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 5 } };
     signalOn(device, QueueType::Compute, signal);
     REQUIRE(eventOf(device, fence)->waitUntilSignaledValue(5, 10'000));
@@ -78,8 +79,8 @@ TEST_CASE("completedValue reports what the event has reached once the GPU signal
 
 TEST_CASE("a Release build records no submitted fence value, which only the checks read", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 5 } };
     signalOn(device, QueueType::Compute, signal);
     REQUIRE(eventOf(device, fence)->waitUntilSignaledValue(5, 10'000));
@@ -98,7 +99,7 @@ TEST_CASE("a Release build records no submitted fence value, which only the chec
 
 TEST_CASE("submit commits the residency set only when an allocation joined or left it", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     Queue queue = device.queue(QueueType::Graphics);
     // Device creation leaves its ID tables to the first commit.
     const Counters created = device.counters();
@@ -108,7 +109,7 @@ TEST_CASE("submit commits the residency set only when an allocation joined or le
     queue.submit({});
     const Counters unchanged = device.counters();
     CHECK(unchanged.nativeHostCalls == first.nativeHostCalls);
-    const Buffer buffer = *device.createBuffer({ .size = 256 });
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256 }), "buffer");
     const Counters joined = device.counters();
     queue.submit({});
     CHECK(device.counters().nativeHostCalls == joined.nativeHostCalls + 1);
@@ -129,8 +130,8 @@ TEST_CASE("submit commits the residency set only when an allocation joined or le
 
 TEST_CASE("Device::wait with a finite timeout returns false for a value nothing will signal", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence fence = *device.createFence(3, "test.fence");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(3, "test.fence"), "fence");
     const Counters before = device.counters();
     CHECK_FALSE(device.wait({ fence, 4 }, 1'000'000));
     CHECK(device.counters().nativeHostCalls == before.nativeHostCalls + 1);
@@ -144,11 +145,11 @@ TEST_CASE("Device::wait with a finite timeout returns false for a value nothing 
 
 TEST_CASE("a submission's waits and signals each count one native call", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence a = *device.createFence(2, "test.a");
-    const Fence b = *device.createFence(0, "test.b");
-    const Fence c = *device.createFence(0, "test.c");
-    const Fence d = *device.createFence(0, "test.d");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence a = test::requireCreated(device.createFence(2, "test.a"), "fence");
+    const Fence b = test::requireCreated(device.createFence(0, "test.b"), "fence");
+    const Fence c = test::requireCreated(device.createFence(0, "test.c"), "fence");
+    const Fence d = test::requireCreated(device.createFence(0, "test.d"), "fence");
     Queue queue = device.queue(QueueType::Copy);
     const Counters start = device.counters();
     queue.submit({});
@@ -170,9 +171,9 @@ TEST_CASE("a submission's waits and signals each count one native call", "[metal
 
 TEST_CASE("a queue wait on a fence's initial value passes at once on the GPU", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence started = *device.createFence(4, "test.started");
-    const Fence done = *device.createFence(0, "test.done");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence started = test::requireCreated(device.createFence(4, "test.started"), "fence");
+    const Fence done = test::requireCreated(device.createFence(0, "test.done"), "fence");
     const std::array<FenceValue, 1> wait{ FenceValue{ started, 4 } };
     const std::array<FenceValue, 1> signal{ FenceValue{ done, 1 } };
     device.queue(QueueType::Copy).submit({}, wait, signal);
@@ -183,9 +184,9 @@ TEST_CASE("a queue wait on a fence's initial value passes at once on the GPU", "
 
 TEST_CASE("a queue waits on the GPU for a value another queue signals", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence first = *device.createFence(0, "test.first");
-    const Fence second = *device.createFence(0, "test.second");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence first = test::requireCreated(device.createFence(0, "test.first"), "fence");
+    const Fence second = test::requireCreated(device.createFence(0, "test.second"), "fence");
     const std::array<FenceValue, 1> firstSignal{ FenceValue{ first, 1 } };
     const std::array<FenceValue, 1> secondSignal{ FenceValue{ second, 1 } };
     // The compute queue waits for a value submitted for signal on the copy queue before signalling its own fence.
@@ -199,12 +200,12 @@ TEST_CASE("a queue waits on the GPU for a value another queue signals", "[metal4
 
 TEST_CASE("lists of a frame submitted on three queues from three threads join the graphics queue", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::array<QueueType, 3> types{ QueueType::Graphics, QueueType::Compute, QueueType::Copy };
     std::array<Fence, 3> fences{};
     for (size_t i = 0; i < fences.size(); ++i)
     {
-        fences[i] = *device.createFence(0, "test.fence");
+        fences[i] = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     }
     for (uint64_t frame = 1; frame <= 8; ++frame)
     {
@@ -240,13 +241,13 @@ TEST_CASE("destroyDevice straight after submissions drains every signal first", 
 {
     for (int round = 0; round < 20; ++round)
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         // One fence per queue: signals of one fence from two queues with nothing between them have no single result
         // (VU-rojo-queue-0009).
         std::array<MTL::SharedEvent*, 3> events{};
         for (uint64_t queue = 0; queue < events.size(); ++queue)
         {
-            const Fence fence = *device.createFence(0, "test.fence");
+            const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
             events[queue] = eventOf(device, fence);
             // Kept alive past the device, so the value the drain reached can be read.
             events[queue]->retain();
@@ -265,10 +266,10 @@ TEST_CASE("destroyDevice straight after submissions drains every signal first", 
 
 TEST_CASE("a queue's native wait holds back its signal until another queue signals the value", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence x = *device.createFence(0, "test.x");
-    const Fence y = *device.createFence(0, "test.y");
+    const Fence x = test::requireCreated(device.createFence(0, "test.x"), "fence");
+    const Fence y = test::requireCreated(device.createFence(0, "test.y"), "fence");
     MTL::SharedEvent* raw = impl.device->newSharedEvent();
     REQUIRE(raw != nullptr);
     // The copy queue cannot signal x before the test releases it.
@@ -290,10 +291,10 @@ TEST_CASE("a queue's native wait holds back its signal until another queue signa
 
 TEST_CASE("a fence destroyed while a fence-only submission outside a frame uses it keeps its event until the queue passes it", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     QueueImpl& compute = impl.queues[static_cast<size_t>(QueueType::Compute)];
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     MTL::SharedEvent* event = eventOf(device, fence);
     MTL::SharedEvent* raw = impl.device->newSharedEvent();
     REQUIRE(raw != nullptr);
@@ -330,9 +331,9 @@ TEST_CASE("a fence destroyed while a fence-only submission outside a frame uses 
 
 TEST_CASE("destroying a fence no submission named keeps nothing and reads no progress", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    device.destroy(*device.createFence(0, "test.fence"));
+    device.destroy(test::requireCreated(device.createFence(0, "test.fence"), "fence"));
     const Counters before = device.counters();
     for (int frame = 0; frame < 3; ++frame)
     {
@@ -350,13 +351,13 @@ TEST_CASE("destroying a fence no submission named keeps nothing and reads no pro
 
 TEST_CASE("fences destroyed without any frame keep a bounded number of events", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     QueueImpl& compute = impl.queues[static_cast<size_t>(QueueType::Compute)];
     size_t greatest = 0;
     for (int round = 0; round < 200; ++round)
     {
-        const Fence fence = *device.createFence(0, "test.fence");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         signalOn(device, QueueType::Compute, signal);
         // The queue has passed the submission, so the destroy that keeps the event may release it at once.
@@ -373,9 +374,9 @@ TEST_CASE("a fence-only submission signals queue progress on the compute and cop
 {
     const QueueType type = GENERATE(QueueType::Graphics, QueueType::Compute, QueueType::Copy);
     CAPTURE(type);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
     const Counters before = device.counters();
     signalOn(device, type, signal);
@@ -389,10 +390,10 @@ TEST_CASE("a fence-only submission signals queue progress on the compute and cop
 
 TEST_CASE("submissions with lists signal no queue progress, whatever fences they name", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence computeDone = *device.createFence(0, "test.computeDone");
-    const Fence graphicsDone = *device.createFence(0, "test.graphicsDone");
+    const Fence computeDone = test::requireCreated(device.createFence(0, "test.computeDone"), "fence");
+    const Fence graphicsDone = test::requireCreated(device.createFence(0, "test.graphicsDone"), "fence");
     device.beginFrame();
     CommandList compute = device.acquireCommandList(QueueType::Compute, "test.compute");
     compute.end();
@@ -422,9 +423,9 @@ TEST_CASE("submissions with lists signal no queue progress, whatever fences they
 
 TEST_CASE("a fence a frame's compute lists signal, destroyed in the frame, keeps its event until the frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     MTL::SharedEvent* event = eventOf(device, fence);
     // The test's own reference, so the value reached can be read after the fence retires.
     event->retain();
@@ -466,9 +467,9 @@ TEST_CASE("a fence a frame's compute lists signal, destroyed in the frame, keeps
 
 TEST_CASE("a fence a graphics submission outside a frame signals keeps its event until the next frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     MTL::SharedEvent* event = eventOf(device, fence);
     // The test's own reference, so the value reached can be read after the fence retires.
     event->retain();
@@ -506,10 +507,10 @@ TEST_CASE("a compute or copy submission with lists and two signals signals queue
 {
     const QueueType type = GENERATE(QueueType::Compute, QueueType::Copy);
     CAPTURE(type);
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Fence joined = *device.createFence(0, "test.joined");
-    const Fence other = *device.createFence(0, "test.other");
+    const Fence joined = test::requireCreated(device.createFence(0, "test.joined"), "fence");
+    const Fence other = test::requireCreated(device.createFence(0, "test.other"), "fence");
     device.beginFrame();
     CommandList list = device.acquireCommandList(type, "test.list");
     list.end();

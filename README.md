@@ -18,8 +18,9 @@ RojoRHI is for teams writing a new GPU-driven renderer with their own Slang shad
 dispatch passes one root block containing GPU addresses and heap indices, with no binding slots,
 descriptor sets or pipeline layouts; one Slang module, `RojoRHI`, lowers that model per backend.
 
-Of the open-source rendering hardware interfaces surveyed on 2026-10-11, none combined Direct3D 12,
-Metal 4 and a pointer-first root model. [NoGraphicsAPI](https://github.com/sebbbi/NoGraphicsAPI),
+As of October 2026, none of the open-source rendering hardware interfaces the project compared
+combined Direct3D 12, Metal 4 and a pointer-first root model.
+[NoGraphicsAPI](https://github.com/sebbbi/NoGraphicsAPI),
 by the author of the "No Graphics API" proposal that RojoRHI's shader-facing model follows, has a
 native Metal 4 backend among others and no Direct3D 12 backend.
 

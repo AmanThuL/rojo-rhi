@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 #include "Support/SparseKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,13 +20,17 @@ using rojoRHI::test::SparseKit;
 namespace {
     Texture plainTexture(Device device)
     {
-        return *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 256, 256, 1 }, .usage = TextureUsage::Sampled });
+        return test::requireCreated(
+            device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 256, 256, 1 }, .usage = TextureUsage::Sampled }), "plain texture"
+        );
     }
 
     // One tile and one mip, so no mip tail.
     Texture oneTileTexture(Device device)
     {
-        return *device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 128, 128, 1 }, .usage = TextureUsage::Sparse });
+        return test::requireCreated(
+            device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 128, 128, 1 }, .usage = TextureUsage::Sparse }), "one-tile texture"
+        );
     }
 
     Swapchain makeSwapchain(Device device)
@@ -59,7 +64,7 @@ namespace {
 TEST_CASE("VU-rojo-sparse-0001 the tile shape of a texture without Sparse usage is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0001", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)device.tileShape(plainTexture(device));
     });
 }
@@ -67,15 +72,16 @@ TEST_CASE("VU-rojo-sparse-0001 the tile shape of a texture without Sparse usage 
 TEST_CASE("VU-rojo-sparse-0001 the tile shape of a buffer without Sparse usage is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0001", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        (void)device.tileShape(*device.createBuffer(BufferDesc{ .size = 65536, .memory = Memory::Gpu }));
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const Buffer buffer = test::requireCreated(device.createBuffer(BufferDesc{ .size = 65536, .memory = Memory::Gpu }), "plain buffer");
+        (void)device.tileShape(buffer);
     });
 }
 
 TEST_CASE("VU-rojo-present-0012 the tile shape of a swapchain image is asked", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)device.tileShape(acquireImage(swapchain));
@@ -129,7 +135,7 @@ TEST_CASE("VU-rojo-sparse-0003 a mapping names a buffer without Sparse usage", "
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0003", [] {
         SparseKit kit;
         TileMapping mapping = kit.bufferTiles();
-        mapping.buffer = *kit.device.createBuffer(BufferDesc{ .size = 65536, .memory = Memory::Gpu });
+        mapping.buffer = test::requireCreated(kit.device.createBuffer(BufferDesc{ .size = 65536, .memory = Memory::Gpu }), "plain buffer");
         mapOne(kit, mapping);
     });
 }
@@ -287,7 +293,7 @@ TEST_CASE("VU-rojo-sparse-0009 tiles are mapped from an Upload heap", "[contract
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0009", [] {
         SparseKit kit;
         TileMapping mapping = kit.firstTile();
-        mapping.heap = *kit.device.createHeap({ .size = 65536, .memory = Memory::Upload });
+        mapping.heap = test::requireCreated(kit.device.createHeap({ .size = 65536, .memory = Memory::Upload }), "upload heap");
         mapOne(kit, mapping);
     });
 }

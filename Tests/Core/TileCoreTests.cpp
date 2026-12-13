@@ -9,6 +9,7 @@
 #include "Core/Tracker/Tracker.h"
 #include "Core/Tracker/TrackerState.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -209,15 +210,18 @@ TEST_CASE("a mip-tail mapping changes every tail mip of its layers and nothing e
 #ifndef NDEBUG
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .type = TextureType::Tex2DArray,
-                     .format = Format::RGBA8Unorm,
-                     .extent = { 512, 512, 1 },
-                     .mips = 10,
-                     .layers = 2,
-                     .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                     .label = "test.sparse" }
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" }), "heap");
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .type = TextureType::Tex2DArray,
+                         .format = Format::RGBA8Unorm,
+                         .extent = { 512, 512, 1 },
+                         .mips = 10,
+                         .layers = 2,
+                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                         .label = "test.sparse" }
+        ),
+        "texture"
     );
     const TileShape shape = kit.device.tileShape(texture);
     REQUIRE(shape.mipTailFirst > 0);
@@ -244,7 +248,7 @@ TEST_CASE("a submission with no lists to the compute queue stays unjoined until 
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     CHECK(tracker.unjoined() == std::nullopt);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> done{ FenceValue{ fence, 1 } };
     kit.device.queue(QueueType::Compute).submit({}, {}, done);
     CHECK(tracker.unjoined() == QueueType::Compute);

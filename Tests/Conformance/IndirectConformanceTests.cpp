@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -163,7 +164,7 @@ namespace {
     ShaderLibrary loadLibrary(Device device, std::string_view name)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
-        return *device.loadShaderLibrary(blob, name);
+        return test::requireCreated(device.loadShaderLibrary(blob, name), "shader library");
     }
 
     std::array<float, 4> oracleValue(uint32_t drawId, uint32_t base = 0)
@@ -198,9 +199,15 @@ namespace {
 
         Texture target(Format format) const
         {
-            return *kit.device.createTexture(
-                TextureDesc{
-                    .type = TextureType::Tex2D, .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+            return test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .type = TextureType::Tex2D,
+                                 .format = format,
+                                 .extent = { kEdge, kEdge, 1 },
+                                 .usage = TextureUsage::RenderTarget,
+                                 .label = "test.target" }
+                ),
+                "texture"
             );
         }
 
@@ -678,9 +685,12 @@ TEST_CASE("each counted draw sees the root recorded before it", "[conformance]")
     const ShaderLibrary fragment = loadLibrary(kit.device, "AbiFragment");
     const Format format = Format::RGBA16Float;
     const std::array targets{ ColorTarget{ .format = format } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+        ),
+        "pipeline"
     );
     // Two one-texel views of distinct values, one per root.
     const std::array<std::array<float, 4>, 2> values{ std::array{ 0.25f, 0.5f, 0.75f, 1.0f }, std::array{ 0.5f, 0.25f, 0.125f, 1.0f } };
@@ -689,14 +699,20 @@ TEST_CASE("each counted draw sees the root recorded before it", "[conformance]")
     {
         const std::array<uint16_t, 4> texel{ halfOf(values[i][0]), halfOf(values[i][1]), halfOf(values[i][2]), halfOf(values[i][3]) };
         const std::array data{ TextureData{ std::as_bytes(std::span(texel)), sizeof(texel), 0 } };
-        const Texture sampled =
-            *kit.device.createTexture(TextureDesc{ .format = format, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data);
-        views[i] = *kit.device.createView(sampled, {});
+        const Texture sampled = test::requireCreated(
+            kit.device.createTexture(TextureDesc{ .format = format, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data),
+            "texel texture"
+        );
+        views[i] = test::requireCreated(kit.device.createView(sampled, {}), "texel view");
     }
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
-    const Texture target =
-        *kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" });
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }),
+        "target texture"
+    );
     // The first and third counted draws read the first root, the second the other; the third is a lone record.
     const std::vector<DrawIndirectArgs> first = drawRecords(4);
     const std::vector<DrawIndirectArgs> second = drawRecords(4, 4);
@@ -751,9 +767,12 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
     const ShaderLibrary fragment = loadLibrary(kit.device, "AbiFragment");
     const Format format = Format::RGBA16Float;
     const std::array targets{ ColorTarget{ .format = format } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { oracle, "oracleVertexMain" }, .fragment = { fragment, "fragmentMain" }, .colors = targets, .label = "test.abiFragment" }
+        ),
+        "pipeline"
     );
     // Two one-texel views of distinct values, one per root.
     const std::array<std::array<float, 4>, 2> values{ std::array{ 0.25f, 0.5f, 0.75f, 1.0f }, std::array{ 0.5f, 0.25f, 0.125f, 1.0f } };
@@ -762,14 +781,20 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
     {
         const std::array<uint16_t, 4> texel{ halfOf(values[i][0]), halfOf(values[i][1]), halfOf(values[i][2]), halfOf(values[i][3]) };
         const std::array data{ TextureData{ std::as_bytes(std::span(texel)), sizeof(texel), 0 } };
-        const Texture sampled =
-            *kit.device.createTexture(TextureDesc{ .format = format, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data);
-        views[i] = *kit.device.createView(sampled, {});
+        const Texture sampled = test::requireCreated(
+            kit.device.createTexture(TextureDesc{ .format = format, .extent = { 1, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.texel" }, data),
+            "texel texture"
+        );
+        views[i] = test::requireCreated(kit.device.createView(sampled, {}), "texel view");
     }
-    const SamplerIndex sampler =
-        *kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge });
-    const Texture target =
-        *kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" });
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }),
+        "target texture"
+    );
     const std::vector<DrawIndirectArgs> first = drawRecords(4);
     const std::vector<DrawIndirectArgs> second = drawRecords(4, 4);
     const std::vector<DrawIndirectArgs> lone = drawRecords(1, 8);

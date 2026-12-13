@@ -8,6 +8,7 @@
 #include "Core/Recording.h"
 #include "Metal4Device.h"
 #include "Metal4Resources.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -157,7 +158,7 @@ TEST_CASE("deferred adds pushed on several threads while others commit are in th
 
 TEST_CASE("a frame-arena page is resident after any queue's submission, though a list of another queue claimed it", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     // An upload larger than a standard page gets a page of its own, so each pass claims a new one.
     const std::vector<std::byte> bytes((2u << 20) + 5);

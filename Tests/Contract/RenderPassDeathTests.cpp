@@ -8,6 +8,7 @@
 #include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -63,7 +64,9 @@ TEST_CASE("VU-rojo-cmd-0005 a color attachment is not a RenderTarget texture", "
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0005", [] {
         PassKit kit;
-        const Texture sampled = *kit.device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::Sampled });
+        const Texture sampled = test::requireCreated(
+            kit.device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::Sampled }), "sampled texture"
+        );
         const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = sampled } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
@@ -104,16 +107,18 @@ TEST_CASE("VU-rojo-cmd-0076 a resolve target is a 3D texture", "[contract][death
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0076", [samples] {
         PassKit kit;
         constexpr Format kFormat = Format::RGBA8Unorm;
-        const Result<Texture> resolve = kit.device.createTexture(
-            TextureDesc{ .type = TextureType::Tex3D,
-                         .format = kFormat,
-                         .extent = { PassKit::kSize, PassKit::kSize, 1 },
-                         .samples = 1,
-                         .usage = TextureUsage::RenderTarget,
-                         .label = "test.resolve3D" }
+        const Texture resolve = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .type = TextureType::Tex3D,
+                             .format = kFormat,
+                             .extent = { PassKit::kSize, PassKit::kSize, 1 },
+                             .samples = 1,
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.resolve3D" }
+            ),
+            "resolve texture"
         );
-        REQUIRE(resolve.has_value());
-        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(kFormat, samples), .resolve = *resolve } };
+        const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = kit.target(kFormat, samples), .resolve = resolve } };
         kit.list.beginRenderPass(test::fullPass(colors));
     });
 }

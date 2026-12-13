@@ -1,0 +1,9 @@
+build/
+.xmake/
+.cache/
+compile_commands.json
+.vs/
+.vscode/
+.idea/
+*.user
+CMakeUserPresets.json

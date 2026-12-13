@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -194,7 +195,7 @@ namespace {
     ShaderLibrary loadLibrary(Device device, std::string_view name)
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
-        return *device.loadShaderLibrary(blob, name);
+        return test::requireCreated(device.loadShaderLibrary(blob, name), "shader library");
     }
 
     Pipeline graphicsOf(Device device, GraphicsPipelineDesc desc, std::span<const ColorTarget> targets)
@@ -211,12 +212,15 @@ namespace {
 
     Pipeline computeOf(Device device, ShaderLibrary library, std::string_view entry)
     {
-        return *device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" });
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.compute" }), "pipeline");
     }
 
     Texture textureOf(Device device, uint32_t edge, Format format, TextureUsage usage, uint32_t samples = 1)
     {
-        return *device.createTexture(TextureDesc{ .format = format, .extent = { edge, edge, 1 }, .samples = samples, .usage = usage, .label = "test.texture" });
+        return test::requireCreated(
+            device.createTexture(TextureDesc{ .format = format, .extent = { edge, edge, 1 }, .samples = samples, .usage = usage, .label = "test.texture" }),
+            "texture"
+        );
     }
 
     // The clear gives the texture a value that a consumer overtaking its producer would read.
@@ -292,9 +296,12 @@ namespace {
 
         SamplerIndex nearest() const
         {
-            return *kit.device.createSampler(
-                SamplerDesc{
-                    .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.nearest" }
+            return test::requireCreated(
+                kit.device.createSampler(
+                    SamplerDesc{
+                        .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.nearest" }
+                ),
+                "sampler"
             );
         }
 
@@ -337,7 +344,7 @@ namespace {
 
         void sampleOn(CommandList list, Texture target, Pipeline pipeline, Texture view) const
         {
-            const ViewIndex index = *kit.device.createView(view, {});
+            const ViewIndex index = test::requireCreated(kit.device.createView(view, {}), "view");
             drawOn(list, target, pipeline, FragmentRoot{ static_cast<uint32_t>(index), static_cast<uint32_t>(nearest()), 0, 0 });
         }
 
@@ -412,7 +419,7 @@ namespace {
     {
         producer.end();
         consumer.end();
-        const Fence fence = *kit.device.createFence(0, "test.carried");
+        const Fence fence = test::requireCreated(kit.device.createFence(0, "test.carried"), "fence");
         const std::array signal{ FenceValue{ fence, 1 } };
         Queue queue = kit.device.queue(QueueType::Graphics);
         if (two)
@@ -463,7 +470,7 @@ namespace {
     {
         const ShaderLibrary library = loadLibrary(kit.device, "FormatOracle");
         const Pipeline store = computeOf(kit.device, library, "storeTexelsMain");
-        const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+        const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
         list.setPipeline(store);
         list.pushRoot(WriteRoot{ static_cast<uint32_t>(view), 0, 0, 0, kSolid, kSolid });
         list.dispatch(kBigEdge / 4, kBigEdge / 4, 1);
@@ -536,7 +543,7 @@ TEST_CASE("a compute shader's storage-texture writes are loaded by the next disp
     test::requireGpu();
     test::GpuKit kit;
     const Texture texture = storageTarget(kit);
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
     CommandList list = kit.list(QueueType::Graphics, "test.list");
@@ -556,7 +563,8 @@ TEST_CASE("a compute shader's storage-texture writes are loaded by the next disp
     );
     fetchOn(kit, list, "rwTexture2DMain", view, SamplerIndex{}, output);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(output) == bytesOf(std::span<const float>(kSolid)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(std::span<const float>(kSolid)));
 }
 
 TEST_CASE("a compute shader's storage-texture writes are sampled by the next dispatch", "[conformance]")
@@ -565,7 +573,7 @@ TEST_CASE("a compute shader's storage-texture writes are sampled by the next dis
     test::GpuKit kit;
     const Oracles oracles(kit);
     const Texture texture = storageTarget(kit);
-    const ViewIndex view = *kit.device.createView(texture, {});
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, {}), "view");
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
     CommandList list = kit.list(QueueType::Graphics, "test.list");
@@ -579,7 +587,8 @@ TEST_CASE("a compute shader's storage-texture writes are sampled by the next dis
     );
     fetchOn(kit, list, "texture2DMain", view, oracles.nearest(), output);
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(output) == bytesOf(std::span<const float>(kSolid)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(std::span<const float>(kSolid)));
 }
 
 TEST_CASE("a compute shader's storage-texture writes are sampled by the next pass's fragment stage", "[conformance]")
@@ -701,14 +710,17 @@ TEST_CASE("a depth attachment written in one pass is sampled by a compute dispat
     // and only the draws' 0.75 passes.
     const ClearValue stale{ .depth = 0.25f };
     prepare(kit, depth, Layout::DepthStencilWrite, &stale);
-    const ViewIndex view = *kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth });
-    const SamplerIndex comparison = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Nearest,
-                     .mipFilter = SamplerFilter::Nearest,
-                     .address = SamplerAddress::ClampToEdge,
-                     .compareEnable = true,
-                     .compare = CompareOp::LessOrEqual,
-                     .label = "test.comparison" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth }), "view");
+    const SamplerIndex comparison = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{ .filter = SamplerFilter::Nearest,
+                         .mipFilter = SamplerFilter::Nearest,
+                         .address = SamplerAddress::ClampToEdge,
+                         .compareEnable = true,
+                         .compare = CompareOp::LessOrEqual,
+                         .label = "test.comparison" }
+        ),
+        "comparison sampler"
     );
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
@@ -737,7 +749,8 @@ TEST_CASE("a depth attachment written in one pass is sampled by a compute dispat
     list.dispatch(1, 1, 1);
     kit.run(std::array{ list });
     const std::array<float, 4> passed{ 1.0f, 0.0f, 0.0f, 0.0f };
-    CHECK(kit.readBuffer(output) == bytesOf(std::span<const float>(passed)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(std::span<const float>(passed)));
 }
 
 TEST_CASE("a copy into a texture is loaded by the next pass's attachment", "[conformance]")
@@ -930,7 +943,8 @@ TEST_CASE("a barrier whose destination names compute and render stages holds bac
     kit.run(std::array{ list });
     std::vector<std::byte> expected(kTail, std::byte{ 0 });
     std::memcpy(expected.data(), tail.data(), tail.size());
-    CHECK(kit.readBuffer(copied) == expected);
+    const std::vector<std::byte> copiedBytes = kit.readBuffer(copied);
+    CHECK(copiedBytes == expected);
     checkImage(oracles.read(target), solidImage());
 }
 
@@ -943,7 +957,7 @@ TEST_CASE("an attachment rendered on the graphics queue is read on the compute q
     const ShaderLibrary textures = loadLibrary(kit.device, "AbiTextures");
     const Pipeline fetch = computeOf(kit.device, textures, "texture2DMain");
     const Texture produced = oracles.bigTarget(TextureUsage::Sampled);
-    const ViewIndex view = *kit.device.createView(produced, {});
+    const ViewIndex view = test::requireCreated(kit.device.createView(produced, {}), "view");
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
     CommandList graphics = kit.list(QueueType::Graphics, "test.graphics");
@@ -969,7 +983,8 @@ TEST_CASE("an attachment rendered on the graphics queue is read on the compute q
     compute.dispatch(1, 1, 1);
     // The compute submission waits on the value the graphics submission signals.
     kit.run(std::array{ graphics, compute });
-    CHECK(kit.readBuffer(output, QueueType::Compute) == bytesOf(std::span<const float>(kSolid)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output, QueueType::Compute);
+    CHECK(outputBytes == bytesOf(std::span<const float>(kSolid)));
 }
 
 TEST_CASE("a pass's closing batch orders the next list's dispatch on the queue, whichever list is recorded first", "[conformance]")
@@ -997,14 +1012,17 @@ TEST_CASE("a pass's closing batch orders the next list's dispatch on the queue, 
     // compareMain passes when its reference, 0.5, is at most the stored depth: only the draws' 0.75 passes.
     const ClearValue stale{ .depth = 0.25f };
     prepare(kit, depth, Layout::DepthStencilWrite, &stale);
-    const ViewIndex view = *kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth });
-    const SamplerIndex comparison = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Nearest,
-                     .mipFilter = SamplerFilter::Nearest,
-                     .address = SamplerAddress::ClampToEdge,
-                     .compareEnable = true,
-                     .compare = CompareOp::LessOrEqual,
-                     .label = "test.comparison" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth }), "view");
+    const SamplerIndex comparison = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{ .filter = SamplerFilter::Nearest,
+                         .mipFilter = SamplerFilter::Nearest,
+                         .address = SamplerAddress::ClampToEdge,
+                         .compareEnable = true,
+                         .compare = CompareOp::LessOrEqual,
+                         .label = "test.comparison" }
+        ),
+        "comparison sampler"
     );
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
@@ -1092,7 +1110,8 @@ TEST_CASE("a pass's closing batch orders the next list's dispatch on the queue, 
     }
     submitInOrder(kit, producer, consumer, two);
     const std::array<float, 4> passed{ 1.0f, 0.0f, 0.0f, 0.0f };
-    CHECK(kit.readBuffer(output) == bytesOf(std::span<const float>(passed)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(std::span<const float>(passed)));
 }
 
 TEST_CASE("a pass's closing batch orders the next list's copy and sampling pass on the queue", "[conformance]")
@@ -1269,14 +1288,17 @@ TEST_CASE("two lists that carry barriers in a row both order a later list's disp
     // compareMain passes when its reference, 0.5, is at most the stored depth: only the draws' 0.75 passes.
     const ClearValue stale{ .depth = 0.25f };
     prepare(kit, depth, Layout::DepthStencilWrite, &stale);
-    const ViewIndex view = *kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth });
-    const SamplerIndex comparison = *kit.device.createSampler(
-        SamplerDesc{ .filter = SamplerFilter::Nearest,
-                     .mipFilter = SamplerFilter::Nearest,
-                     .address = SamplerAddress::ClampToEdge,
-                     .compareEnable = true,
-                     .compare = CompareOp::LessOrEqual,
-                     .label = "test.comparison" }
+    const ViewIndex view = test::requireCreated(kit.device.createView(depth, TextureViewDesc{ .aspect = TextureAspect::Depth }), "view");
+    const SamplerIndex comparison = test::requireCreated(
+        kit.device.createSampler(
+            SamplerDesc{ .filter = SamplerFilter::Nearest,
+                         .mipFilter = SamplerFilter::Nearest,
+                         .address = SamplerAddress::ClampToEdge,
+                         .compareEnable = true,
+                         .compare = CompareOp::LessOrEqual,
+                         .label = "test.comparison" }
+        ),
+        "comparison sampler"
     );
     const std::vector<std::byte> zeroes(16, std::byte{ 0 });
     const Buffer output = kit.buffer(16, Memory::Gpu, BufferUsage::ShaderWrite, zeroes);
@@ -1347,7 +1369,8 @@ TEST_CASE("two lists that carry barriers in a row both order a later list's disp
     // One submission, so only the carried barriers order the lists.
     kit.run(std::array{ a, b, c });
     const std::array<float, 4> passed{ 1.0f, 0.0f, 0.0f, 0.0f };
-    CHECK(kit.readBuffer(output) == bytesOf(std::span<const float>(passed)));
+    const std::vector<std::byte> outputBytes = kit.readBuffer(output);
+    CHECK(outputBytes == bytesOf(std::span<const float>(passed)));
 }
 
 TEST_CASE("a barrier on a compute encoder that ran only copies orders the dispatch after it", "[conformance]")
@@ -1384,7 +1407,8 @@ TEST_CASE("a barrier on a compute encoder that ran only copies orders the dispat
         list.barrier({}, std::array{ copied(destinationA) });
         consume(list, destinationA, outA);
         kit.run(std::array{ list });
-        CHECK(head(outA, tailA.size()) == tailA);
+        const std::vector<std::byte> outABytes = head(outA, tailA.size());
+        CHECK(outABytes == tailA);
     }
     SECTION("the copy in an earlier list, the encoder holding an unrelated fill")
     {
@@ -1395,7 +1419,8 @@ TEST_CASE("a barrier on a compute encoder that ran only copies orders the dispat
         consumer.barrier({}, std::array{ copied(destinationA) });
         consume(consumer, destinationA, outA);
         kit.run(std::array{ producer, consumer });
-        CHECK(head(outA, tailA.size()) == tailA);
+        const std::vector<std::byte> outABytes = head(outA, tailA.size());
+        CHECK(outABytes == tailA);
     }
     SECTION("copies in an earlier list and in the same encoder")
     {
@@ -1407,8 +1432,10 @@ TEST_CASE("a barrier on a compute encoder that ran only copies orders the dispat
         consume(consumer, destinationA, outA);
         consume(consumer, destinationB, outB);
         kit.run(std::array{ producer, consumer });
-        CHECK(head(outA, tailA.size()) == tailA);
-        CHECK(head(outB, tailB.size()) == tailB);
+        const std::vector<std::byte> outABytes = head(outA, tailA.size());
+        CHECK(outABytes == tailA);
+        const std::vector<std::byte> outBBytes = head(outB, tailB.size());
+        CHECK(outBBytes == tailB);
     }
 }
 
@@ -1574,7 +1601,9 @@ TEST_CASE("a copy after two barriers met before an empty compute encoder's first
     );
     list.copyBuffer(produced, 0, copied, 0, kCopyBytes);
     kit.run(std::array{ list });
-    CHECK(staleRecords(kit.readBuffer(copied)) == 0);
+    const std::vector<std::byte> copiedBytes = kit.readBuffer(copied);
+    const uint64_t staleCount = staleRecords(copiedBytes);
+    CHECK(staleCount == 0);
 }
 
 namespace {
@@ -1660,7 +1689,8 @@ TEST_CASE("a copy after a chain through the compute stage follows the fragment w
     chain.begin(list);
     chain.end(list);
     kit.run(std::array{ list });
-    CHECK(chain.stale() == 0);
+    const uint64_t staleCount = chain.stale();
+    CHECK(staleCount == 0);
 }
 
 TEST_CASE("a copy after a chain through the compute stage follows the fragment work when a render pass lies between the barriers", "[conformance]")
@@ -1678,5 +1708,6 @@ TEST_CASE("a copy after a chain through the compute stage follows the fragment w
     list.endRenderPass();
     chain.end(list);
     kit.run(std::array{ list });
-    CHECK(chain.stale() == 0);
+    const uint64_t staleCount = chain.stale();
+    CHECK(staleCount == 0);
 }

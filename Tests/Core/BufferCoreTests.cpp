@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,8 +15,8 @@ using namespace rojoRHI;
 
 TEST_CASE("a buffer without a label is recorded as rojorhi.buffer.unnamed", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 8 });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 8 }), "buffer");
     const auto found = core::coreOf(device).pool<Buffer>().lookup(buffer);
     REQUIRE(found.record != nullptr);
     CHECK(found.record->label == "rojorhi.buffer.unnamed");
@@ -24,8 +25,9 @@ TEST_CASE("a buffer without a label is recorded as rojorhi.buffer.unnamed", "[co
 
 TEST_CASE("a buffer's record keeps its label, size, memory and usage", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 96, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Buffer buffer =
+        test::requireCreated(device.createBuffer({ .size = 96, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" }), "buffer");
     const auto found = core::coreOf(device).pool<Buffer>().lookup(buffer);
     REQUIRE(found.record != nullptr);
     CHECK(found.record->label == "test.buffer");
@@ -37,10 +39,10 @@ TEST_CASE("a buffer's record keeps its label, size, memory and usage", "[core]")
 
 TEST_CASE("a buffer's record keeps the length of its initial data, also for a Gpu buffer", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::byte bytes[12] = {};
-    const Buffer gpu = *device.createBuffer({ .size = 64 }, bytes);
-    const Buffer none = *device.createBuffer({ .size = 64 });
+    const Buffer gpu = test::requireCreated(device.createBuffer({ .size = 64 }, bytes), "gpu buffer");
+    const Buffer none = test::requireCreated(device.createBuffer({ .size = 64 }), "none buffer");
     CHECK(core::coreOf(device).pool<Buffer>().lookup(gpu).record->initialBytes == 12);
     CHECK(core::coreOf(device).pool<Buffer>().lookup(none).record->initialBytes == 0);
     destroyDevice(device);

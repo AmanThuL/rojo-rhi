@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,13 +20,13 @@ namespace {
 
     [[maybe_unused]] Heap makeHeap(PassKit& kit)
     {
-        return *kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" });
+        return test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     }
 
     [[maybe_unused]] Buffer placedBuffer(PassKit& kit, Heap heap, uint64_t offset, uint64_t size = kBytes)
     {
         const BufferDesc desc{ .size = size, .usage = BufferUsage::ShaderWrite, .label = "test.placed.buffer" };
-        return *kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset });
+        return test::requireCreated(kit.device.createBuffer(desc, {}, Placement{ .heap = heap, .offset = offset }), "buffer");
     }
 
     [[maybe_unused]] TextureDesc targetDesc(TextureUsage usage = TextureUsage::RenderTarget)
@@ -35,7 +36,7 @@ namespace {
 
     [[maybe_unused]] Texture placedTexture(PassKit& kit, Heap heap, uint64_t offset, TextureUsage usage = TextureUsage::RenderTarget)
     {
-        return *kit.device.createTexture(targetDesc(usage), {}, Placement{ .heap = heap, .offset = offset });
+        return test::requireCreated(kit.device.createTexture(targetDesc(usage), {}, Placement{ .heap = heap, .offset = offset }), "texture");
     }
 
     [[maybe_unused]] void global(CommandList list, Stage srcStage, Access srcAccess, Stage dstStage, Access dstAccess)
@@ -136,7 +137,7 @@ TEST_CASE("aliased placed resources used on different queues are ordered by fenc
     const Buffer graphicsBuffer = placedBuffer(kit, heap, 0);
     const Buffer computeBuffer = placedBuffer(kit, heap, 0);
     const Texture texture = placedTexture(kit, heap, 0);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     discardAfterCopy(kit.list, texture);
@@ -240,7 +241,7 @@ TEST_CASE("a placed buffer used on another queue since an alias's use on this on
     const Heap heap = makeHeap(kit);
     const Buffer earlier = placedBuffer(kit, heap, 0);
     const Buffer handed = placedBuffer(kit, heap, 0);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(earlier, 0, kBytes, 0);
@@ -266,7 +267,7 @@ TEST_CASE("a placed texture discarded on another queue since an alias's use is n
     const Buffer buffer = placedBuffer(kit, heap, 0);
     // A Compute list clears only a texture with no attachment usage.
     const Texture texture = placedTexture(kit, heap, 0, TextureUsage::Storage);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(buffer, 0, kBytes, 0);
@@ -377,7 +378,7 @@ TEST_CASE("a placed buffer used on another queue since an alias's use stays exem
     const Buffer earlier = placedBuffer(kit, heap, 0);
     const Buffer handed = placedBuffer(kit, heap, 0);
     const Buffer third = placedBuffer(kit, heap, 0);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> first{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> second{ FenceValue{ fence, 2 } };
     kit.list.fillBuffer(earlier, 0, kBytes, 0);

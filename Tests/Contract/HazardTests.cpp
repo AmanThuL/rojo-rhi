@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -251,9 +252,9 @@ TEST_CASE("a buffer destroyed and created again in its slot starts with no hazar
 #ifdef NDEBUG
     SKIP("validation exists only in a Debug build");
 #else
-    Device device = *createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const BufferDesc desc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" };
-    const Buffer first = *device.createBuffer(desc);
+    const Buffer first = test::requireCreated(device.createBuffer(desc), "first buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.first");
     list.fillBuffer(first, 0, kBytes, 0);
@@ -264,7 +265,7 @@ TEST_CASE("a buffer destroyed and created again in its slot starts with no hazar
     device.beginFrame();
     device.endFrame();
     device.beginFrame();
-    const Buffer second = *device.createBuffer(desc);
+    const Buffer second = test::requireCreated(device.createBuffer(desc), "second buffer");
     list = device.acquireCommandList(QueueType::Graphics, "test.second");
     list.fillBuffer(second, 0, kBytes, 1);
     submit(device, list);

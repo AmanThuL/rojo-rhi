@@ -5,7 +5,8 @@
 
 // Lowerings, as emitted by the pinned Slang (v2026.14.1):
 //
-//   root<T>()      Metal   a raw `device` buffer at `[[buffer(0)]]`, read at offset 0; the push-constant
+//   root<T>()      Metal   a raw `const device` buffer at `[[buffer(0)]]`, read at offset 0 (Slang emits `device`;
+//                          the build restores the `const`, Tools/metal_readonly_buffers.py); the push-constant
 //                          declaration exists only under the SPIR-V target macro, so Metal takes no index for it
 //                  SPIR-V  `PushConstant` block holding the root `Addr`, converted with `OpConvertUToPtr` to a
 //                          `PhysicalStorageBuffer` pointer to T

@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -45,10 +46,10 @@ TEST_CASE("beginFrame returns only after the graphics work of the frame framesIn
     test::requireGpu();
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
     // Chapter 10, "Frame pacing": beginFrame waits for the slot's fence from framesInFlight frames earlier, which the graphics
     // queue signals after the frame's graphics submissions, so a caller fence signalled there in frame N has reached N by then.
-    const Fence fence = *device.createFence(0, "test.frame");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.frame"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
     for (uint32_t frame = 1; frame <= 3 * framesInFlight; ++frame)
     {
@@ -71,12 +72,14 @@ TEST_CASE("an object destroyed in frame N retires when frame N + framesInFlight 
     test::requireGpu();
     const uint32_t framesInFlight = GENERATE(2u, 3u);
     CAPTURE(framesInFlight);
-    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 64 });
-    const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
-    const Texture host = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
-    const ViewIndex view = *device.createView(host, {});
-    const SamplerIndex sampler = *device.createSampler({});
+    Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 64 }), "buffer");
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
+    const Texture host =
+        test::requireCreated(device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "host texture");
+    const ViewIndex view = test::requireCreated(device.createView(host, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(device.createSampler({}), "sampler");
 
     device.beginFrame();
     const uint64_t before = device.counters().deferredDestructionsRetired;
@@ -91,7 +94,7 @@ TEST_CASE("an object destroyed in frame N retires when frame N + framesInFlight 
         CAPTURE(later);
         CHECK(device.counters().deferredDestructionsRetired == before);
         // The freed view index is not handed out while its frame can still be in flight.
-        const ViewIndex other = *device.createView(host, {});
+        const ViewIndex other = test::requireCreated(device.createView(host, {}), "second view");
         CHECK(other != view);
         device.destroy(other);
         device.endFrame();
@@ -117,19 +120,29 @@ TEST_CASE("frame data of a frame still in flight keeps its bytes while later fra
     constexpr uint64_t kSmallBytes = 4096;
     constexpr uint64_t kOutputBytes = kLargeBytes + kSmallBytes;
 
-    Device device = *createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
     const std::vector<std::byte> blob = test::shaderLibraryFile("PullOracle");
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "PullOracle");
-    const Pipeline copy = *device.createPipeline(ComputePipelineDesc{ .compute = { library, "copyMain" }, .label = "test.copy" });
-    const Buffer busySource = *device.createBuffer({ .size = kBusyBytes, .memory = Memory::Upload, .label = "test.busySource" });
-    const Buffer busyDestination =
-        *device.createBuffer({ .size = kBusyBytes, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.busyDestination" });
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "PullOracle"), "shader library");
+    const Pipeline copy =
+        test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "copyMain" }, .label = "test.copy" }), "copy pipeline");
+    const Buffer busySource =
+        test::requireCreated(device.createBuffer({ .size = kBusyBytes, .memory = Memory::Upload, .label = "test.busySource" }), "busy source buffer");
+    const Buffer busyDestination = test::requireCreated(
+        device.createBuffer({ .size = kBusyBytes, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.busyDestination" }),
+        "busy destination buffer"
+    );
     std::vector<Buffer> outputs;
     std::vector<Buffer> readbacks;
     for (uint32_t frame = 1; frame <= frames; ++frame)
     {
-        outputs.push_back(*device.createBuffer({ .size = kOutputBytes, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.output" }));
-        readbacks.push_back(*device.createBuffer({ .size = kOutputBytes, .memory = Memory::Readback, .label = "test.readback" }));
+        outputs.push_back(
+            test::requireCreated(
+                device.createBuffer({ .size = kOutputBytes, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.output" }), "output buffer"
+            )
+        );
+        readbacks.push_back(
+            test::requireCreated(device.createBuffer({ .size = kOutputBytes, .memory = Memory::Readback, .label = "test.readback" }), "readback buffer")
+        );
     }
     // The payloads are built before the loop, so recording a frame is short next to the producer it follows.
     std::vector<std::vector<std::byte>> larges;
@@ -139,7 +152,7 @@ TEST_CASE("frame data of a frame still in flight keeps its bytes while later fra
         larges.push_back(test::pattern(kLargeBytes, frame));
         smalls.push_back(test::pattern(kSmallBytes, 1000 + frame));
     }
-    const Fence fence = *device.createFence(0, "test.arena");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.arena"), "fence");
     Queue graphics = device.queue(QueueType::Graphics);
 
     // No host wait inside the loop: frame f records and uploads while earlier frames may still run, and frames f and

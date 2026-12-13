@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -14,22 +14,22 @@ disagreeing row. It defines nothing: each row links to the entry that owns it, a
 The entry's note says whether the CPU or the GPU pays. The D3D12 column maps the D3D12 backend,
 which is implemented and conformant (T1) on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver 621.14,
 with its overhead budgets not yet met and other vendors unverified;
-on that GPU its first overhead round met
+on that GPU its first overhead measurement met
 the GPU, allocation, pipeline and native-call budgets and missed the CPU budget in 19 of 32 judged
-configurations (the results), and the D3D12
-overhead work stays open until a round meets the budget. Round 1 timed ten workloads, not every
-entry, so each D3D12 class remains its entry's Cost note. The Vulkan column is a design oracle and
-not a capability RojoRHI has ([conventions](00-conventions.md#scope-and-backends)).
+configurations, and the D3D12 overhead work stays open until a measurement meets the budget. It
+timed ten workloads, not every entry, so each D3D12 class remains its entry's Cost note. The Vulkan
+column maps the Vulkan backend, whose state [conventions](00-conventions.md#scope-and-backends)
+gives.
 
 Read the table for its `costly` and `impossible` cells: they are the places where the design pays
 for one interface over three APIs, by emulating, tracking or giving an entry up on a backend. Every
 other cell is the native call or a fixed, small amount of backend work. In this API version no
 entry is `impossible` on any backend.
 
-Spike 1 measured `Addr` dereference on
-D3D12 as costly on an RTX 3080 Ti, leaving the rows of chapters 03 and 05 `costly` (the
-result). Spike 2 kept the Metal 4
-ID table for texture and sampler indexing, leaving its rows `cheap`. Spike 3 kept the kernel-encoded
+Three early measurements stand behind rows here. `Addr` dereference on D3D12, on an RTX 3080 Ti,
+measured as costly, leaving the rows of
+chapters 03 and 05 `costly`. A prototype kept the Metal 4
+ID table for texture and sampler indexing, leaving its rows `cheap`. Another kept the kernel-encoded
 indirect command buffer for counted multi-draw on Metal 4, leaving its rows `costly`;
 the vertex stage's `drawId` moved
 from the base instance to the bound record, making a lone record with a null count native and the

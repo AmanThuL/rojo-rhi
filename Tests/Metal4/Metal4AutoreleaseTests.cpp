@@ -6,6 +6,7 @@
 
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -39,12 +40,18 @@ namespace {
 
     void checkLabelsLeaveNothing(const char* label)
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-        const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
-        const Texture target = *device.createTexture(
-            TextureDesc{
-                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+        const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+        const Texture target = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 16, 16, 1 },
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.target" }
+            ),
+            "texture"
         );
         const std::array colors{ ColorAttachment{ .texture = target } };
         device.beginFrame();
@@ -86,10 +93,12 @@ TEST_CASE("a long label reaches the driver inside a pool of the call's own", "[m
 
 TEST_CASE("ending a command list leaves nothing in the caller's pool", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Heap heap = *device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" });
-    const Buffer sparse = *device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse" });
-    const Buffer source = *device.createBuffer({ .size = 256, .label = "test.source" });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" }), "heap");
+    const Buffer sparse = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = 4 * 65536, .memory = Memory::Gpu, .usage = BufferUsage::Sparse, .label = "test.sparse" }), "sparse buffer"
+    );
+    const Buffer source = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.source" }), "buffer");
     device.beginFrame();
     for (const int count : { 1, 10, 100 })
     {

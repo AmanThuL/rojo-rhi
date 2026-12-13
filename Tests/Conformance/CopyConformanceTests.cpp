@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -85,7 +86,7 @@ namespace {
             bytes.push_back(test::pattern(row * rows * depth, seed + index));
             data.push_back(TextureData{ bytes.back(), row, desc.type == TextureType::Tex3D ? row * rows : 0 });
         }
-        texture = *device.createTexture(desc, data);
+        texture = test::requireCreated(device.createTexture(desc, data), "texture");
         return bytes;
     }
 
@@ -126,8 +127,10 @@ TEST_CASE("copyBuffer moves bytes between buffers on the Graphics, Compute and C
     kit.run(std::array{ list });
     std::vector<std::byte> expected = background;
     std::memcpy(expected.data() + 128, source.data() + 64, 128);
-    CHECK(kit.readBuffer(gpu, type) == expected);
-    CHECK(kit.read(readback) == source);
+    const std::vector<std::byte> gpuBytes = kit.readBuffer(gpu, type);
+    CHECK(gpuBytes == expected);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == source);
 }
 
 TEST_CASE("copyBuffer within one buffer copies between disjoint ranges", "[conformance]")
@@ -141,7 +144,8 @@ TEST_CASE("copyBuffer within one buffer copies between disjoint ranges", "[confo
     kit.run(std::array{ list });
     std::vector<std::byte> expected = initial;
     std::memcpy(expected.data() + 512, initial.data() + 4, 100);
-    CHECK(kit.readBuffer(buffer) == expected);
+    const std::vector<std::byte> bufferBytes = kit.readBuffer(buffer);
+    CHECK(bufferBytes == expected);
 }
 
 TEST_CASE("copyBufferToTexture writes a region of one mip with rows rowPitch apart from a 512-byte offset", "[conformance]")
@@ -162,9 +166,12 @@ TEST_CASE("copyBufferToTexture writes a region of one mip with rows rowPitch apa
     // Mip 1 is 8 texels wide: 32 bytes a row.
     std::vector<std::byte> expected = initial[1];
     blit(expected, 1 * 32 + 2 * 4, 32, source, 512, 256, 4 * 4, 3);
-    CHECK(kit.readTexture(texture, wholeMip(1, 1, 16, 16), Format::RGBA8Unorm) == expected);
-    CHECK(kit.readTexture(texture, wholeMip(0, 1, 16, 16), Format::RGBA8Unorm) == initial[0]);
-    CHECK(kit.readTexture(texture, wholeMip(2, 1, 16, 16), Format::RGBA8Unorm) == initial[2]);
+    const std::vector<std::byte> textureBytes = kit.readTexture(texture, wholeMip(1, 1, 16, 16), Format::RGBA8Unorm);
+    CHECK(textureBytes == expected);
+    const std::vector<std::byte> textureBytes2 = kit.readTexture(texture, wholeMip(0, 1, 16, 16), Format::RGBA8Unorm);
+    CHECK(textureBytes2 == initial[0]);
+    const std::vector<std::byte> textureBytes3 = kit.readTexture(texture, wholeMip(2, 1, 16, 16), Format::RGBA8Unorm);
+    CHECK(textureBytes3 == initial[2]);
 }
 
 TEST_CASE("copyBufferToTexture writes array layers, cube faces and 3D slices with rowsPerImage padding", "[conformance]")
@@ -211,7 +218,8 @@ TEST_CASE("copyBufferToTexture writes array layers, cube faces and 3D slices wit
     {
         blit(expected, (firstImage + image) * 256 + 2 * 32 + 1 * 4, 32, source, 512 + image * imageBytes, 256, 5 * 4, 4);
     }
-    CHECK(kit.readTexture(texture, wholeMip(0, layers, 8, 8, volume ? 4 : 1), Format::RGBA8Unorm) == expected);
+    const std::vector<std::byte> textureBytes = kit.readTexture(texture, wholeMip(0, layers, 8, 8, volume ? 4 : 1), Format::RGBA8Unorm);
+    CHECK(textureBytes == expected);
 }
 
 TEST_CASE("copyBufferToTexture writes BC1 blocks", "[conformance]")
@@ -243,8 +251,10 @@ TEST_CASE("copyBufferToTexture writes BC1 blocks", "[conformance]")
     blit(mip0, 1 * 24 + 1 * 8, 24, source, 0, 256, 2 * 8, 2);
     std::vector<std::byte> mip1 = initial[1];
     blit(mip1, 1 * 16 + 1 * 8, 16, source, 512, 256, 8, 1);
-    CHECK(kit.readTexture(texture, wholeMip(0, 1, 12, 12), Format::BC1Unorm) == mip0);
-    CHECK(kit.readTexture(texture, wholeMip(1, 1, 12, 12), Format::BC1Unorm) == mip1);
+    const std::vector<std::byte> textureBytes = kit.readTexture(texture, wholeMip(0, 1, 12, 12), Format::BC1Unorm);
+    CHECK(textureBytes == mip0);
+    const std::vector<std::byte> textureBytes2 = kit.readTexture(texture, wholeMip(1, 1, 12, 12), Format::BC1Unorm);
+    CHECK(textureBytes2 == mip1);
 }
 
 TEST_CASE("copyTextureToBuffer leaves the padding between rows and images untouched", "[conformance]")
@@ -274,7 +284,8 @@ TEST_CASE("copyTextureToBuffer leaves the padding between rows and images untouc
     {
         blit(expected, 512 + layer * imageBytes, 256, initial[layer], 0, 16, 16, 4);
     }
-    CHECK(kit.read(readback) == expected);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == expected);
 }
 
 TEST_CASE("copyTexture copies regions between mips and layers of two textures", "[conformance]")
@@ -312,9 +323,12 @@ TEST_CASE("copyTexture copies regions between mips and layers of two textures", 
     {
         blit(mip0, (layer + 1) * 1024 + 6 * 64 + 5 * 4, 64, sourceBytes[layer * 2 + 1], 1 * 32 + 1 * 4, 32, 4 * 4, 3);
     }
-    CHECK(kit.readTexture(target, wholeMip(0, 3, 16, 16), Format::RGBA8Unorm) == mip0);
-    CHECK(kit.readTexture(target, wholeMip(1, 3, 16, 16), Format::RGBA8Unorm) == layersOf(targetBytes, 1, 2, 3));
-    CHECK(kit.readTexture(source, wholeMip(1, 2, 16, 16), Format::RGBA8Unorm) == layersOf(sourceBytes, 1, 2, 2));
+    const std::vector<std::byte> targetBytes2 = kit.readTexture(target, wholeMip(0, 3, 16, 16), Format::RGBA8Unorm);
+    CHECK(targetBytes2 == mip0);
+    const std::vector<std::byte> targetBytes3 = kit.readTexture(target, wholeMip(1, 3, 16, 16), Format::RGBA8Unorm);
+    CHECK(targetBytes3 == layersOf(targetBytes, 1, 2, 3));
+    const std::vector<std::byte> sourceBytes2 = kit.readTexture(source, wholeMip(1, 2, 16, 16), Format::RGBA8Unorm);
+    CHECK(sourceBytes2 == layersOf(sourceBytes, 1, 2, 2));
 }
 
 namespace {
@@ -342,8 +356,10 @@ namespace {
         move(list, linearTarget, Layout::CopyDst, Layout::CopySrc);
         move(list, srgbTarget, Layout::CopyDst, Layout::CopySrc);
         kit.run(std::array{ list });
-        CHECK(kit.readTexture(linearTarget, whole, linearFormat) == srgbBytes[0]);
-        CHECK(kit.readTexture(srgbTarget, whole, srgbFormat) == linearBytes[0]);
+        const std::vector<std::byte> linearTargetBytes = kit.readTexture(linearTarget, whole, linearFormat);
+        CHECK(linearTargetBytes == srgbBytes[0]);
+        const std::vector<std::byte> srgbTargetBytes = kit.readTexture(srgbTarget, whole, srgbFormat);
+        CHECK(srgbTargetBytes == linearBytes[0]);
     }
 } // namespace
 
@@ -432,8 +448,10 @@ TEST_CASE("copyTexture copies BC1 blocks from an interior region to a region rea
     kit.run(std::array{ list });
     std::vector<std::byte> mip1(edgedBytes[1].size());
     blit(mip1, 0, 16, interiorBytes[0], 1 * 32 + 1 * 8, 32, 2 * 8, 2);
-    CHECK(kit.readTexture(edged, wholeMip(1, 1, 12, 12), Format::BC1Unorm) == mip1);
-    CHECK(kit.readTexture(edged, wholeMip(0, 1, 12, 12), Format::BC1Unorm) == edgedBytes[0]);
+    const std::vector<std::byte> edgedBytes2 = kit.readTexture(edged, wholeMip(1, 1, 12, 12), Format::BC1Unorm);
+    CHECK(edgedBytes2 == mip1);
+    const std::vector<std::byte> edgedBytes3 = kit.readTexture(edged, wholeMip(0, 1, 12, 12), Format::BC1Unorm);
+    CHECK(edgedBytes3 == edgedBytes[0]);
 }
 
 TEST_CASE("copyTexture copies BC1 blocks from a region reaching a mip's edge to an interior region", "[conformance]")
@@ -456,5 +474,6 @@ TEST_CASE("copyTexture copies BC1 blocks from a region reaching a mip's edge to 
     kit.run(std::array{ list });
     std::vector<std::byte> mip0 = interiorBytes[0];
     blit(mip0, 1 * 32 + 1 * 8, 32, edgedBytes[1], 0, 16, 2 * 8, 2);
-    CHECK(kit.readTexture(interior, wholeMip(0, 1, 16, 16), Format::BC1Unorm) == mip0);
+    const std::vector<std::byte> interiorBytes2 = kit.readTexture(interior, wholeMip(0, 1, 16, 16), Format::BC1Unorm);
+    CHECK(interiorBytes2 == mip0);
 }

@@ -11,6 +11,7 @@
 #include "Metal4Presentation.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -66,7 +67,7 @@ namespace {
     {
         Device device = kit.kit.device;
         kit.kit.list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ kit.kit.list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -92,7 +93,7 @@ namespace {
 
 TEST_CASE("the device lists MetalFX when MetalFX supports it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const std::span<const UpscalerSupport> upscalers = device.capabilities().upscalers;
     if (MTLFX::TemporalScalerDescriptor::supportsMetal4FX(DeviceImpl::of(device).device))
     {
@@ -108,7 +109,7 @@ TEST_CASE("the device lists MetalFX when MetalFX supports it", "[metal4]")
 
 TEST_CASE("MetalFX reports the device's content scale range as input over output", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);
@@ -124,15 +125,15 @@ TEST_CASE("MetalFX reports the device's content scale range as input over output
 
 TEST_CASE("Auto creates a MetalFX upscaler", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
     }
     const Counters before = device.counters();
-    const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 }, .label = "test.upscaler" });
-    REQUIRE(upscaler.has_value());
-    const metal4::UpscalerState& state = stateOf(device, *upscaler);
+    const Upscaler upscaler =
+        test::requireCreated(device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 }, .label = "test.upscaler" }), "upscaler");
+    const metal4::UpscalerState& state = stateOf(device, upscaler);
     REQUIRE(state.scaler != nullptr);
     REQUIRE(state.fence != nullptr);
     REQUIRE(state.mask != nullptr);
@@ -165,12 +166,14 @@ TEST_CASE("Auto creates a MetalFX upscaler", "[metal4]")
 
 TEST_CASE("ReversedDepth sets the scaler's depthReversed", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
     }
-    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .input = { 32, 16 }, .output = { 32, 16 }, .flags = UpscalerFlags::ReversedDepth });
+    const Upscaler upscaler = test::requireCreated(
+        device.createUpscaler(UpscalerDesc{ .input = { 32, 16 }, .output = { 32, 16 }, .flags = UpscalerFlags::ReversedDepth }), "upscaler"
+    );
     CHECK(stateOf(device, upscaler).scaler->isDepthReversed());
     CHECK(stateOf(device, upscaler).scaler->inputContentMinScale() == 1.0f);
     destroyDevice(device);
@@ -180,7 +183,7 @@ TEST_CASE("createUpscaler runs on several threads at once", "[metal4]")
 {
     // MetalFX fills a process-wide table of Metal's at a scaler's creation without a lock of its own; two creations at once
     // corrupt it, so the backend creates scalers one at a time. A first creation in a fresh process races widest.
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -213,7 +216,7 @@ TEST_CASE("createUpscaler runs on several threads at once", "[metal4]")
 
 TEST_CASE("an extent ratio beyond the device's scale range is Unsupported and allocates nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         SKIP("MetalFX does not support this device");
@@ -231,7 +234,7 @@ TEST_CASE("an extent ratio beyond the device's scale range is Unsupported and al
 
 TEST_CASE("a kind Metal cannot create is Unsupported and allocates nothing", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint64_t live = DeviceImpl::of(device).core.pool<Upscaler>().liveCount();
     for (const UpscalerKind kind : { UpscalerKind::DLSS, UpscalerKind::FSR, UpscalerKind::XeSS })
     {
@@ -248,24 +251,26 @@ TEST_CASE("an upscale sends its debug group, a carrier encoder with the fence up
     UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
     const core::RecordCounts before = countsOf(kit.kit.list);
     kit.upscale();
-    CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + upscaleCalls(kit.kit.list));
-    CHECK(countsOf(kit.kit.list).encodersOpened == before.encodersOpened + 1);
+    const core::RecordCounts& counts = countsOf(kit.kit.list);
+    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + upscaleCalls(kit.kit.list));
+    CHECK(counts.encodersOpened == before.encodersOpened + 1);
     // The carrier's barrier waits for every earlier stage on the queue, an earlier frame's MetalFX work included.
-    CHECK(countsOf(kit.kit.list).nativeBarriers == before.nativeBarriers + 1);
+    CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == (metal4::kComputeStages | metal4::kRenderStages));
     CHECK(CommandListImpl::of(kit.kit.list).encoders.kind() == metal4::EncoderKind::None);
     CHECK(CommandListImpl::of(kit.kit.list).state.scopeLabels.empty());
     // An open encoder ends first.
-    const Buffer a = *kit.kit.device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *kit.kit.device.createBuffer({ .size = 256, .label = "test.b" });
-    const Upscaler other = *kit.kit.device.createUpscaler(kit.desc);
+    const Buffer a = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+    const Upscaler other = test::requireCreated(kit.kit.device.createUpscaler(kit.desc), "upscaler");
     kit.kit.list.copyBuffer(a, 0, b, 0, 256);
     const core::RecordCounts open = countsOf(kit.kit.list);
     kit.kit.list.upscale(other, kit.params);
     // The copy's encoder ends; it took the compute wait on the first upscale's fence, and the carrier takes the render wait
     // still owed, so the second fence, which replaces the first, follows the first upscale's work.
-    CHECK(countsOf(kit.kit.list).nativeRecordCalls == open.nativeRecordCalls + 1 + upscaleCalls(kit.kit.list) + 1);
+    const core::RecordCounts& counts2 = countsOf(kit.kit.list);
+    CHECK(counts2.nativeRecordCalls == open.nativeRecordCalls + 1 + upscaleCalls(kit.kit.list) + 1);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, other).fence);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == (metal4::kComputeStages | metal4::kRenderStages));
     submitAndWait(kit);
@@ -277,13 +282,14 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
     SECTION("a copy")
     {
         UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
-        const Buffer a = *kit.kit.device.createBuffer({ .size = 256, .label = "test.a" });
-        const Buffer b = *kit.kit.device.createBuffer({ .size = 256, .label = "test.b" });
+        const Buffer a = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+        const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
         kit.upscale();
         const core::RecordCounts before = countsOf(kit.kit.list);
         kit.kit.list.copyBuffer(a, 0, b, 0, 256);
         // computeCommandEncoder, setLabel, setArgumentTable, waitForFence, then the copy.
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
+        const core::RecordCounts& counts = countsOf(kit.kit.list);
+        CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
         // The first render encoder still owes its wait.
         CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kRenderStages);
         // The barrier stays in the encoder, which waited already: its queue-level part at once, its encoder-level part and the
@@ -291,7 +297,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const core::RecordCounts second = countsOf(kit.kit.list);
         kit.kit.list.barrier(std::array{ copyToCopy() });
         kit.kit.list.copyBuffer(b, 0, a, 0, 256);
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == second.nativeRecordCalls + 1 + 1 + 1);
+        const core::RecordCounts& counts2 = countsOf(kit.kit.list);
+        CHECK(counts2.nativeRecordCalls == second.nativeRecordCalls + 1 + 1 + 1);
         submitAndWait(kit);
         kit.kit.destroyDevice();
     }
@@ -299,7 +306,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
     {
         // The same fill on a list with no upscale before it is the baseline.
         UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
-        const Buffer target = *kit.kit.device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.target" });
+        const Buffer target =
+            test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "buffer");
         const core::RecordCounts plain = countsOf(kit.kit.list);
         kit.kit.list.fillBuffer(target, 0, 256, 0x01020304u);
         const uint64_t baseline = countsOf(kit.kit.list).nativeRecordCalls - plain.nativeRecordCalls;
@@ -308,7 +316,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         kit.upscale();
         const core::RecordCounts before = countsOf(kit.kit.list);
         kit.kit.list.fillBuffer(target, 0, 256, 0x01020304u);
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + baseline + 1);
+        const core::RecordCounts& counts3 = countsOf(kit.kit.list);
+        CHECK(counts3.nativeRecordCalls == before.nativeRecordCalls + baseline + 1);
         CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kRenderStages);
         submitAndWait(kit);
         kit.kit.destroyDevice();
@@ -322,9 +331,10 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         // No barrier is pending, but the fence is: the trailing encoder waits on it and holds back every stage of every later
         // encoder on the queue, so a later list's reads of the output follow MetalFX's writes. computeCommandEncoder,
         // setLabel, waitForFence, barrierAfterStages and endEncoding, then endCommandBuffer.
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1);
-        CHECK(countsOf(kit.kit.list).encodersOpened == before.encodersOpened + 1);
-        CHECK(countsOf(kit.kit.list).nativeBarriers == before.nativeBarriers + 1);
+        const core::RecordCounts& counts4 = countsOf(kit.kit.list);
+        CHECK(counts4.nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1);
+        CHECK(counts4.encodersOpened == before.encodersOpened + 1);
+        CHECK(counts4.nativeBarriers == before.nativeBarriers + 1);
         CHECK(barriersOf(kit.kit.list).owedFence == nullptr);
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
@@ -334,8 +344,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
     SECTION("a list whose encoders took both waits")
     {
         UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
-        const Buffer a = *kit.kit.device.createBuffer({ .size = 256, .label = "test.a" });
-        const Buffer b = *kit.kit.device.createBuffer({ .size = 256, .label = "test.b" });
+        const Buffer a = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+        const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
         const Texture c = kit.make(Format::RGBA8Unorm, kit.desc.input, TextureUsage::RenderTarget);
         kit.upscale();
         kit.kit.list.copyBuffer(a, 0, b, 0, 256);
@@ -345,8 +355,9 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
         const core::RecordCounts before = countsOf(kit.kit.list);
         kit.kit.list.end();
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1);
-        CHECK(countsOf(kit.kit.list).nativeBarriers == before.nativeBarriers + 1);
+        const core::RecordCounts& counts5 = countsOf(kit.kit.list);
+        CHECK(counts5.nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1);
+        CHECK(counts5.nativeBarriers == before.nativeBarriers + 1);
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
@@ -362,8 +373,9 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         kit.kit.list.end();
         // The trailing encoder waits on the fence before its two barriers, so the work it holds back follows MetalFX's: its
         // five calls, waitForFence and endCommandBuffer.
-        CHECK(countsOf(kit.kit.list).nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1 + 1);
-        CHECK(countsOf(kit.kit.list).nativeBarriers == before.nativeBarriers + 2);
+        const core::RecordCounts& counts6 = countsOf(kit.kit.list);
+        CHECK(counts6.nativeRecordCalls == before.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list) + 1 + 1);
+        CHECK(counts6.nativeBarriers == before.nativeBarriers + 2);
         const std::array<CommandList, 1> lists{ kit.kit.list };
         kit.kit.device.queue(QueueType::Graphics).submit(lists);
         kit.kit.device.endFrame();
@@ -374,8 +386,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
 TEST_CASE("the first compute and the first render encoder after an upscale each wait on its fence", "[metal4]")
 {
     UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
-    const Buffer b = *kit.kit.device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.b" });
-    const Buffer d = *kit.kit.device.createBuffer({ .size = 256, .label = "test.d" });
+    const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.b" }), "buffer");
+    const Buffer d = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.d" }), "buffer");
     const Texture c = kit.make(Format::RGBA8Unorm, kit.desc.input, TextureUsage::RenderTarget);
     kit.kit.list.fillBuffer(b, 0, 256, 0x01020304u);
     kit.kit.list.barrier(std::array{ copyToCopy() });
@@ -385,16 +397,18 @@ TEST_CASE("the first compute and the first render encoder after an upscale each 
     const core::RecordCounts beforeClear = countsOf(kit.kit.list);
     kit.kit.list.clearTexture(c, {}, ClearValue{});
     // renderCommandEncoder, setLabel, waitForFence for every render stage, the fragment barrier and endEncoding.
-    CHECK(countsOf(kit.kit.list).nativeRecordCalls == beforeClear.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
-    CHECK(countsOf(kit.kit.list).nativeBarriers == beforeClear.nativeBarriers + 1);
+    const core::RecordCounts& counts = countsOf(kit.kit.list);
+    CHECK(counts.nativeRecordCalls == beforeClear.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
+    CHECK(counts.nativeBarriers == beforeClear.nativeBarriers + 1);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kComputeStages);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
     // The copy's compute encoder finds no barrier pending, so only the fence orders it after the fill, through MetalFX's
     // work and the carrier: computeCommandEncoder, setLabel, setArgumentTable, waitForFence and the copy.
     const core::RecordCounts beforeCopy = countsOf(kit.kit.list);
     kit.kit.list.copyBuffer(b, 0, d, 0, 256);
-    CHECK(countsOf(kit.kit.list).nativeRecordCalls == beforeCopy.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
-    CHECK(countsOf(kit.kit.list).nativeBarriers == beforeCopy.nativeBarriers);
+    const core::RecordCounts& counts2 = countsOf(kit.kit.list);
+    CHECK(counts2.nativeRecordCalls == beforeCopy.nativeRecordCalls + 4 + test::encoderLabel(kit.kit.list));
+    CHECK(counts2.nativeBarriers == beforeCopy.nativeBarriers);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == 0);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
     submitAndWait(kit);
@@ -439,8 +453,9 @@ TEST_CASE(
     const core::RecordCounts start = countsOf(kit.kit.list);
     kit.upscale();
     // The carrier's one barrierAfterQueueStages, after every stage, covers the pending part on its dispatch and blit stages.
-    CHECK(countsOf(kit.kit.list).nativeRecordCalls == start.nativeRecordCalls + upscaleCalls(kit.kit.list));
-    CHECK(countsOf(kit.kit.list).nativeBarriers == start.nativeBarriers + 1);
+    const core::RecordCounts& counts = countsOf(kit.kit.list);
+    CHECK(counts.nativeRecordCalls == start.nativeRecordCalls + upscaleCalls(kit.kit.list));
+    CHECK(counts.nativeBarriers == start.nativeBarriers + 1);
     CHECK(barriersOf(kit.kit.list).pendingDestination == MTL::StageFragment);
     CHECK(barriersOf(kit.kit.list).pendingSource == (MTL::StageFragment | MTL::StageBlit | MTL::StageDispatch));
     CHECK(barriersOf(kit.kit.list).openDestination == 0);
@@ -482,14 +497,14 @@ TEST_CASE("a null reactive binds the cleared mask, a given one binds itself", "[
 
 TEST_CASE("a destroyed upscaler releases its objects when its frame slot retires", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     if (device.capabilities().upscalers.empty())
     {
         destroyDevice(device);
         SKIP("MetalFX does not support this device");
     }
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 } });
+    const Upscaler upscaler = test::requireCreated(device.createUpscaler(UpscalerDesc{ .input = { 64, 64 }, .output = { 128, 128 } }), "upscaler");
     const metal4::UpscalerState& state = stateOf(device, upscaler);
     // Kept alive past retirement, so the set and the counts can still be asked about them.
     MTL::Texture* mask = state.mask;

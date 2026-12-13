@@ -38,6 +38,8 @@ namespace example {
         Window& operator=(const Window&) = delete;
 
         bool poll();
+        // Ends the loop at the next `poll`, as closing the window does.
+        void requestClose();
         GLFWwindow* handle() const
         {
             return m_window;

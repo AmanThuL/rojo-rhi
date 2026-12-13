@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -148,9 +148,7 @@ struct Counters {
 ```
 Plain integer counters, always compiled in, each maintained by a single increment. They count from
 device creation and never reset; a caller measures an interval by subtracting two snapshots. They
-are backend-neutral, so the measurement methodology scores them on every backend, and they replace
-the Metal-specific frame-data counter the former v1 interface's conformance checkpoint flagged as
-non-portable.
+are backend-neutral, so the measurement methodology scores them on every backend.
 
 | Field | Counts |
 |---|---|

@@ -8,6 +8,7 @@
 #include "Core/Recording.h"
 #include "Metal4Device.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -56,7 +57,7 @@ namespace {
 
 TEST_CASE("a list records into its own command buffer, labelled with the list's label", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     const std::array<CommandList, 2> lists{ device.acquireCommandList(QueueType::Graphics, "test.a"),
                                             device.acquireCommandList(QueueType::Graphics, "test.b") };
@@ -84,7 +85,7 @@ TEST_CASE("a list records into its own command buffer, labelled with the list's 
 
 TEST_CASE("a new list creates its allocator, command buffer and tables once and a reused list creates none", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     for (uint32_t frame = 0; frame < 2 * slots; ++frame)
     {
@@ -104,7 +105,7 @@ TEST_CASE("a new list creates its allocator, command buffer and tables once and 
 
 TEST_CASE("acquire and end count beginCommandBuffer, setLabel and endCommandBuffer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     const CommandList list = device.acquireCommandList(QueueType::Copy, "test.list");
     CHECK(core::coreOf(list).counts.nativeRecordCalls == 2);
@@ -121,8 +122,8 @@ TEST_CASE("acquire and end count beginCommandBuffer, setLabel and endCommandBuff
 
 TEST_CASE("submit commits the lists' command buffers and their signal completes on the GPU", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     device.beginFrame();
     std::array<CommandList, 3> lists{};
     for (CommandList& list : lists)
@@ -146,7 +147,7 @@ TEST_CASE("submit commits the lists' command buffers and their signal completes 
 
 TEST_CASE("a reused slot resets the allocator of every list it took", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     for (uint32_t frame = 0; frame < slots; ++frame)
     {
@@ -178,8 +179,8 @@ TEST_CASE("a reused slot resets the allocator of every list it took", "[metal4]"
 
 TEST_CASE("a list keeps the encoders it ended until its slot is reused and frees none while it records", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.buffer" }), "buffer");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -206,7 +207,7 @@ TEST_CASE("a list keeps the encoders it ended until its slot is reused and frees
 
 TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     const metal4::ListState& state = stateOf(list);
@@ -217,7 +218,8 @@ TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[met
     REQUIRE(state.scopeLabels.size() == 2);
     // An empty label takes the core's default.
     CHECK(textOf(state.scopeLabels.back()) == "rojorhi.scope.unnamed");
-    CHECK(test::timedCounts(list).nativeRecordCalls == 2 + 2 * 2);
+    const core::RecordCounts& counts = test::timedCounts(list);
+    CHECK(counts.nativeRecordCalls == 2 + 2 * 2);
     list.endScope();
     REQUIRE(state.scopeLabels.size() == 1);
     CHECK(textOf(state.scopeLabels.back()) == "test.outer");
@@ -225,8 +227,9 @@ TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[met
     CHECK(state.scopeLabels.empty());
     list.end();
     CHECK(state.scopeLabels.empty());
-    CHECK(test::timedCounts(list).nativeRecordCalls == 2 + 2 * 4 + 1);
-    const Fence fence = *device.createFence(0, "test.fence");
+    const core::RecordCounts& counts2 = test::timedCounts(list);
+    CHECK(counts2.nativeRecordCalls == 2 + 2 * 4 + 1);
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<CommandList, 1> lists{ list };
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
     device.queue(QueueType::Compute).submit(lists, {}, signal);
@@ -240,7 +243,7 @@ TEST_CASE("nested scopes push and pop debug groups on the command buffer", "[met
 
 TEST_CASE("a scope label that is not valid UTF-8 names its debug group with the default label", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const metal4::ListState& state = stateOf(list);
@@ -258,8 +261,8 @@ TEST_CASE("a scope label that is not valid UTF-8 names its debug group with the 
 TEST_CASE("declareAccess makes no native call", "[metal4]")
 {
     // Without validation the core keeps no declaration, so the list ends with none pending.
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
-    const Buffer buffer = *device.createBuffer({ .size = 64, .usage = BufferUsage::ShaderWrite });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 64, .usage = BufferUsage::ShaderWrite }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.declareAccess(std::array{ ResourceAccess{ .buffer = buffer, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } });
@@ -271,8 +274,8 @@ TEST_CASE("declareAccess makes no native call", "[metal4]")
 
 TEST_CASE("four threads record lists of one frame at once", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     device.beginFrame();
     std::array<CommandList, 4> lists{};
     std::vector<std::thread> threads;
@@ -301,7 +304,8 @@ TEST_CASE("four threads record lists of one frame at once", "[metal4]")
         {
             CHECK(stateOf(lists[i]).commandBuffer != stateOf(lists[j]).commandBuffer);
         }
-        CHECK(test::timedCounts(lists[i]).nativeRecordCalls == 2 + 16 * 8 + 1);
+        const core::RecordCounts& counts = test::timedCounts(lists[i]);
+        CHECK(counts.nativeRecordCalls == 2 + 16 * 8 + 1);
     }
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
     device.queue(QueueType::Graphics).submit(lists, {}, signal);
@@ -312,7 +316,7 @@ TEST_CASE("four threads record lists of one frame at once", "[metal4]")
 
 TEST_CASE("destroyDevice releases every list after the queues drain", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     // Every slot holds lists, the last frame's still on the GPU when the device is destroyed.
     for (uint32_t frame = 0; frame < slots + 1; ++frame)
@@ -329,7 +333,8 @@ TEST_CASE("destroyDevice releases every list after the queues drain", "[metal4]"
 
 TEST_CASE("a list acquired again with the same label sends its command buffer no label, and a new label is set", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false });
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
     // With two frame slots, frames 1, 3 and 5 take the first list of one slot's pool, frames 2 and 4 that of the other.
     struct Recorded
     {
@@ -388,13 +393,13 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
     desc.debugMarkers = markers;
     desc.enableCapture = capture;
     desc.pipelineCacheData = false;
-    Device device = *createDevice(desc);
+    Device device = test::requireCreated(createDevice(desc), "device");
     const DeviceImpl& impl = DeviceImpl::of(device);
     // enableCapture implies debug markers; the validation layer no longer labels encoders.
     const bool labelled = markers || capture;
     CHECK(impl.markers == labelled);
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.encoders");
     const uint64_t before = CommandListImpl::of(list).core.counts.nativeRecordCalls;
@@ -424,7 +429,7 @@ TEST_CASE("encoders carry labels only on a device created with debug markers or 
 
 TEST_CASE("a device created with enableCapture pushes debug groups, as one with debugMarkers does", "[metal4]")
 {
-    Device device = *createDevice({ .enableCapture = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .enableCapture = true, .pipelineCacheData = false }), "device");
     // enableCapture implies debug markers.
     CHECK(DeviceImpl::of(device).markers);
     device.beginFrame();
@@ -443,10 +448,10 @@ TEST_CASE("a device created with enableCapture pushes debug groups, as one with 
 
 TEST_CASE("without debug markers or scope timings a scope sends Metal nothing and leaves the open encoder open", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     CHECK_FALSE(DeviceImpl::of(device).markers);
-    const Buffer a = *device.createBuffer({ .size = 256, .label = "test.a" });
-    const Buffer b = *device.createBuffer({ .size = 256, .label = "test.b" });
+    const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.unmarked");
     list.copyBuffer(a, 0, b, 0, 16);
@@ -471,10 +476,16 @@ TEST_CASE("without debug markers or scope timings a scope sends Metal nothing an
 TEST_CASE("a render pass on a device without debug markers sends three calls fewer: its group and its encoder's label", "[metal4]")
 {
     const auto calls = [](bool markers) {
-        Device device = *createDevice({ .debugMarkers = markers, .pipelineCacheData = false });
-        const Texture target = *device.createTexture(
-            TextureDesc{
-                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        Device device = test::requireCreated(createDevice({ .debugMarkers = markers, .pipelineCacheData = false }), "device");
+        const Texture target = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 16, 16, 1 },
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.target" }
+            ),
+            "texture"
         );
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.pass");
@@ -489,6 +500,9 @@ TEST_CASE("a render pass on a device without debug markers sends three calls few
         destroyDevice(device);
         return recorded;
     };
+    // Outside the assertion: `calls` creates through `test::requireCreated`, whose REQUIRE must not nest in a CHECK.
+    const uint64_t marked = calls(true);
+    const uint64_t unmarked = calls(false);
     // pushDebugGroup and popDebugGroup on the command buffer, and setLabel on the pass's one encoder.
-    CHECK(calls(true) == calls(false) + 3);
+    CHECK(marked == unmarked + 3);
 }

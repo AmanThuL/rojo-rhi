@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -100,7 +101,9 @@ namespace {
 
     Texture make(Device device, Format format, uint32_t width, uint32_t height, TextureUsage usage, const char* label)
     {
-        return *device.createTexture(TextureDesc{ .format = format, .extent = { width, height, 1 }, .usage = usage, .label = label });
+        return test::requireCreated(
+            device.createTexture(TextureDesc{ .format = format, .extent = { width, height, 1 }, .usage = usage, .label = label }), "texture"
+        );
     }
 
     // The clears give uniform values: the color `color`, depth 0.5, no motion, exposure 1 and reactive 1.
@@ -221,12 +224,15 @@ namespace {
         }
         std::vector<std::byte> bytes(halves.size() * sizeof(uint16_t));
         std::memcpy(bytes.data(), halves.data(), bytes.size());
-        return *device.createTexture(
-            TextureDesc{ .format = Format::RGBA16Float,
-                         .extent = { kInput, kInput, 1 },
-                         .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
-                         .label = "test.shaded" },
-            std::array{ TextureData{ bytes, uint64_t{ kInput } * 8, 0 } }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float,
+                             .extent = { kInput, kInput, 1 },
+                             .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                             .label = "test.shaded" },
+                std::array{ TextureData{ bytes, uint64_t{ kInput } * 8, 0 } }
+            ),
+            "texture"
         );
     }
 
@@ -266,8 +272,10 @@ TEST_CASE("an upscale of uniform inputs writes the input color to every output t
     for (const UpscalerKind kind : kindsOf(kit.device))
     {
         CAPTURE(static_cast<int>(kind));
-        const Upscaler upscaler =
-            *kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" });
+        const Upscaler upscaler = test::requireCreated(
+            kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" }),
+            "upscaler"
+        );
         CommandList list = kit.list(QueueType::Graphics, "test.upscale");
         const Inputs inputs = makeInputs(kit.device, list, kColor, false);
         const Texture output = makeOutput(kit.device, list);
@@ -285,8 +293,10 @@ TEST_CASE("an upscale with a content rectangle, exposure and reactive inputs wri
     for (const UpscalerKind kind : kindsOf(kit.device))
     {
         CAPTURE(static_cast<int>(kind));
-        const Upscaler upscaler =
-            *kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" });
+        const Upscaler upscaler = test::requireCreated(
+            kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" }),
+            "upscaler"
+        );
         CommandList list = kit.list(QueueType::Graphics, "test.upscale");
         const Inputs inputs = makeInputs(kit.device, list, kColor, true);
         const Texture output = makeOutput(kit.device, list);
@@ -311,7 +321,8 @@ TEST_CASE("two upscalers upscale in one frame and a third frame reuses their his
     {
         CAPTURE(static_cast<int>(kind));
         const UpscalerDesc desc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" };
-        const std::array<Upscaler, 2> upscalers{ *kit.device.createUpscaler(desc), *kit.device.createUpscaler(desc) };
+        const std::array<Upscaler, 2> upscalers{ test::requireCreated(kit.device.createUpscaler(desc), "first upscaler"),
+                                                 test::requireCreated(kit.device.createUpscaler(desc), "second upscaler") };
         CommandList first = kit.list(QueueType::Graphics, "test.prepare");
         const Inputs inputs = makeInputs(kit.device, first, kColor, false);
         const std::array<Texture, 2> outputs{ makeOutput(kit.device, first), makeOutput(kit.device, first) };
@@ -347,8 +358,10 @@ TEST_CASE("an upscale on a list whose previous pass wrote the color input sees t
     for (const UpscalerKind kind : kindsOf(kit.device))
     {
         CAPTURE(static_cast<int>(kind));
-        const Upscaler upscaler =
-            *kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" });
+        const Upscaler upscaler = test::requireCreated(
+            kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" }),
+            "upscaler"
+        );
         CommandList prepare = kit.list(QueueType::Graphics, "test.prepare");
         const Inputs inputs = makeInputs(kit.device, prepare, kStale, false);
         const Texture output = makeOutput(kit.device, prepare);
@@ -372,8 +385,10 @@ TEST_CASE("upscales of two frames and the reads of their output on later lists a
     for (const UpscalerKind kind : kindsOf(kit.device))
     {
         CAPTURE(static_cast<int>(kind));
-        const Upscaler upscaler =
-            *kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" });
+        const Upscaler upscaler = test::requireCreated(
+            kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" }),
+            "upscaler"
+        );
         CommandList prepare = kit.list(QueueType::Graphics, "test.prepare");
         const Inputs inputs = makeInputs(kit.device, prepare, kColor, false);
         const Texture output = makeOutput(kit.device, prepare);
@@ -381,7 +396,7 @@ TEST_CASE("upscales of two frames and the reads of their output on later lists a
         const std::array<Buffer, 2> readbacks{ kit.buffer(uint64_t{ kOutput } * kOutput * 8, Memory::Readback),
                                                kit.buffer(uint64_t{ kOutput } * kOutput * 8, Memory::Readback) };
         Queue queue = kit.device.queue(QueueType::Graphics);
-        const Fence done = *kit.device.createFence(0, "test.done");
+        const Fence done = test::requireCreated(kit.device.createFence(0, "test.done"), "done fence");
         // Each frame upscales on one list and reads the output on the next, each its own submission, and nothing waits on the
         // host until the end: only the barriers recorded on the lists and the backend's own ordering keep the copy after
         // MetalFX's writes, the second frame's clear after the first frame's copy, and the second frame's MetalFX work after the
@@ -447,8 +462,10 @@ TEST_CASE("a positive jitter moves the reconstructed edge of a still frame left 
         // Where the edge lies in the output, in output texels: across each line of the other axis, the output texels of the
         // light side's share of each texel summed from the far end, averaged over the lines.
         const auto edgeWith = [&](float jitter) {
-            const Upscaler upscaler =
-                *kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" });
+            const Upscaler upscaler = test::requireCreated(
+                kit.device.createUpscaler(UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .label = "test.upscaler" }),
+                "upscaler"
+            );
             CommandList list = kit.list(QueueType::Graphics, "test.jitter");
             const Texture depth = make(kit.device, Format::D32Float, kInput, kInput, TextureUsage::Sampled | TextureUsage::DepthStencil, "test.depth");
             const Texture motion = make(kit.device, Format::RG16Float, kInput, kInput, TextureUsage::Sampled | TextureUsage::RenderTarget, "test.motion");
@@ -497,7 +514,7 @@ TEST_CASE("a D32FloatS8 depth upscales as the same D32Float depth does, frame af
     test::requireGpu();
     test::requireUpscaleCompletion();
     test::GpuKit kit;
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
     for (const UpscalerKind kind : kindsOf(kit.device))
     {
         CAPTURE(static_cast<int>(kind));
@@ -518,26 +535,35 @@ TEST_CASE("a D32FloatS8 depth upscales as the same D32Float depth does, frame af
         // reproject the history by the motion of the nearer half, and the output follows which half the depth puts nearer.
         constexpr uint32_t kFrames = 4;
         const auto run = [&](Format depthFormat, bool nearLeft) {
-            const Pipeline pipeline = *kit.device.createPipeline(
-                GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
-                                      .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
-                                      .depthFormat = depthFormat,
-                                      .label = "test.depthOnly" }
+            const Pipeline pipeline = test::requireCreated(
+                kit.device.createPipeline(
+                    GraphicsPipelineDesc{ .vertex = { library, "fullscreenVertexMain" },
+                                          .depthStencil = { .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always },
+                                          .depthFormat = depthFormat,
+                                          .label = "test.depthOnly" }
+                ),
+                "pipeline"
             );
-            const Upscaler upscaler = *kit.device.createUpscaler(
-                UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .depth = depthFormat, .label = "test.upscaler" }
+            const Upscaler upscaler = test::requireCreated(
+                kit.device.createUpscaler(
+                    UpscalerDesc{ .kind = kind, .input = { kInput, kInput }, .output = { kOutput, kOutput }, .depth = depthFormat, .label = "test.upscaler" }
+                ),
+                "upscaler"
             );
             std::vector<std::vector<std::byte>> outputs;
             for (uint32_t frame = 0; frame < kFrames; ++frame)
             {
                 CAPTURE(frame);
                 const Texture color = shadedColor(kit.device, [&](uint32_t x, uint32_t y) { return ((x + y + frame) & 1) != 0 ? kLight : kDark; });
-                const Texture motion = *kit.device.createTexture(
-                    TextureDesc{ .format = Format::RG16Float,
-                                 .extent = { kInput, kInput, 1 },
-                                 .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
-                                 .label = "test.motion" },
-                    std::array{ TextureData{ motionBytes, uint64_t{ kInput } * 4, 0 } }
+                const Texture motion = test::requireCreated(
+                    kit.device.createTexture(
+                        TextureDesc{ .format = Format::RG16Float,
+                                     .extent = { kInput, kInput, 1 },
+                                     .usage = TextureUsage::Sampled | TextureUsage::RenderTarget,
+                                     .label = "test.motion" },
+                        std::array{ TextureData{ motionBytes, uint64_t{ kInput } * 4, 0 } }
+                    ),
+                    "motion texture"
                 );
                 const Texture depth = make(kit.device, depthFormat, kInput, kInput, TextureUsage::Sampled | TextureUsage::DepthStencil, "test.depth");
                 CommandList list = kit.list(QueueType::Graphics, "test.depthFormat");

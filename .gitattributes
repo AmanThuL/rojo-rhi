@@ -3,3 +3,4 @@ Tests/Fixtures/** -text
 # Generated from docs/spec/ and compared byte for byte by the project's build.
 llms.txt text eol=lf
 docs/agents/** text eol=lf
+Source/Base/ValidUsageTable.inc text eol=lf

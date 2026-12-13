@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/FormatFloor.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -135,7 +136,7 @@ namespace {
     // Checks the floor rows of the unsigned-integer formats when `unsigned_` is set, the API version 1.0 ones when it is not.
     void checkFloor(bool unsigned_)
     {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         for (const FloorRow& row : kFloor)
         {
             if (isVersion12(row.format) || isUnsigned(row.format) != unsigned_)
@@ -163,7 +164,7 @@ TEST_CASE("every 1.2 format reports at least its guaranteed capabilities and non
     const Format format = GENERATE(from_range(kVersion12Formats));
     const auto row = std::ranges::find(kFloor, format, &FloorRow::format);
     REQUIRE(row != kFloor.end());
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     if (const std::string_view pending = test::formatPending(format); !pending.empty())
     {
         CAPTURE(static_cast<uint32_t>(format));
@@ -181,7 +182,7 @@ TEST_CASE("every 1.2 format reports at least its guaranteed capabilities and non
 
 TEST_CASE("an unsigned-integer format is never filtered, blended or resolved on any device", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const Format format : kUnsignedFormats)
     {
         CAPTURE(static_cast<uint32_t>(format));
@@ -222,7 +223,7 @@ TEST_CASE("the unsigned clears default to zero and leave a 1.0 initializer's mem
 
 TEST_CASE("a capability that depends on an attachment role is reported only with that role", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const FloorRow& row : kFloor)
     {
         CAPTURE(static_cast<uint32_t>(row.format));
@@ -243,7 +244,7 @@ TEST_CASE("a capability that depends on an attachment role is reported only with
 
 TEST_CASE("formatCapabilities returns the same value on every call", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     for (const FloorRow& row : kFloor)
     {
         const FormatCapabilities first = device.formatCapabilities(row.format);

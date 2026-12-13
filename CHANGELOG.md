@@ -1,5 +1,92 @@
 # Changelog
 
+## 1.3.2 (2026-12-12)
+
+- `ROJORHI_VERSION_*` is 1.3.2. The public headers gain no entries and lose none, and
+  `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.3.1: no binding or built-in value changed, so no
+  consumer packages a shader library again for the ABI. The pins of Slang (v2026.14.1), DXC
+  (v1.9.2607) and the Agility SDK (1.619.6) have not moved. Beyond the version line, no executable
+  line of a Release build of the library changed since 1.3.1: every other changed line under
+  `Include/`, `Source/`, `Adapters/` and `Shaders/` is a comment, a README, or sits inside a
+  Debug-only block (`#ifndef NDEBUG`). The shader build rule in `xmake/slang.lua` and one new tool,
+  both below, are the only other code. 1.3.2 carries no measurement against native code; the
+  figures [docs/performance.md](docs/performance.md) holds are 1.3.0's, and on Metal 4 they were
+  read with shader libraries built before the change below.
+- A failed valid-usage check in a Debug build now says more. Besides the identifier and the message
+  it prints the reference's statement of the rule, its fix where it has one, and where to read it.
+  The text is generated from `docs/spec/`. Release builds check nothing, as before, and are
+  unchanged.
+- On Metal 4 the shader build rule keeps the four reserved buffers read-only. The pinned Slang
+  (2026.14.1) lowers them to a writable pointer without `const`, and the Metal compiler then warned
+  "writable resources in non-void vertex function" for every vertex function. A small tool,
+  `Tools/metal_readonly_buffers.py`, rewrites the generated Metal source to put `const` back, and it
+  fails the build on any other writable `[[buffer(N)]]` parameter, since the module owns every
+  binding. Every Metal shader library the rule or the packager builds changes with it in one
+  respect: the four buffers are declared read-only where they were read-write. The compiled
+  functions are otherwise identical, checked on the project's fourteen benchmark shaders. The first
+  build after upgrading rebuilds each library. It needs Python 3 on the host, as the rule's layout check already did. A Slang pin bump
+  must re-prove the rewrite.
+- Shader libraries can be packaged outside xmake: `Tools/package_shaders.py` compiles a project's
+  Slang entry files to the library of each backend it is asked for (`null`, `vulkan`, `d3d12` or
+  `metal4`), and on Metal 4 its libraries are byte-identical to the ones the xmake rule writes. A
+  starter project, `Templates/Starter/`, is the smallest program that builds with xmake and with
+  CMake and runs one compute dispatch without a window.
+- A pack of three skills for a coding agent that uses the library is new under `Skills/`: starting a
+  project, drawing GPU-driven, and reading a failed valid-usage rule. It is shipped at each release
+  tag with that tag's version.
+- Two examples are new: `11_SparseStreaming`, a texture streamed by feedback, and
+  `12_ComposedFrame`, the culled landscape composed across the graphics and compute queues, with an
+  upscale at the end and the GPU scope timings on screen; `--one-queue`, `--vertex` and
+  `--no-upscale` change it. Vulkan lists no upscaler, so there it draws at the output size and says
+  so. The gallery in `Examples/README.md` holds frames of 10, 11 and 12 on D3D12 as well as on
+  Metal 4.
+- A sentence in the reference says that a texture's memory, for a barrier, is a subresource. The
+  reference and the guides no longer point at records the published tree does not carry, name early
+  measurements and workloads in words, and define the test tiers T1 to T3. Two statements a reader
+  may have relied on are corrected: Appendix A no longer calls the Vulkan column a design oracle, and
+  the precision case's sentence says what it requires off the software adapter. The getting-started
+  guide names v1.3.2.
+- The tests check more. Every test directory except the D3D12 one, which follows in 1.3.3 (Core,
+  ImGui, Metal 4, Conformance and Contract), checks each creation result, so a refused device, heap
+  or resource fails its case at the line that made it instead of dereferencing an empty result;
+  Metal 4's timing checks no longer sit inside assertions; and a Core test ends an open frame before
+  the drain guard runs. No case was weakened. `run.py --summarize` recomputes a published timing
+  file's figures from its samples.
+- Correction to the 1.3.1 entry: it said the layout-check rule gained three optional values. Two are
+  new, `slang.layout_namespace` and `slang.layout_matrix_type`; `slang.layout_include` already
+  existed. The rule's skip stamp also began to record the check's whole argument list, so the first
+  build after upgrading to 1.3.1 ran the layout check once more.
+- Known issues, new in this entry, both seen on one machine (an NVIDIA GeForce RTX 3080 Ti, driver
+  621.14, Windows 11):
+  - Two faults in Debug conformance runs of the Vulkan backend under the Khronos validation layer,
+    both in the format cases. One run ended in an access violation in a two-sample resolve case. A
+    later run crashed Windows with a bugcheck, and Windows' error report names the NVIDIA graphics
+    driver as possibly related; the dump has not been analyzed. Nine other full runs under the
+    Khronos layer (six before the bugcheck and three for this release), one under
+    synchronization validation, and 200 runs of the resolve case alone were clean. The cause is not
+    established, and the library is not ruled out.
+  - On Vulkan, `12_ComposedFrame --unpaced` on two queues is held near 1,000 frames a second. The
+    time is spent in `Swapchain::acquire`, waiting for earlier frames in two calls into the driver's
+    presentation layer; the library sleeps nowhere on that path, and whether the driver or Windows
+    sets the 1 ms step is not established. The same loop with `--one-queue`, and on D3D12 and Metal
+    4, is not held there, and display-paced frames are not affected. That figure is not the
+    library's overhead.
+- T1, the conformance cases run unchanged on hardware, on each backend, at the commit that set the
+  version, which the release's tree differs from by documents alone:
+  - **Metal 4**, on an Apple M4 Pro under macOS 27.2.1 and `MTL_DEBUG_LAYER=1`: 226 of 237
+    conformance cases pass, 11 skip, 0 fail in Debug and in each of four Release runs (declaration
+    order and three random orders); Debug contract 771 pass and 3 skip; the case that failed in
+    Release in 1.3.0 passes 20 of 20 times on its own.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti with driver 621.14, in Debug under GPU-based
+    validation and in Release: 226 of 237 conformance cases pass, 11 skip, 0 fail in each; contract
+    682 pass and 14 skip in Debug, 566 and 130 in Release; no failed case in any entry.
+  - **Vulkan**, on the same GPU under Windows 11: 237 conformance cases in each of five runs (Debug
+    under the Khronos validation layer three times, Release, and Debug under synchronization
+    validation), 207 pass, 30 skip, 0 fail, and no validation message in any run; shared queues, 237
+    cases with 203 pass and 34 skip. Its device-free cases, built under x86-64 Linux, pass (70 cases,
+    0 failed), and the published tree's Null contract run passes (732 cases, 731 passed, 1 skipped by
+    design, 0 failed).
+
 ## 1.3.1 (2026-12-12)
 
 - `ROJORHI_VERSION_*` is 1.3.1. The public headers gain no entries and lose none, and

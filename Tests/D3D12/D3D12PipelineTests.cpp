@@ -10,6 +10,7 @@
 #include "D3D12Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -556,7 +557,7 @@ TEST_CASE("a conservative mesh pipeline whose mesh entry emits lines is Unsuppor
         SKIP("the device reports no conservative rasterization");
     }
     const std::vector<std::byte> blob = test::standardLibrary();
-    const ShaderLibrary library = *device.loadShaderLibrary(blob, "test.standard");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.standard"), "shader library");
     const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
     GraphicsPipelineDesc lines{ .mesh = { library, "msLinesMain" }, .fragment = { library, "fsMain" }, .colors = colors, .label = "test.lines" };
     lines.raster.conservative = true;

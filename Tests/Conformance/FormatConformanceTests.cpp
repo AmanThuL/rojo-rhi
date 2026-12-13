@@ -8,6 +8,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -658,14 +659,16 @@ namespace {
     struct Oracle
     {
         explicit Oracle(test::GpuKit& gpu)
-            : kit(gpu), library(*gpu.device.loadShaderLibrary(test::shaderLibraryFile("FormatOracle"), "FormatOracle")),
-              drawLibrary(*gpu.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"))
+            : kit(gpu), library(test::requireCreated(gpu.device.loadShaderLibrary(test::shaderLibraryFile("FormatOracle"), "FormatOracle"), "shader library")),
+              drawLibrary(test::requireCreated(gpu.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "draw shader library"))
         {
         }
 
         Pipeline compute(std::string_view entry) const
         {
-            return *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.formatKernel" });
+            return test::requireCreated(
+                kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, entry }, .label = "test.formatKernel" }), "pipeline"
+            );
         }
 
         Pipeline color(Format format, uint32_t samples = 1, const BlendState& blend = {}) const
@@ -703,8 +706,11 @@ namespace {
 
         uint32_t sampler(SamplerFilter filter) const
         {
-            const SamplerIndex index = *kit.device.createSampler(
-                SamplerDesc{ .filter = filter, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.formatSampler" }
+            const SamplerIndex index = test::requireCreated(
+                kit.device.createSampler(
+                    SamplerDesc{ .filter = filter, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge, .label = "test.formatSampler" }
+                ),
+                "sampler"
             );
             return static_cast<uint32_t>(index);
         }
@@ -835,7 +841,9 @@ namespace {
 
     ViewIndex sampledView(Device device, Texture texture, Format format)
     {
-        return *device.createView(texture, TextureViewDesc{ .aspect = isDepth(format) ? TextureAspect::Depth : TextureAspect::Color });
+        return test::requireCreated(
+            device.createView(texture, TextureViewDesc{ .aspect = isDepth(format) ? TextureAspect::Depth : TextureAspect::Color }), "view"
+        );
     }
 
     void checkTexels(Format format, std::span<const Texel> values, TexelSource source = TexelSource::Upload, uint32_t samples = 1)
@@ -933,7 +941,8 @@ namespace {
         }
         else
         {
-            CHECK(actual == imageOf(format));
+            const std::vector<std::byte> expected = imageOf(format);
+            CHECK(actual == expected);
         }
     }
 
@@ -947,7 +956,8 @@ namespace {
         }
         else
         {
-            CHECK(actual == uniformImageOf(format, right));
+            const std::vector<std::byte> expected = uniformImageOf(format, right);
+            CHECK(actual == expected);
         }
     }
 
@@ -956,7 +966,7 @@ namespace {
         const Oracle oracle(kit);
         const Pipeline pipeline = oracle.compute(entryOf(format, stem));
         const Texture texture = textureOf(kit.device, format, TextureUsage::Storage);
-        const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+        const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
         CommandList list = kit.list(QueueType::Graphics, "test.formatStore");
         test::transition(list, texture, Layout::Undefined, Layout::ShaderWrite);
         list.setPipeline(pipeline);
@@ -1053,7 +1063,8 @@ TEST_CASE("every format with a packed size round-trips its texels through buffer
     list.copyBufferToTexture(upload, BufferTextureLayout{ .rowPitch = kPitch }, texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } });
     test::transition(list, texture, Layout::CopyDst, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format) == image);
+    const std::vector<std::byte> textureBytes = kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format);
+    CHECK(textureBytes == image);
 }
 
 TEST_CASE("a block-compressed format round-trips two distinct block rows through pitched buffer copies", "[conformance]")
@@ -1100,8 +1111,10 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     test::transition(list, copiedTexture, Layout::CopyDst, Layout::CopySrc);
     test::transition(list, initializedTexture, Layout::ShaderRead, Layout::CopySrc);
     kit.run(std::array{ list });
-    CHECK(kit.readTexture(copiedTexture, region, format) == image);
-    CHECK(kit.readTexture(initializedTexture, region, format) == image);
+    const std::vector<std::byte> copiedTextureBytes = kit.readTexture(copiedTexture, region, format);
+    CHECK(copiedTextureBytes == image);
+    const std::vector<std::byte> initializedTextureBytes = kit.readTexture(initializedTexture, region, format);
+    CHECK(initializedTextureBytes == image);
 }
 
 TEST_CASE("a sampled format returns each texel through a nearest sampler", "[conformance]")
@@ -1162,7 +1175,7 @@ TEST_CASE("a storage-readable format loads each texel through rwTexture2D", "[co
     requireReported(kit.device.formatCapabilities(format).storageRead, format, "storageRead");
     const Oracle oracle(kit);
     const Texture texture = filledTexture(kit, oracle, format, TextureUsage::Storage);
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
     CommandList list = kit.list(QueueType::Graphics, "test.formatToStorage");
     test::transition(list, texture, Layout::ShaderRead, Layout::ShaderWrite);
     kit.run(std::array{ list });
@@ -1223,11 +1236,14 @@ TEST_CASE("an R32Uint target keeps the identity each fragment writes beside its 
     test::GpuKit kit;
     const Oracle oracle(kit);
     const std::array targets{ ColorTarget{ .format = Format::R32Uint } };
-    const Pipeline pipeline = *kit.device.createPipeline(
-        GraphicsPipelineDesc{ .vertex = { oracle.drawLibrary, "fullscreenVertexMain" },
-                              .fragment = { oracle.library, "identityFragmentMain" },
-                              .colors = targets,
-                              .label = "test.formatIdentity" }
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { oracle.drawLibrary, "fullscreenVertexMain" },
+                                  .fragment = { oracle.library, "identityFragmentMain" },
+                                  .colors = targets,
+                                  .label = "test.formatIdentity" }
+        ),
+        "pipeline"
     );
     const Texture target = textureOf(kit.device, Format::R32Uint, TextureUsage::RenderTarget);
     // Identities above 2^24, which no float holds, and a clear at VU-rojo-cmd-0075's bound.
@@ -1250,7 +1266,8 @@ TEST_CASE("an R32Uint target keeps the identity each fragment writes beside its 
     {
         append(expected, texel % kEdge < kEdge / 2 ? kNothing : kBase + texel);
     }
-    CHECK(kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, Format::R32Uint) == expected);
+    const std::vector<std::byte> targetBytes = kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, Format::R32Uint);
+    CHECK(targetBytes == expected);
 }
 
 TEST_CASE("clearTexture writes a color-attachment format's clear exactly through its load actions", "[conformance]")
@@ -1443,7 +1460,7 @@ TEST_CASE("readSample reads the layer and the sample it names from a multisample
     recordColorPass(list, kFormat, target, oracle.color(kFormat, samples), shaderValueOf(kFormat, true), {}, true, 1);
     test::transition(list, target, Layout::ColorAttachment, Layout::ShaderRead);
     kit.run(std::array{ list });
-    const ViewIndex view = *kit.device.createView(target, TextureViewDesc{ .type = TextureType::Tex2DArray });
+    const ViewIndex view = test::requireCreated(kit.device.createView(target, TextureViewDesc{ .type = TextureType::Tex2DArray }), "view");
     const std::vector<Texel> values = oracle.read("readLayerSamplesMain", view, ReadRoot{ .samples = samples, .layer = 1 }, kTexels * kMaxSamples);
     checkSplitTexels(kFormat, samplesOf(values, samples), samples);
 }

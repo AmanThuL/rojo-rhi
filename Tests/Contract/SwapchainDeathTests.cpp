@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -66,14 +67,19 @@ namespace {
     Acquired acquireKit()
     {
         Acquired kit;
-        kit.device = *createDevice({ .pipelineCacheData = false });
+        kit.device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         kit.swapchain = makeSwapchain(kit.device);
         kit.device.beginFrame();
         kit.image = acquireImage(kit.swapchain);
         kit.list = kit.device.acquireCommandList(QueueType::Graphics, "test.list");
-        kit.buffer = *kit.device.createBuffer(BufferDesc{ .size = 4096, .memory = Memory::Gpu, .usage = BufferUsage::None, .label = "test.buffer" });
-        kit.texture = *kit.device.createTexture(
-            TextureDesc{ .format = Format::BGRA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+        kit.buffer = test::requireCreated(
+            kit.device.createBuffer(BufferDesc{ .size = 4096, .memory = Memory::Gpu, .usage = BufferUsage::None, .label = "test.buffer" }), "buffer"
+        );
+        kit.texture = test::requireCreated(
+            kit.device.createTexture(
+                TextureDesc{ .format = Format::BGRA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+            ),
+            "texture"
         );
         return kit;
     }
@@ -82,7 +88,7 @@ namespace {
 TEST_CASE("VU-rojo-present-0001 a swapchain is created on a null surface", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0001", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.nativeSurface = nullptr;
         (void)device.createSwapchain(desc);
@@ -92,7 +98,7 @@ TEST_CASE("VU-rojo-present-0001 a swapchain is created on a null surface", "[con
 TEST_CASE("VU-rojo-present-0003 a swapchain pairs a color space with another one's format", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.colorSpace = ColorSpace::HDR10;
         (void)device.createSwapchain(desc);
@@ -102,7 +108,7 @@ TEST_CASE("VU-rojo-present-0003 a swapchain pairs a color space with another one
 TEST_CASE("VU-rojo-present-0004 a swapchain has one image", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0004", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.imageCount = 1;
         desc.maxLatency = 1;
@@ -113,7 +119,7 @@ TEST_CASE("VU-rojo-present-0004 a swapchain has one image", "[contract][death]")
 TEST_CASE("VU-rojo-present-0004 a swapchain has four images", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0004", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.imageCount = 4;
         (void)device.createSwapchain(desc);
@@ -123,7 +129,7 @@ TEST_CASE("VU-rojo-present-0004 a swapchain has four images", "[contract][death]
 TEST_CASE("VU-rojo-present-0005 a swapchain has a maximum latency of zero", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0005", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.maxLatency = 0;
         (void)device.createSwapchain(desc);
@@ -133,7 +139,7 @@ TEST_CASE("VU-rojo-present-0005 a swapchain has a maximum latency of zero", "[co
 TEST_CASE("VU-rojo-present-0005 a swapchain has a maximum latency above its image count", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0005", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.imageCount = 2;
         desc.maxLatency = 3;
@@ -144,7 +150,7 @@ TEST_CASE("VU-rojo-present-0005 a swapchain has a maximum latency above its imag
 TEST_CASE("VU-rojo-present-0020 a Platform swapchain names a non-null display", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0020", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         int display = 0;
         SwapchainDesc desc = described();
         desc.nativeDisplay = &display;
@@ -155,7 +161,7 @@ TEST_CASE("VU-rojo-present-0020 a Platform swapchain names a non-null display", 
 TEST_CASE("VU-rojo-present-0020 an Xlib swapchain names a null display", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0020", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.windowSystem = WindowSystem::Xlib;
         desc.nativeDisplay = nullptr;
@@ -166,7 +172,7 @@ TEST_CASE("VU-rojo-present-0020 an Xlib swapchain names a null display", "[contr
 TEST_CASE("VU-rojo-core-0006 a swapchain label is not valid UTF-8", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0006", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.label = "\xC0\xAF";
         (void)device.createSwapchain(desc);
@@ -176,7 +182,7 @@ TEST_CASE("VU-rojo-core-0006 a swapchain label is not valid UTF-8", "[contract][
 TEST_CASE("VU-rojo-core-0007 a swapchain label holds a NUL", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0007", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         SwapchainDesc desc = described();
         desc.label = std::string_view("a\0b", 3);
         (void)device.createSwapchain(desc);
@@ -186,7 +192,7 @@ TEST_CASE("VU-rojo-core-0007 a swapchain label holds a NUL", "[contract][death]"
 TEST_CASE("VU-rojo-present-0006 a surface of a live swapchain takes a second swapchain", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)makeSwapchain(device);
         (void)device.createSwapchain(described());
     });
@@ -195,7 +201,7 @@ TEST_CASE("VU-rojo-present-0006 a surface of a live swapchain takes a second swa
 TEST_CASE("VU-rojo-present-0007 a swapchain is resized in an open frame", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0007", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         swapchain.resize({ 64, 64 });
@@ -205,7 +211,7 @@ TEST_CASE("VU-rojo-present-0007 a swapchain is resized in an open frame", "[cont
 TEST_CASE("VU-rojo-present-0008 a swapchain is resized with an image acquired", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0008", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)acquireImage(swapchain);
@@ -217,7 +223,7 @@ TEST_CASE("VU-rojo-present-0008 a swapchain is resized with an image acquired", 
 TEST_CASE("VU-rojo-present-0009 a swapchain is resized to a zero width", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0009", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         swapchain.resize({ 0, 64 });
     });
@@ -226,7 +232,7 @@ TEST_CASE("VU-rojo-present-0009 a swapchain is resized to a zero width", "[contr
 TEST_CASE("VU-rojo-present-0009 a swapchain is resized to a zero height", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0009", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         swapchain.resize({ 64, 0 });
     });
@@ -235,7 +241,7 @@ TEST_CASE("VU-rojo-present-0009 a swapchain is resized to a zero height", "[cont
 TEST_CASE("VU-rojo-present-0010 an image is acquired with no frame open", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0010", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         (void)swapchain.acquire();
     });
@@ -244,7 +250,7 @@ TEST_CASE("VU-rojo-present-0010 an image is acquired with no frame open", "[cont
 TEST_CASE("VU-rojo-present-0011 a second image is acquired before the first is presented", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0011", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)acquireImage(swapchain);
@@ -255,7 +261,7 @@ TEST_CASE("VU-rojo-present-0011 a second image is acquired before the first is p
 TEST_CASE("VU-rojo-present-0012 an acquired image gets a view", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         const Texture image = acquireImage(swapchain);
@@ -267,7 +273,7 @@ TEST_CASE("VU-rojo-present-0012 an acquired image is written into a view range",
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0012", [] {
         Acquired kit = acquireKit();
-        const IndexRange range = *kit.device.reserveViews(1);
+        const IndexRange range = test::requireCreated(kit.device.reserveViews(1), "view range");
         kit.device.writeView(range, 0, kit.image, TextureViewDesc{ .usage = TextureUsage::Sampled });
     });
 }
@@ -315,7 +321,7 @@ TEST_CASE("VU-rojo-present-0012 an acquired image is cleared by clearTexture", "
 TEST_CASE("VU-rojo-present-0013 an acquired image is destroyed", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0013", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         device.destroy(acquireImage(swapchain));
@@ -325,7 +331,7 @@ TEST_CASE("VU-rojo-present-0013 an acquired image is destroyed", "[contract][dea
 TEST_CASE("VU-rojo-present-0015 an image is presented on the compute queue", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0015", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)acquireImage(swapchain);
@@ -336,7 +342,7 @@ TEST_CASE("VU-rojo-present-0015 an image is presented on the compute queue", "[c
 TEST_CASE("VU-rojo-present-0016 an image is presented without an acquire", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0016", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         device.queue(QueueType::Graphics).present(swapchain);
@@ -346,7 +352,7 @@ TEST_CASE("VU-rojo-present-0016 an image is presented without an acquire", "[con
 TEST_CASE("VU-rojo-present-0016 an image is presented twice", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0016", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)acquireImage(swapchain);
@@ -359,7 +365,7 @@ TEST_CASE("VU-rojo-present-0016 an image is presented twice", "[contract][death]
 TEST_CASE("VU-rojo-present-0017 an image is presented after the frame of its acquire ended", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0017", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         Swapchain swapchain = makeSwapchain(device);
         device.beginFrame();
         (void)acquireImage(swapchain);
@@ -371,10 +377,13 @@ TEST_CASE("VU-rojo-present-0017 an image is presented after the frame of its acq
 TEST_CASE("VU-rojo-sync-0005 a barrier moves an ordinary texture to Present", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0005", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         device.beginFrame();
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+        const Texture texture = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+            ),
+            "texture"
         );
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         const std::array<TextureBarrier, 1> barriers{ barrierOf(texture, Layout::Undefined, Layout::Present) };
@@ -385,10 +394,13 @@ TEST_CASE("VU-rojo-sync-0005 a barrier moves an ordinary texture to Present", "[
 TEST_CASE("VU-rojo-sync-0005 a barrier moves an ordinary texture from Present", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0005", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         device.beginFrame();
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+        const Texture texture = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.texture" }
+            ),
+            "texture"
         );
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         const std::array<TextureBarrier, 1> barriers{ barrierOf(texture, Layout::Present, Layout::ColorAttachment) };
@@ -407,8 +419,8 @@ TEST_CASE("VU-rojo-core-0004 a default-constructed Swapchain acquires", "[contra
 TEST_CASE("VU-rojo-core-0005 a swapchain of another device is presented", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-core-0005", [] {
-        Device first = *createDevice({ .pipelineCacheData = false });
-        Device second = *createDevice({ .pipelineCacheData = false });
+        Device first = test::requireCreated(createDevice({ .pipelineCacheData = false }), "first device");
+        Device second = test::requireCreated(createDevice({ .pipelineCacheData = false }), "second device");
         Swapchain swapchain = makeSwapchain(first);
         first.beginFrame();
         second.beginFrame();

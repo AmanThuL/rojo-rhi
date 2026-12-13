@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Conformance.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,8 +17,8 @@ using namespace rojoRHI;
 TEST_CASE("a value signalled by a submission with no lists completes on the GPU and Device::wait sees it", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.fence");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 3 } };
     device.queue(QueueType::Graphics).submit({}, {}, signal);
     CHECK(device.wait({ fence, 3 }, UINT64_MAX));
@@ -28,9 +29,9 @@ TEST_CASE("a value signalled by a submission with no lists completes on the GPU 
 TEST_CASE("two queues waiting on each other's fence values both reach their last values on the GPU", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence f = *device.createFence(0, "test.f");
-    const Fence g = *device.createFence(0, "test.g");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence f = test::requireCreated(device.createFence(0, "test.f"), "first fence");
+    const Fence g = test::requireCreated(device.createFence(0, "test.g"), "second fence");
     // A wait names only values already submitted for signal (VU-rojo-queue-0007), so the first value goes first and the
     // queues then wait on each other in turn: g reaches 2 only through f at 2, which waits for g at 1.
     const auto one = [](Fence fence, uint64_t value) { return std::array<FenceValue, 1>{ FenceValue{ fence, value } }; };
@@ -49,8 +50,8 @@ TEST_CASE("two queues waiting on each other's fence values both reach their last
 TEST_CASE("a chain of waits and signals through the three queues reaches its last value on the GPU", "[conformance]")
 {
     test::requireGpu();
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Fence fence = *device.createFence(0, "test.chain");
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.chain"), "fence");
     const std::array<QueueType, 3> queues{ QueueType::Copy, QueueType::Compute, QueueType::Graphics };
     // Each step waits for the value the step before it signals, on a different queue from that step's.
     for (uint64_t step = 1; step <= 9; ++step)

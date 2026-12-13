@@ -8,6 +8,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -145,18 +146,24 @@ TEST_CASE("the adapter draws a fixed draw list exactly", "[imgui]")
 {
     test::requireGpu();
     test::GpuKit kit(2);
-    const Texture target = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm,
-                     .extent = { kWidth, kHeight, 1 },
-                     .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
-                     .label = "imgui.pixels" }
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm,
+                         .extent = { kWidth, kHeight, 1 },
+                         .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
+                         .label = "imgui.pixels" }
+        ),
+        "pixel target"
     );
     const std::array<Texel, 4> blueTexels{ Texel{ 0, 0, 255, 255 }, Texel{ 0, 0, 255, 255 }, Texel{ 0, 0, 255, 255 }, Texel{ 0, 0, 255, 255 } };
     const std::array initial{ TextureData{ std::as_bytes(std::span(blueTexels)), 2 * sizeof(Texel), 0 } };
-    const Texture blue = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "imgui.blue" }, initial
+    const Texture blue = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 2, 2, 1 }, .usage = TextureUsage::Sampled, .label = "imgui.blue" }, initial
+        ),
+        "blue texture"
     );
-    const ViewIndex blueView = *kit.device.createView(blue, {});
+    const ViewIndex blueView = test::requireCreated(kit.device.createView(blue, {}), "blue view");
 
     ImGuiContext* context = ImGui::CreateContext();
     ImTextureData green;

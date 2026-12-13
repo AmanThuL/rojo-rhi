@@ -2,10 +2,10 @@
 /// @file MeshletPath.cpp
 /// @brief Builds meshlets on the CPU and records a counted indirect mesh-task draw.
 //----------------------------------------------------------------------------------------------------------------------
-#include "MeshletPath.h"
+#include "Common/Occlusion/MeshletPath.h"
 
 #include "Common/Example.h"
-#include "Roots.h"
+#include "Common/Occlusion/Roots.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +19,7 @@ using example::check;
 using example::Mat4;
 using example::Vec3;
 
+namespace occlusion {
 namespace {
     constexpr uint32_t kMaxMeshletVertices = 64;
     constexpr uint32_t kMaxMeshletTriangles = 124;
@@ -207,7 +208,9 @@ namespace {
     }
 } // namespace
 
-MeshletPath::MeshletPath(Device device, ShaderLibrary geometry, ShaderLibrary shading, const SceneResources& scene, const scene::MeshSet& meshSet)
+MeshletPath::MeshletPath(
+    Device device, ShaderLibrary geometry, ShaderLibrary shading, const SceneResources& scene, const scene::MeshSet& meshSet, Format colorFormat
+)
     : m_device(device), m_scene(scene)
 {
     const BuiltMeshlets built = buildMeshlets(meshSet);
@@ -231,7 +234,7 @@ MeshletPath::MeshletPath(Device device, ShaderLibrary geometry, ShaderLibrary sh
         "createBuffer"
     );
 
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = colorFormat } };
     m_pipeline = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .task = { geometry, "meshletTask" },
@@ -309,3 +312,4 @@ void MeshletPath::destroy()
     m_device.destroy(m_meshlets);
     m_device.destroy(m_meshMeshlets);
 }
+} // namespace occlusion

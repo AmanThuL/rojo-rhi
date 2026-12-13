@@ -7,6 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Support/Backend.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -127,14 +128,15 @@ namespace {
 
 TEST_CASE("a swapchain is created from a description with every default", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0) }).has_value());
+    void* const surface = test::surface(0);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = surface }).has_value());
     destroyDevice(device);
 }
 
 TEST_CASE("a swapchain for an unsupported window system returns Unsupported and creates nothing", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     int display = 0;
     void* surface = test::surface(0);
     const uint64_t createsBefore = device.counters().nativeCreateCalls;
@@ -154,7 +156,7 @@ TEST_CASE("a swapchain for an unsupported window system returns Unsupported and 
 
 TEST_CASE("each color space is created with its format", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Result<Swapchain> srgb = device.createSwapchain(
         { .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB, .imageCount = 2, .maxLatency = 1 }
     );
@@ -167,7 +169,8 @@ TEST_CASE("each color space is created with its format", "[contract]")
         {
             CAPTURE(colorSpaceName);
             INFO(created.error().message);
-            CHECK(test::colorSpaceMayBeRefused(device, desc.nativeSurface, desc.format, desc.colorSpace));
+            const bool mayBeRefused = test::colorSpaceMayBeRefused(device, desc.nativeSurface, desc.format, desc.colorSpace);
+            CHECK(mayBeRefused);
             CHECK(created.error().category == ErrorCategory::Unsupported);
             CHECK(created.error().message.contains(colorSpaceName));
         }
@@ -184,7 +187,7 @@ TEST_CASE("each color space is created with its format", "[contract]")
 
 TEST_CASE("every image count and available present mode is accepted", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     struct Mode
     {
         PresentMode mode;
@@ -206,11 +209,13 @@ TEST_CASE("every image count and available present mode is accepted", "[contract
                 CHECK(created.error().category == ErrorCategory::Unsupported);
                 if (created.error().message.contains("exceeds the surface's maxImageCount"))
                 {
-                    CHECK(test::imageCountMayBeRefused(device, window, imageCount));
+                    const bool mayBeRefused = test::imageCountMayBeRefused(device, window, imageCount);
+                    CHECK(mayBeRefused);
                 }
                 else
                 {
-                    CHECK(test::presentModeMayBeRefused(device, window, mode));
+                    const bool mayBeRefused = test::presentModeMayBeRefused(device, window, mode);
+                    CHECK(mayBeRefused);
                     CHECK(created.error().message.contains(name));
                 }
             }
@@ -221,7 +226,7 @@ TEST_CASE("every image count and available present mode is accepted", "[contract
 
 TEST_CASE("acquire returns a texture a frame can draw to and present", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain swapchain = makeSwapchain(device);
     presentFrame(device, swapchain);
     destroyDevice(device);
@@ -229,7 +234,7 @@ TEST_CASE("acquire returns a texture a frame can draw to and present", "[contrac
 
 TEST_CASE("a swapchain presents frame after frame", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain swapchain = makeSwapchain(device);
     for (int frame = 0; frame < 8; ++frame)
     {
@@ -272,7 +277,7 @@ TEST_CASE("each HDR color space presents frame after frame", "[contract]")
         HdrPair{ Format::RGB10A2Unorm, ColorSpace::HDR10, 2, "RGB10A2Unorm", "HDR10" },
     };
 
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     int presentedPairs = 0;
     for (const HdrPair& pair : kHdrPairs)
     {
@@ -311,7 +316,7 @@ TEST_CASE("each HDR color space presents frame after frame", "[contract]")
 
 TEST_CASE("an acquired image is a new texture in each frame", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     const Texture first = swapchain.acquire();
@@ -327,7 +332,7 @@ TEST_CASE("an acquired image is a new texture in each frame", "[contract]")
 
 TEST_CASE("an image acquired and presented without work is accepted", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);
@@ -338,7 +343,7 @@ TEST_CASE("an image acquired and presented without work is accepted", "[contract
 
 TEST_CASE("resize outside a frame lets the next acquire and present proceed", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     const Extent2D extent = presentFrame(device, swapchain);
     swapchain.resize(extent);
@@ -348,7 +353,7 @@ TEST_CASE("resize outside a frame lets the next acquire and present proceed", "[
 
 TEST_CASE("a swapchain resized to an extent other than its window's presents or has no images until resized back", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     const Extent2D window = presentFrame(device, swapchain);
     const Extent2D resized{ std::max(1u, window.width * 3 / 4), std::max(1u, window.height * 3 / 4) };
@@ -557,16 +562,17 @@ TEST_CASE("a resize past the texture limit acquires null immediately and recover
 
 TEST_CASE("a destroyed swapchain's surface takes a new swapchain", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    void* const surface = test::surface(0);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain first = makeSwapchain(device);
     device.destroy(first);
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0) }).has_value());
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = surface }).has_value());
     destroyDevice(device);
 }
 
 TEST_CASE("two swapchains of one device present on their own surfaces", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain a = makeSwapchain(device, 0);
     Swapchain b = makeSwapchain(device, 1);
     device.beginFrame();
@@ -582,7 +588,7 @@ TEST_CASE("two swapchains of one device present on their own surfaces", "[contra
 
 TEST_CASE("a swapchain destroyed after many frames releases its slot", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain swapchain = makeSwapchain(device);
     for (int frame = 0; frame < 6; ++frame)
     {
@@ -599,7 +605,7 @@ TEST_CASE("a swapchain destroyed after many frames releases its slot", "[contrac
 
 TEST_CASE("a swapchain still live, with an image acquired, is drained by destroyDevice", "[contract]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);
@@ -621,7 +627,7 @@ TEST_CASE("destroyDevice warns of a live swapchain once, not again for its acqui
             setMessageCallback(nullptr, nullptr);
         }
     } resetCallback;
-    Device device = *createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = makeSwapchain(device);
     device.beginFrame();
     CHECK(swapchain.acquire().bits != 0);

@@ -8,6 +8,7 @@
 #include "Support/Backend.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -68,7 +69,8 @@ TEST_CASE("VU-rojo-cmd-0035 a layout row pitch is too small for a row of BC7Unor
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0035", [] {
         PassKit kit;
         // Seventeen 16-byte blocks need 272 bytes in one row, more than kLayout's 256-byte pitch.
-        const Texture texture = *kit.device.createTexture({ .format = Format::BC7Unorm, .extent = { 68, 4, 1 }, .usage = TextureUsage::Sampled });
+        const Texture texture =
+            test::requireCreated(kit.device.createTexture({ .format = Format::BC7Unorm, .extent = { 68, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
         kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, texture, box(68, 4));
     });
 }

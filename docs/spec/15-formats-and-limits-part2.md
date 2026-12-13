@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -111,7 +111,7 @@ Notes on the floor:
   it. `UINT32_MAX` means no bound: the backend clears without a descriptor, as Metal 4 does.
 - The portable `maxDrawIndirectCount` floor of 65,535 is the minimum Vulkan guarantees with
   `multiDrawIndirect`. Metal 4 reports the 65,536 records
-  spike 3 verified for its kernel-encoded
+  a prototype verified for its kernel-encoded
   indirect command buffer. D3D12 reports 2^24, which a counted draw at that
   `maxCount` verifies on an RTX 3080 Ti on driver 621.14; its 24-byte indexed records take at most
   384 MiB, within `maxBufferSize` on devices that allow it. Vulkan reports the same count, and its

@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.3.1
+**API version**: 1.3.2
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in
@@ -20,9 +20,8 @@ the Apple7 pixel-format capability tables and the D3D12 required format support 
 12_2 (the hardware floor). Every row is checked on Metal 4
 hardware by `Tests/Conformance/FormatConformanceTests.cpp`, which exercises each capability a device
 reports for each format; on D3D12 it runs on WARP
-(evidence) and on an RTX 3080 Ti (the hardware
-run). A "no" is unsupported on every backend in this
-version; "reported" varies by device.
+and on an RTX 3080 Ti. A "no" is unsupported on
+every backend in this version; "reported" varies by device.
 
 | `Format` | Sampled | Linear filter | Storage read | Storage write | Color attachment and blend | Depth attachment |
 |---|---|---|---|---|---|---|

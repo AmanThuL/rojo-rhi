@@ -183,8 +183,9 @@ name only what differs; `-Wno-missing-field-initializers` on GCC and
 
 A consumer sets an option before `add_subdirectory` or `FetchContent_MakeAvailable`, as a cache
 entry, as above, or on the command line with `-DROJORHI_BACKEND=null`. The examples above set
-`null`; a renderer on macOS sets `metal4`, or leaves the option unset there, and one on Windows
-sets `d3d12`.
+`null`; a renderer on macOS sets `metal4`, or leaves the option unset there, and one on Windows sets
+`d3d12`. `Templates/Starter/` is a project to copy out of a release tree that builds with xmake and
+with CMake, on `null`, `d3d12` and `metal4`.
 
 ## Build types
 
@@ -205,15 +206,14 @@ with `ErrorCategory::Unsupported` when it is defined.
 
 ## Link-time optimization
 
-RojoRHI's Release objects are compiled for link-time optimization, so a call into the library,
-such as `Device::capabilities`, inlines into its caller: ThinLTO with Clang, GCC's LTO with GCC,
-`/GL` with `/LTCG` with MSVC.
-The inlining is meant for a consumer target that links with link-time optimization too, so a
-consumer sets `INTERPROCEDURAL_OPTIMIZATION_RELEASE` on each Release target that links RojoRHI
-where `check_ipo_supported` allows it, as the example above does. A target without it still links
-and runs, since `RojoRHI::RojoRHI` passes Clang's link-time optimization flag to every Release link
-made through Clang's GNU-style driver, and CI builds and runs such a consumer with each compiler it
-uses; its calls into the library may then not inline. A consumer whose linker
+RojoRHI's Release objects are compiled for link-time optimization, so a call into the library, such
+as `Device::capabilities`, inlines into its caller: ThinLTO with Clang, GCC's LTO with GCC, `/GL`
+with `/LTCG` with MSVC. The inlining is meant for a consumer target that links with link-time
+optimization too, so a consumer sets `INTERPROCEDURAL_OPTIMIZATION_RELEASE` on each Release target
+that links RojoRHI where `check_ipo_supported` allows it, as the example above does. A target
+without it still links and runs, since `RojoRHI::RojoRHI` passes Clang's link-time optimization flag
+to every Release link made through Clang's GNU-style driver, and CI builds and runs such a consumer
+with each compiler it uses; its calls into the library may then not inline. A consumer whose linker
 cannot read link-time-optimized objects configures with `-DROJORHI_LTO=OFF`.
 
 ## What the CMake build does not build
@@ -221,8 +221,8 @@ cannot read link-time-optimized objects configures with `-DROJORHI_LTO=OFF`.
 - **The tests.** `RojoRHITests` builds with xmake only.
 - **The ImGui adapter**, `RojoRHIImGui`. It needs an ImGui target and the Slang shader rule, and
   it has no CMake target yet.
-- **The examples and the shader libraries.** Shaders are compiled and packaged by the xmake rules;
-  nothing outside xmake packages them yet.
+- **The examples and the shader libraries.** The xmake rules compile and package shaders;
+  `Tools/package_shaders.py` packages them for `null`, `vulkan` and `d3d12` without xmake.
 
 ## The consumer project
 

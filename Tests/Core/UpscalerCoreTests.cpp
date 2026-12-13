@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Core/Upscalers.h"
+#include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
 #include "Support/Death.h"
@@ -50,17 +51,20 @@ TEST_CASE("the smallest content keeps its scale to the output within the maximum
 
 TEST_CASE("an upscaler's record keeps its description", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Upscaler upscaler = *device.createUpscaler(
-        UpscalerDesc{ .kind = UpscalerKind::FSR,
-                      .input = { 40, 30 },
-                      .output = { 80, 60 },
-                      .color = Format::RGBA8Unorm,
-                      .depth = Format::D32FloatS8,
-                      .motion = Format::RG16Float,
-                      .outputFormat = Format::BGRA8Unorm,
-                      .flags = UpscalerFlags::HDR | UpscalerFlags::AutoExposure,
-                      .label = "core.upscaler" }
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Upscaler upscaler = test::requireCreated(
+        device.createUpscaler(
+            UpscalerDesc{ .kind = UpscalerKind::FSR,
+                          .input = { 40, 30 },
+                          .output = { 80, 60 },
+                          .color = Format::RGBA8Unorm,
+                          .depth = Format::D32FloatS8,
+                          .motion = Format::RG16Float,
+                          .outputFormat = Format::BGRA8Unorm,
+                          .flags = UpscalerFlags::HDR | UpscalerFlags::AutoExposure,
+                          .label = "core.upscaler" }
+        ),
+        "upscaler"
     );
     const core::UpscalerRecord& record = recordOf(device, upscaler);
     CHECK(record.label == "core.upscaler");
@@ -80,17 +84,18 @@ TEST_CASE("an upscaler's record keeps its description", "[core]")
 
 TEST_CASE("an unlabelled upscaler takes the default label", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Upscaler upscaler = test::requireCreated(device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } }), "upscaler");
     CHECK(recordOf(device, upscaler).label == "rojorhi.upscaler.unnamed");
     destroyDevice(device);
 }
 
 TEST_CASE("Auto resolves to the first kind the device lists", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().upscalers = kShortList;
-    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } });
+    const Upscaler upscaler =
+        test::requireCreated(device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } }), "upscaler");
     CHECK(recordOf(device, upscaler).kind == UpscalerKind::FSR);
     destroyDevice(device);
 }
@@ -98,9 +103,10 @@ TEST_CASE("Auto resolves to the first kind the device lists", "[core]")
 TEST_CASE("Auto passes over XeSS for the next kind the device lists", "[core]")
 {
     constexpr std::array<UpscalerSupport, 2> kXessFirst = { { { UpscalerKind::XeSS, 0.5f, 1.0f }, { UpscalerKind::FSR, 0.5f, 1.0f } } };
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().upscalers = kXessFirst;
-    const Upscaler upscaler = *device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } });
+    const Upscaler upscaler =
+        test::requireCreated(device.createUpscaler(UpscalerDesc{ .kind = UpscalerKind::Auto, .input = { 8, 8 }, .output = { 8, 8 } }), "upscaler");
     CHECK(recordOf(device, upscaler).kind == UpscalerKind::FSR);
     destroyDevice(device);
 }
@@ -108,7 +114,7 @@ TEST_CASE("Auto passes over XeSS for the next kind the device lists", "[core]")
 TEST_CASE("Auto on a device that lists only XeSS is an error", "[core]")
 {
     constexpr std::array<UpscalerSupport, 1> kXessOnly = { { { UpscalerKind::XeSS, 0.5f, 1.0f } } };
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().upscalers = kXessOnly;
     const Result<Upscaler> upscaler = device.createUpscaler(UpscalerDesc{ .input = { 8, 8 }, .output = { 8, 8 } });
     REQUIRE_FALSE(upscaler.has_value());
@@ -119,7 +125,7 @@ TEST_CASE("Auto on a device that lists only XeSS is an error", "[core]")
 
 TEST_CASE("a kind missing from a shorter list is an error and a listed one still works", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().upscalers = kShortList;
     for (const char* label : { "core.upscaler.first", "core.upscaler.second" })
     {
@@ -136,7 +142,7 @@ TEST_CASE("a kind missing from a shorter list is an error and a listed one still
 
 TEST_CASE("Auto on a device that lists no kind is an error", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::coreOf(device).capabilities().upscalers = {};
     for (const char* label : { "core.upscaler.first", "core.upscaler.second" })
     {
@@ -150,7 +156,7 @@ TEST_CASE("Auto on a device that lists no kind is an error", "[core]")
 
 TEST_CASE("prepareUpscaler resolves Auto and rejects an unlisted kind without allocating", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.capabilities().upscalers = kShortList;
     const Result<core::UpscalerRecord> resolved =
@@ -190,7 +196,7 @@ TEST_CASE("an upscaler created in a reused slot starts with no frame stamp", "[c
     {
         kit.nextFrame();
     }
-    const Upscaler reused = *kit.kit.device.createUpscaler(kit.desc);
+    const Upscaler reused = test::requireCreated(kit.kit.device.createUpscaler(kit.desc), "reused upscaler");
     CHECK(recordOf(kit.kit.device, reused).lastFrame.frame == 0);
     kit.kit.list.upscale(reused, kit.params);
     kit.kit.finish();

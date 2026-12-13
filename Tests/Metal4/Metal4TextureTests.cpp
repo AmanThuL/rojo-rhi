@@ -11,6 +11,7 @@
 #include "Metal4Device.h"
 #include "Metal4Resources.h"
 #include "Support/Metal4/Metal4Readback.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -169,7 +170,7 @@ namespace {
 
 TEST_CASE("a texture's initial data is in every mip and layer when createTexture returns", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc desc{
         .type = TextureType::Tex2DArray, .format = Format::RGBA8Unorm, .extent = { 16, 8, 1 }, .mips = 3, .layers = 2, .usage = TextureUsage::Sampled
     };
@@ -183,7 +184,7 @@ TEST_CASE("a texture's initial data is in every mip and layer when createTexture
         }
     }
     const std::vector<TextureData> data = dataOf(subresources);
-    const Texture texture = *device.createTexture(desc, data);
+    const Texture texture = test::requireCreated(device.createTexture(desc, data), "texture");
     for (uint32_t layer = 0; layer < desc.layers; ++layer)
     {
         for (uint32_t mip = 0; mip < desc.mips; ++mip)
@@ -200,7 +201,7 @@ TEST_CASE("a texture's initial data is in every mip and layer when createTexture
 
 TEST_CASE("initial data of the minimum size, its last row and slice unpadded, arrives in full", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc arrayDesc{
         .type = TextureType::Tex2DArray, .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .mips = 2, .layers = 2, .usage = TextureUsage::Sampled
     };
@@ -215,27 +216,31 @@ TEST_CASE("initial data of the minimum size, its last row and slice unpadded, ar
     // The last entry is staged last, so nothing follows it in the staging buffer.
     subresources.back().bytes.resize(subresources.back().minimumSize);
     const std::vector<TextureData> arrayData = dataOf(subresources);
-    const Texture array = *device.createTexture(arrayDesc, arrayData);
+    const Texture array = test::requireCreated(device.createTexture(arrayDesc, arrayData), "texture");
     for (uint32_t layer = 0; layer < arrayDesc.layers; ++layer)
     {
         for (uint32_t mip = 0; mip < arrayDesc.mips; ++mip)
         {
             CAPTURE(layer, mip);
-            CHECK(test::readTexture(device, array, mip, layer) == subresources[mip + layer * arrayDesc.mips].tight);
+            // readTexture can end the case, so it is evaluated before the CHECK.
+            const std::vector<std::byte> texels = test::readTexture(device, array, mip, layer);
+            CHECK(texels == subresources[mip + layer * arrayDesc.mips].tight);
         }
     }
     const TextureDesc volumeDesc{ .type = TextureType::Tex3D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 4 }, .usage = TextureUsage::Sampled };
     Subresource volume = subresource(volumeDesc.format, volumeDesc.extent, 0, 170, 8, 32, true);
     volume.bytes.resize(volume.minimumSize);
     const TextureData volumeData{ volume.bytes, volume.bytesPerRow, volume.bytesPerImage };
-    const Texture texture = *device.createTexture(volumeDesc, std::span(&volumeData, 1));
-    CHECK(test::readTexture(device, texture, 0, 0) == volume.tight);
+    const Texture texture = test::requireCreated(device.createTexture(volumeDesc, std::span(&volumeData, 1)), "texture");
+    // readTexture can end the case, so it is evaluated before the CHECK.
+    const std::vector<std::byte> texels = test::readTexture(device, texture, 0, 0);
+    CHECK(texels == volume.tight);
     destroyDevice(device);
 }
 
 TEST_CASE("a cube texture's faces and a volume's slices receive their initial data", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc cubeDesc{
         .type = TextureType::CubeArray, .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .layers = 12, .usage = TextureUsage::Sampled
     };
@@ -245,13 +250,15 @@ TEST_CASE("a cube texture's faces and a volume's slices receive their initial da
         faces.push_back(subresource(cubeDesc.format, cubeDesc.extent, 0, face + 1, 0, 0, false));
     }
     const std::vector<TextureData> faceData = dataOf(faces);
-    const Texture cubes = *device.createTexture(cubeDesc, faceData);
+    const Texture cubes = test::requireCreated(device.createTexture(cubeDesc, faceData), "texture");
     CHECK(nativeOf(device, cubes)->textureType() == MTL::TextureTypeCubeArray);
     CHECK(nativeOf(device, cubes)->arrayLength() == 2);
     for (uint32_t face = 0; face < cubeDesc.layers; ++face)
     {
         CAPTURE(face);
-        CHECK(test::readTexture(device, cubes, 0, face) == faces[face].tight);
+        // readTexture can end the case, so it is evaluated before the CHECK.
+        const std::vector<std::byte> texels = test::readTexture(device, cubes, 0, face);
+        CHECK(texels == faces[face].tight);
     }
     const TextureDesc volumeDesc{ .type = TextureType::Tex3D, .format = Format::RGBA8Unorm, .extent = { 4, 4, 4 }, .mips = 2, .usage = TextureUsage::Sampled };
     std::vector<Subresource> mips;
@@ -261,18 +268,20 @@ TEST_CASE("a cube texture's faces and a volume's slices receive their initial da
         mips.push_back(subresource(volumeDesc.format, volumeDesc.extent, mip, 40 + mip, 8, 32, true));
     }
     const std::vector<TextureData> volumeData = dataOf(mips);
-    const Texture volume = *device.createTexture(volumeDesc, volumeData);
+    const Texture volume = test::requireCreated(device.createTexture(volumeDesc, volumeData), "texture");
     for (uint32_t mip = 0; mip < volumeDesc.mips; ++mip)
     {
         CAPTURE(mip);
-        CHECK(test::readTexture(device, volume, mip, 0) == mips[mip].tight);
+        // readTexture can end the case, so it is evaluated before the CHECK.
+        const std::vector<std::byte> texels = test::readTexture(device, volume, mip, 0);
+        CHECK(texels == mips[mip].tight);
     }
     destroyDevice(device);
 }
 
 TEST_CASE("a BC1 texture's blocks arrive when the device supports BC", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     if (!device.formatCapabilities(Format::BC1Unorm).sampled)
     {
         destroyDevice(device);
@@ -286,22 +295,24 @@ TEST_CASE("a BC1 texture's blocks arrive when the device supports BC", "[metal4]
         subresources.push_back(subresource(desc.format, desc.extent, mip, 70 + mip, mip == 0 ? 16 : 0, 0, false));
     }
     const std::vector<TextureData> data = dataOf(subresources);
-    const Texture texture = *device.createTexture(desc, data);
+    const Texture texture = test::requireCreated(device.createTexture(desc, data), "texture");
     for (uint32_t mip = 0; mip < desc.mips; ++mip)
     {
         CAPTURE(mip);
-        CHECK(test::readTexture(device, texture, mip, 0) == subresources[mip].tight);
+        // readTexture can end the case, so it is evaluated before the CHECK.
+        const std::vector<std::byte> texels = test::readTexture(device, texture, mip, 0);
+        CHECK(texels == subresources[mip].tight);
     }
     destroyDevice(device);
 }
 
 TEST_CASE("a placed texture's initial data arrives and the texture stays out of the residency set", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .mips = 2, .usage = TextureUsage::Sampled };
     const PlacementRequirements requirements = device.placementRequirements(desc);
-    const Heap heap = *device.createHeap({ .size = requirements.size * 2 + requirements.alignment });
+    const Heap heap = test::requireCreated(device.createHeap({ .size = requirements.size * 2 + requirements.alignment }), "heap");
     const uint64_t offset = (requirements.size + requirements.alignment - 1) / requirements.alignment * requirements.alignment;
     std::vector<Subresource> subresources;
     for (uint32_t mip = 0; mip < desc.mips; ++mip)
@@ -309,7 +320,7 @@ TEST_CASE("a placed texture's initial data arrives and the texture stays out of 
         subresources.push_back(subresource(desc.format, desc.extent, mip, 90 + mip, 0, 0, false));
     }
     const std::vector<TextureData> data = dataOf(subresources);
-    const Texture placed = *device.createTexture(desc, data, { heap, offset });
+    const Texture placed = test::requireCreated(device.createTexture(desc, data, { heap, offset }), "texture");
     MTL::Texture* native = nativeOf(device, placed);
     CHECK(native->heap() == nativeOf(device, heap));
     CHECK(native->heapOffset() == offset);
@@ -320,9 +331,11 @@ TEST_CASE("a placed texture's initial data arrives and the texture stays out of 
     for (uint32_t mip = 0; mip < desc.mips; ++mip)
     {
         CAPTURE(mip);
-        CHECK(test::readTexture(device, placed, mip, 0) == subresources[mip].tight);
+        // readTexture can end the case, so it is evaluated before the CHECK.
+        const std::vector<std::byte> texels = test::readTexture(device, placed, mip, 0);
+        CHECK(texels == subresources[mip].tight);
     }
-    const Texture dedicated = *device.createTexture(desc);
+    const Texture dedicated = test::requireCreated(device.createTexture(desc), "texture");
     CHECK(nativeOf(device, dedicated)->storageMode() == MTL::StorageModePrivate);
     CHECK(impl.residency.contains(nativeOf(device, dedicated)));
     destroyDevice(device);
@@ -330,9 +343,10 @@ TEST_CASE("a placed texture's initial data arrives and the texture stays out of 
 
 TEST_CASE("a dedicated texture leaves the residency set when its frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     DeviceImpl& impl = DeviceImpl::of(device);
-    const Texture texture = *device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled });
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::R8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
     MTL::Texture* native = nativeOf(device, texture);
     // Kept alive past retirement, so the set can still be asked about it.
     native->retain();
@@ -398,35 +412,43 @@ TEST_CASE("a texture's descriptor maps its type, extent, layers, samples and usa
 
 TEST_CASE("a view of the whole texture stores the texture's own resource ID", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
-    const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled });
-    const ViewIndex view = *device.createView(texture, {});
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Texture texture = test::requireCreated(
+        device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled }), "texture"
+    );
+    const ViewIndex view = test::requireCreated(device.createView(texture, {}), "view");
     const uint64_t id = nativeOf(device, texture)->gpuResourceID()._impl;
     CHECK(id != 0);
     CHECK(viewEntry(device, std::to_underlying(view)) == id);
     // A Storage view of one mip of a one-mip texture is the texture too.
-    const Texture storage = *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Storage });
-    const ViewIndex storageView = *device.createView(storage, { .usage = TextureUsage::Storage });
+    const Texture storage =
+        test::requireCreated(device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Storage }), "texture");
+    const ViewIndex storageView = test::requireCreated(device.createView(storage, { .usage = TextureUsage::Storage }), "view");
     CHECK(viewEntry(device, std::to_underlying(storageView)) == nativeOf(device, storage)->gpuResourceID()._impl);
     destroyDevice(device);
 }
 
 TEST_CASE("a view of one mip stores a new view's resource ID", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
-    const Texture texture = *device.createTexture({ .format = Format::RGBA16Float, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled });
+    const Texture texture = test::requireCreated(
+        device.createTexture({ .format = Format::RGBA16Float, .extent = { 8, 8, 1 }, .mips = 4, .usage = TextureUsage::Sampled }), "texture"
+    );
     MTL::Texture* parent = nativeOf(device, texture);
     // Neither format has an sRGB partner or a stencil plane, so views of a mip or a face need no pixel-format views.
     CHECK((parent->usage() & MTL::TextureUsagePixelFormatView) == 0);
-    const ViewIndex view = *device.createView(texture, { .range = { .baseMip = 1, .mipCount = 1 } });
+    const ViewIndex view = test::requireCreated(device.createView(texture, { .range = { .baseMip = 1, .mipCount = 1 } }), "view");
     const uint64_t entry = viewEntry(device, std::to_underlying(view));
     CHECK(entry != 0);
     CHECK(entry != parent->gpuResourceID()._impl);
-    const Texture cube = *device.createTexture(
-        { .type = TextureType::CubeArray, .format = Format::RGBA16Float, .extent = { 4, 4, 1 }, .layers = 12, .usage = TextureUsage::Sampled }
+    const Texture cube = test::requireCreated(
+        device.createTexture(
+            { .type = TextureType::CubeArray, .format = Format::RGBA16Float, .extent = { 4, 4, 1 }, .layers = 12, .usage = TextureUsage::Sampled }
+        ),
+        "texture"
     );
-    const ViewIndex face = *device.createView(cube, { .type = TextureType::Tex2D, .range = { .baseLayer = 9, .layerCount = 1 } });
+    const ViewIndex face = test::requireCreated(device.createView(cube, { .type = TextureType::Tex2D, .range = { .baseLayer = 9, .layerCount = 1 } }), "view");
     const uint64_t faceEntry = viewEntry(device, std::to_underlying(face));
     MTL::Texture* native = retireView(device, view);
     CHECK(native != parent);
@@ -447,18 +469,20 @@ TEST_CASE("a view of one mip stores a new view's resource ID", "[metal4]")
 
 TEST_CASE("a stencil view of D32FloatS8 is an X32_Stencil8 view", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
-    const Texture texture =
-        *device.createTexture({ .format = Format::D32FloatS8, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::DepthStencil });
+    const Texture texture = test::requireCreated(
+        device.createTexture({ .format = Format::D32FloatS8, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::DepthStencil }), "texture"
+    );
     MTL::Texture* parent = nativeOf(device, texture);
     CHECK((parent->usage() & MTL::TextureUsagePixelFormatView) != 0);
     // Without a Sampled usage no view of the stencil plane can be made, so the flag is not set.
-    const Texture attachment = *device.createTexture({ .format = Format::D32FloatS8, .extent = { 8, 8, 1 }, .usage = TextureUsage::DepthStencil });
+    const Texture attachment =
+        test::requireCreated(device.createTexture({ .format = Format::D32FloatS8, .extent = { 8, 8, 1 }, .usage = TextureUsage::DepthStencil }), "texture");
     CHECK((nativeOf(device, attachment)->usage() & MTL::TextureUsagePixelFormatView) == 0);
-    const ViewIndex depth = *device.createView(texture, { .aspect = TextureAspect::Depth });
+    const ViewIndex depth = test::requireCreated(device.createView(texture, { .aspect = TextureAspect::Depth }), "view");
     CHECK(viewEntry(device, std::to_underlying(depth)) == parent->gpuResourceID()._impl);
-    const ViewIndex stencil = *device.createView(texture, { .aspect = TextureAspect::Stencil });
+    const ViewIndex stencil = test::requireCreated(device.createView(texture, { .aspect = TextureAspect::Stencil }), "view");
     const uint64_t entry = viewEntry(device, std::to_underlying(stencil));
     MTL::Texture* native = retireView(device, stencil);
     CHECK(native->pixelFormat() == MTL::PixelFormatX32_Stencil8);
@@ -470,12 +494,13 @@ TEST_CASE("a stencil view of D32FloatS8 is an X32_Stencil8 view", "[metal4]")
 
 TEST_CASE("an sRGB texture has a linear view in its family", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
-    const Texture texture = *device.createTexture({ .format = Format::RGBA8Unorm_sRGB, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled });
+    const Texture texture =
+        test::requireCreated(device.createTexture({ .format = Format::RGBA8Unorm_sRGB, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled }), "texture");
     MTL::Texture* parent = nativeOf(device, texture);
     CHECK((parent->usage() & MTL::TextureUsagePixelFormatView) == 0);
-    const ViewIndex linear = *device.createView(texture, { .format = Format::RGBA8Unorm });
+    const ViewIndex linear = test::requireCreated(device.createView(texture, { .format = Format::RGBA8Unorm }), "view");
     const uint64_t entry = viewEntry(device, std::to_underlying(linear));
     CHECK(entry != parent->gpuResourceID()._impl);
     MTL::Texture* native = retireView(device, linear);
@@ -488,13 +513,14 @@ TEST_CASE("an sRGB texture has a linear view in its family", "[metal4]")
 
 TEST_CASE("a linear texture has an sRGB view in its family and no format-view usage", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
-    const Texture texture =
-        *device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::RenderTarget });
+    const Texture texture = test::requireCreated(
+        device.createTexture({ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled | TextureUsage::RenderTarget }), "texture"
+    );
     MTL::Texture* parent = nativeOf(device, texture);
     CHECK((parent->usage() & MTL::TextureUsagePixelFormatView) == 0);
-    const ViewIndex srgb = *device.createView(texture, { .format = Format::RGBA8Unorm_sRGB });
+    const ViewIndex srgb = test::requireCreated(device.createView(texture, { .format = Format::RGBA8Unorm_sRGB }), "view");
     const uint64_t entry = viewEntry(device, std::to_underlying(srgb));
     MTL::Texture* native = retireView(device, srgb);
     CHECK(native->pixelFormat() == MTL::PixelFormatRGBA8Unorm_sRGB);
@@ -506,12 +532,12 @@ TEST_CASE("a linear texture has an sRGB view in its family and no format-view us
 
 TEST_CASE("writeView replaces a slot's view and its old view is released when the frame retires", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled };
-    const Texture first = *device.createTexture(desc);
-    const Texture second = *device.createTexture(desc);
-    const IndexRange range = *device.reserveViews(3);
+    const Texture first = test::requireCreated(device.createTexture(desc), "texture");
+    const Texture second = test::requireCreated(device.createTexture(desc), "texture");
+    const IndexRange range = test::requireCreated(device.reserveViews(3), "views");
     device.writeView(range, 1, first, {});
     CHECK(viewEntry(device, range.base + 1) == nativeOf(device, first)->gpuResourceID()._impl);
     CHECK(viewEntry(device, range.base) == 0);
@@ -536,7 +562,7 @@ TEST_CASE("writeView replaces a slot's view and its old view is released when th
 
 TEST_CASE("a sampler stores its resource ID in the sampler table and honours compare and anisotropy", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     spyOnRetirement(device);
     const SamplerDesc desc{
         .filter = SamplerFilter::Linear,
@@ -570,10 +596,10 @@ TEST_CASE("a sampler stores its resource ID in the sampler table and honours com
         CHECK(plain->compareFunction() == MTL::CompareFunctionNever);
         plain->release();
     }
-    const SamplerIndex sampler = *device.createSampler(desc);
+    const SamplerIndex sampler = test::requireCreated(device.createSampler(desc), "sampler");
     const uint64_t entry = samplerEntry(device, std::to_underlying(sampler));
     CHECK(entry != 0);
-    const IndexRange range = *device.reserveSamplers(2);
+    const IndexRange range = test::requireCreated(device.reserveSamplers(2), "samplers");
     device.writeSampler(range, 1, {});
     const uint64_t written = samplerEntry(device, range.base + 1);
     CHECK(written != 0);
@@ -671,7 +697,7 @@ TEST_CASE("a sampler uses its border color when the third axis alone clamps to b
 
 TEST_CASE("a device creates a sampler with independent axes, magnification, lod clamps and a border", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const SamplerDesc desc{
         .magFilter = SamplerFilter::Nearest,
         .addressV = SamplerAddress::ClampToEdge,
@@ -680,19 +706,14 @@ TEST_CASE("a device creates a sampler with independent axes, magnification, lod 
         .maxLod = 3.0f,
         .border = SamplerBorder::OpaqueWhite,
     };
-    const Result<SamplerIndex> sampler = device.createSampler(desc);
-    INFO((sampler ? "" : sampler.error().message));
-    CHECK(sampler.has_value());
-    if (sampler)
-    {
-        device.destroy(*sampler);
-    }
+    const SamplerIndex sampler = test::requireCreated(device.createSampler(desc), "sampler");
+    device.destroy(sampler);
     destroyDevice(device);
 }
 
 TEST_CASE("placement requirements of a texture are the device's size and alignment for the placed descriptor", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     MTL::Device* native = DeviceImpl::of(device).device;
     const metal4::AutoreleasePool pool;
     for (const TextureDesc& desc : {
@@ -714,14 +735,8 @@ TEST_CASE("placement requirements of a texture are the device's size and alignme
 
 TEST_CASE("Metal refuses a depth format in a 1D, 1D array or 3D texture", "[metal4]")
 {
-    const Result<Device> created = createDevice({ .pipelineCacheData = false });
-    INFO((created ? "" : created.error().message));
-    REQUIRE(created.has_value());
-    Device device = *created;
-    const Result<Heap> createdHeap = device.createHeap({ .size = 1u << 16 });
-    INFO((createdHeap ? "" : createdHeap.error().message));
-    REQUIRE(createdHeap.has_value());
-    const Heap heap = *createdHeap;
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1u << 16 }), "heap");
     const auto checkRefusal = [&device, heap](const TextureDesc& desc) {
         CAPTURE(desc.format, desc.type, desc.usage);
         const PlacementRequirements requirements = device.placementRequirements(desc);
@@ -748,24 +763,19 @@ TEST_CASE("Metal refuses a depth format in a 1D, 1D array or 3D texture", "[meta
 
 TEST_CASE("Metal reports placement requirements and creates a sampled 2D depth texture", "[metal4]")
 {
-    const Result<Device> created = createDevice({ .pipelineCacheData = false });
-    INFO((created ? "" : created.error().message));
-    REQUIRE(created.has_value());
-    Device device = *created;
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc desc{ .type = TextureType::Tex2D, .format = Format::D32Float, .extent = { 16, 16, 1 }, .usage = TextureUsage::Sampled };
     const PlacementRequirements requirements = device.placementRequirements(desc);
     CHECK(requirements.size > 0u);
     CHECK(requirements.alignment > 0u);
-    const Result<Texture> texture = device.createTexture(desc);
-    INFO((texture ? "" : texture.error().message));
-    REQUIRE(texture.has_value());
-    device.destroy(*texture);
+    const Texture texture = test::requireCreated(device.createTexture(desc), "texture");
+    device.destroy(texture);
     destroyDevice(device);
 }
 
 TEST_CASE("a staged texture counts one staging buffer and one submission, and empty initial data stages nothing", "[metal4]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .mips = 2, .usage = TextureUsage::Sampled };
     std::vector<Subresource> subresources;
     for (uint32_t mip = 0; mip < desc.mips; ++mip)
@@ -775,11 +785,11 @@ TEST_CASE("a staged texture counts one staging buffer and one submission, and em
     const std::vector<TextureData> data = dataOf(subresources);
     const std::vector<TextureData> empty(desc.mips);
     const Counters start = device.counters();
-    (void)*device.createTexture(desc);
+    (void)test::requireCreated(device.createTexture(desc), "texture");
     const Counters plain = device.counters();
-    (void)*device.createTexture(desc, empty);
+    (void)test::requireCreated(device.createTexture(desc, empty), "texture");
     const Counters undefined = device.counters();
-    (void)*device.createTexture(desc, data);
+    (void)test::requireCreated(device.createTexture(desc, data), "texture");
     const Counters staged = device.counters();
     CHECK(plain.nativeSubmitCalls == start.nativeSubmitCalls);
     CHECK(undefined.nativeSubmitCalls == plain.nativeSubmitCalls);

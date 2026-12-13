@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -133,8 +134,10 @@ TEST_CASE("a global barrier orders two copies into one buffer within a list", "[
     list.copyBuffer(fast, 0, target, kBig - kTail, kTail);
     kit.run(std::array{ list });
     // The second write lands last: its bytes, not the first copy's, end the buffer.
-    CHECK(readRange(kit, target, kBig - kTail, kTail) == second);
-    CHECK(readRange(kit, target, 0, kTail) == std::vector<std::byte>(first.begin(), first.begin() + kTail));
+    const std::vector<std::byte> targetBytes = readRange(kit, target, kBig - kTail, kTail);
+    CHECK(targetBytes == second);
+    const std::vector<std::byte> targetBytes2 = readRange(kit, target, 0, kTail);
+    CHECK(targetBytes2 == std::vector<std::byte>(first.begin(), first.begin() + kTail));
 }
 
 TEST_CASE("a buffer barrier orders a copy before a copy that reads its result", "[conformance]")
@@ -150,7 +153,8 @@ TEST_CASE("a buffer barrier orders a copy before a copy that reads its result", 
     list.barrier({}, std::array{ tailWrittenToRead(middle) });
     list.copyBuffer(middle, kBig - kTail, readback, 0, kTail);
     kit.run(std::array{ list });
-    CHECK(kit.read(readback) == tailOf(source));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == tailOf(source));
 }
 
 TEST_CASE("a texture barrier orders a buffer-to-texture copy before a texture-to-buffer copy", "[conformance]")
@@ -164,8 +168,11 @@ TEST_CASE("a texture barrier orders a buffer-to-texture copy before a texture-to
     const std::vector<std::byte> initial = test::pattern(uint64_t{ kRow } * kEdge, 5);
     const std::vector<std::byte> source = test::pattern(uint64_t{ kRow } * kEdge, 6);
     const std::array<TextureData, 1> data{ TextureData{ initial, kRow, 0 } };
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }, data
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" }, data
+        ),
+        "texture"
     );
     const Buffer upload = kit.buffer(source.size(), Memory::Upload, BufferUsage::None, source);
     const Buffer staging = kit.buffer(source.size(), Memory::Gpu);
@@ -206,7 +213,8 @@ TEST_CASE("a texture barrier orders a buffer-to-texture copy before a texture-to
         reader.copyTextureToBuffer(texture, lastRows, readback, layout);
         kit.run(std::array{ list, reader });
     }
-    CHECK(kit.read(readback) == std::vector<std::byte>(source.end() - uint64_t{ kRow } * kRows, source.end()));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == std::vector<std::byte>(source.end() - uint64_t{ kRow } * kRows, source.end()));
 }
 
 TEST_CASE("a barrier at the start of a list orders the previous list's copy on the queue", "[conformance]")
@@ -224,7 +232,8 @@ TEST_CASE("a barrier at the start of a list orders the previous list's copy on t
     consumer.copyBuffer(middle, kBig - kTail, readback, 0, kTail);
     // Both lists go in one submission, so only the barrier orders them.
     kit.run(std::array{ producer, consumer });
-    CHECK(kit.read(readback) == tailOf(source));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == tailOf(source));
 }
 
 TEST_CASE("a barrier after a copy in the same encoder orders the previous list's copy and its own", "[conformance]")
@@ -253,8 +262,10 @@ TEST_CASE("a barrier after a copy in the same encoder orders the previous list's
     consumer.copyBuffer(earlierTarget, kBig - kTail, earlierReadback, 0, kTail);
     consumer.copyBuffer(ownTarget, kBig - kTail, ownReadback, 0, kTail);
     kit.run(std::array{ producer, consumer });
-    CHECK(kit.read(earlierReadback) == tailOf(earlier));
-    CHECK(kit.read(ownReadback) == tailOf(own));
+    const std::vector<std::byte> earlierReadbackBytes = kit.read(earlierReadback);
+    CHECK(earlierReadbackBytes == tailOf(earlier));
+    const std::vector<std::byte> ownReadbackBytes = kit.read(ownReadback);
+    CHECK(ownReadbackBytes == tailOf(own));
 }
 
 TEST_CASE("a barrier at the end of a list orders the next list's copy on the queue", "[conformance]")
@@ -271,7 +282,8 @@ TEST_CASE("a barrier at the end of a list orders the next list's copy on the que
     CommandList consumer = kit.list(QueueType::Graphics, "test.consumer");
     consumer.copyBuffer(middle, kBig - kTail, readback, 0, kTail);
     kit.run(std::array{ producer, consumer });
-    CHECK(kit.read(readback) == tailOf(source));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == tailOf(source));
 }
 
 TEST_CASE("barriers across a scope boundary order copies in two encoders", "[conformance]")
@@ -299,7 +311,8 @@ TEST_CASE("barriers across a scope boundary order copies in two encoders", "[con
     list.copyBuffer(middle, kBig - kTail, readback, 0, kTail);
     list.endScope();
     kit.run(std::array{ list });
-    CHECK(kit.read(readback) == tailOf(source));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == tailOf(source));
 }
 
 TEST_CASE("a chain of 64 copies with a barrier between each ends with the first source's bytes", "[conformance]")
@@ -331,7 +344,8 @@ TEST_CASE("a chain of 64 copies with a barrier between each ends with the first 
         list.copyBuffer(buffers[index], 0, buffers[index + 1], 0, kSize);
     }
     kit.run(std::array{ list });
-    CHECK(kit.readBuffer(buffers.back()) == source);
+    const std::vector<std::byte> buffersBytes = kit.readBuffer(buffers.back());
+    CHECK(buffersBytes == source);
 }
 
 TEST_CASE("barriers order copies on the Compute and Copy queues as on Graphics", "[conformance]")
@@ -361,7 +375,8 @@ TEST_CASE("barriers order copies on the Compute and Copy queues as on Graphics",
         consumer.copyBuffer(middle, kBig - kTail, readback, 0, kTail);
         kit.run(std::array{ producer, consumer });
     }
-    CHECK(kit.read(readback) == tailOf(source));
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == tailOf(source));
 }
 
 TEST_CASE("a barrier holds back every later encoder on the queue, not only the first", "[conformance]")
@@ -392,7 +407,8 @@ TEST_CASE("a barrier holds back every later encoder on the queue, not only the f
             list.copyBuffer(target, kBig - kTail, readback, 0, kTail);
             list.endScope();
             kit.run(std::array{ list });
-            CHECK(kit.read(readback) == expected);
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected);
         }
     }
     SECTION("across two lists, the barrier at the end of the first")
@@ -410,7 +426,8 @@ TEST_CASE("a barrier holds back every later encoder on the queue, not only the f
             consumer.copyBuffer(target, kBig - kTail, readback, 0, kTail);
             consumer.endScope();
             kit.run(std::array{ producer, consumer });
-            CHECK(kit.read(readback) == expected);
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected);
         }
     }
     SECTION("across two lists, the barrier at the start of the second")
@@ -428,22 +445,30 @@ TEST_CASE("a barrier holds back every later encoder on the queue, not only the f
             consumer.copyBuffer(target, kBig - kTail, readback, 0, kTail);
             consumer.endScope();
             kit.run(std::array{ producer, consumer });
-            CHECK(kit.read(readback) == expected);
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected);
         }
     }
-    CHECK(readRange(kit, aside, 0, kTail) == unrelated);
+    const std::vector<std::byte> asideBytes = readRange(kit, aside, 0, kTail);
+    CHECK(asideBytes == unrelated);
 }
 
 TEST_CASE("a barrier from Undefined waits for the writes of its source stage before a later write", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    const ShaderLibrary library = *kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle");
-    const Pipeline pipeline = *kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.delayedFill" });
-    const Texture texture = *kit.device.createTexture(
-        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kDelayEdge, kDelayEdge, 1 }, .usage = TextureUsage::Storage, .label = "test.delayed" }
+    const ShaderLibrary library =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle"), "shader library");
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "delayedFillMain" }, .label = "test.delayedFill" }), "pipeline"
     );
-    const ViewIndex view = *kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage });
+    const Texture texture = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kDelayEdge, kDelayEdge, 1 }, .usage = TextureUsage::Storage, .label = "test.delayed" }
+        ),
+        "texture"
+    );
+    const ViewIndex view = test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .usage = TextureUsage::Storage }), "view");
     // A slow fill, then a discard from Undefined whose source is the compute stage and names no access (VU-rojo-sync-0016),
     // then a fast fill of the same texels. The discard must still wait for the slow fill's stores (VU-rojo-sync-0024): a
     // barrier that did not would let the slow fill's last groups store red over the fast fill's green.

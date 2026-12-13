@@ -5,16 +5,11 @@
 #pragma once
 
 #include "Common/Math.h"
+#include "Common/Occlusion/Occlusion.h"
 
 #include <rojoRHI/RHI.h>
 
-struct CullBuffers
-{
-    rojoRHI::Buffer records;
-    rojoRHI::Buffer visibleInstances;
-    rojoRHI::Buffer count;
-};
-
+namespace occlusion {
 class VertexPath
 {
   public:
@@ -29,7 +24,12 @@ class VertexPath
         rojoRHI::SamplerIndex sampler;
     };
 
-    VertexPath(rojoRHI::Device device, rojoRHI::ShaderLibrary library, const SceneResources& scene);
+    VertexPath(
+        rojoRHI::Device device,
+        rojoRHI::ShaderLibrary library,
+        const SceneResources& scene,
+        rojoRHI::Format colorFormat = rojoRHI::Format::BGRA8Unorm
+    );
     void draw(
         rojoRHI::CommandList list, rojoRHI::Extent2D extent, const example::Mat4& viewProj, example::Vec3 eye, rojoRHI::ClearColor sky, const CullBuffers& cull
     );
@@ -40,3 +40,4 @@ class VertexPath
     SceneResources m_scene;
     rojoRHI::Pipeline m_pipeline;
 };
+} // namespace occlusion

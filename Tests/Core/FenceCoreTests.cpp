@@ -7,6 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "Core/Fences.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -34,7 +35,7 @@ namespace {
 #else
         constexpr bool validation = true;
 #endif
-        return *createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false });
+        return test::requireCreated(createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     }
 
     uint32_t pinsOf(core::DeviceCore& core, Fence fence)
@@ -59,7 +60,7 @@ TEST_CASE("a wait admitted before a destroy closes through its pin, and the fenc
     Device device = makeDevice();
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(core::RetireHooks{ .context = &retired, .fence = onFence });
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
 
     core::AdmittedWait admitted = core::admitWait(core, FenceValue{ fence, 1 }, 1'000'000);
     CHECK_FALSE(admitted.reached);
@@ -87,7 +88,7 @@ TEST_CASE("a query admitted before a destroy closes through its pin", "[core]")
     Device device = makeDevice();
     core::DeviceCore& core = core::coreOf(device);
     core.setRetireHooks(core::RetireHooks{ .context = &retired, .fence = onFence });
-    const Fence fence = *device.createFence(4, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(4, "test.fence"), "fence");
 
     core::FencePin pin = core::admitQuery(core, fence);
     REQUIRE(pin);
@@ -105,7 +106,7 @@ TEST_CASE("a wait on a reached value holds no pin", "[core]")
 {
     Device device = makeDevice();
     core::DeviceCore& core = core::coreOf(device);
-    const Fence fence = *device.createFence(5, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(5, "test.fence"), "fence");
     core::AdmittedWait admitted = core::admitWait(core, FenceValue{ fence, 5 }, 0);
     CHECK(admitted.reached);
     CHECK_FALSE(admitted.pin);
@@ -123,7 +124,7 @@ TEST_CASE("a wait that closes after a destroy still orders the work before it ah
     core::DeviceCore& core = core::coreOf(kit.device);
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite, 256);
     const Buffer other = kit.buffer(BufferUsage::ShaderWrite, 256);
-    const Fence fence = *kit.device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(kit.device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> written{ FenceValue{ fence, 1 } };
 
     core::AdmittedWait admitted = core::admitWait(core, written[0], 1'000'000);

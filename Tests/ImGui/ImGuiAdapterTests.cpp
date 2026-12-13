@@ -6,6 +6,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "FrameRing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -47,18 +48,29 @@ namespace {
 
     Fixture::Fixture()
     {
-        device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
+        device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
+        try
+        {
+            target = test::requireCreated(
+                device.createTexture(
+                    TextureDesc{ .format = Format::RGBA8Unorm,
+                                 .extent = { kDisplaySize, kDisplaySize, 1 },
+                                 .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
+                                 .label = "imgui.target" }
+                ),
+                "imgui target"
+            );
+        }
+        catch (...)
+        {
+            destroyDevice(device);
+            throw;
+        }
         context = ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(float(kDisplaySize), float(kDisplaySize));
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = nullptr;
-        target = *device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm,
-                         .extent = { kDisplaySize, kDisplaySize, 1 },
-                         .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
-                         .label = "imgui.target" }
-        );
     }
 
     Fixture::~Fixture()
@@ -109,7 +121,7 @@ namespace {
 
 TEST_CASE("three writing frames use three buffers and the fourth reuses the first", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
     FrameRing ring(device, "imgui.ring");
     std::array<Buffer, 4> buffers{};
     for (Buffer& buffer : buffers)
@@ -129,7 +141,7 @@ TEST_CASE("three writing frames use three buffers and the fourth reuses the firs
 
 TEST_CASE("a frame that writes nothing does not advance the ring", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
     FrameRing ring(device, "imgui.ring");
     ring.newFrame();
     const Buffer first = ring.allocate(64, 16).buffer;
@@ -150,7 +162,7 @@ TEST_CASE("a frame that writes nothing does not advance the ring", "[imgui]")
 
 TEST_CASE("a request that does not fit moves to a larger buffer at offset 0", "[imgui]")
 {
-    Device device = *createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
     FrameRing ring(device, "imgui.ring");
     ring.newFrame();
     const FrameRing::Allocation small = ring.allocate(64, 16);

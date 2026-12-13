@@ -6,6 +6,7 @@
 
 #include "Core/Tracker/Advice.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -570,8 +571,10 @@ TEST_CASE("a barrier ordering another submission's attachment write is not advis
         kit.finish();
         return advice;
     };
-    CHECK(adviceOf(false, false).empty());
-    CHECK(adviceOf(true, false).empty());
+    const std::vector<std::string> noBarrier = adviceOf(false, false);
+    CHECK(noBarrier.empty());
+    const std::vector<std::string> barriered = adviceOf(true, false);
+    CHECK(barriered.empty());
     const std::vector<std::string> repeated = adviceOf(true, true);
     REQUIRE(repeated.size() == 1);
     constexpr std::string_view expected = "in the list \"advice.frame\" on the Graphics queue, 1 of 2 barrier records order no observed hazard; the first "
@@ -624,12 +627,15 @@ TEST_CASE("advice is silent where following it would break the list", "[core]")
     }
     SECTION("dispatches through placed buffers that alias")
     {
-        const Heap heap = *kit.device.createHeap(HeapDesc{ .size = 1u << 16, .label = "advice.heap" });
+        const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 16, .label = "advice.heap" }), "heap");
         std::array<Buffer, 3> aliases{};
         for (Buffer& alias : aliases)
         {
-            alias = *kit.device.createBuffer(
-                BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "advice.alias" }, {}, Placement{ .heap = heap }
+            alias = test::requireCreated(
+                kit.device.createBuffer(
+                    BufferDesc{ .size = kBytes, .usage = BufferUsage::ShaderWrite, .label = "advice.alias" }, {}, Placement{ .heap = heap }
+                ),
+                "alias buffer"
             );
         }
         CHECK(adviceOf([&](CommandList list) {

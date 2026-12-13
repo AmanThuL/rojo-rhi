@@ -11,6 +11,7 @@
 #include "D3D12Resources.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -665,8 +666,8 @@ TEST_CASE("a texture type the format cannot have returns no placement and an Uns
 TEST_CASE("VU-rojo-heap-0003 a refused texture is placed past the end of its heap", "[d3d12][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-heap-0003", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        const Heap heap = *device.createHeap({ .size = 65536, .memory = Memory::Gpu });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const Heap heap = test::requireCreated(device.createHeap({ .size = 65536, .memory = Memory::Gpu }), "heap");
         const TextureDesc desc{ .type = TextureType::Tex3D, .format = Format::D32FloatS8, .extent = { 8, 8, 8 }, .usage = TextureUsage::Sampled };
         // A backend may round the heap up, so the offset is an aligned one far past any rounding.
         (void)device.createTexture(desc, {}, { heap, 1ull << 40 });

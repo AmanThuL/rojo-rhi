@@ -9,6 +9,7 @@
 #include "Core/Recording.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -64,8 +65,8 @@ namespace {
         static Result<core::ArenaPage> createPage(void* context, uint64_t size)
         {
             auto& recording = *static_cast<MisalignedArenaRecording*>(context);
-            REQUIRE(recording.storage == nullptr);
-            REQUIRE(size <= core::kFrameArenaPageBytes);
+            test::requireSetup(recording.storage == nullptr, "the arena asked for a second page");
+            test::requireSetup(size <= core::kFrameArenaPageBytes, "the arena asked for a page larger than kFrameArenaPageBytes");
             recording.storage = std::make_unique<PageStorage>();
             std::byte* const host = recording.storage->bytes.data() + kHostOffset;
             const Result<Buffer> page = core::addFrameArenaPage(
@@ -110,7 +111,7 @@ namespace {
 
 TEST_CASE("an acquired list records its type, frame and label and is recording", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     const core::CommandListCore& state = core::coreOf(list);
@@ -127,7 +128,7 @@ TEST_CASE("an acquired list records its type, frame and label and is recording",
 
 TEST_CASE("a list without a label is recorded as rojorhi.commandlist.unnamed", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, {});
     CHECK(core::coreOf(list).label == "rojorhi.commandlist.unnamed");
@@ -138,7 +139,7 @@ TEST_CASE("a list without a label is recorded as rojorhi.commandlist.unnamed", "
 
 TEST_CASE("end and submit move a list through its states", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.end();
@@ -152,7 +153,7 @@ TEST_CASE("end and submit move a list through its states", "[core]")
 
 TEST_CASE("a list is reused when its frame slot is reused and not before", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList inFrameOne = device.acquireCommandList(QueueType::Graphics, "frame1");
     const core::CommandListCore* const firstState = &core::coreOf(inFrameOne);
@@ -178,7 +179,7 @@ TEST_CASE("a list is reused when its frame slot is reused and not before", "[cor
 
 TEST_CASE("a reused list starts empty and keeps the capacity of its scope stack", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList first = device.acquireCommandList(QueueType::Graphics, "frame1");
     for (int i = 0; i < 8; ++i)
@@ -215,7 +216,7 @@ TEST_CASE("a reused list starts empty and keeps the capacity of its scope stack"
 
 TEST_CASE("a reused list resets every field it recorded and keeps its containers' capacity", "[core]")
 {
-    Device device = *createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList first = device.acquireCommandList(QueueType::Graphics, "a list label longer than any short string can hold");
     const std::array<std::byte, 16> bytes = {};
@@ -277,7 +278,7 @@ TEST_CASE("a reused list resets every field it recorded and keeps its containers
 
 TEST_CASE("a slot hands out distinct lists within one frame", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList a = device.acquireCommandList(QueueType::Graphics, "a");
     CommandList b = device.acquireCommandList(QueueType::Graphics, "b");
@@ -290,7 +291,7 @@ TEST_CASE("a slot hands out distinct lists within one frame", "[core]")
 
 TEST_CASE("the frame arena counts its pages", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     CHECK(core.arena().growths() == 0);
     device.beginFrame();
@@ -337,7 +338,7 @@ TEST_CASE("a list bumps an arena page only as far as maxAddrOffset and claims a 
     // upload above 512 MiB is at the portable floor, and the test allocates no such page.
     constexpr uint64_t kReach = 64 * 1024;
     constexpr size_t kChunk = 4 * 1024;
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     core::DeviceCore& core = core::coreOf(device);
     core.capabilities().limits.maxAddrOffset = kReach;
     device.beginFrame();

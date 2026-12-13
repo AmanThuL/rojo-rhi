@@ -1,11 +1,15 @@
 # Examples
 
 Small, self-contained programs that show how RojoRHI is used. Each directory holds its own
-`main.cpp` and Slang shaders; `Common/` holds the GLFW window and the native surface a swapchain
-presents to (a `CAMetalLayer` on macOS, an `HWND` on Windows), the shared frame loop, the camera
-and math helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene `09_GpuDrivenScene`
-and `10_OcclusionCulling` draw. `02_Triangle` writes the frame loop by hand on purpose to show every
-step.
+`main.cpp` and any Slang shaders of its own; `Common/` holds the GLFW window and the native surface
+a swapchain presents to (a `CAMetalLayer` on macOS, an `HWND` on Windows), the shared frame loop,
+the camera and math helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene
+`09_GpuDrivenScene`, `10_OcclusionCulling` and `12_ComposedFrame` draw. `Common/Occlusion/` holds
+the two-phase occlusion culling of `10_OcclusionCulling` and `12_ComposedFrame`: its depth pyramid,
+cull buffers, meshlet and vertex draw paths and their shaders. Its C++ is built once with the rest
+of `Common/`; an example that uses it compiles the shaders into its own libraries, loads them and
+records the frame, so `main.cpp` keeps the order of the passes and barriers. `02_Triangle` writes
+the frame loop by hand on purpose to show every step.
 
 | Example | What it shows |
 |---|---|
@@ -19,6 +23,8 @@ step.
 | `08_HeapsAndAliasing` | Two transient render targets aliased in one placement heap, the discard barrier that hands the memory from one to the other, and `--miss-barrier`, which leaves that barrier's source out so a Debug build's validation tracker stops it with `VU-rojo-sync-0017` |
 | `09_GpuDrivenScene` | A procedural landscape of 65,025 objects on a terrain, in nine meshes and 65 materials reached through one reserved view range, culled in compute and drawn by one counted indirect draw |
 | `10_OcclusionCulling` | The procedural landscape drawn in two phases: last frame's visible objects seed a reverse-Z depth pyramid, then a second pass adds newly visible objects; drawn through task and mesh shaders where the device supports indirect mesh tasks and through counted indirect draws elsewhere (or with `--vertex`); readback reports both draw counts beside the GPU timings |
+| `11_SparseStreaming` | A 16384×16384 sparse texture streamed under a camera flying over a ground plane: the shader reports the tiles it wanted, the CPU maps them from a fixed pool of heap tiles, and every level that gains a tile is discarded and uploaded again in full, counted in the overlay apart from the new tiles |
+| `12_ComposedFrame` | The landscape of 10 composed across the graphics and compute queues: culling and the pyramid on compute, both draws into a half-float target on graphics, then a motion pass that reprojects the depth by last frame's camera, the temporal upscaler the device lists (jittered, from half the output size) and a present pass onto the swapchain image and the overlay, ordered by two timeline fences that each one queue signals; `--one-queue` records the same passes on one list, `--vertex` forces the vertex path, `--unpaced` presents without waiting for the display and `--no-upscale` draws at the output size with no upscaler, as on a device that lists none (Vulkan today). The chain inside a frame is serial by data; what the second queue overlaps is frame N's first cull with the end of frame N−1's graphics work |
 
 Debug builds run every example under the validation tracker, so a missing or wrong barrier stops
 the program with the valid-usage identifier it breaks.
@@ -43,8 +49,10 @@ An Apple M4 Pro.
 | `06_AsyncCompute` | `07_Upscaling`, MetalFX from 640×360 |
 | ![08_HeapsAndAliasing on Metal 4: two render targets aliased in one heap, composited side by side](../docs/images/examples/08_HeapsAndAliasing-metal4.webp) | ![09_GpuDrivenScene on Metal 4: 65,025 procedural objects on a terrain, culled and drawn by one counted indirect draw](../docs/images/examples/09_GpuDrivenScene-metal4.webp) |
 | `08_HeapsAndAliasing` | `09_GpuDrivenScene` |
-| ![10_OcclusionCulling on Metal 4: the procedural landscape behind a near occluder, drawn in two culling phases](../docs/images/examples/10_OcclusionCulling-metal4.webp) | |
-| `10_OcclusionCulling`, task and mesh shaders | |
+| ![10_OcclusionCulling on Metal 4: the procedural landscape behind a near occluder, drawn in two culling phases](../docs/images/examples/10_OcclusionCulling-metal4.webp) | ![11_SparseStreaming on Metal 4: a ground plane textured from a sparse texture, tile borders and coordinates near the camera and coarser levels toward the horizon](../docs/images/examples/11_SparseStreaming-metal4.webp) |
+| `10_OcclusionCulling`, task and mesh shaders | `11_SparseStreaming` |
+| ![12_ComposedFrame on Metal 4: the landscape composed across the graphics and compute queues, with the scope table of both queues](../docs/images/examples/12_ComposedFrame-metal4.webp) | |
+| `12_ComposedFrame`, meshlet path on two queues, MetalFX from 640×360 to 1280×720 | |
 
 ### D3D12
 
@@ -60,21 +68,27 @@ An NVIDIA GeForce RTX 3080 Ti on driver 621.14, on the hardware adapter.
 | `06_AsyncCompute` | `07_Upscaling`, FSR from 640×360 |
 | ![08_HeapsAndAliasing on D3D12: two render targets aliased in one heap, composited side by side](../docs/images/examples/08_HeapsAndAliasing-d3d12.webp) | ![09_GpuDrivenScene on D3D12: 65,025 procedural objects on a terrain, culled and drawn by one counted indirect draw](../docs/images/examples/09_GpuDrivenScene-d3d12.webp) |
 | `08_HeapsAndAliasing` | `09_GpuDrivenScene` |
+| ![10_OcclusionCulling on D3D12: the procedural landscape behind a near occluder, drawn in two culling phases](../docs/images/examples/10_OcclusionCulling-d3d12.webp) | ![11_SparseStreaming on D3D12: a ground plane textured from a sparse texture, tile borders and coordinates near the camera and coarser levels toward the horizon](../docs/images/examples/11_SparseStreaming-d3d12.webp) |
+| `10_OcclusionCulling`, task and mesh shaders | `11_SparseStreaming` |
+| ![12_ComposedFrame on D3D12: the landscape composed across the graphics and compute queues, with the scope table of both queues](../docs/images/examples/12_ComposedFrame-d3d12.webp) | |
+| `12_ComposedFrame`, meshlet path on two queues, FSR from 640×360 to 1280×720 | |
 
 ## What each example uses
 
-| Example | Swapchain | Root block | Compute | Compute queue and fences | Textures by heap index | Counted indirect draws | Task and mesh shaders | Depth | Scope timings | Temporal upscaler | Readback |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| `01_HelloCompute` | | ✓ | ✓ | ✓ | | | | | | | ✓ |
-| `02_Triangle` | ✓ | ✓ | | | | | | | | | |
-| `03_BindlessTextures` | ✓ | ✓ | | | ✓ | | | | | | |
-| `04_GpuDrivenCulling` | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | | |
-| `05_MeshShaders` | ✓ | ✓ | | | | | ✓ | ✓ | | | |
-| `06_AsyncCompute` | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | | |
-| `07_Upscaling` | ✓ | ✓ | | | ✓ | | | ✓ | ✓ | ✓ | |
-| `08_HeapsAndAliasing` | ✓ | ✓ | | | ✓ | | | | | | |
-| `09_GpuDrivenScene` | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ | | |
-| `10_OcclusionCulling` | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
+| Example | Swapchain | Root block | Compute | Compute queue and fences | Textures by heap index | Counted indirect draws | Task and mesh shaders | Depth | Scope timings | Temporal upscaler | Readback | Sparse texture |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `01_HelloCompute` | | ✓ | ✓ | ✓ | | | | | | | ✓ | |
+| `02_Triangle` | ✓ | ✓ | | | | | | | | | | |
+| `03_BindlessTextures` | ✓ | ✓ | | | ✓ | | | | | | | |
+| `04_GpuDrivenCulling` | ✓ | ✓ | ✓ | | | ✓ | | ✓ | ✓ | | | |
+| `05_MeshShaders` | ✓ | ✓ | | | | | ✓ | ✓ | | | | |
+| `06_AsyncCompute` | ✓ | ✓ | ✓ | ✓ | | | | | ✓ | | | |
+| `07_Upscaling` | ✓ | ✓ | | | ✓ | | | ✓ | ✓ | ✓ | | |
+| `08_HeapsAndAliasing` | ✓ | ✓ | | | ✓ | | | | | | | |
+| `09_GpuDrivenScene` | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | ✓ | | | |
+| `10_OcclusionCulling` | ✓ | ✓ | ✓ | | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | |
+| `11_SparseStreaming` | ✓ | ✓ | | | ✓ | | | | ✓ | | ✓ | ✓ |
+| `12_ComposedFrame` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | |
 
 ## Building
 
@@ -99,3 +113,6 @@ A Debug build on Vulkan runs under the Khronos validation layer. `07_Upscaling` 
 lists an upscaler: MetalFX on Metal 4, FSR on D3D12 when `xmake setup` fetched FidelityFX. The
 Vulkan backend lists none, so there the example prints that the device has no temporal upscaler and
 exits.
+
+`12_ComposedFrame` chooses its upscaler the same way, from the device's list, and on a device that
+lists none it draws at the output size and says so in the overlay.

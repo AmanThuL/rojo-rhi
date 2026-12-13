@@ -7,6 +7,7 @@
 #include "Support/Backend.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -62,7 +63,7 @@ namespace {
             bytes.push_back(test::pattern(row * extent.height * extent.depth, seed + index));
             data.push_back(TextureData{ bytes.back(), row, desc.type == TextureType::Tex3D ? row * extent.height : 0 });
         }
-        texture = *device.createTexture(desc, data, placement);
+        texture = test::requireCreated(device.createTexture(desc, data, placement), "texture");
         return bytes;
     }
 
@@ -117,7 +118,8 @@ namespace {
                 const bool inside = mip >= baseMip && mip < endMip && layer >= baseLayer && layer < endLayer;
                 const std::vector<std::byte> expected =
                     inside ? repeated(texel, uint64_t{ extent.width } * extent.height * extent.depth) : initial[layer * desc.mips + mip];
-                CHECK(readSubresource(kit, texture, desc, mip, layer) == expected);
+                const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, mip, layer);
+                CHECK(textureBytes == expected);
             }
         }
     }
@@ -184,7 +186,8 @@ TEST_CASE("clearTexture writes RGBA8Unorm, RGBA16Float and R32Float render targe
         list.clearTexture(texture, {}, ClearValue{ .color = clear.color });
         move(list, texture, Layout::CopyDst, Layout::CopySrc);
         kit.run(std::array{ list });
-        CHECK(readSubresource(kit, texture, desc, 0, 0) == repeated(clear.texel, 8 * 4));
+        const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+        CHECK(textureBytes == repeated(clear.texel, 8 * 4));
     }
 }
 
@@ -259,7 +262,7 @@ TEST_CASE("clearTexture clears a D32Float texture to the clear depth", "[conform
         std::memcpy(initial.back().data(), depths.data(), initial.back().size());
         data.push_back(TextureData{ initial.back(), uint64_t{ extent.width } * sizeof(float), 0 });
     }
-    const Texture texture = *kit.device.createTexture(desc, data);
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc, data), "texture");
     CommandList list = kit.list(QueueType::Graphics, "test.clear");
     move(list, texture, Layout::ShaderRead, Layout::CopyDst);
     list.clearTexture(texture, SubresourceRange{ .baseMip = 1, .baseLayer = 1, .layerCount = 1 }, ClearValue{ .depth = 0.75f });
@@ -341,7 +344,7 @@ TEST_CASE("clearTexture clears placed textures as it clears dedicated ones", "[c
                             .label = "test.placed" };
     // One alignment into its heap, so the texture does not start at the heap's start.
     const PlacementRequirements requirements = kit.device.placementRequirements(desc);
-    const Heap heap = *kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" });
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = requirements.alignment + requirements.size, .label = "test.heap" }), "heap");
     Texture texture;
     const std::vector<std::vector<std::byte>> initial = fillTexture(kit.device, desc, 4, 60, texture, Placement{ heap, requirements.alignment });
     CommandList list = kit.list(QueueType::Graphics, "test.clear");
@@ -382,7 +385,7 @@ TEST_CASE("a barrier orders a load-action clear before a copy that reads it", "[
     // A corner of 64 texels a row reads back in rows of 256 bytes, the row pitch a copy needs (VU-rojo-cmd-0035).
     constexpr uint32_t kTail = 64;
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" };
-    const Texture texture = *kit.device.createTexture(desc);
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc), "texture");
     const TextureRegion corner{ .offset = { kEdge - kTail, kEdge - kTail, 0 }, .extent = { kTail, kTail, 1 } };
     const BufferTextureLayout layout{ .rowPitch = kTail * 4 };
     const Buffer readback = kit.buffer(uint64_t{ kTail } * kTail * 4, Memory::Readback);
@@ -410,7 +413,8 @@ TEST_CASE("a barrier orders a load-action clear before a copy that reads it", "[
             list.barrier({}, {}, std::array{ clearedToRead });
             list.copyTextureToBuffer(texture, corner, readback, layout);
             kit.run(std::array{ list });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
     SECTION("the read in the next list")
@@ -425,7 +429,8 @@ TEST_CASE("a barrier orders a load-action clear before a copy that reads it", "[
             CommandList consumer = kit.list(QueueType::Graphics, "test.consumer");
             consumer.copyTextureToBuffer(texture, corner, readback, layout);
             kit.run(std::array{ producer, consumer });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
 }
@@ -443,7 +448,7 @@ namespace {
         constexpr uint32_t kEdge = 4096;
         constexpr uint32_t kTail = 64;
         const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = usage, .label = "test.texture" };
-        const Texture texture = *kit.device.createTexture(desc);
+        const Texture texture = test::requireCreated(kit.device.createTexture(desc), "texture");
         const TextureRegion corner{ .offset = { kEdge - kTail, kEdge - kTail, 0 }, .extent = { kTail, kTail, 1 } };
         const BufferTextureLayout layout{ .rowPitch = kTail * 4 };
         const Buffer readback = kit.buffer(uint64_t{ kTail } * kTail * 4, Memory::Readback);
@@ -470,7 +475,8 @@ namespace {
                 list.barrier({}, {}, std::array{ clearedToRead });
                 list.copyTextureToBuffer(texture, corner, readback, layout);
                 kit.run(std::array{ list });
-                CHECK(kit.read(readback) == expected(round));
+                const std::vector<std::byte> readbackBytes = kit.read(readback);
+                CHECK(readbackBytes == expected(round));
             }
         }
         SECTION("the whole chain in one submission")
@@ -492,7 +498,8 @@ namespace {
             for (uint32_t round = 0; round < kRounds; ++round)
             {
                 CAPTURE(round);
-                CHECK(kit.read(readbacks[round]) == expected(round));
+                const std::vector<std::byte> readbacksBytes = kit.read(readbacks[round]);
+                CHECK(readbacksBytes == expected(round));
             }
         }
     }
@@ -518,7 +525,7 @@ TEST_CASE("a barrier orders a copy into a texture before a load-action clear of 
     // A corner of 64 texels a row reads back in rows of 256 bytes, the row pitch a copy needs (VU-rojo-cmd-0035).
     constexpr uint32_t kTail = 64;
     const TextureDesc desc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" };
-    const Texture texture = *kit.device.createTexture(desc);
+    const Texture texture = test::requireCreated(kit.device.createTexture(desc), "texture");
     const Buffer source = kit.buffer(uint64_t{ kRowBytes } * kEdge, Memory::Upload, BufferUsage::None, test::pattern(uint64_t{ kRowBytes } * kEdge, 80));
     const TextureRegion whole{ .extent = { kEdge, kEdge, 1 } };
     const TextureRegion corner{ .offset = { kEdge - kTail, kEdge - kTail, 0 }, .extent = { kTail, kTail, 1 } };
@@ -556,7 +563,8 @@ TEST_CASE("a barrier orders a copy into a texture before a load-action clear of 
             list.barrier({}, {}, std::array{ clearedToRead });
             list.copyTextureToBuffer(texture, corner, readback, BufferTextureLayout{ .rowPitch = kTail * 4 });
             kit.run(std::array{ list });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
     SECTION("the clear in the next list")
@@ -573,7 +581,8 @@ TEST_CASE("a barrier orders a copy into a texture before a load-action clear of 
             consumer.barrier({}, {}, std::array{ clearedToRead });
             consumer.copyTextureToBuffer(texture, corner, readback, BufferTextureLayout{ .rowPitch = kTail * 4 });
             kit.run(std::array{ producer, consumer });
-            CHECK(kit.read(readback) == expected(round));
+            const std::vector<std::byte> readbackBytes = kit.read(readback);
+            CHECK(readbackBytes == expected(round));
         }
     }
 }

@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -48,8 +50,8 @@ namespace {
 TEST_CASE("a list acquired for each queue type ends and submits to that queue", "[contract]")
 {
     Device device = makeDevice();
-    const Fence computeDone = *device.createFence(0, "test.computeDone");
-    const Fence copyDone = *device.createFence(0, "test.copyDone");
+    const Fence computeDone = test::requireCreated(device.createFence(0, "test.computeDone"), "compute done fence");
+    const Fence copyDone = test::requireCreated(device.createFence(0, "test.copyDone"), "copy done fence");
     const std::array<FenceValue, 2> joined{ FenceValue{ computeDone, 1 }, FenceValue{ copyDone, 1 } };
     device.beginFrame();
     endAndSubmit(device, device.acquireCommandList(QueueType::Graphics, "test.list"), QueueType::Graphics);
@@ -65,7 +67,7 @@ TEST_CASE("a list acquired for each queue type ends and submits to that queue", 
 TEST_CASE("one submission takes several lists and signals its fence", "[contract]")
 {
     Device device = makeDevice();
-    const Fence fence = *device.createFence(0, "test.fence");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     device.beginFrame();
     std::array<CommandList, 3> lists;
     for (CommandList& list : lists)
@@ -103,7 +105,7 @@ TEST_CASE("lists are acquired again in every frame across slot reuse", "[contrac
     for (const uint32_t framesInFlight : { 2u, 3u })
     {
         Device device = makeDevice(framesInFlight);
-        const Fence joined = *device.createFence(0, "test.joined");
+        const Fence joined = test::requireCreated(device.createFence(0, "test.joined"), "joined fence");
         for (uint64_t frame = 1; frame <= 8; ++frame)
         {
             device.beginFrame();
@@ -151,7 +153,7 @@ TEST_CASE("two uploads of one frame return different addresses", "[contract]")
 TEST_CASE("lists of one frame never receive the same address", "[contract]")
 {
     Device device = makeDevice();
-    const Fence computeDone = *device.createFence(0, "test.computeDone");
+    const Fence computeDone = test::requireCreated(device.createFence(0, "test.computeDone"), "compute done fence");
     const std::array<FenceValue, 1> joined{ FenceValue{ computeDone, 1 } };
     device.beginFrame();
     CommandList graphics = device.acquireCommandList(QueueType::Graphics, "test.graphics");

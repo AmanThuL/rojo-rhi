@@ -12,6 +12,7 @@
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -107,17 +108,26 @@ namespace {
     Pipeline vertexPipeline(Device device, ShaderLibrary library)
     {
         const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
-        return *device.createPipeline(
-            GraphicsPipelineDesc{
-                .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.pipeline" }
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.pipeline" }
+            ),
+            "pipeline"
         );
     }
 
     Texture makeTarget(Device device)
     {
-        return *device.createTexture(
-            TextureDesc{
-                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        return test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2D,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { 16, 16, 1 },
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.target" }
+            ),
+            "texture"
         );
     }
 
@@ -131,7 +141,7 @@ namespace {
         explicit Fixture(Device created) : device(created)
         {
             const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
-            library = *device.loadShaderLibrary(blob, "test.library");
+            library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
             pipeline = vertexPipeline(device, library);
             other = vertexPipeline(device, library);
             target = makeTarget(device);
@@ -142,21 +152,33 @@ namespace {
                 draws.push_back(DrawIndirectArgs{ .drawId = i, .vertexCount = 3, .instanceCount = 1 });
                 indexedDraws.push_back(DrawIndexedIndirectArgs{ .drawId = i, .indexCount = 3, .instanceCount = 1 });
             }
-            records = *device.createBuffer(
-                BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
-                std::as_bytes(std::span(draws))
+            records = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(DrawIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.records" },
+                    std::as_bytes(std::span(draws))
+                ),
+                "buffer"
             );
-            indexedRecords = *device.createBuffer(
-                BufferDesc{ .size = sizeof(DrawIndexedIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.indexedRecords" },
-                std::as_bytes(std::span(indexedDraws))
+            indexedRecords = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(DrawIndexedIndirectArgs) * kRecords, .usage = BufferUsage::IndirectArgs, .label = "test.indexedRecords" },
+                    std::as_bytes(std::span(indexedDraws))
+                ),
+                "buffer"
             );
             const std::array<uint32_t, 3> values{ 0, 1, 2 };
-            indices = *device.createBuffer(
-                BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))
+            indices = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))
+                ),
+                "buffer"
             );
             const uint32_t one = 1;
-            count = *device.createBuffer(
-                BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1))
+            count = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1))
+                ),
+                "buffer"
             );
         }
 
@@ -221,18 +243,24 @@ namespace {
         OracleTarget(test::GpuKit& kit, Format targetFormat) : format(targetFormat)
         {
             const std::vector<std::byte> blob = test::shaderLibraryFile("DrawOracle");
-            const ShaderLibrary library = *kit.device.loadShaderLibrary(blob, "DrawOracle");
+            const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(blob, "DrawOracle"), "shader library");
             const std::array colors{ ColorTarget{ .format = format } };
-            pipeline = *kit.device.createPipeline(
-                GraphicsPipelineDesc{
-                    .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.oracle" }
+            pipeline = test::requireCreated(
+                kit.device.createPipeline(
+                    GraphicsPipelineDesc{
+                        .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .colors = colors, .label = "test.oracle" }
+                ),
+                "pipeline"
             );
-            target = *kit.device.createTexture(
-                TextureDesc{ .type = TextureType::Tex2D,
-                             .format = format,
-                             .extent = { kOracleEdge, kOracleEdge, 1 },
-                             .usage = TextureUsage::RenderTarget,
-                             .label = "test.oracleTarget" }
+            target = test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .type = TextureType::Tex2D,
+                                 .format = format,
+                                 .extent = { kOracleEdge, kOracleEdge, 1 },
+                                 .usage = TextureUsage::RenderTarget,
+                                 .label = "test.oracleTarget" }
+                ),
+                "texture"
             );
         }
 
@@ -269,7 +297,7 @@ namespace {
     void finish(Device device, CommandList list)
     {
         list.end();
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
@@ -287,7 +315,8 @@ TEST_CASE("a counted draw before the pass's first direct draw runs its kernel ah
     // The kernel runs on a compute encoder; the execute waits in the prefix, after the state recorded before it.
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
     CHECK(encodersOf(list).kernelPipeline() == kernelsOf(kit.device).encodeDraw);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == 1);
     CHECK(prefixKinds(list) == std::vector{ Kind::Pipeline, Kind::Viewport, Kind::Scissor, Kind::Execute });
     // The render encoder owes a barrier from the kernel's dispatch stage to the vertex stage, where the execute reads.
     CHECK((encodersOf(list).barriers().pendingSource & MTL::StageDispatch) != 0);
@@ -295,9 +324,10 @@ TEST_CASE("a counted draw before the pass's first direct draw runs its kernel ah
     const uint64_t barriers = countsOf(list).nativeBarriers;
     list.draw(3);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.encodersOpened == 2);
     // The render encoder's opening barrier waits for the kernel's dispatch stage.
-    CHECK(countsOf(list).nativeBarriers == barriers + 1);
+    CHECK(counts2.nativeBarriers == barriers + 1);
     CHECK((encodersOf(list).barriers().openSource & MTL::StageDispatch) != 0);
     CHECK((encodersOf(list).barriers().openDestination & MTL::StageVertex) != 0);
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
@@ -305,7 +335,8 @@ TEST_CASE("a counted draw before the pass's first direct draw runs its kernel ah
     list.endRenderPass();
     // The execute ran in the stages its barrier covered, so nothing is owed after the pass.
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.encodersOpened == 2);
     kit.run(std::array{ list });
 }
 
@@ -319,14 +350,16 @@ TEST_CASE("the kernels of a pass's leading counted draws share one compute encod
     fixture.drawIndexedIndirect(list);
     fixture.drawWritten(list);
     fixture.drawIndexedWritten(list);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == 1);
     CHECK(
         prefixKinds(list) ==
         std::vector{ Kind::Pipeline, Kind::Viewport, Kind::Scissor, Kind::Execute, Kind::Execute, Kind::DrawIndirect, Kind::IndexedIndirect }
     );
     // A pass whose only commands are counted draws opens its render encoder at its end, which replays the executes.
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.encodersOpened == 2);
     CHECK(drawOf(list).prefix.empty());
     kit.run(std::array{ list });
 }
@@ -343,12 +376,14 @@ TEST_CASE("a counted draw after a direct draw splits the pass", "[metal4]")
     const uint64_t before = callsOf(list);
     fixture.drawIndirect(list);
     // The split stores the attachment and ends the render encoder; then the kernel's encoder opens and the kernel runs.
-    CHECK(callsOf(list) - before == 2 + batchOpenCalls(list) + 4);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == 2 + batchOpenCalls(list) + 4);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
     CHECK(drawOf(list).resuming);
-    CHECK(countsOf(list).encodersOpened == 2);
+    CHECK(counts.encodersOpened == 2);
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 3);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.encodersOpened == 3);
     kit.run(std::array{ list });
 }
 
@@ -368,7 +403,8 @@ TEST_CASE("a split orders the ended encoder's stores before the resumed encoder'
     list.draw(3);
     // The resumed encoder's one opening barrier also waits for the fragment stage, where the ended encoder stored what this one
     // loads, and holds back its own fragment stage, where the load runs.
-    CHECK(countsOf(list).nativeBarriers == barriers + 1);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeBarriers == barriers + 1);
     CHECK((encodersOf(list).barriers().openSource & (MTL::StageDispatch | MTL::StageFragment)) == (MTL::StageDispatch | MTL::StageFragment));
     CHECK((encodersOf(list).barriers().openDestination & (MTL::StageVertex | MTL::StageFragment)) == (MTL::StageVertex | MTL::StageFragment));
     list.endRenderPass();
@@ -385,24 +421,29 @@ TEST_CASE("a kernel makes four calls on a new encoder, two once the encoder hold
     uint64_t before = callsOf(list);
     // The encoder's open, then the pipeline, the kernel table, the parameters and the dispatch; no timestamp.
     fixture.drawIndirect(list);
-    CHECK(callsOf(list) - before == batchOpenCalls(list) + 4);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == batchOpenCalls(list) + 4);
     // The encoder holds the pipeline and the kernel table: the parameters and the dispatch, as the native arm's two.
     before = callsOf(list);
     fixture.drawIndirect(list);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 2);
     // Another kernel sets its pipeline.
     before = callsOf(list);
     fixture.drawIndexedIndirect(list);
-    CHECK(callsOf(list) - before == 3);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 3);
     before = callsOf(list);
     fixture.drawIndexedIndirect(list);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeRecordCalls - before == 2);
     // The kernels' encoder ends; the render encoder's open with its barrier, the pass's begin timestamp, the state, one
     // execute per counted draw, whose commands bind their own buffers, so the encoder binds no table, the pass's end
     // timestamp and its group.
     before = callsOf(list);
     list.endRenderPass();
-    CHECK(callsOf(list) - before == 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + 4 + 2);
+    const core::RecordCounts& counts5 = countsOf(list);
+    CHECK(counts5.nativeRecordCalls - before == 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + 4 + 2);
     kit.run(std::array{ list });
 }
 
@@ -415,12 +456,14 @@ TEST_CASE("maxCount 1 with a count runs the writer kernel and binds the record f
     uint64_t before = callsOf(list);
     // The encoder's open; the writer kernel waits for the run it starts to end. No timestamp and no indirect command buffer.
     fixture.drawWritten(list);
-    CHECK(callsOf(list) - before == batchOpenCalls(list));
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == batchOpenCalls(list));
     CHECK(encodersOf(list).kernelPipeline() == nullptr);
     // Another writer kernel ends the run: its pipeline, the kernel table, the parameters and the dispatch.
     before = callsOf(list);
     fixture.drawIndexedWritten(list);
-    CHECK(callsOf(list) - before == 4);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 4);
     CHECK(encodersOf(list).kernelPipeline() == kernelsOf(kit.device).writeDraw);
     CHECK(drawOf(list).icbs.slots(metal4::IcbKind::Draw) == 0);
     CHECK(drawOf(list).icbs.slots(metal4::IcbKind::Indexed) == 0);
@@ -436,7 +479,8 @@ TEST_CASE("maxCount 1 with a count runs the writer kernel and binds the record f
     // record, the pass's end timestamp and its group.
     before = callsOf(list);
     list.endRenderPass();
-    CHECK(callsOf(list) - before == 3 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 2 * 2 + 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 3 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 2 * 2 + 2);
     CHECK(drawOf(list).tableDrawRecord == gpuAddressOf(kit.device.address(fixture.indexedRecords)));
     kit.run(std::array{ list });
 }
@@ -450,7 +494,8 @@ TEST_CASE("a lone record with no count is drawn natively on the render encoder w
     fixture.drawIndirect(list, 1);
     // The render encoder opens for the draw: no compute encoder, no kernel, no indirect command buffer, nothing in the prefix.
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.encodersOpened == 1);
     CHECK(encodersOf(list).kernelPipeline() == nullptr);
     CHECK(drawOf(list).prefix.empty());
     CHECK(drawOf(list).icbs.slots(metal4::IcbKind::Draw) == 0);
@@ -458,19 +503,23 @@ TEST_CASE("a lone record with no count is drawn natively on the render encoder w
     // The same record again is the native draw alone; another record binds it first.
     uint64_t before = callsOf(list);
     fixture.drawIndirect(list, 1);
-    CHECK(callsOf(list) - before == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 1);
     before = callsOf(list);
     fixture.drawIndexedIndirect(list, 1);
-    CHECK(callsOf(list) - before == 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 2);
     CHECK(drawOf(list).tableDrawRecord == gpuAddressOf(kit.device.address(fixture.indexedRecords)));
     // A direct draw binds the zero record back, once.
     before = callsOf(list);
     list.draw(3);
     list.draw(3);
-    CHECK(callsOf(list) - before == 1 + 2);
+    const core::RecordCounts& counts4 = countsOf(list);
+    CHECK(counts4.nativeRecordCalls - before == 1 + 2);
     CHECK(drawOf(list).tableDrawRecord == drawOf(list).zeroRecord);
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts5 = countsOf(list);
+    CHECK(counts5.encodersOpened == 1);
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
     kit.run(std::array{ list });
 }
@@ -487,17 +536,19 @@ TEST_CASE("a lone record with no count after a direct draw does not split the pa
     const uint64_t before = callsOf(list);
     fixture.drawIndirect(list, 1);
     fixture.drawIndexedIndirect(list, 1);
-    CHECK(callsOf(list) - before == 2 * 2);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == 2 * 2);
     list.draw(3);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 1);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.encodersOpened == 1);
     kit.run(std::array{ list });
 }
 
 TEST_CASE("a list acquired again keeps the record its last recording left bound until its first direct draw", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     // What the pass's first direct draw costs on a new list, whose table holds the zero record, and on one acquired again.
@@ -541,20 +592,23 @@ TEST_CASE("consecutive writer kernels of one kind run as one dispatch, and an en
     fixture.drawWritten(list);
     fixture.drawWritten(list);
     fixture.drawWritten(list);
-    CHECK(callsOf(list) - before == batchOpenCalls(list));
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == batchOpenCalls(list));
     // The encode kernel first dispatches the run (pipeline, kernel table, parameters, dispatch), then itself (pipeline,
     // parameters, dispatch).
     before = callsOf(list);
     fixture.drawIndirect(list);
-    CHECK(callsOf(list) - before == 4 + 3);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 4 + 3);
     CHECK(encodersOf(list).kernelPipeline() == kernelsOf(kit.device).encodeDraw);
     // A writer after it starts a new run, dispatched when the kernels' encoder ends: its pipeline, parameters and dispatch.
     // The render encoder then binds the table and the writers' one caller record once, before the first of its five draws.
     fixture.drawWritten(list);
     before = callsOf(list);
     list.endRenderPass();
-    CHECK(callsOf(list) - before == 3 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 1 + 5 + 2);
-    CHECK(countsOf(list).encodersOpened == 2);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.nativeRecordCalls - before == 3 + 1 + openCalls(list) + 1 + kPassBegin + kStateCalls + kTable + 1 + 5 + 2);
+    CHECK(counts3.encodersOpened == 2);
     kit.run(std::array{ list });
 }
 
@@ -613,7 +667,8 @@ TEST_CASE("a counted draw after a scope opened in the pass splits it and the res
     uint64_t before = callsOf(list);
     fixture.drawIndirect(list);
     // The split pops the group and ends the encoder (the attachment is stored at no cost); then the kernel's encoder.
-    CHECK(callsOf(list) - before == 1 + 1 + batchOpenCalls(list) + 4);
+    const core::RecordCounts& counts = countsOf(list);
+    CHECK(counts.nativeRecordCalls - before == 1 + 1 + batchOpenCalls(list) + 4);
     CHECK(drawOf(list).passGroups == 1);
     before = callsOf(list);
     // The scope's end ends the kernels' encoder and opens the resumed encoder with its barrier, which sets the held state
@@ -621,16 +676,18 @@ TEST_CASE("a counted draw after a scope opened in the pass splits it and the res
     // pops the group. The split wrote no timestamp.
     list.endScope();
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
-    CHECK(callsOf(list) - before == 1 + openCalls(list) + 1 + kStateCalls + 1 + 1 + 2);
+    const core::RecordCounts& counts2 = countsOf(list);
+    CHECK(counts2.nativeRecordCalls - before == 1 + openCalls(list) + 1 + kStateCalls + 1 + 1 + 2);
     CHECK(drawOf(list).passGroups == 0);
     list.endRenderPass();
-    CHECK(countsOf(list).encodersOpened == 3);
+    const core::RecordCounts& counts3 = countsOf(list);
+    CHECK(counts3.encodersOpened == 3);
     kit.run(std::array{ list });
 }
 
 TEST_CASE("ICBs are made once per list and reused when its slot comes round; a larger maxCount replaces one", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     std::vector<const MTL::IndirectCommandBuffer*> first;
@@ -666,8 +723,12 @@ TEST_CASE("ICBs are made once per list and reused when its slot comes round; a l
     }
     // A counted draw of more records than the slot holds replaces its buffer with one of the next power of two.
     std::vector<DrawIndirectArgs> many(100, DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 });
-    const Buffer manyRecords = *device.createBuffer(
-        BufferDesc{ .size = sizeof(DrawIndirectArgs) * many.size(), .usage = BufferUsage::IndirectArgs, .label = "test.many" }, std::as_bytes(std::span(many))
+    const Buffer manyRecords = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(DrawIndirectArgs) * many.size(), .usage = BufferUsage::IndirectArgs, .label = "test.many" },
+            std::as_bytes(std::span(many))
+        ),
+        "buffer"
     );
     device.beginFrame();
     const Counters before = device.counters();
@@ -686,7 +747,7 @@ TEST_CASE("ICBs are made once per list and reused when its slot comes round; a l
 
 TEST_CASE("a list's indirect command buffers join the device's residency set at submission, and a replaced one leaves it", "[metal4]")
 {
-    Device device = *createDevice({ .scopeTimings = true, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);
     metal4::Residency& residency = DeviceImpl::of(device).residency;
@@ -700,7 +761,8 @@ TEST_CASE("a list's indirect command buffers join the device's residency set at 
         // A later counted draw of the recording sends its parameters and its dispatch, and no residency set.
         const uint64_t calls = callsOf(list);
         fixture.drawIndirect(list);
-        CHECK(callsOf(list) - calls == 2);
+        const core::RecordCounts& counts = countsOf(list);
+        CHECK(counts.nativeRecordCalls - calls == 2);
         list.endRenderPass();
         const metal4::IcbPool& icbs = drawOf(list).icbs;
         REQUIRE(icbs.slots(metal4::IcbKind::Draw) == 2);
@@ -709,7 +771,7 @@ TEST_CASE("a list's indirect command buffers join the device's residency set at 
         const Counters before = device.counters();
         list.end();
         CHECK(device.counters().nativeHostCalls == before.nativeHostCalls);
-        const Fence fence = *device.createFence(0, "test.done");
+        const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const Counters submitted = device.counters();
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
         CHECK(device.counters().nativeHostCalls - submitted.nativeHostCalls == (frame < slots ? 1 : 0));
@@ -725,8 +787,12 @@ TEST_CASE("a list's indirect command buffers join the device's residency set at 
     // A counted draw of more records than a slot holds replaces its buffer; the replaced one leaves the set at the list's
     // next submission, its last use having retired before the list was acquired again.
     std::vector<DrawIndirectArgs> many(100, DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 });
-    const Buffer manyRecords = *device.createBuffer(
-        BufferDesc{ .size = sizeof(DrawIndirectArgs) * many.size(), .usage = BufferUsage::IndirectArgs, .label = "test.many" }, std::as_bytes(std::span(many))
+    const Buffer manyRecords = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(DrawIndirectArgs) * many.size(), .usage = BufferUsage::IndirectArgs, .label = "test.many" },
+            std::as_bytes(std::span(many))
+        ),
+        "buffer"
     );
     // The frame after the loop reuses the slot, and so the list, of the loop's first frame. The case keeps a reference to
     // the buffer that will be replaced, which the hand-over releases.
@@ -739,7 +805,7 @@ TEST_CASE("a list's indirect command buffers join the device's residency set at 
     const MTL::IndirectCommandBuffer* grown = drawOf(list).icbs.buffer(metal4::IcbKind::Draw, 0);
     REQUIRE(grown != replaced);
     list.end();
-    const Fence fence = *device.createFence(0, "test.done");
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
     device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
     CHECK(residency.contains(grown));
     CHECK_FALSE(residency.contains(replaced));
@@ -781,7 +847,9 @@ TEST_CASE("a counted draw that claims a new frame-arena page reads its kernel's 
         expected[i] = static_cast<float>(i + 1);
     }
     const std::span<const std::byte> bytes = std::as_bytes(std::span(expected));
-    CHECK(texelsDiffering(oracle.read(kit), { bytes.begin(), bytes.end() }, sizeof(float)) == 0);
+    const std::vector<std::byte> actual = oracle.read(kit);
+    const size_t differing = texelsDiffering(actual, { bytes.begin(), bytes.end() }, sizeof(float));
+    CHECK(differing == 0);
 }
 
 TEST_CASE("counted indexed draws read the index buffer each names", "[metal4]")
@@ -830,5 +898,7 @@ TEST_CASE("counted indexed draws read the index buffer each names", "[metal4]")
         set(6 + i, 3);
     }
     const std::span<const std::byte> bytes = std::as_bytes(std::span(expected));
-    CHECK(texelsDiffering(oracle.read(kit), { bytes.begin(), bytes.end() }, 4 * sizeof(uint16_t)) == 0);
+    const std::vector<std::byte> actual = oracle.read(kit);
+    const size_t differing = texelsDiffering(actual, { bytes.begin(), bytes.end() }, 4 * sizeof(uint16_t));
+    CHECK(differing == 0);
 }

@@ -8,6 +8,7 @@
 #include "Core/Memory.h"
 #include "Core/Records.h"
 #include "Support/Death.h"
+#include "Support/RequireCreated.h"
 #include "Support/SparseKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -37,16 +38,19 @@ namespace {
     // backend that measures it.
     constexpr TileShape kMeasuredShape = { .width = 32, .height = 32, .depth = 16, .bytes = 65536, .mipTailFirst = 2, .mipTailBytes = 2 * 65536 };
 
+    TextureDesc measuredDesc()
+    {
+        return TextureDesc{ .type = TextureType::Tex3D,
+                            .format = Format::RGBA8Unorm,
+                            .extent = { 128, 128, 64 },
+                            .mips = 4,
+                            .usage = TextureUsage::Sampled | TextureUsage::Sparse,
+                            .label = "core.sparse.measured" };
+    }
+
     Texture measuredTexture(Device device)
     {
-        const Texture texture = *device.createTexture(
-            TextureDesc{ .type = TextureType::Tex3D,
-                         .format = Format::RGBA8Unorm,
-                         .extent = { 128, 128, 64 },
-                         .mips = 4,
-                         .usage = TextureUsage::Sampled | TextureUsage::Sparse,
-                         .label = "core.sparse.measured" }
-        );
+        const Texture texture = test::requireCreated(device.createTexture(measuredDesc()), "measured texture");
         // The test stands in for the backend after creation; nothing reads the record concurrently here.
         core::coreOf(device).pool<Texture>().update(texture, [](core::TextureRecord& record) { record.tiles = kMeasuredShape; });
         return texture;
@@ -88,7 +92,7 @@ TEST_CASE("a mip tail is one tile per layer in the region", "[core]")
 TEST_CASE("mapping a tile again moves its count and unmapping removes it", "[core]")
 {
     SparseKit kit;
-    const Heap other = *kit.device.createHeap({ .size = 4 * 65536, .memory = Memory::Gpu });
+    const Heap other = test::requireCreated(kit.device.createHeap({ .size = 4 * 65536, .memory = Memory::Gpu }), "other heap");
     kit.queue.mapTiles(std::array{ kit.firstTile() });
     TileMapping moved = kit.firstTile();
     moved.heap = other;
@@ -137,11 +141,11 @@ TEST_CASE("a partial unmap leaves the other tiles mapped", "[core]")
 
 TEST_CASE("a texture record with a measured tile shape reports it unchanged", "[core]")
 {
-    Device device = *createDevice({ .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Texture texture = measuredTexture(device);
     CHECK(sameShape(core::tileShape(core::coreOf(device), texture), kMeasuredShape));
     // A heap of exactly the measured tail holds it.
-    const Heap heap = *device.createHeap({ .size = kMeasuredShape.mipTailBytes, .memory = Memory::Gpu });
+    const Heap heap = test::requireCreated(device.createHeap({ .size = kMeasuredShape.mipTailBytes, .memory = Memory::Gpu }), "heap");
     device.queue(QueueType::Graphics).mapTiles(std::array{ measuredTail(texture, heap, 0) });
     CHECK(tilesOf(device, texture) == 1);
     CHECK(mappedFrom(device, heap) == 1);
@@ -151,9 +155,11 @@ TEST_CASE("a texture record with a measured tile shape reports it unchanged", "[
 TEST_CASE("VU-rojo-sparse-0008 a measured tail of two tiles does not fit the last tile of a heap", "[core][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sparse-0008", [] {
-        Device device = *createDevice({ .pipelineCacheData = false });
-        const Texture texture = measuredTexture(device);
-        const Heap heap = *device.createHeap({ .size = kMeasuredShape.mipTailBytes, .memory = Memory::Gpu });
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const Texture texture = test::requireCreated(device.createTexture(measuredDesc()), "measured texture");
+        // The test stands in for the backend after creation; nothing reads the record concurrently here.
+        core::coreOf(device).pool<Texture>().update(texture, [](core::TextureRecord& record) { record.tiles = kMeasuredShape; });
+        const Heap heap = test::requireCreated(device.createHeap({ .size = kMeasuredShape.mipTailBytes, .memory = Memory::Gpu }), "heap");
         device.queue(QueueType::Graphics).mapTiles(std::array{ measuredTail(texture, heap, kMeasuredShape.bytes) });
     });
 }

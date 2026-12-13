@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/RequireCreated.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -14,7 +16,7 @@ using namespace rojoRHI;
 
 TEST_CASE("a paced frame with fence submissions counts the Metal 4 native calls", "[metal4]")
 {
-    Device device = *createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     Queue queue = device.queue(QueueType::Graphics);
     // Fill the frame slots, then commit the residency set the tables and creations dirtied.
     for (int frame = 0; frame < 2; ++frame)
@@ -23,8 +25,8 @@ TEST_CASE("a paced frame with fence submissions counts the Metal 4 native calls"
         device.endFrame();
     }
     queue.submit({});
-    const Fence a = *device.createFence(0, "test.a");
-    const Fence b = *device.createFence(0, "test.b");
+    const Fence a = test::requireCreated(device.createFence(0, "test.a"), "fence");
+    const Fence b = test::requireCreated(device.createFence(0, "test.b"), "fence");
     const std::array<FenceValue, 1> prime{ FenceValue{ a, 1 } };
     queue.submit({}, {}, prime);
 
@@ -48,7 +50,7 @@ TEST_CASE("a paced frame with fence submissions counts the Metal 4 native calls"
     CHECK(s3.nativeHostCalls == s2.nativeHostCalls);
 
     // A creation dirties the residency set, and the next submission commits it once.
-    const Buffer buffer = *device.createBuffer({ .size = 64 });
+    const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 64 }), "buffer");
     const Counters s4 = device.counters();
     queue.submit({});
     const Counters s5 = device.counters();
@@ -58,9 +60,9 @@ TEST_CASE("a paced frame with fence submissions counts the Metal 4 native calls"
     // device set the new buffer dirtied, then the stager's set as the staging buffer joins and leaves it.
     const std::array<std::byte, 16> bytes{};
     const Counters plainStart = device.counters();
-    (void)*device.createBuffer({ .size = 64 });
+    (void)test::requireCreated(device.createBuffer({ .size = 64 }), "buffer");
     const Counters plain = device.counters();
-    (void)*device.createBuffer({ .size = 64 }, bytes);
+    (void)test::requireCreated(device.createBuffer({ .size = 64 }, bytes), "buffer");
     const Counters staged = device.counters();
     CHECK(staged.nativeSubmitCalls == plain.nativeSubmitCalls + 1);
     CHECK(staged.nativeCreateCalls - plain.nativeCreateCalls == plain.nativeCreateCalls - plainStart.nativeCreateCalls + 1);

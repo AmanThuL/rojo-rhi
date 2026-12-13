@@ -44,8 +44,11 @@ ENTRIES: dict[str, tuple[str, ...]] = {
 }
 # The builds, each a mode and a `--rojorhi_d3d12_debug` value.
 BUILDS = (("Debug + GBV", "debug", "gbv"), ("Release", "release", "mode"))
-# An entry that runs longer is stopped, with every process it started.
+# An entry that runs longer is stopped, with every process it started. Conformance under GPU-based validation takes
+# 20 to 40 minutes on an RTX 3080 Ti and may take twice that on a slower GPU, so it alone gets 150 minutes.
 TIMEOUT_SECONDS = 3600
+LONG_TIMEOUT_SECONDS = 9000
+LONG_ENTRY = (BUILDS[0][0], "conformance")
 # Catch2 3's exit codes (catch_session.cpp): no case matched, and every case that ran skipped.
 NO_TESTS_RAN = 2
 ALL_SKIPPED = 4
@@ -88,6 +91,10 @@ class EntryResult:
             return self.problem
         text = f"{self.passed} pass {self.skipped} skip {self.failed} fail"
         return text + (f" {self.expected} xfail" if self.expected else "")
+
+
+def timeout_seconds(build: str, entry: str) -> int:
+    return LONG_TIMEOUT_SECONDS if (build, entry) == LONG_ENTRY else TIMEOUT_SECONDS
 
 
 def family_of(name: str) -> str | None:
@@ -198,7 +205,7 @@ def kill_tree(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def run_entry(exe: Path, args: tuple[str, ...], out: Path) -> EntryResult:
+def run_entry(exe: Path, args: tuple[str, ...], out: Path, timeout: int) -> EntryResult:
     report, log, output = out.with_suffix(".xml"), out.with_suffix(".log"), out.with_suffix(".out")
     report.unlink(missing_ok=True)
     # Catch2 reads a narrow command line, so the reporter paths are relative to the executable's directory: both lie
@@ -211,12 +218,12 @@ def run_entry(exe: Path, args: tuple[str, ...], out: Path) -> EntryResult:
     with output.open("wb") as sink:
         process = subprocess.Popen(command, cwd=exe.parent, stdout=sink, stderr=subprocess.STDOUT)
         try:
-            code = process.wait(timeout=TIMEOUT_SECONDS)
+            code = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_tree(process)
             code = None
     # The adapter line is read whatever the result: a case that printed it before a later one hung still named it.
-    result = EntryResult(problem=f"stopped after {TIMEOUT_SECONDS // 60} min") if code is None else read_result(code, report)
+    result = EntryResult(problem=f"stopped after {timeout // 60} min") if code is None else read_result(code, report)
     result.ran_on = ran_on(output.read_text(encoding="utf-8", errors="replace"))
     return result
 
@@ -303,7 +310,7 @@ def run(root: Path, out: Path, skip_setup: bool) -> dict[str, dict[str, EntryRes
                 results[label][entry] = EntryResult(problem="build failed")
                 continue
             print(f"{label}: {entry}", flush=True)
-            results[label][entry] = run_entry(exe, args, out / f"{mode}-{entry}")
+            results[label][entry] = run_entry(exe, args, out / f"{mode}-{entry}", timeout_seconds(label, entry))
     return results
 
 

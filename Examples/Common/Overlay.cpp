@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <span>
+#include <utility>
 
 namespace example {
     namespace {
@@ -56,6 +57,12 @@ namespace example {
             std::fprintf(stderr, "rojoRHI::imgui::init failed: %s\n", result.error().message.c_str());
             std::exit(EXIT_FAILURE);
         }
+    }
+
+    void Overlay::setRows(std::string title, std::vector<Row> rows)
+    {
+        m_rowsTitle = std::move(title);
+        m_rows = std::move(rows);
     }
 
     void Overlay::shutdown()
@@ -161,6 +168,24 @@ namespace example {
                     ImGui::Text("%" PRIu64, row.value);
                 }
                 ImGui::EndTable();
+            }
+
+            if (!m_rows.empty())
+            {
+                ImGui::Separator();
+                ImGui::TextUnformatted(m_rowsTitle.c_str());
+                if (ImGui::BeginTable("rows", 2, kTableFlags))
+                {
+                    for (const Row& row : m_rows)
+                    {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::TextUnformatted(row.name.c_str());
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::Text("%" PRIu64, row.value);
+                    }
+                    ImGui::EndTable();
+                }
             }
         }
         ImGui::End();

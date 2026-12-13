@@ -53,9 +53,12 @@ backend on the hardware adapter:
 In each it runs the five entries `abi`, `contract`, `capture`, `death` and `conformance`, with the
 cases `xmake test RojoRHITests/<entry>` runs. A Release build compiles the death cases out, so they
 show as skipped there, as do the Release contract cases that check Debug-only validation. The whole
-run, builds included, took 32 and 43 minutes in two runs on an RTX 3080 Ti, most of it in the
-death cases under GPU-based validation. An entry still running after an hour is stopped, with
-every process it started, and shown as stopped.
+run, builds included, took 48 and 71 minutes in two runs on an RTX 3080 Ti. Most of it is the
+conformance cases under GPU-based validation, which took 20 to 40 minutes there; expect up to
+about twice that on a Radeon. The machine must not sleep during the run: set its power plan so it
+does not. The Debug + GBV conformance entry is stopped if still running after 150 minutes, and
+every other entry after 60. A stopped entry is stopped with every process it started and shown as
+stopped.
 
 `--skip-setup` leaves out `xmake setup` on a second run. `--show` shows the last finished run's
 screen again, for a photograph retaken, and runs nothing. It renders the screen from
@@ -71,7 +74,7 @@ report` and shows the screen alone, holding it until Enter. The command line abo
 prompt after it would show the tree's path, which can hold the user name:
 
 ```
-RojoRHI 1.1.0  D3D12 report
+RojoRHI 1.3.1  D3D12 report
 ==============================================================================
 Debug + GBV, contract cases' GPU: AMD Radeon (discrete)
 Release, contract cases' GPU: AMD Radeon (discrete)
@@ -103,7 +106,7 @@ photograph the screen, then press Enter
     report was complete;
   - `exit <code>, no case failed` when the exit code contradicts the report, a crash at exit
     among those;
-  - `no case ran` or `stopped after 60 min`.
+  - `no case ran`, or `stopped after 60 min` or `stopped after 150 min`.
 
 Photograph the console's text at a size where the counts are legible; leave out the rest of the
 desktop. The command exits 0 only when no case failed and every entry reported.

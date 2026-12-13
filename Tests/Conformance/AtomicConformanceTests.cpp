@@ -7,6 +7,7 @@
 #include "AbiExamples.h"
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -83,9 +84,10 @@ namespace {
     {
         const std::vector<std::byte> blob = test::shaderLibraryFile("AbiAtomic");
         AtomicObjects objects{ .device = kit.device };
-        objects.library = *kit.device.loadShaderLibrary(blob, "test.atomic");
-        objects.pipeline = *kit.device.createPipeline(
-            ComputePipelineDesc{ .compute = { objects.library, divergent ? "divergentMain" : "fanInMain" }, .label = "test.atomic" }
+        objects.library = test::requireCreated(kit.device.loadShaderLibrary(blob, "test.atomic"), "shader library");
+        objects.pipeline = test::requireCreated(
+            kit.device.createPipeline(ComputePipelineDesc{ .compute = { objects.library, divergent ? "divergentMain" : "fanInMain" }, .label = "test.atomic" }),
+            "pipeline"
         );
         CommandList list = kit.list(QueueType::Graphics, "test.atomic");
         std::vector<Buffer> targets{ targetBuffer(kit, list, initial) };
