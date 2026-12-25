@@ -1,0 +1,11 @@
+# Cases a forced-validation build (--rojorhi_force_validation=y, Debug) leaves out of every test entry.
+#
+# The suites pass with validation forced on. A case is listed only because it tests a device without
+# validation, or expects something a validating device rightly changes, never to make a failure go away.
+#
+# One case a line: its exact Catch2 name between double quotes, then the reason.
+
+"destroyDevice without validation reports nothing" tests a device without validation
+"a device without validation keeps no declaration" tests a device without validation
+"a device without validation never reports these rules" tests a device without validation
+"a device without validation logs no tracker event" tests a device without validation

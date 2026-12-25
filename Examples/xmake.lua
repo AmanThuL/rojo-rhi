@@ -2,50 +2,74 @@
 -- its own, sharing the window, overlay, frame loop, camera and math in Common/, the procedural scene
 -- in Common/Scene/ and the two-phase occlusion culling in Common/Occlusion/, whose shaders each
 -- example opting in below compiles into itself. They build on the metal4, d3d12 and vulkan
--- backends, the last on Windows only, with `xmake f --rojorhi_examples=y`, and need GLFW, which
--- xmake fetches.
+-- backends, the last on Windows and Android, with `xmake f --rojorhi_examples=y`. A desktop needs
+-- GLFW, which xmake fetches. Android builds the examples listed below only, each as the shared
+-- library of a NativeActivity, which Tools/android_apk.py packages.
 option("rojorhi_examples")
     set_default(false)
     set_showmenu(true)
-    set_description("Build the examples under Examples/ (metal4, d3d12 or vulkan on Windows; fetches GLFW)")
+    set_description("Build the examples under Examples/ (metal4, d3d12, or vulkan on Windows and Android; fetches GLFW on a desktop)")
 option_end()
 
--- The Vulkan backend creates a device on Windows only, so the examples build on it there.
-local vulkan_windows = is_config("rojorhi_backend", "vulkan") and is_plat("windows")
+-- The Vulkan backend creates a device on Windows and Android, so the examples build on it there.
+local vulkan = is_config("rojorhi_backend", "vulkan") and is_plat("windows", "android")
 if not has_config("rojorhi_examples")
-    or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12") or vulkan_windows) then
+    or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12") or vulkan) then
     return
 end
 
-add_requires("glfw 3.4")
+local android = is_plat("android")
+if not android then
+    add_requires("glfw 3.4")
+end
 
 local examples_dir = os.scriptdir()
+-- Android has the Common parts of these.
+local android_examples = {path.join(examples_dir, "02_Triangle")}
 local component_dir = path.directory(examples_dir)
 local thirdparty_dir = path.join(component_dir, "ThirdParty")
 local imgui_backends_dir = path.relative(path.join(thirdparty_dir, "imgui/backends"), examples_dir)
+-- The NDK's glue between a NativeActivity and a program's own thread.
+local glue_dir = path.join(get_config("ndk") or path.join(thirdparty_dir, "android-ndk"), "sources/android/native_app_glue")
 
-target("RojoRHIExampleImGuiGlfw")
-    set_kind("static")
-    set_default(false)
-    set_warnings("none")
-    add_files(path.join(imgui_backends_dir, "imgui_impl_glfw.cpp"))
-    -- A system include directory, so imgui_impl_glfw.h raises no warning under MSVC /WX in dependants.
-    add_sysincludedirs(imgui_backends_dir, {public = true})
-    add_deps(rojorhi_imgui_target)
-    add_packages("glfw")
-target_end()
+if android then
+    target("RojoRHIExampleCommon")
+        set_kind("static")
+        set_default(false)
+        add_files("Common/Android/*.cpp")
+        add_includedirs(".", glue_dir, {public = true})
+        -- The NDK's clang warns about the designated initializers that leave fields to their defaults, which the examples
+        -- do on purpose, here and below.
+        add_cxxflags("-Wno-missing-designated-field-initializers")
+        -- Linked into each example's shared library.
+        add_cxflags("-fPIC")
+        add_deps("RojoRHI")
+        add_syslinks("android", "log", {public = true})
+    target_end()
+else
+    target("RojoRHIExampleImGuiGlfw")
+        set_kind("static")
+        set_default(false)
+        set_warnings("none")
+        add_files(path.join(imgui_backends_dir, "imgui_impl_glfw.cpp"))
+        -- A system include directory, so imgui_impl_glfw.h raises no warning under MSVC /WX in dependants.
+        add_sysincludedirs(imgui_backends_dir, {public = true})
+        add_deps(rojorhi_imgui_target)
+        add_packages("glfw")
+    target_end()
 
-target("RojoRHIExampleCommon")
-    set_kind("static")
-    set_default(false)
-    add_files("Common/*.cpp", "Common/Scene/*.cpp", "Common/Occlusion/*.cpp")
-    add_includedirs(".", {public = true})
-    add_deps("RojoRHI", "RojoRHIImGui", "RojoRHIExampleImGuiGlfw")
-    add_packages("glfw", {public = true})
-    if is_plat("macosx") then
-        add_frameworks("Cocoa", "QuartzCore", {public = true})
-    end
-target_end()
+    target("RojoRHIExampleCommon")
+        set_kind("static")
+        set_default(false)
+        add_files("Common/*.cpp", "Common/Scene/*.cpp", "Common/Occlusion/*.cpp")
+        add_includedirs(".", {public = true})
+        add_deps("RojoRHI", "RojoRHIImGui", "RojoRHIExampleImGuiGlfw")
+        add_packages("glfw", {public = true})
+        if is_plat("macosx") then
+            add_frameworks("Cocoa", "QuartzCore", {public = true})
+        end
+    target_end()
+end
 
 -- Writes the layout probe of an example, generated from its own and its shared shaders: every rojoRHI::root<T>() type, copied
 -- with its struct text, so a root cannot drift from a hand-kept copy. The probe is not a shader source of the
@@ -90,10 +114,19 @@ local shared_dirs = {
     ["12_ComposedFrame"] = {"Occlusion"},
 }
 
-for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
+for _, dir in ipairs(android and android_examples or os.dirs(path.join(examples_dir, "*_*"))) do
     local name = path.filename(dir)
     target(name)
-        set_kind("binary")
+        if android then
+            set_kind("shared")
+            -- The glue's thread calls the example's main by another name (Common/Android/AndroidWindow.cpp).
+            add_defines("main=exampleMain")
+            add_cxxflags("-Wno-missing-designated-field-initializers")
+            add_files(path.join(glue_dir, "android_native_app_glue.c"), {cflags = "-Wno-unused-parameter"})
+            add_shflags("-Wl,-z,max-page-size=16384", {force = true})
+        else
+            set_kind("binary")
+        end
         set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/examples/" .. name)
         add_files(path.join(name, "*.cpp"))
         add_deps("RojoRHIExampleCommon")

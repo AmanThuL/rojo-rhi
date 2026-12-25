@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -82,7 +82,7 @@ that frame's `Device::endFrame`, as `VU-rojo-device-0005` of
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | pooled `MTL4::CommandBuffer`, `MTL4::CommandBuffer::beginCommandBuffer` with the list's own `MTL4::CommandAllocator` of its frame slot, reset when the slot is reused | `Reset` with the list's own `ID3D12CommandAllocator` of its frame slot, reset when the slot is reused, and nothing more. The descriptor heaps and each global root signature wait for first use: whichever comes first of a graphics `setPipeline`, a dispatch and a storage clear sets the heaps, once a recording; the first graphics `setPipeline` then sets the graphics root signature and the first dispatch the compute one. A list that only copies, uploads or fills sets none of them | `vkBeginCommandBuffer` from a per-frame pool; for `Graphics` and `Compute` lists, then the descriptor heaps |
+| Call | pooled `MTL4::CommandBuffer`, `MTL4::CommandBuffer::beginCommandBuffer` with the list's own `MTL4::CommandAllocator` of its frame slot, reset when the slot is reused | `Reset` with the list's own `ID3D12CommandAllocator` of its frame slot, reset when the slot is reused, and nothing more. The descriptor heaps and each global root signature wait for first use: whichever comes first of a graphics `setPipeline`, a dispatch and a storage clear sets the heaps, once a recording; the first graphics `setPipeline` then sets the graphics root signature and the first dispatch the compute one. A list that only copies, uploads or fills sets none of them | `vkBeginCommandBuffer` from a per-frame pool; for `Graphics` and `Compute` lists, then the descriptor heaps (on the Android floor `vkCmdBindDescriptorSets`, a `Graphics` list at both bind points) |
 | Cost | native | native | native |
 
 ### `CommandList::end`

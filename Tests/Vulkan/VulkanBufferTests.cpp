@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -88,6 +89,24 @@ namespace {
         VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         REQUIRE(impl.vkd.vkBeginCommandBuffer(commands, &begin) == VK_SUCCESS);
+#if defined(ROJORHI_VULKAN_SETS)
+        // Each address is resolved to its block's buffer and offset, as a `sets` build records copies.
+        vulkan::BlockHit hit;
+        for (const Copy& copy : copies)
+        {
+            const std::optional<vulkan::BlockRange> source = impl.blocks.find(copy.source, hit);
+            const std::optional<vulkan::BlockRange> destination = impl.blocks.find(copy.destination, hit);
+            REQUIRE(source.has_value());
+            REQUIRE(destination.has_value());
+            const VkBufferCopy2 region{ VK_STRUCTURE_TYPE_BUFFER_COPY_2, nullptr, source->offset, destination->offset, copy.size };
+            VkCopyBufferInfo2 info{ VK_STRUCTURE_TYPE_COPY_BUFFER_INFO_2 };
+            info.srcBuffer = source->buffer;
+            info.dstBuffer = destination->buffer;
+            info.regionCount = 1;
+            info.pRegions = &region;
+            impl.vkd.vkCmdCopyBuffer2(commands, &info);
+        }
+#else
         std::vector<VkDeviceMemoryCopyKHR> regions;
         for (const Copy& copy : copies)
         {
@@ -102,6 +121,7 @@ namespace {
         info.regionCount = static_cast<uint32_t>(regions.size());
         info.pRegions = regions.data();
         impl.vkd.vkCmdCopyMemoryKHR(commands, &info);
+#endif
         // The copies' writes made visible to the host, which reads them once the wait returns.
         VkMemoryBarrier2 toHost{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
         toHost.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -210,7 +230,12 @@ TEST_CASE("5,000 Vulkan buffers made without a heap share a few memory objects a
     CHECK(addresses.size() == buffers.size());
     // One block holds them all; KosmicKrisp's maxMemoryAllocationCount is 4,096.
     CHECK(after.gpuAllocations - before.gpuAllocations < 16);
+#if defined(ROJORHI_VULKAN_SETS)
+    // A buffer is a range of its block's buffer and makes no native object of its own.
+    CHECK(after.nativeCreateCalls - before.nativeCreateCalls < 32);
+#else
     CHECK(after.nativeCreateCalls - before.nativeCreateCalls >= 5'000);
+#endif
     for (const Buffer buffer : buffers)
     {
         device.destroy(buffer);
@@ -317,7 +342,7 @@ TEST_CASE("every queue is in the graphics family and buffers are exclusive, with
             CHECK(impl.upload.submitLock == graphics.submitLock);
             CHECK(copy.progress.semaphore != graphics.progress.semaphore);
         }
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         else if (const auto& spare = impl.queueChoice.spare)
         {
             const uint32_t queueCount = impl.queueChoice.count(graphics.slot.family);

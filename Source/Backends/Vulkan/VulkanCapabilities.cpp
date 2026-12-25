@@ -67,7 +67,11 @@ namespace rojoRHI::vulkan {
         table.vkGetPhysicalDeviceProperties(physical, &base);
         report.name = base.deviceName;
         report.type = base.deviceType;
+#if defined(ROJORHI_VULKAN_SETS)
+        if (base.apiVersion < VK_API_VERSION_1_3)
+#else
         if (base.apiVersion < VK_API_VERSION_1_4)
+#endif
         {
             return report;
         }
@@ -100,6 +104,9 @@ namespace rojoRHI::vulkan {
             table.vkGetPhysicalDeviceFormatProperties2(physical, row.native, &properties);
             query.formatFeatures[static_cast<size_t>(row.format)] = features.optimalTilingFeatures;
         }
+#if defined(ROJORHI_VULKAN_FEATURES_FLOOR)
+        maskToAndroidFloor(query);
+#endif
         return report;
     }
 
@@ -119,7 +126,11 @@ namespace rojoRHI::vulkan {
         const VkPhysicalDeviceProperties& properties = query.properties.core.properties;
         const VkPhysicalDeviceLimits& native = properties.limits;
         const VkPhysicalDeviceMeshShaderPropertiesEXT& mesh = query.properties.meshShader;
+#if defined(ROJORHI_VULKAN_SETS)
+        const HeapSlots slots = setSlots(query.properties);
+#else
         const HeapSlots slots = heapSlots(query.properties.descriptorHeap);
+#endif
 
         impl.adapterName = properties.deviceName;
         impl.floorName = std::format(
@@ -139,9 +150,29 @@ namespace rojoRHI::vulkan {
         capabilities.maxSamplers = slots.samplers;
         capabilities.uploadInDeviceMemory = vulkan::uploadInDeviceMemory(impl.memory.properties()) && !impl.memory.smallBar();
         capabilities.placementSparse = false;
-        capabilities.meshTasksIndirect = true; // Mesh and task shaders are in the floor.
+#if defined(ROJORHI_VULKAN_SETS)
+        capabilities.meshTasks = false; // A `sets` build has no mesh shading, so its mesh limits are 0 too.
+#else
+        capabilities.meshTasks = query.features.meshShader.meshShader != VK_FALSE && query.features.meshShader.taskShader != VK_FALSE;
+#endif
+        capabilities.meshTasksIndirect = capabilities.meshTasks;
+        // Read from what the device reports: a `sets` build enables fillModeNonSolid only where present.
+        capabilities.wireframe = query.features.core.features.fillModeNonSolid != VK_FALSE;
+        // A `sets` build's devices may lack what the next two read. Chapter 08 lets a stored count exceed maxCount,
+        // and Vulkan bounds a stored count by maxDrawIndirectCount, so a counted draw needs that limit at UINT32_MAX.
+        capabilities.vertexStageWrites = query.features.core.features.vertexPipelineStoresAndAtomics != VK_FALSE;
+        capabilities.indirectDrawCount = query.features.v12.drawIndirectCount != VK_FALSE && native.maxDrawIndirectCount == UINT32_MAX;
+        // A scope's two timestamps are written by a queue of the graphics family, where every queue is, into pools reset from
+        // the host, and calibrated timestamps make the begin times of different submissions comparable.
+        capabilities.scopeTimings = impl.timestamps.frequency(QueueType::Graphics) != 0.0 && query.features.v12.hostQueryReset != VK_FALSE &&
+                                    (query.extensions.calibratedTimestamps || query.extensions.calibratedTimestampsExt);
         capabilities.conservativeRaster = false;
         capabilities.capture = false;
+#if defined(__ANDROID__)
+        capabilities.sdrSwapchainFormat = Format::RGBA8Unorm;
+#else
+        capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
+#endif
         capabilities.upscalers = {};
 
         Limits& limits = capabilities.limits;
@@ -153,8 +184,16 @@ namespace rojoRHI::vulkan {
         // alignment VU-rojo-abi-0002 checks, so a smaller native one is not reported.
         limits.rootAlignment = 256;
         limits.frameDataAlignment = 256;
+#if defined(ROJORHI_VULKAN_SETS)
+        // A buffer is a range of the one buffer over its memory object, so both limits bound it. The driver may round a
+        // buffer's memory size up to its alignment, so the limit is a multiple of that and never rounds past them.
+        const uint64_t largest = std::min(query.properties.v13.maxBufferSize, query.properties.v11.maxMemoryAllocationSize);
+        limits.maxBufferSize = largest - largest % impl.bufferAlignment;
+        limits.maxAddrOffset = limits.maxBufferSize - 1;
+#else
         limits.maxBufferSize = query.properties.v13.maxBufferSize;
         limits.maxAddrOffset = query.properties.v13.maxBufferSize - 1;
+#endif
         // Every texture type can be created with `RenderTarget` usage, so the framebuffer limits also bound its extent.
         limits.maxTextureDimension1D = std::min(native.maxImageDimension1D, native.maxFramebufferWidth);
         limits.maxTextureDimension2D = std::min({ native.maxImageDimension2D, native.maxFramebufferWidth, native.maxFramebufferHeight });
@@ -171,23 +210,28 @@ namespace rojoRHI::vulkan {
         limits.maxStorageClearsPerFrame = UINT32_MAX;
         // The device's count, at most the largest the reference reports anywhere, 16,777,216 records, whose records
         // fit in a 384 MiB buffer: a type maximum such as 4,294,967,295 is no verified count.
-        // The Vulkan floor requires a native count of UINT32_MAX, so this reports D3D12's verified count.
-        limits.maxDrawIndirectCount = std::min<uint32_t>(native.maxDrawIndirectCount, 16'777'216);
+        // The desktop floor requires a native count of UINT32_MAX, so it reports D3D12's verified count. Without
+        // multiDrawIndirect a call draws one record.
+        limits.maxDrawIndirectCount =
+            query.features.core.features.multiDrawIndirect != VK_FALSE ? std::min<uint32_t>(native.maxDrawIndirectCount, 16'777'216) : 1;
         limits.maxDispatchGroups = std::min({ native.maxComputeWorkGroupCount[0], native.maxComputeWorkGroupCount[1], native.maxComputeWorkGroupCount[2] });
         limits.maxThreadsPerGroup = native.maxComputeWorkGroupInvocations;
         limits.maxGroupSize[0] = native.maxComputeWorkGroupSize[0];
         limits.maxGroupSize[1] = native.maxComputeWorkGroupSize[1];
         limits.maxGroupSize[2] = native.maxComputeWorkGroupSize[2];
         limits.maxGroupSharedMemory = native.maxComputeSharedMemorySize;
-        limits.maxMeshTaskGroups = std::min(
-            { mesh.maxMeshWorkGroupCount[0],
-              mesh.maxMeshWorkGroupCount[1],
-              mesh.maxMeshWorkGroupCount[2],
-              mesh.maxTaskWorkGroupCount[0],
-              mesh.maxTaskWorkGroupCount[1],
-              mesh.maxTaskWorkGroupCount[2] }
-        );
-        limits.maxMeshTaskGroupsTotal = std::min(mesh.maxMeshWorkGroupTotalCount, mesh.maxTaskWorkGroupTotalCount);
+        if (capabilities.meshTasks)
+        {
+            limits.maxMeshTaskGroups = std::min(
+                { mesh.maxMeshWorkGroupCount[0],
+                  mesh.maxMeshWorkGroupCount[1],
+                  mesh.maxMeshWorkGroupCount[2],
+                  mesh.maxTaskWorkGroupCount[0],
+                  mesh.maxTaskWorkGroupCount[1],
+                  mesh.maxTaskWorkGroupCount[2] }
+            );
+            limits.maxMeshTaskGroupsTotal = std::min(mesh.maxMeshWorkGroupTotalCount, mesh.maxTaskWorkGroupTotalCount);
+        }
 
         core::FormatTable table = core::formatCeilings();
         for (const FormatGuarantee& row : formatGuarantees())

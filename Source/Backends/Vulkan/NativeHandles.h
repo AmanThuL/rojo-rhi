@@ -30,6 +30,11 @@ namespace rojoRHI::vulkan {
         VkBufferUsageFlags2 usage = 0;
         VkMemoryPropertyFlags memoryFlags = 0;
         VkDeviceSize size = 0;
+#if defined(ROJORHI_VULKAN_SETS)
+        // Where the buffer starts in `buffer`, which, for a buffer with no usages of its own, is the one buffer over its
+        // memory and holds other buffers too; `size` is this buffer's own.
+        VkDeviceSize offset = 0;
+#endif
     };
 
     struct NativeTextureInfo

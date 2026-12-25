@@ -6,6 +6,7 @@
 
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -122,6 +123,14 @@ namespace {
                     ),
                     "buffer"
                 );
+                // The attachments move out of Undefined in a frame of their own, which no measure counts.
+                device.beginFrame();
+                CommandList list = device.acquireCommandList(QueueType::Graphics, "test.move");
+                test::moveNewTexture(list, target, Layout::ColorAttachment);
+                test::moveNewTexture(list, depth, Layout::DepthStencilWrite);
+                list.end();
+                device.queue(QueueType::Graphics).submit(std::array{ list });
+                device.endFrame();
             }
             catch (...)
             {

@@ -1,14 +1,14 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
 acquired, an image is an ordinary `Texture` handle, ordered by the barriers of
 [synchronization](09-synchronization.md) and submitted through the queues of
-[queues and frames](10-queues-and-frames.md). Vulkan presents on Windows from 1.2.1, the release
-in which it passed T1 on one GPU.
+[queues and frames](10-queues-and-frames.md). Vulkan presents on Windows from 1.2.1, where it passed
+T1 on one GPU, and on Android from 1.4.0 ([part 2](11-presentation-part2.md), with its conditions).
 
 One frame of presentation runs in this order:
 
@@ -25,18 +25,18 @@ creation (the layer's `drawableSize` on Metal 4, the window's client extent on t
 and only `Swapchain::resize` changes it afterwards; `acquire` never resizes. Because the swapchain
 owns the extent, the consumer does not set the layer's `drawableSize` itself once the swapchain
 exists. A swapchain is released with `Device::destroy` ([device](02-device.md)), deferred like a
-resource; its native presentation objects go once its last present retires. On Vulkan a swapchain
-destroyed with work still in flight keeps its `VkSwapchainKHR` and `VkSurfaceKHR` until a creation
-on the same window takes them over or destroys them, or until the device is destroyed. The native
-surface, and the native display where one is named, must outlive the swapchain: each may be
+resource; its native presentation objects go once its last present retires. On Vulkan under Win32 a
+swapchain destroyed with work still in flight keeps its `VkSwapchainKHR` and `VkSurfaceKHR` until a
+creation on the same window takes them over or destroys them, or until the device is destroyed. The
+native surface, and the native display where one is named, must outlive the swapchain: each may be
 destroyed only after `Device::destroy` on the swapchain and the retirement of every frame in flight
-at that call. On Vulkan under Win32 a presentation call made off the window's thread can wait on
-that thread: swapchain creation and destruction, acquire and present may send the window a message
-and block until its thread has processed it (Vulkan 1.4.368, `vkCreateWin32SurfaceKHR`). A consumer
-that presents from another thread keeps the window's message loop running, and never has the
-window's thread wait on the presenting thread. DXGI's overview warns of such a wait for a
-full-screen swap chain during a mode change (multithread considerations), which the D3D12 backend
-never creates.
+at that call. [Part 2](11-presentation-part2.md#pause-and-lost-surface) states both for Android. On
+Vulkan under Win32 a presentation call made off the window's thread can wait on that thread:
+swapchain creation and destruction, acquire and present may send the window a message and block
+until its thread has processed it (Vulkan 1.4.368, `vkCreateWin32SurfaceKHR`). A consumer that
+presents from another thread keeps its message loop running, and never has the window's thread wait
+on the presenting thread. DXGI's overview warns of such a wait for a full-screen swap chain during a
+mode change (multithread considerations), which the D3D12 backend never creates.
 
 ### `ColorSpace`
 ```cpp
@@ -47,7 +47,7 @@ the formats listed, named in [formats and limits](15-formats-and-limits.md).
 
 | Enumerator | Meaning | Formats |
 |---|---|---|
-| `SRGB` | Standard dynamic range, sRGB primaries and transfer; the shader writes sRGB-encoded values | `BGRA8Unorm` |
+| `SRGB` | Standard dynamic range, sRGB primaries and transfer; the shader writes sRGB-encoded values | `BGRA8Unorm`; `RGBA8Unorm`, since 1.4.0 |
 | `ExtendedLinear` | Extended dynamic range (EDR): linear, sRGB primaries, values above 1.0 brighter than SDR white | `RGBA16Float` |
 | `HDR10` | BT.2020 primaries, SMPTE ST 2084 (PQ) transfer | `RGB10A2Unorm` |
 
@@ -96,22 +96,21 @@ value, as an `HWND` is.
 
 | Enumerator | `nativeDisplay` | `nativeSurface` |
 |---|---|---|
-| `Platform` | null | `CA::MetalLayer*` on Metal 4; `HWND` on D3D12 and on Vulkan under Windows |
+| `Platform` | null | `CA::MetalLayer*` on Metal 4; `HWND` on D3D12 and on Vulkan under Windows; `ANativeWindow*` on Vulkan under Android |
 | `Xlib` | `Display*` | X11 `Window`, held by value |
 | `Xcb` | `xcb_connection_t*` | `xcb_window_t`, held by value |
 | `Wayland` | `wl_display*` | `wl_surface*` |
 
 In API version 1.2 Metal 4, D3D12 and Null present to `Platform` only, and Vulkan, from 1.2.1, to
-`Platform` on Win32; `Device::createSwapchain` refuses the other three with
-`ErrorCategory::Unsupported`. The Vulkan cells below name what each lowers to in a release that
-presents to it.
+`Platform` on Win32 (from 1.4.0, on Android too); `Device::createSwapchain` refuses the other three
+with `ErrorCategory::Unsupported`. Vulkan's cells below give the lowering where a release presents.
 
 #### Valid usage
 - None.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Platform` | `Platform` only (`CA::MetalLayer*`) | `Platform` only (`HWND`) | `VkWin32SurfaceCreateInfoKHR` under Windows |
+| `Platform` | `Platform` only (`CA::MetalLayer*`) | `Platform` only (`HWND`) | `VkWin32SurfaceCreateInfoKHR` under Windows; `VkAndroidSurfaceCreateInfoKHR` under Android |
 | `Xlib` | refused | refused | `VkXlibSurfaceCreateInfoKHR` |
 | `Xcb` | refused | refused | `VkXcbSurfaceCreateInfoKHR` |
 | `Wayland` | refused | refused | `VkWaylandSurfaceCreateInfoKHR` |
@@ -135,7 +134,7 @@ struct SwapchainDesc {
 | Field | Meaning |
 |---|---|
 | `nativeSurface` | The consumer-owned surface the images are displayed on |
-| `format` | Format of every image; forms a pair with `colorSpace` |
+| `format` | Format of every image; forms a pair with `colorSpace`. For `ColorSpace::SRGB` a portable program states `Capabilities::sdrSwapchainFormat` ([device](02-device.md#capabilities)): an Android surface need not list the default, `BGRA8Unorm`, and creation then refuses it |
 | `colorSpace` | How the display interprets image values |
 | `imageCount` | Images the swapchain asks for. It rotates through exactly that many on D3D12, at most that many on Metal 4, where the count is the layer's maximum, and at least that many on Vulkan, where it is the swapchain's `minImageCount` |
 | `mode` | When a presented image reaches the display |
@@ -148,8 +147,8 @@ struct SwapchainDesc {
 - `VU-rojo-present-0001` `nativeSurface` is not null.
 - `VU-rojo-present-0002` `nativeSurface` is the surface that `windowSystem` names for the compiled
   backend: for `Platform`, a `CA::MetalLayer*` on Metal 4 and an `HWND` on D3D12 and on Vulkan under
-  Windows.
-- `VU-rojo-present-0003` `format` is the format `ColorSpace` lists for `colorSpace`.
+  Windows, and an `ANativeWindow*` on Vulkan under Android.
+- `VU-rojo-present-0003` `format` is one of the formats `ColorSpace` lists for `colorSpace`.
 - `VU-rojo-present-0004` `imageCount` is 2 or 3.
 - `VU-rojo-present-0005` `maxLatency` is at least 1 and at most `imageCount`.
 - `VU-rojo-present-0020` `nativeDisplay` is null when `windowSystem` is `WindowSystem::Platform`
@@ -170,8 +169,8 @@ Binds a swapchain to `desc.nativeSurface` for the graphics queue, at the surface
 Where the surface reports no extent of its own, as a Wayland surface does, the swapchain is created
 with no images: `Swapchain::acquire` returns a null `Texture` until the first `Swapchain::resize`.
 Creation returns `ErrorCategory::Unsupported` when the compiled backend, on its platform, does not
-present to `desc.windowSystem`. Creation returns an error when the color space or present mode is
-unavailable for the surface or display, or when the platform refuses the surface. On Vulkan it also
+present to `desc.windowSystem`, and, naming the format, when the surface cannot take `desc.format`.
+It returns an error for an unavailable color space or mode, or a refused surface. On Vulkan it also
 returns `ErrorCategory::Unsupported`, naming what is missing, when the instance has no surface
 extension for the window system, when the device does not report `VK_KHR_swapchain`,
 `VK_KHR_present_id2`, `VK_KHR_present_wait2` and `VK_KHR_swapchain_maintenance1`, when the surface
@@ -197,7 +196,8 @@ call or that work.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | configure the `CA::MetalLayer`: `setDevice`, `setPixelFormat`, `setColorspace`, `setMaximumDrawableCount`, `setDisplaySyncEnabled`, `setFramebufferOnly`, `setAllowsNextDrawableTimeout(true)`, and `wantsExtendedDynamicRangeContent` (set through the Objective-C runtime: metal-cpp has no wrapper) | `IDXGIFactory2::CreateSwapChainForHwnd` on the graphics queue at the window's client extent, with `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `BufferCount` `imageCount` and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, plus `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` for `Immediate`; then `CheckColorSpaceSupport` and `SetColorSpace1`, `SetMaximumFrameLatency`, and `IDXGIFactory::MakeWindowAssociation` with `DXGI_MWA_NO_ALT_ENTER`; each back buffer from `GetBuffer` gets one render-target view in a CPU-only heap of the swapchain. A destroyed swapchain on the same window is released first, once the graphics queue signals a fence after its presents; otherwise the first `Device::beginFrame` that has waited for its frame releases it. A window destroyed after a fence that follows the last present completes, but before that release, as a host that waits on a fence may do, leaves no debug-layer message and no leaked reference on an RTX 3080 Ti, so the D3D12 backend needs no earlier release and no frame beyond the one stated above. | take over the surface of a destroyed swapchain for the same window while a frame that used it is in flight, passing its current handle, where it has one, as `oldSwapchain` at once; that swapchain is destroyed once the frame and its `VK_KHR_swapchain_maintenance1` present fences have passed, as a later presentation setup call on that window or `destroyDevice` finds it. Where its frames have passed, wait up to one second on its present fences, then destroy it with its surface and bind the `HWND` afresh with `vkCreateWin32SurfaceKHR`, as with no destroyed swapchain. `vkGetPhysicalDeviceSurfaceSupportKHR` checks the graphics queue family. `vkGetPhysicalDeviceSurfaceCapabilities2KHR` queries the present-id-2 and present-wait-2 capabilities, then the backend checks the format and color space pair and the present mode. `vkCreateSwapchainKHR` uses `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` and `VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR`, the surface's current extent and transform, and opaque composite alpha where offered. Each image from `vkGetSwapchainImagesKHR` gets one color-attachment view. A creation that finds another thread's creation or destruction in progress on the same window is refused at once: waiting could deadlock, since Win32 may send a message to the window's thread from inside `vkCreateSwapchainKHR`. |
+| Call | configure the `CA::MetalLayer`: `setDevice`, `setPixelFormat`, `setColorspace`, `setMaximumDrawableCount`, `setDisplaySyncEnabled`, `setFramebufferOnly`, `setAllowsNextDrawableTimeout(true)`, and `wantsExtendedDynamicRangeContent` (set through the Objective-C runtime: metal-cpp has no wrapper) | `IDXGIFactory2::CreateSwapChainForHwnd` on the graphics queue at the window's client extent, with `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `BufferCount` `imageCount` and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, plus `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` for `Immediate`; then `CheckColorSpaceSupport` and `SetColorSpace1`, `SetMaximumFrameLatency`, and `IDXGIFactory::MakeWindowAssociation` with `DXGI_MWA_NO_ALT_ENTER`; each back buffer from `GetBuffer` gets one render-target view in a CPU-only heap of the swapchain. A destroyed swapchain on the same window is released first, once the graphics queue signals a fence after its presents; otherwise the first `Device::beginFrame` that has waited for its frame releases it. A window destroyed after a fence that follows the last present completes, but before that release, as a host that waits on a fence may do, leaves no debug-layer message and no leaked reference on an RTX 3080 Ti, so the D3D12 backend needs no earlier release and no frame beyond the one stated above. | take over the surface of a destroyed swapchain for the same window while a frame that used it is in flight, passing its current handle, where it has one, as `oldSwapchain` at once; that swapchain is destroyed once the frame and its `VK_KHR_swapchain_maintenance1` present fences have passed, as a later presentation setup call on that window, `destroyDevice` or, on Android, `Device::beginFrame` finds it. Where its frames have passed, wait up to one second on its present fences, then destroy it with its surface and bind the window afresh, as with no destroyed swapchain. `vkGetPhysicalDeviceSurfaceSupportKHR` checks the graphics queue family. `vkGetPhysicalDeviceSurfaceCapabilities2KHR` queries the present-id-2 and present-wait-2 capabilities, then the backend checks the format and color space pair and the present mode. `vkCreateSwapchainKHR` uses `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` and `VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR`, the surface's current extent and transform (the identity transform on Android), and opaque composite alpha where offered, else the lowest the surface lists. On Android the surface is made with `vkCreateAndroidSurfaceKHR`, only `SRGB` is taken and a window another producer holds is refused ([part 2](11-presentation-part2.md)). Each image from `vkGetSwapchainImagesKHR` gets one color-attachment view. A creation that finds another thread's creation or destruction in progress on the same window is refused at once: waiting could deadlock, since Win32 may send a message to the window's thread from inside `vkCreateSwapchainKHR`. |
+| `SRGB` formats | `MTL::PixelFormatBGRA8Unorm` for `BGRA8Unorm`; `RGBA8Unorm` is refused with `Unsupported`, since Apple's list of the formats a layer takes does not include it ([Apple](https://developer.apple.com/documentation/quartzcore/cametallayer/pixelformat), read 2026-12-23) | `DXGI_FORMAT_B8G8R8A8_UNORM` for `BGRA8Unorm` and `DXGI_FORMAT_R8G8B8A8_UNORM` for `RGBA8Unorm`; the flip model takes both | `VK_FORMAT_B8G8R8A8_UNORM` for `BGRA8Unorm` and `VK_FORMAT_R8G8B8A8_UNORM` for `RGBA8Unorm`; creation takes the stated one where `vkGetPhysicalDeviceSurfaceFormatsKHR` lists it with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`, and otherwise returns `Unsupported` naming it |
 | Cost | native | native | native |
 
 ### `Swapchain::resize`
@@ -243,9 +243,9 @@ and when the swapchain has no images or can no longer present to its surface, ea
 lasts until `Swapchain::resize`. Where the platform has lost the surface itself, as Vulkan reports
 with `VK_ERROR_SURFACE_LOST_KHR`, `resize` does not recover it, and the null results last until the
 caller destroys the swapchain and creates another, which on Vulkan can be refused while the old
-swapchain's work is pending (`Device::createSwapchain`). A lost surface is *unverified*: no run has
-produced one. A null result means the frame presents nothing to this swapchain. The call never
-changes the extent.
+swapchain's work is pending (`Device::createSwapchain`). A lost surface is seen only on the Android
+emulator ([part 2](11-presentation-part2.md#pause-and-lost-surface), with its limit under the
+validation layer). A null result presents nothing this frame. The call never changes the extent.
 
 The caller's first barrier on the image names `Layout::Undefined` as its old layout, on the first
 acquire of an image and on every later one. That is the one rule every backend can honour: a

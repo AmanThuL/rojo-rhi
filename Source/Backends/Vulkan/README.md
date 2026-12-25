@@ -7,9 +7,9 @@ This directory holds the Vulkan backend in namespace `rojoRHI::vulkan`.
 - The loader and its hardware-floor checks, device, queues, timeline fences, memory, buffers,
   textures, views and descriptor heaps live here.
 - Command lists, render passes, draws, timestamps, pipelines, the pipeline cache and the Win32
-  swapchain live here.
-- `--rojorhi_backend=vulkan` selects this backend; devices open on Windows 11 x64, while on
-  x86-64 Linux the backend builds and `createDevice` refuses with `Unsupported`.
+  and Android swapchain live here.
+- `--rojorhi_backend=vulkan` selects this backend. Devices open on Windows 11 x64 and on Android,
+  not a supported platform; on x86-64 Linux it builds and `createDevice` refuses (`Unsupported`).
 
 ## The rule
 
@@ -26,5 +26,5 @@ table loaded at run time.
 
 ## What is not here
 
-- The backend's tests and their Win32 windows live in `Tests/Vulkan` and `Tests/Support`.
+- The backend's tests and their windows live in `Tests/Vulkan` and `Tests/Support`.
 - The shader module shared by every backend lives in `Shaders/RojoRHI/`.

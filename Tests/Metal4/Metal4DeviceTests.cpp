@@ -223,7 +223,12 @@ TEST_CASE("the device reports no conservative raster, upload in device memory an
     const Capabilities& caps = device.capabilities();
     CHECK_FALSE(caps.conservativeRaster);
     CHECK(caps.uploadInDeviceMemory);
+    CHECK(caps.meshTasks);
     CHECK(caps.meshTasksIndirect == native->supportsFamily(MTL::GPUFamilyApple9));
+    CHECK(caps.wireframe);
+    CHECK(caps.vertexStageWrites);
+    CHECK(caps.indirectDrawCount);
+    CHECK(caps.scopeTimings);
     destroyDevice(device);
 }
 

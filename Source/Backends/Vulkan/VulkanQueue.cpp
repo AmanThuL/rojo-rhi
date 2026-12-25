@@ -42,7 +42,7 @@ namespace rojoRHI {
         core::DeviceCore& core = device.core;
         core::submitLists(core, queue.type, lists);
         VkPipelineStageFlags2 swapchainBarrierStages = 0;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         if (queue.type == QueueType::Compute)
         {
             for (const CommandList list : lists)

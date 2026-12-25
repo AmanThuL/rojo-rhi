@@ -474,6 +474,8 @@ TEST_CASE("AbiTextures texture2DMain samples a BC1 texture through its sRGB view
 {
     test::requireGpu();
     test::GpuKit kit;
+    test::requireSampled(kit.device, Format::BC1Unorm);
+    test::requireSampled(kit.device, Format::BC1Unorm_sRGB);
     // One block whose four-color palette index is 0 everywhere: every texel is color0 = RGB565 (r 17, g 34, b 9).
     const std::vector<std::byte> block{ std::byte{ 0x49 }, std::byte{ 0x8C }, std::byte{ 0 }, std::byte{ 0 },
                                         std::byte{ 0 },    std::byte{ 0 },    std::byte{ 0 }, std::byte{ 0 } };

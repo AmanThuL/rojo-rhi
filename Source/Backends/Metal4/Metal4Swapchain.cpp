@@ -189,11 +189,24 @@ namespace rojoRHI {
             return std::unexpected(std::move(checked.error()));
         }
         // The core checks the surface before anything reads it as a layer; the extent comes from the layer afterwards.
-        core::SwapchainCore state = core::prepareSwapchain(impl.core, desc, {});
+        // The core admits RGBA8Unorm for SRGB, but Apple's CAMetalLayer.pixelFormat page does not list it for a layer, so no
+        // creation of it is attempted and `nativeCreateCalls` counts none.
+        const bool listed = desc.format != Format::RGBA8Unorm;
+        core::SwapchainCore state = core::prepareSwapchain(impl.core, desc, {}, listed);
+        if (!listed)
+        {
+            // Registering checks VU-rojo-present-0006: the surface of a live swapchain is misuse, not a refusal.
+            impl.core.addSwapchain(state);
+            impl.core.removeSwapchain(state);
+            return std::unexpected(
+                Error{ ErrorCategory::Unsupported,
+                       "Apple does not list RGBA8Unorm among a CAMetalLayer's formats; state Capabilities::sdrSwapchainFormat, BGRA8Unorm" }
+            );
+        }
         const metal4::AutoreleasePool pool;
         // A color space Core Graphics cannot make fails the creation before the core's state or the layer changes, and before
         // the swapchain is allocated. The core's check has already counted the creation in `nativeCreateCalls`, which stays:
-        // the backend cannot fail a creation before that check, and only a value that is no enumerator is expected here.
+        // only a value that is no enumerator is expected here.
         const CFStringRef name = colorSpaceName(desc.colorSpace);
         CGColorSpaceRef colorSpace = name != nullptr ? CGColorSpaceCreateWithName(name) : nullptr;
         if (colorSpace == nullptr)

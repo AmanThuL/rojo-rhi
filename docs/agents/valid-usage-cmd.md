@@ -80,3 +80,4 @@ Generated from `docs/spec/`; do not edit by hand.
 | `VU-rojo-cmd-0074` | Each component of a `ClearColorUint` that clears a channel of an unsigned-integer format, as `ColorAttachment::clearUint` with `LoadOp::Clear` or as `colorUint` in `clearTexture`, is at most the largest value that channel holds. | [`ClearValue`](../spec/07-command-recording-part3.md#clearvalue) |
 | `VU-rojo-cmd-0075` | Each such component is at most 16,777,216 as `ColorAttachment::clearUint`, and as `colorUint` in `clearTexture` of a texture with `RenderTarget` usage. | [`ClearValue`](../spec/07-command-recording-part3.md#clearvalue) |
 | `VU-rojo-cmd-0076` | A non-null `resolve` is not a 3D texture. | [`ColorAttachment`](../spec/07-command-recording.md#colorattachment) |
+| `VU-rojo-cmd-0077` | The device reports `Capabilities::meshTasks` ([device](../spec/02-device.md)). | [`CommandList::drawMeshTasks`](../spec/07-command-recording-part2.md#commandlistdrawmeshtasks) |

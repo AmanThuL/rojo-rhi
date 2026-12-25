@@ -35,7 +35,9 @@ namespace {
 
     Swapchain makeSwapchain(Device device)
     {
-        const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" });
+        const Result<Swapchain> created = device.createSwapchain(
+            SwapchainDesc{ .nativeSurface = test::surface(), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+        );
         if (!created)
         {
             test::failDeathSetup(

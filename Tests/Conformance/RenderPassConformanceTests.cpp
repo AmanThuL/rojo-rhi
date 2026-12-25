@@ -292,7 +292,8 @@ TEST_CASE("a pass clears every color attachment it names, with its own clear col
     std::array<ColorAttachment, 8> colors{};
     std::array<std::array<uint8_t, 4>, 8> texels{};
     CommandList list = kit.list(QueueType::Graphics, "test.pass");
-    for (uint32_t i = 0; i < 8; ++i)
+    const uint32_t count = std::min<uint32_t>(8, kit.device.capabilities().limits.maxColorAttachments);
+    for (uint32_t i = 0; i < count; ++i)
     {
         fillTexture(kit.device, desc, 4, 50 + i, textures[i]);
         test::transition(list, textures[i], Layout::ShaderRead, Layout::ColorAttachment);
@@ -301,14 +302,14 @@ TEST_CASE("a pass clears every color attachment it names, with its own clear col
         const ClearColor clear{ texels[i][0] / 255.0f, texels[i][1] / 255.0f, texels[i][2] / 255.0f, 1.0f };
         colors[i] = ColorAttachment{ .texture = textures[i], .load = LoadOp::Clear, .clear = clear };
     }
-    list.beginRenderPass(passOf(colors, desc.extent));
+    list.beginRenderPass(passOf(std::span(colors).first(count), desc.extent));
     list.endRenderPass();
-    for (const Texture texture : textures)
+    for (const Texture texture : std::span(textures).first(count))
     {
         test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
     }
     kit.run(std::array{ list });
-    for (uint32_t i = 0; i < 8; ++i)
+    for (uint32_t i = 0; i < count; ++i)
     {
         CAPTURE(i);
         const std::vector<std::byte> texturesBytes = readSubresource(kit, textures[i], desc, 0, 0);

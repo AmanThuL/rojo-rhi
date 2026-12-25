@@ -68,6 +68,6 @@ float4 compositeFragment(FullscreenVaryings input) : SV_Target
 {
     CompositeRoot root = rojoRHI::root<CompositeRoot>();
     float3 color = rojoRHI::texture2D(root.image).Sample(rojoRHI::sampler(root.sampler), input.uv).rgb;
-    // The swapchain's BGRA8Unorm images expect sRGB-encoded values, while the transient targets hold linear color.
+    // The swapchain's SDR images expect sRGB-encoded values, while the transient targets hold linear color.
     return float4(encodeSrgb(saturate(color)), 1.0);
 }

@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -44,7 +44,7 @@ memory or a shader output first.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none: an `Addr` is a pointer, and under the descriptor heap an index needs no `NonUniform` decoration (VUID-RuntimeSpirv-None-10148, Vulkan 1.4.368) |
+| Lowering | none: returns the argument | `NonUniformResourceIndex` on the heap index; DXC carries it into the `load`, texture and sampler fetches and drops it through `+ 1`, so `rojoRHI::store` and `rojoRHI::atomicAdd` mark their own final indices; each thread of a wave reaches its own descriptor on NVIDIA (an RTX 3080 Ti on driver 621.14), other vendors unverified | none: an `Addr` is a pointer, and under the descriptor heap an index needs no `NonUniform` decoration (VUID-RuntimeSpirv-None-10148, Vulkan 1.4.368). On the Android floor the module marks every index into the descriptor set's arrays itself, except the `view` of `texture2DMS` and `texture2DMSArray`, which is dynamically uniform there and may not be marked: `nonUniform(uint)` is inlined there, so the build refuses a mark that reaches either directly, through a local variable or through an inlined helper; one that goes through arithmetic, a branch or a helper that is not inlined is not seen |
 | Cost | native | native: divergent fetches may serialize in hardware, as in native code | native |
 
 ## Addresses
@@ -55,19 +55,17 @@ distinct base costs a descriptor fetch. A `ShaderWrite` buffer's raw unordered-a
 sits in the heap slot immediately after its raw shader-resource descriptor, so `rojoRHI::store` and
 `rojoRHI::atomicAdd` use the index plus one. A buffer created without `ShaderWrite` has no raw UAV,
 so that slot holds another descriptor or none, and a store or atomic add into such a buffer is
-undefined behaviour no layer reports ([`Addr`](03-memory-and-buffers.md#addr)). The D3D12 `Addr`
-is the heap index in `lo` and the 32-bit byte offset in `hi`
-([memory and buffers](03-memory-and-buffers.md)). The emitted HLSL has
-`NonUniformResourceIndex` in two places: the return of the helper behind `nonUniform`, and around
-every store's or atomic add's `index + 1`. DXC keeps the qualifier through that function return and
-the `uint2` pack and unpack, so `load`, texture and sampler fetches carry it from the helper, and
-drops it through the addition, so the store or atomic add marks its own index, which is correct for
-a uniform index too.
-The project's Windows build checks the DXIL handle flag of each fetch kind. On an RTX 3080 Ti the
-fetch measured as costly: a
-uniform base is 19%
-over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot data
-belongs in root fields and heap indices, and an `Addr` hop is for bulk and cold data.
+undefined behaviour no layer reports ([`Addr`](03-memory-and-buffers.md#addr)). The D3D12 `Addr` is
+the heap index in `lo` and the 32-bit byte offset in `hi`
+([memory and buffers](03-memory-and-buffers.md)). The emitted HLSL has `NonUniformResourceIndex` in
+two places: the return of the helper behind `nonUniform`, and around every store's or atomic add's
+`index + 1`. DXC keeps the qualifier through that function return and the `uint2` pack and unpack,
+so `load`, texture and sampler fetches carry it from the helper, and drops it through the addition,
+so the store or atomic add marks its own index, which is correct for a uniform index too. The
+project's Windows build checks the DXIL handle flag of each fetch kind. On an RTX 3080 Ti the fetch
+measured as costly: a uniform
+base is 19% over a root SRV, a wave-uniform one 1.6% and a divergent one 4.8 times, so per-draw hot
+data belongs in root fields and heap indices, and an `Addr` hop is for bulk and cold data.
 
 In SPIR-V for the descriptor heap no fetch needs the `NonUniform` decoration, which the pinned
 Slang drops in a helper that is not inlined; the conformance shaders mark those `[ForceInline]`.
@@ -166,7 +164,10 @@ destroyed or released before the access executes; the view in the slot is a samp
 `storageRead` and `storageWrite`; the view's texture type, array form and sample count match the
 function; `T` matches the numeric class of the view's format (see
 [formats and limits](15-formats-and-limits.md)); and `view` is dynamically uniform across the wave
-or marked with `rojoRHI::nonUniform`.
+or marked with `rojoRHI::nonUniform`. In a `sets` build
+([part 4](05-shader-abi-part4.md#vulkan-on-the-android-floor)) the `view` of `texture2DMS` and
+`texture2DMSArray` is dynamically uniform and may not be marked: a divergent index there is
+undefined, and no layer reports it.
 
 #### Valid usage
 
@@ -176,7 +177,7 @@ or marked with `rojoRHI::nonUniform`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but under the pinned Slang, 2026.14.1, `Load`, the `sample` subscript and `GetDimensions` on them lower to MSL the Metal compiler rejects, which is a build error and never a wrong read; [`rojoRHI::readSample`](#rojorhireadsample) and [`rojoRHI::multisampleSize`](#rojorhimultisamplesize) are the portable forms | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc)) | the resource heap, indexed by the view index at the image descriptor's stride |
+| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but under the pinned Slang, 2026.14.1, `Load`, the `sample` subscript and `GetDimensions` on them lower to MSL the Metal compiler rejects, which is a build error and never a wrong read; [`rojoRHI::readSample`](#rojorhireadsample) and [`rojoRHI::multisampleSize`](#rojorhimultisamplesize) are the portable forms | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc)) | the resource heap, indexed by the view index at the image descriptor's stride; on the Android floor, the descriptor set's sampled-image array (storage-image array for `rwTexture*`), indexed by the view index |
 | Cost | cheap: one extra 8-byte load, measured at about 3% for `read` and 7.5% for `sample` in a fetch-only kernel | native | native |
 
 ### `rojoRHI::readSample`
@@ -267,7 +268,7 @@ type and array form match the function, and whose format reports `storageWrite`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | an `access::write` texture of the matching shape, read from the ID table at `buffer(1)` as for `rojoRHI::texture`; `Store` is `write` | `RWTexture*` of the matching shape from `ResourceDescriptorHeap[view]`, written by subscript and never read | storage image of `Unknown` format from the resource heap, written with `OpImageWrite`; it needs `StorageImageWriteWithoutFormat` alone, and Slang emits no `NonReadable` decoration |
+| Lowering | an `access::write` texture of the matching shape, read from the ID table at `buffer(1)` as for `rojoRHI::texture`; `Store` is `write` | `RWTexture*` of the matching shape from `ResourceDescriptorHeap[view]`, written by subscript and never read | storage image of `Unknown` format from the resource heap (the storage-image array of the descriptor set on the Android floor), written with `OpImageWrite`; it needs `StorageImageWriteWithoutFormat` alone, and Slang emits no `NonReadable` decoration |
 | Cost | cheap: one extra 8-byte load, as for `rojoRHI::texture` | native | native |
 
 ### `rojoRHI::sampler`
@@ -295,5 +296,5 @@ comparisons; and `index` is dynamically uniform across the wave or marked with
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | the sampler heap, indexed at the sampler descriptor's stride |
+| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | the sampler heap, indexed at the sampler descriptor's stride; on the Android floor, the descriptor set's sampler array |
 | Cost | cheap: one extra 8-byte load, measured under 0.4% against a `constexpr` sampler in a fetch-only kernel | native | native |

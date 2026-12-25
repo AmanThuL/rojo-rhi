@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -68,6 +69,7 @@ TEST_CASE("VU-rojo-cmd-0035 a layout row pitch is too small for a row of BC7Unor
     }
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0035", [] {
         PassKit kit;
+        test::requireSampled(kit.device, Format::BC7Unorm);
         // Seventeen 16-byte blocks need 272 bytes in one row, more than kLayout's 256-byte pitch.
         const Texture texture =
             test::requireCreated(kit.device.createTexture({ .format = Format::BC7Unorm, .extent = { 68, 4, 1 }, .usage = TextureUsage::Sampled }), "texture");
@@ -114,6 +116,7 @@ TEST_CASE("VU-rojo-cmd-0040 a block-compressed region cuts a block", "[contract]
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0040", [] {
         PassKit kit;
+        test::requireSampled(kit.device, Format::BC1Unorm);
         kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.texture(Format::BC1Unorm), box(6, 8));
     });
 }
@@ -126,6 +129,7 @@ TEST_CASE("VU-rojo-cmd-0040 a BC7Unorm region starts inside a block", "[contract
     }
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0040", [] {
         PassKit kit;
+        test::requireSampled(kit.device, Format::BC7Unorm);
         const TextureRegion region{ .offset = { 2, 0, 0 }, .extent = { 4, 4, 1 } };
         kit.list.copyBufferToTexture(kit.buffer(BufferUsage::None, kBig), kLayout, kit.texture(Format::BC7Unorm), region);
     });
@@ -476,6 +480,8 @@ TEST_CASE("VU-rojo-cmd-0073 clearTexture clears more storage mips in a frame tha
         for (int clear = 0; clear < 3; ++clear)
         {
             kit.list.clearTexture(storage, {}, {});
+            // The next clear writes the same texels, so a barrier lies between the two (VU-rojo-sync-0021).
+            test::transition(kit.list, storage, Layout::CopyDst, Layout::CopyDst);
         }
     });
 }

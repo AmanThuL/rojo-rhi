@@ -39,7 +39,7 @@ class MeshletPath
         rojoRHI::ShaderLibrary shading,
         const SceneResources& scene,
         const scene::MeshSet& meshSet,
-        rojoRHI::Format colorFormat = rojoRHI::Format::BGRA8Unorm
+        rojoRHI::Format colorFormat
     );
 
     rojoRHI::Buffer meshMeshlets() const

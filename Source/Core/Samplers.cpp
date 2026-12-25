@@ -134,4 +134,16 @@ namespace rojoRHI::core {
         DeviceCounts::add(core.counts().descriptorWrites);
         return true;
     }
+
+#if defined(ROJORHI_VULKAN_SETS)
+    std::optional<void*> placeSamplerNow(DeviceCore& core, IndexRange range, uint32_t index, void* native)
+    {
+        const std::optional<void*> replaced = core.samplers().replaceNow(range.base + index, native);
+        if (replaced)
+        {
+            DeviceCounts::add(core.counts().descriptorWrites);
+        }
+        return replaced;
+    }
+#endif
 } // namespace rojoRHI::core

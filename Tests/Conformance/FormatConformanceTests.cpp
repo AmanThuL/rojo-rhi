@@ -1047,6 +1047,7 @@ TEST_CASE("every format with a packed size round-trips its texels through buffer
         SKIP("chapter 07 copies no format with a stencil component (VU-rojo-cmd-0041); D32FloatS8 depth is read by sampling");
     }
     test::GpuKit kit;
+    requireReported(kit.device.formatCapabilities(format).sampled, format, "sampled");
     const std::vector<std::byte> image = imageOf(format);
     const uint64_t rowBytes = rowBytesOf(format);
     const uint64_t rows = image.size() / rowBytes;

@@ -31,16 +31,16 @@ namespace rojoRHI::core {
             return std::format("WindowSystem({})", static_cast<int>(system));
         }
 
-        // The one format chapter 11 lists for each color space.
-        [[maybe_unused]] Format formatOf(ColorSpace colorSpace)
+        // Whether chapter 11 lists `format` for `colorSpace`.
+        [[maybe_unused]] bool listedFormat(ColorSpace colorSpace, Format format)
         {
             switch (colorSpace)
             {
-            case ColorSpace::SRGB: return Format::BGRA8Unorm;
-            case ColorSpace::ExtendedLinear: return Format::RGBA16Float;
-            case ColorSpace::HDR10: return Format::RGB10A2Unorm;
+            case ColorSpace::SRGB: return format == Format::BGRA8Unorm || format == Format::RGBA8Unorm;
+            case ColorSpace::ExtendedLinear: return format == Format::RGBA16Float;
+            case ColorSpace::HDR10: return format == Format::RGB10A2Unorm;
             }
-            return Format::Undefined;
+            return false;
         }
 
         void releaseAcquired(DeviceCore& core, SwapchainCore& swapchain)
@@ -76,7 +76,7 @@ namespace rojoRHI::core {
         ROJORHI_VU(desc.nativeSurface != nullptr, "VU-rojo-present-0001", "a swapchain is created with a null nativeSurface");
         checkSurface(core, desc.nativeSurface);
         ROJORHI_VU(
-            desc.format == formatOf(desc.colorSpace),
+            listedFormat(desc.colorSpace, desc.format),
             "VU-rojo-present-0003",
             "the color space {} does not admit the format {}",
             static_cast<int>(desc.colorSpace),

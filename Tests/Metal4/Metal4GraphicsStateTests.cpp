@@ -13,6 +13,7 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
+#include "Support/Metal4/Metal4Split.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -167,8 +168,10 @@ TEST_CASE("state recorded before the first draw waits in the prefix and replays 
     const Pipeline a = vertexPipeline(device, library);
     const Pipeline b = vertexPipeline(device, library);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
+    const Texture other = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const Addr root = uploadRoot(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
@@ -204,7 +207,9 @@ TEST_CASE("state recorded before the first draw waits in the prefix and replays 
 
     // A pass that binds two pipelines and draws with neither: the later entry of a kind replaces the earlier, so only the last
     // pipeline and viewport reach the encoder, at endRenderPass.
-    list.beginRenderPass(passOf(colors));
+    test::moveNewTexture(list, other, Layout::ColorAttachment);
+    const std::array otherColors{ ColorAttachment{ .texture = other, .load = LoadOp::Clear } };
+    list.beginRenderPass(passOf(otherColors));
     list.setPipeline(a);
     list.setViewport(kViewport);
     list.setPipeline(b);
@@ -217,6 +222,7 @@ TEST_CASE("state recorded before the first draw waits in the prefix and replays 
     const core::RecordCounts& counts3 = countsOf(list);
     CHECK(counts3.nativeRecordCalls == before + openCalls(list) + kPassBegin + 3 + 2);
     finish(device, list);
+    device.destroy(other);
     destroyDevice(device);
 }
 
@@ -237,6 +243,8 @@ TEST_CASE("setPipeline sets only the state that differs from the encoder's", "[m
     const Texture depth = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
+    test::moveNewTexture(list, depth, Layout::DepthStencilWrite);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors, DepthAttachment{ .texture = depth, .load = LoadOp::Clear }));
     list.setViewport(kViewport);
@@ -286,6 +294,7 @@ TEST_CASE("setPipeline reads a pipeline bound again in the recording from the li
     using Pair = std::array<uint64_t, 2>;
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     CHECK(drawOf(list).resolved.handles == Pair{});
     list.beginRenderPass(passOf(colors));
     list.setViewport(kViewport);
@@ -310,6 +319,7 @@ TEST_CASE("setPipeline reads a pipeline bound again in the recording from the li
     CHECK(resolved.handles == Pair{ c.bits, b.bits });
     list.endRenderPass();
     // The pair outlives the pass: the next pass binds b from it.
+    test::transition(list, target, Layout::ColorAttachment, Layout::ColorAttachment);
     list.beginRenderPass(passOf(colors));
     list.setViewport(kViewport);
     list.setScissor(kScissor);
@@ -368,6 +378,7 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
     list.setPipeline(pipeline);
@@ -397,14 +408,15 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
     CHECK(counts3.nativeRecordCalls == before);
     const metal4::RenderHeld held = drawOf(list).held;
     // The split stores the attachment, created with Store, at no cost and ends the encoder.
-    metal4::splitPass(CommandListImpl::of(list));
+    test::splitPassOrdered(list);
     before = callsOf(list);
-    // The open, then the held state of the encoder the split ended: the pipeline, the cull mode, the winding, the fill mode,
-    // the depth clip mode, the bias, the viewport, the scissor, the stencil reference and the blend color; then the draw,
-    // with no table, since the pipeline uses no reserved buffer.
+    // The open, the barrier that orders the resumed encoder's load after the split's store, then the held state of the
+    // encoder the split ended: the pipeline, the cull mode, the winding, the fill mode, the depth clip mode, the bias, the
+    // viewport, the scissor, the stencil reference and the blend color; then the draw, with no table, since the pipeline
+    // uses no reserved buffer.
     list.draw(3);
     const core::RecordCounts& counts4 = countsOf(list);
-    CHECK(counts4.nativeRecordCalls - before == openCalls(list) + 10 + 1);
+    CHECK(counts4.nativeRecordCalls - before == openCalls(list) + 1 + 10 + 1);
     CHECK(counts4.encodersOpened == 2);
     const metal4::RenderHeld& replayed = drawOf(list).held;
     CHECK(replayed.pipeline == held.pipeline);
@@ -429,8 +441,10 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
     const Pipeline biased = vertexPipeline(device, library, RasterState{ .depthBias = true });
     const Pipeline plain = vertexPipeline(device, library);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
+    const Texture next = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
     uint64_t before = callsOf(list);
@@ -460,7 +474,9 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
     CHECK(held.bias == metal4::DepthBias{ 1.0f, 2.0f, 3.0f });
     list.endRenderPass();
     // The values live for one pass: the next starts at zero, which a fresh encoder holds, so its depthBias pipeline sets none.
-    list.beginRenderPass(passOf(colors));
+    test::moveNewTexture(list, next, Layout::ColorAttachment);
+    const std::array nextColors{ ColorAttachment{ .texture = next, .load = LoadOp::Clear } };
+    list.beginRenderPass(passOf(nextColors));
     list.setPipeline(biased);
     list.setViewport(kViewport);
     list.setScissor(kScissor);
@@ -472,6 +488,7 @@ TEST_CASE("a pipeline without depthBias applies zero bias and the next depthBias
     CHECK(drawOf(list).bias == metal4::DepthBias{});
     list.endRenderPass();
     finish(device, list);
+    device.destroy(next);
     destroyDevice(device);
 }
 
@@ -485,6 +502,7 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
     // The later pipeline takes the earlier one's place, so the prefix holds the pipeline, then the bias.
@@ -499,7 +517,7 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
     CHECK(held.bias == metal4::DepthBias{ 1.0f, 2.0f, 3.0f });
     // After a split, the pipeline bound before it is the one setDepthBias needs, so the bias comes before the pipeline in
     // the prefix. The pipeline replayed after it applies the bias it saw: here the plain pipeline's zero.
-    metal4::splitPass(CommandListImpl::of(list));
+    test::splitPassOrdered(list);
     list.setDepthBias(4.0f, 5.0f, 6.0f);
     list.setPipeline(plain);
     using Kind = metal4::PrefixKind;
@@ -509,7 +527,7 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
     CHECK(held.bias == metal4::DepthBias{});
     CHECK(drawOf(list).bias == metal4::DepthBias{ 4.0f, 5.0f, 6.0f });
     // Splitting again, with the plain pipeline held: the bias entry replayed after a depthBias pipeline applies its values.
-    metal4::splitPass(CommandListImpl::of(list));
+    test::splitPassOrdered(list);
     list.setPipeline(second);
     list.setDepthBias(7.0f, 8.0f, 9.0f);
     list.setPipeline(first);
@@ -550,6 +568,8 @@ TEST_CASE("a stencil-only pipeline with no fragment entry sets the winding and a
     CHECK_FALSE(stateOf(list, depth)->setsWinding);
     const Texture stencilTarget = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil);
     const Texture depthTarget = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil);
+    test::moveNewTexture(list, stencilTarget, Layout::DepthStencilWrite);
+    test::moveNewTexture(list, depthTarget, Layout::DepthStencilWrite);
     list.beginRenderPass(passOf({}, DepthAttachment{ .texture = stencilTarget, .load = LoadOp::Clear, .stencilLoad = LoadOp::Clear }));
     list.setPipeline(stencil);
     list.setViewport(kViewport);
@@ -728,6 +748,7 @@ TEST_CASE("setRoot writes nothing until a draw or a dispatch reads the root, and
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const Addr first = uploadRoot(list);
     const Addr second = uploadRoot(list);
     const Addr third = uploadRoot(list);
@@ -767,6 +788,7 @@ TEST_CASE("setRoot writes nothing until a draw or a dispatch reads the root, and
     // The encoder draws nothing, so it binds no table and writes no root, and stays open.
     list.endRenderPass();
     CHECK(drawOf(list).tableRoot == gpuAddressOf(first));
+    test::transition(list, target, Layout::ColorAttachment, Layout::ColorAttachment);
     list.beginRenderPass(passOf(colors));
     list.setPipeline(graphics);
     list.setViewport(kViewport);
@@ -891,7 +913,7 @@ TEST_CASE("direct draws read drawId 0 from the device's zero record, which a lis
 {
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Pipeline mesh = readingMeshPipeline(device);
-    const Texture target = makeTexture(device, Format::RGBA8Unorm);
+    const std::array targets{ makeTexture(device, Format::RGBA8Unorm), makeTexture(device, Format::RGBA8Unorm) };
     const MTL::Buffer* zero = DeviceImpl::of(device).zeroRecord;
     REQUIRE(zero != nullptr);
     REQUIRE(zero->length() >= 4);
@@ -902,13 +924,14 @@ TEST_CASE("direct draws read drawId 0 from the device's zero record, which a lis
     CHECK(bytes[2] == std::byte{ 0 });
     CHECK(bytes[3] == std::byte{ 0 });
     device.beginFrame();
-    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     for (int recording = 0; recording < 2; ++recording)
     {
         CAPTURE(recording);
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
         CHECK(drawOf(list).zeroRecord == zero->gpuAddress());
         CHECK(drawOf(list).tableDrawRecord == zero->gpuAddress());
+        test::moveNewTexture(list, targets[recording], Layout::ColorAttachment);
+        const std::array colors{ ColorAttachment{ .texture = targets[recording], .load = LoadOp::Clear } };
         list.beginRenderPass(passOf(colors));
         list.setPipeline(mesh);
         list.setViewport(kViewport);
@@ -930,6 +953,7 @@ TEST_CASE("direct draws read drawId 0 from the device's zero record, which a lis
         device.queue(QueueType::Graphics).submit(std::array{ list });
     }
     device.endFrame();
+    device.destroy(targets[1]);
     destroyDevice(device);
 }
 
@@ -949,10 +973,15 @@ TEST_CASE("a render encoder binds the list's table to the object and mesh stages
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     for (int pass = 0; pass < 2; ++pass)
     {
         CAPTURE(pass);
+        if (pass > 0)
+        {
+            test::transition(list, target, Layout::ColorAttachment, Layout::ColorAttachment);
+        }
         list.beginRenderPass(passOf(colors));
         list.setViewport(kViewport);
         list.setScissor(kScissor);
@@ -1003,6 +1032,7 @@ TEST_CASE("a zero-count draw opens no encoder", "[metal4]")
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
     list.setPipeline(pipeline);
@@ -1033,6 +1063,7 @@ TEST_CASE("C8's sequence makes the calls the overhead note registers", "[metal4]
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     const std::array between{ TextureBarrier{ .texture = target,
                                               .srcStage = Stage::ColorAttachment,

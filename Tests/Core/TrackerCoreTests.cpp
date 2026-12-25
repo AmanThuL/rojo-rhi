@@ -47,6 +47,7 @@ TEST_CASE("a device without validation logs no tracker event", "[core]")
     const Buffer source = kit.buffer(BufferUsage::None);
     const Buffer destination = kit.buffer(BufferUsage::None);
     move(kit.list, texture, Layout::Undefined, Layout::CopySrc);
+    move(kit.list, target, Layout::Undefined, Layout::CopyDst);
     kit.list.copyBuffer(source, 0, destination, 0, 256);
     kit.list.copyTexture(texture, TextureRegion{ .extent = { 4, 4, 1 } }, target, TextureRegion{ .extent = { 4, 4, 1 } });
     kit.beginSimplePass();
@@ -58,7 +59,9 @@ TEST_CASE("a device without validation logs no tracker event", "[core]")
 
 TEST_CASE("a copy on a validating device logs each endpoint with its stage, access, layouts and rule", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture source = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 1, 2);
     const Texture destination = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 1, 2);
@@ -89,7 +92,9 @@ TEST_CASE("a copy on a validating device logs each endpoint with its stage, acce
 
 TEST_CASE("a clear on a validating device logs its range in CopyDst alone under its rule", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture target = kit.target();
     move(kit.list, target, Layout::Undefined, Layout::CopyDst);
@@ -108,7 +113,9 @@ TEST_CASE("a clear on a validating device logs its range in CopyDst alone under 
 
 TEST_CASE("a buffer copy on a Copy list logs byte ranges", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Copy, true);
     const Buffer source = kit.buffer(BufferUsage::None);
     const Buffer destination = kit.buffer(BufferUsage::None);
@@ -131,7 +138,9 @@ TEST_CASE("a buffer copy on a Copy list logs byte ranges", "[core]")
 
 TEST_CASE("a loaded color attachment reads, and a cleared one does not unless a draw blends", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture loaded = kit.target();
     const Texture cleared = kit.target();
@@ -152,7 +161,9 @@ TEST_CASE("a loaded color attachment reads, and a cleared one does not unless a 
 
 TEST_CASE("a draw whose pipeline blends a color target adds the read to that attachment only", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture plain = kit.target();
     const Texture blended = kit.target();
@@ -179,7 +190,9 @@ TEST_CASE("a draw whose pipeline blends a color target adds the read to that att
 
 TEST_CASE("a depth test pass writes depth only when a draw's pipeline writes depth or a stencil operation", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     const auto record = [](const DepthStencilState& state, Format format) {
         PassKit kit(QueueType::Graphics, true);
         const Texture color = kit.target();
@@ -217,7 +230,9 @@ TEST_CASE("a depth test pass writes depth only when a draw's pipeline writes dep
 
 TEST_CASE("the load and store operations of a depth attachment decide whether the pass writes it", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     const auto access = [](const DepthAttachment& depth) {
         PassKit kit(QueueType::Graphics, true);
         const Texture color = kit.target();
@@ -270,7 +285,9 @@ TEST_CASE("the load and store operations of a depth attachment decide whether th
 
 TEST_CASE("a stencil operation with the stencil test off adds no write", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture color = kit.target();
     const Texture depth = kit.depthTarget(Format::D32FloatS8);
@@ -296,7 +313,9 @@ TEST_CASE("a stencil operation with the stencil test off adds no write", "[core]
 
 TEST_CASE("a resolve target between two blended color attachments does not shift the color index", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture first = kit.target(Format::RGBA8Unorm, 4);
     const Texture resolve = kit.target();
@@ -335,7 +354,9 @@ TEST_CASE("a resolve target between two blended color attachments does not shift
 
 TEST_CASE("a render pass logs one use per attachment, which the draws of the pass may complete", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture color = kit.target();
     const Texture depth = kit.depthTarget();
@@ -370,7 +391,9 @@ TEST_CASE("a render pass logs one use per attachment, which the draws of the pas
 
 TEST_CASE("a barrier batch logs each of its records", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
@@ -394,7 +417,9 @@ TEST_CASE("a barrier batch logs each of its records", "[core]")
 
 TEST_CASE("the tracker follows a texture from creation through submission to destruction", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 2, 1);
@@ -420,7 +445,9 @@ TEST_CASE("the tracker follows a texture from creation through submission to des
 
 TEST_CASE("the tracker follows a swapchain image from acquire to present", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
     Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = &g_surface, .label = "core.swapchain" }), "swapchain");
     device.beginFrame();
@@ -442,7 +469,9 @@ TEST_CASE("the tracker follows a swapchain image from acquire to present", "[cor
 
 TEST_CASE("indexed draws log their index reads", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer indices = kit.buffer(BufferUsage::Index, 256);
     kit.readyToDraw();
@@ -468,7 +497,9 @@ TEST_CASE("indexed draws log their index reads", "[core]")
 
 TEST_CASE("indirect commands log their arguments and count", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer args = kit.buffer(BufferUsage::IndirectArgs, 1024);
     const Addr records = kit.device.address(args, 16);
@@ -499,7 +530,9 @@ TEST_CASE("indirect commands log their arguments and count", "[core]")
 
 TEST_CASE("a declared access becomes a use at the draw or dispatch that consumes it", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture written = kit.texture(Format::RGBA8Unorm, TextureUsage::Storage, 2, 2);
     const Texture read = kit.texture();
@@ -544,7 +577,9 @@ TEST_CASE("a declared access becomes a use at the draw or dispatch that consumes
 
 TEST_CASE("an upscale logs mip 0 of layer 0 of each texture it reads and writes", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), true);
     for (const Texture input : { kit.params.color, kit.params.depth, kit.params.motion })
     {
@@ -582,7 +617,9 @@ TEST_CASE("an upscale logs mip 0 of layer 0 of each texture it reads and writes"
 
 TEST_CASE("every logging entry gives its events one command ordinal, distinct from the command before", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const core::TrackerLog& log = core::coreOf(kit.list).trackerLog;
     std::optional<uint64_t> previous;
@@ -659,7 +696,9 @@ TEST_CASE("every logging entry gives its events one command ordinal, distinct fr
 
 TEST_CASE("the tracker numbers commands whatever the backend counts as native calls", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer source = kit.buffer(BufferUsage::None);
     const Buffer destination = kit.buffer(BufferUsage::ShaderWrite);

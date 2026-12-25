@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -115,11 +115,11 @@ A bit set of pipeline stages, modelled on D3D12 enhanced barriers and Vulkan syn
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | `None` | no stage: an execution-only barrier is dropped | `D3D12_BARRIER_SYNC_NONE`; as the source of a buffer barrier or of a texture barrier from `Undefined`, the destination's sync narrowed to the source's access, or `SYNC_ALL` when the destination names no stage either, and as the source of a texture barrier out of another layout, that layout's own scope, because GPU-based validation rejects `SYNC_NONE` before a resource an earlier command of the same `ExecuteCommandLists` call touched, though it accepts `SyncBefore` `SYNC_NONE` with `AccessBefore` `NO_ACCESS` when the resource's last touch was in a separate `ExecuteCommandLists` call | `VK_PIPELINE_STAGE_2_NONE` |
-| `IndirectArgs` | `MTL::StageDispatch`, `MTL::StageVertex`, `MTL::StageObject` and `MTL::StageMesh`: the stages that consume arguments, since Metal has no argument stage | `SYNC_EXECUTE_INDIRECT` | `DRAW_INDIRECT \| VERTEX_SHADER \| TASK_SHADER_EXT \| MESH_SHADER_EXT`: the vertex, task and mesh stages load `drawId` from the record ([GPU-driven](08-gpu-driven.md)) |
+| `IndirectArgs` | `MTL::StageDispatch`, `MTL::StageVertex`, `MTL::StageObject` and `MTL::StageMesh`: the stages that consume arguments, since Metal has no argument stage | `SYNC_EXECUTE_INDIRECT` | `DRAW_INDIRECT \| VERTEX_SHADER \| TASK_SHADER_EXT \| MESH_SHADER_EXT`: the vertex, task and mesh stages load `drawId` from the record ([GPU-driven](08-gpu-driven.md)); without the task and mesh stages on the Android floor |
 | `IndexInput` | `MTL::StageVertex` | `SYNC_INDEX_INPUT` | `INDEX_INPUT` |
 | `VertexShader` | `MTL::StageVertex` | `SYNC_VERTEX_SHADING` | `VERTEX_SHADER` |
-| `TaskShader` | `MTL::StageObject` | `SYNC_VERTEX_SHADING` | `TASK_SHADER_EXT` |
-| `MeshShader` | `MTL::StageMesh` | `SYNC_VERTEX_SHADING` | `MESH_SHADER_EXT` |
+| `TaskShader` | `MTL::StageObject` | `SYNC_VERTEX_SHADING` | `TASK_SHADER_EXT`; `VERTEX_SHADER` on the Android floor |
+| `MeshShader` | `MTL::StageMesh` | `SYNC_VERTEX_SHADING` | `MESH_SHADER_EXT`; `VERTEX_SHADER` on the Android floor |
 | `FragmentShader` | `MTL::StageFragment` | `SYNC_PIXEL_SHADING` | `FRAGMENT_SHADER` |
 | `ComputeShader` | `MTL::StageDispatch` | `SYNC_COMPUTE_SHADING` | `COMPUTE_SHADER` |
 | `ColorAttachment` | `MTL::StageFragment` | `SYNC_RENDER_TARGET` | `COLOR_ATTACHMENT_OUTPUT` |
@@ -158,8 +158,8 @@ A bit set of memory accesses. Each bit is performed at the stages named after it
 - `IndirectArgs`: reads of argument records and counts, at `IndirectArgs`.
 - `IndexRead`: index fetch, at `IndexInput`.
 - `ShaderRead`: shader reads through an `Addr`, a view or a root block, at any shader stage.
-- `ShaderWrite`: shader writes and atomics through an `Addr` or a `Storage` view, at any shader
-  stage.
+- `ShaderWrite`: shader writes through an `Addr` or a `Storage` view, and atomics through an `Addr`,
+  at any shader stage.
 - `ColorAttachmentRead`, `ColorAttachmentWrite`: attachment loads and blending, and stores and
   clears, at `ColorAttachment`.
 - `DepthStencilRead`, `DepthStencilWrite`: tests, and writes and clears, at `DepthStencil`.

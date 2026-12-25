@@ -59,10 +59,15 @@
     X(vkGetPhysicalDeviceSurfaceFormatsKHR)                                                                                                                    \
     X(vkGetPhysicalDeviceSurfacePresentModesKHR)
 
+// The window system's surface extension and the function it adds.
 #if defined(_WIN32)
-#define ROJORHI_VULKAN_WIN32_SURFACE_FUNCTIONS(X) X(vkCreateWin32SurfaceKHR)
+#define ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION VK_KHR_WIN32_SURFACE_EXTENSION_NAME
+#define ROJORHI_VULKAN_PLATFORM_SURFACE_FUNCTIONS(X) X(vkCreateWin32SurfaceKHR)
+#elif defined(__ANDROID__)
+#define ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION VK_KHR_ANDROID_SURFACE_EXTENSION_NAME
+#define ROJORHI_VULKAN_PLATFORM_SURFACE_FUNCTIONS(X) X(vkCreateAndroidSurfaceKHR)
 #else
-#define ROJORHI_VULKAN_WIN32_SURFACE_FUNCTIONS(X)
+#define ROJORHI_VULKAN_PLATFORM_SURFACE_FUNCTIONS(X)
 #endif
 
 #define ROJORHI_VULKAN_SURFACE_CAPABILITIES2_FUNCTIONS(X) X(vkGetPhysicalDeviceSurfaceCapabilities2KHR)
@@ -84,6 +89,71 @@
     X(vkResetFences)                                                                                                                                           \
     X(vkWaitForFences)
 
+// The buffer-plus-offset commands a `sets` build records in place of the address commands; empty otherwise.
+#if defined(ROJORHI_VULKAN_SETS)
+#define ROJORHI_VULKAN_BLOCK_FUNCTIONS(X)                                                                                                                      \
+    X(vkCmdBindIndexBuffer)                                                                                                                                    \
+    X(vkCmdCopyBuffer2)                                                                                                                                        \
+    X(vkCmdFillBuffer)                                                                                                                                         \
+    X(vkCmdDrawIndirect)                                                                                                                                       \
+    X(vkCmdDrawIndirectCount)                                                                                                                                  \
+    X(vkCmdDrawIndexedIndirect)                                                                                                                                \
+    X(vkCmdDrawIndexedIndirectCount)                                                                                                                           \
+    X(vkCmdDispatchIndirect)
+#else
+#define ROJORHI_VULKAN_BLOCK_FUNCTIONS(X)
+#endif
+
+// The entries each form of the backend has alone: the descriptor heaps', address commands' and mesh shading's in a
+// `heap` build, the descriptor set's in a `sets` build.
+#if defined(ROJORHI_VULKAN_SETS)
+#define ROJORHI_VULKAN_ADDRESS_COPY_FUNCTIONS(X)
+#define ROJORHI_VULKAN_ADDRESS_FILL_FUNCTIONS(X)
+#define ROJORHI_VULKAN_ADDRESS_INDEX_FUNCTIONS(X)
+#define ROJORHI_VULKAN_MESH_FUNCTIONS(X)
+#define ROJORHI_VULKAN_ADDRESS_DRAW_FUNCTIONS(X)
+#define ROJORHI_VULKAN_HEAP_FUNCTIONS(X)
+#define ROJORHI_VULKAN_SET_TEARDOWN_FUNCTIONS(X)                                                                                                               \
+    X(vkDestroySampler)                                                                                                                                        \
+    X(vkDestroyDescriptorPool)                                                                                                                                 \
+    X(vkDestroyDescriptorSetLayout)                                                                                                                            \
+    X(vkDestroyPipelineLayout)
+#define ROJORHI_VULKAN_SET_FUNCTIONS(X)                                                                                                                        \
+    X(vkCreateSampler)                                                                                                                                         \
+    X(vkCreateDescriptorSetLayout)                                                                                                                             \
+    X(vkGetDescriptorSetLayoutSupport)                                                                                                                         \
+    X(vkCreateDescriptorPool)                                                                                                                                  \
+    X(vkAllocateDescriptorSets)                                                                                                                                \
+    X(vkUpdateDescriptorSets)                                                                                                                                  \
+    X(vkCreatePipelineLayout)                                                                                                                                  \
+    X(vkCmdBindDescriptorSets)                                                                                                                                 \
+    X(vkCmdPushConstants)
+#else
+#define ROJORHI_VULKAN_ADDRESS_COPY_FUNCTIONS(X)                                                                                                               \
+    X(vkCmdCopyMemoryKHR)                                                                                                                                      \
+    X(vkCmdCopyMemoryToImageKHR)                                                                                                                               \
+    X(vkCmdCopyImageToMemoryKHR)
+#define ROJORHI_VULKAN_ADDRESS_FILL_FUNCTIONS(X) X(vkCmdFillMemoryKHR)
+#define ROJORHI_VULKAN_ADDRESS_INDEX_FUNCTIONS(X) X(vkCmdBindIndexBuffer3KHR)
+#define ROJORHI_VULKAN_MESH_FUNCTIONS(X) X(vkCmdDrawMeshTasksEXT)
+#define ROJORHI_VULKAN_ADDRESS_DRAW_FUNCTIONS(X)                                                                                                               \
+    X(vkCmdDrawIndirect2KHR)                                                                                                                                   \
+    X(vkCmdDrawIndirectCount2KHR)                                                                                                                              \
+    X(vkCmdDrawIndexedIndirect2KHR)                                                                                                                            \
+    X(vkCmdDrawIndexedIndirectCount2KHR)                                                                                                                       \
+    X(vkCmdDrawMeshTasksIndirect2EXT)                                                                                                                          \
+    X(vkCmdDrawMeshTasksIndirectCount2EXT)
+#define ROJORHI_VULKAN_HEAP_FUNCTIONS(X)                                                                                                                       \
+    X(vkCmdDispatchIndirect2KHR)                                                                                                                               \
+    X(vkCmdPushDataEXT)                                                                                                                                        \
+    X(vkCmdBindResourceHeapEXT)                                                                                                                                \
+    X(vkCmdBindSamplerHeapEXT)                                                                                                                                 \
+    X(vkWriteSamplerDescriptorsEXT)                                                                                                                            \
+    X(vkWriteResourceDescriptorsEXT)
+#define ROJORHI_VULKAN_SET_TEARDOWN_FUNCTIONS(X)
+#define ROJORHI_VULKAN_SET_FUNCTIONS(X)
+#endif
+
 #define ROJORHI_VULKAN_DEVICE_FUNCTIONS(X)                                                                                                                     \
     X(vkDestroyDevice)                                                                                                                                         \
     X(vkDeviceWaitIdle)                                                                                                                                        \
@@ -92,6 +162,7 @@
     X(vkDestroyBuffer)                                                                                                                                         \
     X(vkDestroyImage)                                                                                                                                          \
     X(vkDestroyImageView)                                                                                                                                      \
+    ROJORHI_VULKAN_SET_TEARDOWN_FUNCTIONS(X)                                                                                                                   \
     X(vkFreeMemory)                                                                                                                                            \
     X(vkDestroyCommandPool)                                                                                                                                    \
     X(vkGetDeviceQueue)                                                                                                                                        \
@@ -116,16 +187,14 @@
     X(vkResetCommandPool)                                                                                                                                      \
     X(vkBeginCommandBuffer)                                                                                                                                    \
     X(vkEndCommandBuffer)                                                                                                                                      \
-    X(vkCmdCopyMemoryKHR)                                                                                                                                      \
-    X(vkCmdCopyMemoryToImageKHR)                                                                                                                               \
-    X(vkCmdCopyImageToMemoryKHR)                                                                                                                               \
+    ROJORHI_VULKAN_ADDRESS_COPY_FUNCTIONS(X)                                                                                                                   \
     X(vkCmdCopyImageToBuffer2)                                                                                                                                 \
     X(vkCmdCopyBufferToImage2)                                                                                                                                 \
     X(vkCmdCopyImage2)                                                                                                                                         \
     X(vkCmdClearColorImage)                                                                                                                                    \
     X(vkCmdClearDepthStencilImage)                                                                                                                             \
     X(vkCmdPipelineBarrier2)                                                                                                                                   \
-    X(vkCmdFillMemoryKHR)                                                                                                                                      \
+    ROJORHI_VULKAN_ADDRESS_FILL_FUNCTIONS(X)                                                                                                                   \
     X(vkCreateQueryPool)                                                                                                                                       \
     X(vkDestroyQueryPool)                                                                                                                                      \
     X(vkResetQueryPool)                                                                                                                                        \
@@ -145,23 +214,14 @@
     X(vkCmdSetBlendConstants)                                                                                                                                  \
     X(vkCmdSetDepthBias)                                                                                                                                       \
     X(vkCmdSetPrimitiveTopology)                                                                                                                               \
-    X(vkCmdBindIndexBuffer3KHR)                                                                                                                                \
+    ROJORHI_VULKAN_ADDRESS_INDEX_FUNCTIONS(X)                                                                                                                  \
     X(vkCmdDraw)                                                                                                                                               \
     X(vkCmdDrawIndexed)                                                                                                                                        \
-    X(vkCmdDrawMeshTasksEXT)                                                                                                                                   \
-    X(vkCmdDrawIndirect2KHR)                                                                                                                                   \
-    X(vkCmdDrawIndirectCount2KHR)                                                                                                                              \
-    X(vkCmdDrawIndexedIndirect2KHR)                                                                                                                            \
-    X(vkCmdDrawIndexedIndirectCount2KHR)                                                                                                                       \
-    X(vkCmdDrawMeshTasksIndirect2EXT)                                                                                                                          \
-    X(vkCmdDrawMeshTasksIndirectCount2EXT)                                                                                                                     \
+    ROJORHI_VULKAN_MESH_FUNCTIONS(X)                                                                                                                           \
+    ROJORHI_VULKAN_ADDRESS_DRAW_FUNCTIONS(X)                                                                                                                   \
     X(vkCmdDispatch)                                                                                                                                           \
-    X(vkCmdDispatchIndirect2KHR)                                                                                                                               \
-    X(vkCmdPushDataEXT)                                                                                                                                        \
-    X(vkCmdBindResourceHeapEXT)                                                                                                                                \
-    X(vkCmdBindSamplerHeapEXT)                                                                                                                                 \
-    X(vkWriteSamplerDescriptorsEXT)                                                                                                                            \
-    X(vkWriteResourceDescriptorsEXT)                                                                                                                           \
+    ROJORHI_VULKAN_HEAP_FUNCTIONS(X)                                                                                                                           \
+    ROJORHI_VULKAN_SET_FUNCTIONS(X)                                                                                                                            \
     X(vkCreatePipelineCache)                                                                                                                                   \
     X(vkDestroyPipelineCache)                                                                                                                                  \
     X(vkGetPipelineCacheData)
@@ -172,7 +232,7 @@ namespace rojoRHI::vulkan {
     struct SurfaceExtensions
     {
         bool surface = false;
-        bool win32Surface = false;
+        bool platformSurface = false;
         bool surfaceCapabilities2 = false;
         bool surfaceMaintenance1 = false;
         bool swapchainColorspace = false;
@@ -186,8 +246,9 @@ namespace rojoRHI::vulkan {
         bool swapchainMaintenance1 = false;
     };
 
-    // Windows loads `vulkan-1.dll` from the system directory alone. Linux loads `libvulkan.so.1` through the dynamic
-    // linker's search path. Each successful open owns a module reference for the device's lifetime.
+    // Windows loads `vulkan-1.dll` from the system directory alone. Linux loads `libvulkan.so.1` and Android
+    // `libvulkan.so` through the dynamic linker's search path. Each successful open owns a module reference for the
+    // device's lifetime.
     class Loader
     {
       public:
@@ -212,13 +273,14 @@ namespace rojoRHI::vulkan {
         ROJORHI_VULKAN_INSTANCE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_DEBUG_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_SURFACE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
-        ROJORHI_VULKAN_WIN32_SURFACE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
+        ROJORHI_VULKAN_PLATFORM_SURFACE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_SURFACE_CAPABILITIES2_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
     };
 
     struct DeviceTable
     {
         ROJORHI_VULKAN_DEVICE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
+        ROJORHI_VULKAN_BLOCK_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_SWAPCHAIN_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_PRESENT_WAIT2_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
         ROJORHI_VULKAN_PRESENT_FENCE_FUNCTIONS(ROJORHI_VULKAN_DECLARE_FUNCTION)
@@ -480,7 +542,7 @@ namespace rojoRHI::vulkan {
     // The view and sampler slots of the two heaps: the most slots of its descriptor's size, rounded up to the
     // descriptor's alignment, that leave room in the heap's largest size for the reserved range after them, at an
     // offset rounded up to the descriptor alignment (for the view heap, the larger of the image and buffer
-    // alignments), clamped to `uint32_t`. A view slot holds an image descriptor.
+    // alignments), and at most 1,048,576 views and 4,096 samplers. A view slot holds an image descriptor.
     struct HeapSlots
     {
         uint32_t views = 0;
@@ -488,6 +550,12 @@ namespace rojoRHI::vulkan {
     };
 
     HeapSlots heapSlots(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
+
+#if defined(ROJORHI_VULKAN_SETS)
+    // The view and sampler slots of the global set, within the update-after-bind limits of a stage, a set and a pool: 4,096
+    // samplers at most, also 16 within `maxSamplerAllocationCount`, then 2^20 views at most of what a pool's total leaves.
+    HeapSlots setSlots(const PropertyChain& properties);
+#endif
 
     // One floor or ceiling behind a `Limits` field, read from what a device reports. A floor test uses `set` to move
     // this row past its bound so `checkFloor` can name it.
@@ -503,9 +571,16 @@ namespace rojoRHI::vulkan {
     // Every limit `checkFloor` checks, in the order it reports them.
     std::span<const FloorLimit> floorLimits();
 
-    // `Unsupported` naming the device and the first item it lacks, in this order: Vulkan 1.4, the floor's extensions,
+    // `Unsupported` naming the device and the first item it lacks, in this order: the Vulkan version, the floor's extensions,
     // its features, the limits behind every `Limits` floor and the guaranteed format cells.
     Result<void> checkFloor(std::string_view deviceName, const FloorQuery& query);
+
+#if defined(ROJORHI_VULKAN_SETS)
+    // Clears from `query` what a device at the Android floor may lack: each `Optional` feature, the extensions
+    // but presentation's and the BC formats, and lowers each limit of `floorLimits` to the floor's bound. A build with
+    // `rojorhi_vulkan_features=floor` calls it on every device query.
+    void maskToAndroidFloor(FloorQuery& query);
+#endif
 
     struct DeviceCandidate
     {

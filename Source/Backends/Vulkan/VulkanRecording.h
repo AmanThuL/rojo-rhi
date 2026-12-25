@@ -10,6 +10,9 @@
 #include "Core/Records.h"
 #include "Core/ScopeLog.h"
 #include "VulkanApi.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanBlocks.h"
+#endif
 
 #include <array>
 #include <cstddef>
@@ -251,6 +254,9 @@ namespace rojoRHI {
             Buffer indexBuffer;
             IndexType indexType = IndexType::UInt16;
             bool pushed = false;
+#if defined(ROJORHI_VULKAN_SETS)
+            BlockHit lastBlock; // Where the last indirect argument or count lay; every lookup re-reads the table.
+#endif
         };
     } // namespace vulkan
 

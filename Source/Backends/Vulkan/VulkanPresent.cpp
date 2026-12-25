@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanPresent.cpp
-/// @brief Implements Vulkan presentation and acquired-image handoff submissions on Win32; `VulkanPresentation.h` declares them.
+/// @brief Implements Vulkan presentation and acquired-image handoff submissions; `VulkanPresentation.h` declares them.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "VulkanPresentation.h"
@@ -17,7 +17,7 @@
 #include <vector>
 
 namespace rojoRHI {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     namespace {
         using namespace vulkan;
         constexpr VkPipelineStageFlags2 kAcquireStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -322,7 +322,7 @@ namespace rojoRHI {
 
     void Queue::present([[maybe_unused]] Swapchain handle) noexcept
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         QueueImpl& queue = QueueImpl::of(*this);
         DeviceImpl& device = *queue.device;
         core::presentImage(device.core, queue.type, core::coreOf(handle));

@@ -83,6 +83,19 @@ namespace rojoRHI::vulkan {
         Loader loader;
         loader.m_module.reset(module);
         loader.vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(module, "vkGetInstanceProcAddr")));
+#elif defined(__ANDROID__)
+        void* module = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+        if (module == nullptr)
+        {
+            const char* reason = dlerror();
+            return std::unexpected(
+                Error{ ErrorCategory::Unsupported,
+                       std::format("no Vulkan loader: libvulkan.so could not be loaded ({})", reason != nullptr ? reason : "unknown error") }
+            );
+        }
+        Loader loader;
+        loader.m_module.reset(module);
+        loader.vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(module, "vkGetInstanceProcAddr"));
 #elif defined(__linux__)
         void* module = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
         if (module == nullptr)
@@ -111,6 +124,14 @@ namespace rojoRHI::vulkan {
 #undef ROJORHI_VULKAN_LOAD_GLOBAL
 #if defined(_WIN32)
         return loader;
+#elif defined(__ANDROID__) && defined(ROJORHI_VULKAN_SETS)
+        return loader;
+#elif defined(__ANDROID__)
+        return std::unexpected(
+            Error{ ErrorCategory::Unsupported,
+                   "the Vulkan floor's platform on Android takes the sets binding (xmake --rojorhi_vulkan_binding=sets, CMake -DROJORHI_VULKAN_BINDING=sets), "
+                   "and this is a heap build" }
+        );
 #elif defined(__linux__)
         return std::unexpected(Error{ ErrorCategory::Unsupported, "the Vulkan floor's platform is Windows 11 x64, and this is Linux" });
 #endif
@@ -142,6 +163,7 @@ namespace rojoRHI::vulkan {
         return missing(#name);                                                                                                                                 \
     }
         ROJORHI_VULKAN_DEVICE_FUNCTIONS(ROJORHI_VULKAN_LOAD_DEVICE)
+        ROJORHI_VULKAN_BLOCK_FUNCTIONS(ROJORHI_VULKAN_LOAD_DEVICE)
 #undef ROJORHI_VULKAN_LOAD_DEVICE
         return {};
     }
@@ -157,15 +179,15 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_SURFACE_FUNCTIONS(ROJORHI_VULKAN_LOAD_OPTIONAL)
             extensions.surface = complete;
         }
-        extensions.win32Surface &= extensions.surface;
+        extensions.platformSurface &= extensions.surface;
         extensions.surfaceCapabilities2 &= extensions.surface;
         extensions.swapchainColorspace &= extensions.surface;
-#if defined(_WIN32)
-        if (extensions.win32Surface)
+#if defined(ROJORHI_VULKAN_PRESENTS)
+        if (extensions.platformSurface)
         {
             bool complete = true;
-            ROJORHI_VULKAN_WIN32_SURFACE_FUNCTIONS(ROJORHI_VULKAN_LOAD_OPTIONAL)
-            extensions.win32Surface = complete;
+            ROJORHI_VULKAN_PLATFORM_SURFACE_FUNCTIONS(ROJORHI_VULKAN_LOAD_OPTIONAL)
+            extensions.platformSurface = complete;
         }
 #endif
         if (extensions.surfaceCapabilities2)

@@ -152,13 +152,14 @@ namespace {
     };
 
     // The use a barrier into `layout` names as its destination and one out of it as its source: `ColorAttachment` names
-    // the color-attachment and resolve stages with color-attachment writes, `DepthStencilWrite` depth-stencil reads and
-    // writes, and `CopySrc` copy reads.
+    // the color-attachment and resolve stages with color-attachment reads and writes and resolve writes,
+    // `DepthStencilWrite` depth-stencil reads and writes, and `CopySrc` copy reads.
     Use useOf(Layout layout)
     {
         switch (layout)
         {
-        case Layout::ColorAttachment: return { Stage::ColorAttachment | Stage::Resolve, Access::ColorAttachmentWrite };
+        case Layout::ColorAttachment:
+            return { Stage::ColorAttachment | Stage::Resolve, Access::ColorAttachmentRead | Access::ColorAttachmentWrite | Access::Resolve };
         case Layout::DepthStencilWrite: return { Stage::DepthStencil, Access::DepthStencilRead | Access::DepthStencilWrite };
         case Layout::CopySrc: return { Stage::Copy, Access::CopyRead };
         default: return {};
@@ -256,6 +257,8 @@ TEST_CASE("a pass without a resolve costs BeginRenderPass, EndRenderPass and the
     list.endRenderPass();
     CHECK(recordCalls(list) - before == 3u);
     CHECK(state.timestamps.open.empty());
+    // Orders the second pass's load after the first pass's store. It lowers to nothing on D3D12.
+    transitionAll(list, std::array{ color }, Layout::ColorAttachment, Layout::ColorAttachment);
     // The second pass owes the starting values again; its recorded depth bias returns to zero without a native call.
     state.dynamic.depthBias = { 1.0f, 2.0f, 3.0f };
     const std::array again{ ColorAttachment{ .texture = color, .load = LoadOp::Load, .store = StoreOp::DontCare } };
@@ -360,9 +363,9 @@ TEST_CASE("a pass whose resolve store is DontCare resolves without preserving th
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.resolve");
     const d3d12::ListState& state = stateOf(list);
     transitionAll(list, std::array{ multisample, resolve }, Layout::Undefined, Layout::ColorAttachment);
-    const std::array colors{ ColorAttachment{ .texture = multisample, .load = LoadOp::DontCare, .store = StoreOp::DontCare, .resolve = resolve } };
+    const std::array colors{ ColorAttachment{ .texture = multisample, .load = LoadOp::Clear, .store = StoreOp::DontCare, .resolve = resolve } };
     list.beginRenderPass(passOf(colors));
-    CHECK(state.pass.targets[0].BeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_DISCARD);
+    CHECK(state.pass.targets[0].BeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR);
     const D3D12_RENDER_PASS_ENDING_ACCESS& ending = state.pass.targets[0].EndingAccess;
     CHECK(ending.Type == D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_RESOLVE);
     CHECK(ending.Resolve.PreserveResolveSource == FALSE);
@@ -423,6 +426,7 @@ TEST_CASE("a D32Float attachment uses NO_ACCESS for stencil; a D32FloatS8 attach
     CHECK(combined.StencilBeginningAccess.Clear.ClearValue.DepthStencil.Stencil == uint8_t{ 7 });
     CHECK(combined.StencilEndingAccess.Type == D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_PRESERVE);
     list.endRenderPass();
+    transitionAll(list, std::array{ stencil }, Layout::DepthStencilWrite, Layout::DepthStencilWrite);
     // Stencil loaded and depth not cleared: preserve both.
     list.beginRenderPass(passOf({}, DepthAttachment{ .texture = stencil, .stencilLoad = LoadOp::Load, .stencilStore = StoreOp::Store }));
     CHECK(state.pass.depth.DepthBeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_PRESERVE);
@@ -453,6 +457,7 @@ TEST_CASE("encodersOpened counts passes begun", "[d3d12]")
     CHECK(passesBegun(list) == 1u);
     list.endRenderPass();
     CHECK(passesBegun(list) == 1u);
+    transitionAll(list, std::array{ color }, Layout::ColorAttachment, Layout::ColorAttachment);
     list.beginRenderPass(passOf(colors));
     list.endRenderPass();
     CHECK(passesBegun(list) == 2u);

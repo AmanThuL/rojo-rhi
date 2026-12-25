@@ -122,6 +122,12 @@ TEST_CASE("an acquired list records its type, frame and label and is recording",
     CHECK_FALSE(state.passOpen);
     CHECK(state.scopes.empty());
     submit(device, list, QueueType::Compute);
+    // The graphics queue waits for the compute submission before the frame ends (VU-rojo-device-0006).
+    const Fence done = test::requireCreated(device.createFence(0, "test.done"), "done fence");
+    const std::array<FenceValue, 1> computed{ FenceValue{ done, 1 } };
+    device.queue(QueueType::Compute).submit({}, {}, computed);
+    device.queue(QueueType::Graphics).submit({}, computed);
+    device.destroy(done);
     device.endFrame();
     destroyDevice(device);
 }
@@ -450,6 +456,22 @@ TEST_CASE("a render pass records its state and a pipeline its fields in Debug, a
 #endif
     kit.list.endRenderPass();
     kit.finish();
+}
+
+TEST_CASE("a group total is compared with its limit without the product wrapping", "[core]")
+{
+    constexpr uint32_t kTotal = 1u << 22;
+    // 2^66, which is 0 in 64 bits.
+    CHECK_FALSE(core::groupTotalWithin(kTotal, kTotal, kTotal, kTotal));
+    CHECK_FALSE(core::groupTotalWithin(UINT32_MAX, UINT32_MAX, UINT32_MAX, kTotal));
+    CHECK_FALSE(core::groupTotalWithin(UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX));
+    CHECK(core::groupTotalWithin(256, 128, 128, kTotal));
+    CHECK(core::groupTotalWithin(1, 1, kTotal, kTotal));
+    // 5 * 397 * 2113 is 2^22 + 1.
+    CHECK_FALSE(core::groupTotalWithin(5, 397, 2113, kTotal));
+    CHECK(core::groupTotalWithin(0, kTotal, kTotal, kTotal));
+    CHECK(core::groupTotalWithin(kTotal, 0, kTotal, kTotal));
+    CHECK(core::groupTotalWithin(kTotal, kTotal, 0, kTotal));
 }
 
 TEST_CASE("scopes record which side of a pass each began on", "[core]")

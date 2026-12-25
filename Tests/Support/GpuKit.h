@@ -6,6 +6,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -14,6 +15,18 @@
 #include <vector>
 
 namespace rojoRHI::test {
+    // `count`, or `Limits::maxDrawIndirectCount` where that is lower: the most records an indirect draw of `device` takes.
+    inline uint32_t withinIndirectLimit(Device device, uint32_t count)
+    {
+        return std::min(count, device.capabilities().limits.maxDrawIndirectCount);
+    }
+
+    // `count`, or a null address where `device` takes no GPU count: for a case that only passes a count on the way.
+    inline Addr countWhereSupported(Device device, Addr count)
+    {
+        return device.capabilities().indirectDrawCount ? count : Addr{};
+    }
+
     // Built on public entries only. Every run waits on the host, so work of one run is complete before the next begins and
     // no case needs a barrier between runs.
     class GpuKit

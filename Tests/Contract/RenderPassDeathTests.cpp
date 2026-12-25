@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -469,6 +470,7 @@ TEST_CASE("VU-rojo-pipeline-0022 a topology is set with a mesh pipeline bound", 
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0022", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         kit.beginSimplePass();
         kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 1, PrimitiveClass::Triangle, false, true));
         kit.list.setPrimitiveTopology(PrimitiveTopology::TriangleList);

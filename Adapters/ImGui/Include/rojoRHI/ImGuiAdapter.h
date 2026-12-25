@@ -10,6 +10,21 @@
 
 #include <string_view>
 
+// ImGuiPlatformIO::DrawCallback_ResetRenderState: absent from some 19274 snapshots, present in every 19275 and later one.
+// Two levels, so that the number is expanded before it is made a string. A WIP version string alone spans several numbers.
+#define ROJORHI_IMGUI_STRINGIFY_TOKEN(x) #x
+#define ROJORHI_IMGUI_STRINGIFY(x) ROJORHI_IMGUI_STRINGIFY_TOKEN(x)
+static_assert(
+    IMGUI_VERSION_NUM >= 19275,
+    "RojoRHIImGui needs Dear ImGui 1.92.8 WIP or later (IMGUI_VERSION_NUM >= 19275); found " IMGUI_VERSION
+    " (IMGUI_VERSION_NUM " ROJORHI_IMGUI_STRINGIFY(IMGUI_VERSION_NUM) ")"
+);
+#undef ROJORHI_IMGUI_STRINGIFY
+#undef ROJORHI_IMGUI_STRINGIFY_TOKEN
+#if !defined(IMGUI_HAS_DOCK)
+#error "RojoRHIImGui needs the docking branch of Dear ImGui, for its multi-viewport platform windows (IMGUI_HAS_DOCK)"
+#endif
+
 namespace rojoRHI::imgui {
     /// Host callbacks that create and destroy the native surface of an ImGui platform window.
     struct SurfaceCallbacks
@@ -85,7 +100,8 @@ namespace rojoRHI::imgui {
     /// when the display size is not positive or there is no vertex. Failing to grow the frame buffer is fatal.
     void render(CommandList& list, ImDrawData* drawData) noexcept;
 
-    /// Acquires and draws every platform window into its own swapchain (`BGRA8Unorm`, `ColorSpace::SRGB`).
+    /// Acquires and draws every platform window into its own swapchain (`Capabilities::sdrSwapchainFormat`,
+    /// `ColorSpace::SRGB`).
     ///
     /// Call once per frame, inside the device frame and outside a render pass, after `render`'s pass ends and before `list`
     /// is submitted to the graphics queue. Each platform window that is not flagged `ImGuiViewportFlags_IsMinimized`, has a

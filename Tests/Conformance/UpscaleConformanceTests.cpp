@@ -567,8 +567,16 @@ TEST_CASE("a D32FloatS8 depth upscales as the same D32Float depth does, frame af
                 );
                 const Texture depth = make(kit.device, depthFormat, kInput, kInput, TextureUsage::Sampled | TextureUsage::DepthStencil, "test.depth");
                 CommandList list = kit.list(QueueType::Graphics, "test.depthFormat");
+                // The pass's depth test reads the attachment the transition wrote, so the destination names both accesses.
                 transition(
-                    list, depth, Layout::Undefined, Layout::DepthStencilWrite, Stage::None, Access::None, Stage::DepthStencil, Access::DepthStencilWrite
+                    list,
+                    depth,
+                    Layout::Undefined,
+                    Layout::DepthStencilWrite,
+                    Stage::None,
+                    Access::None,
+                    Stage::DepthStencil,
+                    Access::DepthStencilRead | Access::DepthStencilWrite
                 );
                 list.beginRenderPass(
                     RenderPassDesc{

@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Conformance.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 
@@ -50,6 +51,7 @@ TEST_CASE("VU-rojo-indirect-0005 drawIndirect reads a count a fill wrote with no
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0005", [] {
         PassKit kit(QueueType::Graphics, true);
+        test::requireIndirectDrawCount(kit.device);
         const Buffer args = kit.initializedBuffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, kZeroArgs);
         const Buffer count = argsBuffer(kit);
         kit.list.fillBuffer(count, 0, 4, 1);
@@ -79,6 +81,7 @@ TEST_CASE("VU-rojo-indirect-0011 drawIndexedIndirect reads a count a fill wrote 
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0011", [] {
         PassKit kit(QueueType::Graphics, true);
+        test::requireIndirectDrawCount(kit.device);
         const Buffer args = kit.initializedBuffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, kZeroArgs);
         const Buffer count = argsBuffer(kit);
         const Buffer indices = kit.initializedBuffer(BufferUsage::Index, kZeroIndices);
@@ -94,6 +97,7 @@ TEST_CASE("VU-rojo-indirect-0017 drawMeshTasksIndirect reads records a fill wrot
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0017", [] {
         PassKit kit(QueueType::Graphics, true);
+        test::requireMeshTasksIndirect(kit.device);
         const Buffer args = argsBuffer(kit);
         kit.list.fillBuffer(args, 0, kBytes, 0);
         kit.readyToDraw(true);
@@ -107,6 +111,7 @@ TEST_CASE("VU-rojo-indirect-0017 drawMeshTasksIndirect reads a count a fill wrot
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0017", [] {
         PassKit kit(QueueType::Graphics, true);
+        test::requireMeshTasksIndirect(kit.device);
         const Buffer args = kit.initializedBuffer(BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, kZeroArgs);
         const Buffer count = argsBuffer(kit);
         kit.list.fillBuffer(count, 0, 4, 1);

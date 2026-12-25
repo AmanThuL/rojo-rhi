@@ -51,41 +51,41 @@ The device floor of each backend, checked when a device is created, is in
 
 ## 2. Set up and configure
 
-From the root of the clone, fetch the vendored dependencies once, into `ThirdParty/`:
+From the root of the clone, fetch the vendored dependencies once, into `ThirdParty/`, then configure
+a Debug build for one backend: `metal4` on macOS, `d3d12` or `vulkan` on Windows, or `null` on any
+of the platforms. On macOS, for example:
 
 ```
 xmake setup
-```
-
-It fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC, FidelityFX and the
-Vulkan headers on Windows; and Slang and the Vulkan headers on x86-64 Linux. On every host it also
-fetches Dear ImGui, which the ImGui adapter builds against.
-
-Then configure a Debug build for one backend: `metal4` on macOS, `d3d12` or `vulkan` on Windows, or
-`null` on any of the platforms. On macOS, for example:
-
-```
 xmake f -m debug -y --rojorhi_backend=metal4
 ```
 
-xmake keeps an option a later `xmake f` leaves out, so name the backend in every configure.
+`xmake setup` fetches metal-cpp and Slang on macOS; Slang, the Agility SDK, WARP, DXC, FidelityFX
+and the Vulkan headers on Windows; and Slang and the Vulkan headers on x86-64 Linux. On every host
+it also fetches Dear ImGui, which the ImGui adapter builds against. xmake keeps an option a later
+`xmake f` leaves out, so name the backend in every configure.
+
+An Android build is a cross-build, checked from a macOS host. A `vulkan` device opens on the
+emulator and has opened on one phone chip, where the tests ran without the
+validation layer, which is not acceptance: Android is not a supported platform. `--android` adds the
+NDK, that layer and the Vulkan headers to what setup fetches, and `-a` is `arm64-v8a` or `x86_64`:
+
+```
+xmake setup --android
+xmake f -p android -a arm64-v8a --ndk="$PWD/ThirdParty/android-ndk" --ndk_sdkver=34 -m debug --rojorhi_backend=vulkan -y
+xmake build RojoRHITests
+```
 
 ## 3. Build and test
 
-`xmake` builds the library and the ImGui adapter, and `xmake build RojoRHITests` the test
-program. Then run the contract cases, which check the interface's behaviour on the backend you
-configured:
+`xmake` builds the library and the ImGui adapter, and `xmake build RojoRHITests` the test program.
+Then run the contract cases, which check the interface's behaviour on your backend, and, on macOS
+and Windows, the conformance cases, which render, dispatch and read results back:
 
 ```
 xmake
 xmake build RojoRHITests
 xmake test RojoRHITests/contract
-```
-
-On macOS and Windows, run the conformance cases too. They render and dispatch on the device and
-read the results back:
-
-```
 xmake test RojoRHITests/conformance
 ```
 
@@ -93,8 +93,17 @@ The Null backend has no conformance entry. Each build has more entries, among th
 checks that misuse stops the program, and `abi`, which checks the shader ABI's shared layouts. On
 macOS every entry runs under Metal's validation layer, `MTL_DEBUG_LAYER=1`, which the entry sets
 itself, and the Metal 4 entries need the Mac's GPU. On Windows the entries run on the GPU by
-default; conformance on hardware is the result that counts, and a D3D12 run on WARP, the software
-adapter, is not one.
+default; what counts is conformance on hardware, not a D3D12 run on WARP, the software adapter.
+
+The Metal 4 backend is tested under that layer, not under Metal's shader validation,
+`MTL_SHADER_VALIDATION=1`, where two things are known to go wrong. A program-scope constant array,
+such as `static const float2 kCorners[6]`, indexed by a value known only at run time, reads as zero
+in the vertex, fragment, task and mesh stages; compute shaders read it correctly. And the draws of
+`drawIndirect`, `drawIndexedIndirect` and `drawMeshTasksIndirect` with `maxCount` above 1, which a
+kernel encodes into an indirect command buffer, can be dropped with no error. For the array, either
+declare it inside the function that reads it, without `static`, or set
+`MTL_SHADER_VALIDATION_DISABLE_PIPELINES` to the exact labels of those pipelines, separated by
+commas with no spaces, which turns shader validation off for them.
 
 Checks come in tiers. A Debug build checks arguments, handle generations and scope rules, and a
 broken one stops the program with its valid-usage identifier, as `VU-rojo-cmd-0001`. A device
@@ -102,11 +111,19 @@ created with `DeviceDesc::validation` in a Debug build also runs the validation 
 checks barriers, cross-queue ordering and lifetimes. Release builds leave every check out
 ([fundamentals](../spec/01-fundamentals.md)).
 
+On Windows, the default MSVC Debug CRT can answer that `std::abort` with a modal dialog and hang an
+unattended program; RojoRHI's test runner already handles this. With these first in `main`, from
+`<stdlib.h>`, and the default `SIGABRT` handler, your program ends at once with exit code 3:
+
+```cpp
+_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT); // abort(): no dialog
+_set_error_mode(_OUT_TO_STDERR);                              // assert(): standard error
+```
+
 ## 4. Run an example
 
-The examples build on the Metal 4, D3D12 and Vulkan backends, the last on Windows, and fetch GLFW
-for their window, so they are opt-in. Configure with the option and build; the first build fetches
-GLFW through xmake's package manager. On macOS:
+The examples build on the Metal 4, D3D12 and Vulkan backends, the last on Windows, and are opt-in,
+since the first build fetches GLFW for their window through xmake's package manager. On macOS:
 
 ```
 xmake f -m debug -y --rojorhi_backend=metal4 --rojorhi_examples=y
@@ -114,8 +131,7 @@ xmake
 xmake run 02_Triangle
 ```
 
-On Windows, configure with `--rojorhi_backend=d3d12` or `--rojorhi_backend=vulkan` in place of
-`--rojorhi_backend=metal4`; the other two commands are the same.
+On Windows, set `--rojorhi_backend` to `d3d12` or `vulkan`; the other two commands are the same.
 
 A window opens with one rotating triangle; closing it ends the program. On macOS the build may
 print a Slang warning, `writable resources in non-void vertex function`, for `Triangle.slang`, and
@@ -137,22 +153,21 @@ presents, and it shows the model the rest of the interface follows:
   frame with `Device::endFrame` and skips it. Otherwise one command list moves the image to its
   attachment layout, clears it, draws and moves it to `Layout::Present`, and `CommandList::end`,
   `Queue::submit`, `Queue::present` and `Device::endFrame` close the frame.
-- **Barriers are the caller's.** Both layout changes are barriers the program writes. The example
-  creates its device with `DeviceDesc::validation` in Debug builds, so a missing one stops the
-  program with the rule it breaks.
+- **Barriers are the caller's.** The program writes both layout barriers. The example's Debug builds
+  set `DeviceDesc::validation`, so a missing one stops the program with the rule it breaks.
 
 [`Examples/README.md`](../../Examples/README.md) lists the other examples.
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.3.3, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.4.0, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.3.3
+git -C RojoRHI checkout v1.4.0
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.3.3"
+git commit -m "Add RojoRHI v1.4.0"
 ```
 
 Then fetch RojoRHI's dependencies. `xmake setup` writes them into `ThirdParty/` of the checkout it
@@ -163,13 +178,11 @@ runs in, so choose the checkout first:
 - **A separate clone** at the same tag, when nothing may be written into the submodule or several
   projects share one copy. Run `xmake setup` in it as in section 2. In your `xmake.lua` below, the
   `rojorhi_thirdparty` line becomes `rojorhi_thirdparty = "<clone>/ThirdParty"`, with the clone's
-  absolute path written with forward slashes, on Windows too. Run RojoRHI's own tests in that
-  clone.
+  absolute path in forward slashes, on Windows too. Run RojoRHI's own tests in that clone.
 
 For the submodule, run the commands below. **The `-P .` rule:** xmake takes as the project root the
-outermost directory above the current one that holds an `xmake.lua`. Inside your checkout that is
-your root, not `RojoRHI/`, so a command meant for RojoRHI alone names its root with `-P .`; without
-it, the same command acts on your project instead:
+outermost directory above the current one that holds an `xmake.lua`: in your checkout, yours, not
+`RojoRHI/`. A command meant for RojoRHI alone needs `-P .`, or it acts on your project:
 
 ```
 cd RojoRHI
@@ -178,11 +191,10 @@ cd ..
 ```
 
 Your project's `xmake.lua` includes RojoRHI's target file, `RojoRHI/xmake/targets.lua`, and links
-the `RojoRHI` target. It never includes RojoRHI's own root `xmake.lua`, which holds settings for a
-standalone build. On Windows the executable also needs the Agility SDK's runtime beside it, which
-a rule of `targets.lua` copies there from the directory setup filled, as the `if` block below
-shows. `rojorhi_thirdparty` is a global that `targets.lua` reads, so it stands before the `includes`
-line and is never declared `local`:
+the `RojoRHI` target. It never includes RojoRHI's own root `xmake.lua`, whose settings are for a
+standalone build. A D3D12 build also needs the Agility SDK's runtime beside the executable, which a
+`targets.lua` rule copies there from the directory setup filled (the `if` block below).
+`targets.lua` reads the global `rojorhi_thirdparty`: set it before `includes`, never as `local`:
 
 ```lua
 set_languages("c++23")
@@ -278,8 +290,7 @@ from the release tag your project pins.
 ## 6. Where to read next
 
 - [The API reference](../spec/00-conventions.md), entered through its conventions chapter, then
-  [fundamentals](../spec/01-fundamentals.md) for errors, labels, the check tiers and the threading
-  contract.
+  [fundamentals](../spec/01-fundamentals.md) for errors, labels, check tiers and threading.
 - [The shader ABI](../spec/05-shader-abi.md): how a Slang shader reaches its data through the
   root block, addresses and heap indices.
 - [The cost summary](../spec/A-cost-summary.md): each entry's cost on each backend.

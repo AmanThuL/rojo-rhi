@@ -71,7 +71,7 @@ namespace {
         return 0;
     }
 
-    // For `maxCount` a power of two, a permutation of the records that no record keeps in place.
+    // A permutation of the records for a `maxCount` that 7919 does not divide. For a power of two no record keeps its place.
     uint32_t drawIdOf(uint32_t i, uint32_t maxCount)
     {
         return static_cast<uint32_t>((uint64_t{ 7919 } * i + 13) % maxCount);
@@ -270,10 +270,15 @@ namespace {
 TEST_CASE("drawIndirect draws min(count, maxCount) records", "[conformance]")
 {
     test::requireGpu();
-    const uint32_t maxCount = GENERATE(1u, 16u, 256u, 4096u, 65536u);
+    const uint32_t wanted = GENERATE(1u, 16u, 256u, 4096u, 65536u);
     const auto kind = GENERATE(CountKind::Null, CountKind::Full, CountKind::Quarter, CountKind::Zero, CountKind::Above);
-    CAPTURE(maxCount, nameOf(kind));
     test::GpuKit kit;
+    if (kind != CountKind::Null)
+    {
+        test::requireIndirectDrawCount(kit.device);
+    }
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+    CAPTURE(maxCount, nameOf(kind));
     const Oracle oracle(kit);
     const Format format = formatFor(maxCount);
     const Pipeline pipeline = oracle.pipeline(format);
@@ -297,6 +302,7 @@ TEST_CASE("drawIndirect at the maxDrawIndirectCount limit draws the records its 
 {
     test::requireGpu();
     test::GpuKit kit;
+    test::requireIndirectDrawCount(kit.device);
     const uint32_t limit = kit.device.capabilities().limits.maxDrawIndirectCount;
     const uint64_t bytes = uint64_t{ limit } * sizeof(DrawIndirectArgs);
     if (bytes > kit.device.capabilities().limits.maxBufferSize)
@@ -304,8 +310,10 @@ TEST_CASE("drawIndirect at the maxDrawIndirectCount limit draws the records its 
         SKIP("maxDrawIndirectCount records exceed maxBufferSize");
     }
     CAPTURE(limit);
-    // Three drawn records at the start of a buffer of `limit` records; the rest are undefined and never read.
-    const std::vector<DrawIndirectArgs> drawn = drawRecords(3);
+    // Three drawn records, or as many as the limit allows, at the start of a buffer of `limit` records; the rest are
+    // undefined and never read.
+    const uint32_t three = test::withinIndirectLimit(kit.device, 3);
+    const std::vector<DrawIndirectArgs> drawn = drawRecords(three);
     Result<Buffer> created = kit.device.createBuffer(
         BufferDesc{ .size = bytes, .memory = Memory::Gpu, .usage = BufferUsage::IndirectArgs, .label = "test.limitRecords" }, bytesOf(std::span(drawn))
     );
@@ -318,14 +326,14 @@ TEST_CASE("drawIndirect at the maxDrawIndirectCount limit draws the records its 
     const Format format = formatFor(4);
     const Pipeline pipeline = oracle.pipeline(format);
     const Texture target = oracle.target(format);
-    const Buffer counted = oracle.count(3);
+    const Buffer counted = oracle.count(three);
     CommandList list = kit.list(QueueType::Graphics, "test.indirectLimit");
     Oracle::begin(list, target, pipeline);
     list.drawIndirect(kit.device.address(args), limit, kit.device.address(counted));
     list.endRenderPass();
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    const std::string difference = differences(oracle.read(target, format), drawnImage(drawn, 3, Image(format)));
+    const std::string difference = differences(oracle.read(target, format), drawnImage(drawn, three, Image(format)));
     kit.device.destroy(args);
     INFO(difference);
     CHECK(difference.empty());
@@ -334,11 +342,16 @@ TEST_CASE("drawIndirect at the maxDrawIndirectCount limit draws the records its 
 TEST_CASE("drawIndexedIndirect draws min(count, maxCount) records with firstIndex, baseVertex invisible", "[conformance]")
 {
     test::requireGpu();
-    const uint32_t maxCount = GENERATE(1u, 256u, 65536u);
+    const uint32_t wanted = GENERATE(1u, 256u, 65536u);
     const IndexType type = GENERATE(IndexType::UInt16, IndexType::UInt32);
     const auto kind = GENERATE(CountKind::Null, CountKind::Quarter, CountKind::Above);
-    CAPTURE(maxCount, static_cast<uint32_t>(type), nameOf(kind));
     test::GpuKit kit;
+    if (kind != CountKind::Null)
+    {
+        test::requireIndirectDrawCount(kit.device);
+    }
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+    CAPTURE(maxCount, static_cast<uint32_t>(type), nameOf(kind));
     const Oracle oracle(kit);
     const Format format = formatFor(maxCount);
     const Pipeline pipeline = oracle.pipeline(format);
@@ -395,9 +408,11 @@ TEST_CASE("drawIndexedIndirect draws min(count, maxCount) records with firstInde
 TEST_CASE("records and a count written by the GPU earlier in the list are read after the barrier", "[conformance]")
 {
     test::requireGpu();
-    const uint32_t maxCount = GENERATE(1u, 64u);
-    CAPTURE(maxCount);
+    const uint32_t wanted = GENERATE(1u, 64u);
     test::GpuKit kit;
+    test::requireIndirectDrawCount(kit.device);
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+    CAPTURE(maxCount);
     const Oracle oracle(kit);
     const Format format = Format::RGBA16Float;
     const Pipeline pipeline = oracle.pipeline(format);
@@ -411,7 +426,7 @@ TEST_CASE("records and a count written by the GPU earlier in the list are read a
     // The fill kernel writes the count, so its buffer takes shader writes.
     const uint32_t zero = 0;
     const Buffer counted = kit.buffer(sizeof(zero), Memory::Gpu, BufferUsage::IndirectArgs | BufferUsage::ShaderWrite, std::as_bytes(std::span(&zero, 1)));
-    const uint32_t count = maxCount == 1 ? 1 : 37;
+    const uint32_t count = test::withinIndirectLimit(kit.device, maxCount == 1 ? 1 : 37);
     CommandList list = kit.list(QueueType::Graphics, "test.indirect");
     list.copyBuffer(staged, 0, args, 0, bytes);
     // A pattern whose bytes differ runs the fill kernel, a dispatch, rather than a blit fill.
@@ -450,6 +465,7 @@ TEST_CASE("a pass draws counted draws recorded before and after a direct draw an
     const std::vector<DrawIndirectArgs> before = drawRecords(16);
     const std::vector<DrawIndirectArgs> after = drawRecords(16, 16);
     const std::vector<DrawIndirectArgs> lone = drawRecords(1, 8);
+    const uint32_t sixteen = test::withinIndirectLimit(kit.device, 16);
     const Buffer beforeArgs = kit.buffer(sizeof(DrawIndirectArgs) * 16, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(before)));
     const Buffer afterArgs = kit.buffer(sizeof(DrawIndirectArgs) * 16, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(after)));
     const Buffer loneArgs = kit.buffer(sizeof(DrawIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(lone)));
@@ -464,7 +480,7 @@ TEST_CASE("a pass draws counted draws recorded before and after a direct draw an
     CommandList list = kit.list(QueueType::Graphics, "test.indirect");
     Oracle::begin(list, target, pipeline);
     list.setBlendConstants(0.5f, 2.0f, 0.25f, 1.0f);
-    list.drawIndirect(kit.device.address(beforeArgs), 16);
+    list.drawIndirect(kit.device.address(beforeArgs), sixteen);
     // The direct draw, moved 64 rows down, opens the render encoder; the state set on it after stays in force, and the counted
     // draws after it split the pass twice. Each resumed encoder must load what the one before stored and hold the pipeline,
     // the blend constants, the viewport and the scissor.
@@ -472,7 +488,7 @@ TEST_CASE("a pass draws counted draws recorded before and after a direct draw an
     list.draw(3);
     list.setViewport(kShifted);
     list.setScissor(kClipped);
-    list.drawIndirect(kit.device.address(afterArgs), 16);
+    list.drawIndirect(kit.device.address(afterArgs), sixteen);
     list.draw(3, 1, 3);
     list.drawIndirect(kit.device.address(loneArgs), 1);
     list.endRenderPass();
@@ -480,12 +496,12 @@ TEST_CASE("a pass draws counted draws recorded before and after a direct draw an
     kit.run(std::array{ list });
     const auto blended = [](const std::array<float, 4>& value) { return std::array{ value[0] * 0.5f, value[1] * 2.0f, value[2] * 0.25f, value[3] }; };
     Image expected(format);
-    for (const DrawIndirectArgs& record : before)
+    for (const DrawIndirectArgs& record : std::span(before).first(sixteen))
     {
         expected.set(record.drawId, blended(oracleValue(record.drawId)));
     }
     expected.set(64 * kEdge, blended(oracleValue(0)));
-    for (const DrawIndirectArgs& record : after)
+    for (const DrawIndirectArgs& record : std::span(after).first(sixteen))
     {
         if (record.drawId + kShiftX < kClipped.width)
         {
@@ -522,6 +538,7 @@ TEST_CASE("direct, lone, written and counted draws interleaved in one pass each 
     const Buffer indexedArgs = kit.buffer(sizeof(loneIndexed), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&loneIndexed, 1)));
     const Buffer indexBuffer = kit.buffer(sizeof(indices), Memory::Gpu, BufferUsage::Index, bytesOf(std::span<const uint16_t>(indices)));
     const Buffer one = oracle.count(1);
+    const uint32_t sixteen = test::withinIndirectLimit(kit.device, 16);
     // A direct draw moved `row` rows down lands on drawId 0's pixel of that row.
     const auto direct = [](CommandList list, uint32_t row, auto draw) {
         list.setViewport(Viewport{ .y = static_cast<float>(row), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
@@ -532,16 +549,16 @@ TEST_CASE("direct, lone, written and counted draws interleaved in one pass each 
     Oracle::begin(list, target, pipeline);
     list.drawIndirect(kit.device.address(loneArgs), 1);
     direct(list, 64, [&] { list.draw(3); });
-    list.drawIndirect(kit.device.address(countedArgs), 16);
+    list.drawIndirect(kit.device.address(countedArgs), sixteen);
     list.drawIndexedIndirect(indexBuffer, IndexType::UInt16, kit.device.address(indexedArgs), 1);
     direct(list, 65, [&] { list.drawIndexed(indexBuffer, IndexType::UInt16, 3); });
-    list.drawIndirect(kit.device.address(loneArgs, sizeof(DrawIndirectArgs)), 1, kit.device.address(one));
+    list.drawIndirect(kit.device.address(loneArgs, sizeof(DrawIndirectArgs)), 1, test::countWhereSupported(kit.device, kit.device.address(one)));
     list.drawIndirect(kit.device.address(loneArgs, 2 * sizeof(DrawIndirectArgs)), 1);
     direct(list, 66, [&] { list.draw(3); });
     list.endRenderPass();
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    Image expected = drawnImage(counted, 16, Image(format));
+    Image expected = drawnImage(counted, sixteen, Image(format));
     for (const uint32_t drawId : { 100u, 101u, 102u, 103u })
     {
         expected.set(drawId, oracleValue(drawId));
@@ -579,7 +596,7 @@ TEST_CASE("counted draws recorded before the render encoder opens use the pipeli
     for (size_t i = 0; i < records.size(); ++i)
     {
         list.setPipeline(bound[i]);
-        list.drawIndirect(kit.device.address(args[i]), static_cast<uint32_t>(records[i].size()));
+        list.drawIndirect(kit.device.address(args[i]), test::withinIndirectLimit(kit.device, static_cast<uint32_t>(records[i].size())));
     }
     list.endRenderPass();
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
@@ -587,7 +604,8 @@ TEST_CASE("counted draws recorded before the render encoder opens use the pipeli
     Image expected(format);
     for (size_t i = 0; i < records.size(); ++i)
     {
-        for (const DrawIndirectArgs& record : records[i])
+        const uint32_t drawn = test::withinIndirectLimit(kit.device, static_cast<uint32_t>(records[i].size()));
+        for (const DrawIndirectArgs& record : std::span(records[i]).first(drawn))
         {
             expected.set(record.drawId, i % 2 == 0 ? oracleValue(record.drawId) : kSolid);
         }
@@ -610,6 +628,7 @@ TEST_CASE("a record with no vertices, indices or instances draws nothing where t
     const Format format = Format::RGBA16Float;
     const Pipeline pipeline = oracle.pipeline(format);
     constexpr uint32_t kRecords = 16;
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, kRecords);
     const std::vector<DrawIndirectArgs> drawn = drawRecords(kRecords);
     // In the third frame, records 1 and 5 have no vertices and records 3 and 7 no instances (no indices and no instances
     // when indexed).
@@ -644,11 +663,11 @@ TEST_CASE("a record with no vertices, indices or instances draws nothing where t
         Oracle::begin(list, target, pipeline);
         if (indexed)
         {
-            list.drawIndexedIndirect(indices, IndexType::UInt32, kit.device.address(args), kRecords);
+            list.drawIndexedIndirect(indices, IndexType::UInt32, kit.device.address(args), maxCount);
         }
         else
         {
-            list.drawIndirect(kit.device.address(args), kRecords);
+            list.drawIndirect(kit.device.address(args), maxCount);
         }
         list.endRenderPass();
         test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
@@ -665,7 +684,7 @@ TEST_CASE("a record with no vertices, indices or instances draws nothing where t
     const Texture target = oracle.target(format);
     record(target, emptiedArgs);
     Image expected(format);
-    for (const DrawIndirectArgs& args : emptied)
+    for (const DrawIndirectArgs& args : std::span(emptied).first(maxCount))
     {
         if (args.vertexCount != 0 && args.instanceCount != 0)
         {
@@ -720,6 +739,7 @@ TEST_CASE("each counted draw sees the root recorded before it", "[conformance]")
     const Buffer firstArgs = kit.buffer(sizeof(DrawIndirectArgs) * 4, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(first)));
     const Buffer secondArgs = kit.buffer(sizeof(DrawIndirectArgs) * 4, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(second)));
     const Buffer thirdArgs = kit.buffer(sizeof(DrawIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(third)));
+    const uint32_t four = test::withinIndirectLimit(kit.device, 4);
     // The root of the AbiFragment entry.
     struct FragmentRoot
     {
@@ -736,9 +756,9 @@ TEST_CASE("each counted draw sees the root recorded before it", "[conformance]")
     list.setViewport(kFull);
     list.setScissor(kFullRect);
     const Addr firstRoot = list.pushRoot(FragmentRoot{ static_cast<uint32_t>(views[0]), static_cast<uint32_t>(sampler), 0, 0 });
-    list.drawIndirect(kit.device.address(firstArgs), 4);
+    list.drawIndirect(kit.device.address(firstArgs), four);
     list.pushRoot(FragmentRoot{ static_cast<uint32_t>(views[1]), static_cast<uint32_t>(sampler), 0, 0 });
-    list.drawIndirect(kit.device.address(secondArgs), 4);
+    list.drawIndirect(kit.device.address(secondArgs), four);
     list.setRoot(firstRoot);
     list.drawIndirect(kit.device.address(thirdArgs), 1);
     list.endRenderPass();
@@ -751,8 +771,8 @@ TEST_CASE("each counted draw sees the root recorded before it", "[conformance]")
             expected.set(record.drawId, { value[0] + static_cast<float>(record.drawId), value[1], value[2], value[3] });
         }
     };
-    add(first, values[0]);
-    add(second, values[1]);
+    add(std::span(first).first(four), values[0]);
+    add(std::span(second).first(four), values[1]);
     add(third, values[0]);
     const std::string difference = differences(kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format), expected);
     INFO(difference);
@@ -803,6 +823,7 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
     const Buffer secondArgs = kit.buffer(sizeof(DrawIndirectArgs) * 4, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(second)));
     const Buffer loneArgs = kit.buffer(sizeof(DrawIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(lone)));
     const Buffer countedArgs = kit.buffer(sizeof(DrawIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(counted)));
+    const uint32_t four = test::withinIndirectLimit(kit.device, 4);
     const uint32_t one = 1;
     const Buffer oneCount = kit.buffer(sizeof(one), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&one, 1)));
     struct FragmentRoot
@@ -833,7 +854,7 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
     // with the second, and, after a split by an execute under the first, a direct draw that must write the first over the
     // lone draw's second.
     const Addr firstRoot = rootOf(list, 0);
-    list.drawIndirect(kit.device.address(firstArgs), 4);
+    list.drawIndirect(kit.device.address(firstArgs), four);
     const Addr secondRoot = rootOf(list, 1);
     direct(list, 64);
     list.setRoot(firstRoot);
@@ -841,12 +862,12 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
     list.setRoot(secondRoot);
     list.drawIndirect(kit.device.address(loneArgs), 1);
     list.setRoot(firstRoot);
-    list.drawIndirect(kit.device.address(secondArgs), 4);
+    list.drawIndirect(kit.device.address(secondArgs), four);
     direct(list, 66);
     // A one-record draw with a count waits for the next encoder under the second root, which the first replaces before the
     // direct draw that opens it: the replay must write the second for the counted draw and the first for the direct one.
     list.setRoot(secondRoot);
-    list.drawIndirect(kit.device.address(countedArgs), 1, kit.device.address(oneCount));
+    list.drawIndirect(kit.device.address(countedArgs), 1, test::countWhereSupported(kit.device, kit.device.address(oneCount)));
     list.setRoot(firstRoot);
     direct(list, 67);
     list.endRenderPass();
@@ -859,8 +880,8 @@ TEST_CASE("a direct draw after a counted draw reads the root recorded before it,
             expected.set(record.drawId, { value[0] + static_cast<float>(record.drawId), value[1], value[2], value[3] });
         }
     };
-    add(first, values[0]);
-    add(second, values[0]);
+    add(std::span(first).first(four), values[0]);
+    add(std::span(second).first(four), values[0]);
     add(lone, values[1]);
     add(counted, values[1]);
     expected.set(67 * kEdge, values[0]);
@@ -894,9 +915,10 @@ TEST_CASE("counted draws in two passes of one list and in lists recorded on two 
         args[pass] = kit.buffer(sizeof(DrawIndirectArgs) * 32, Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records[pass])));
         lone[pass] = kit.buffer(sizeof(DrawIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(loneRecords[pass])));
     }
+    const uint32_t drawnPerPass = test::withinIndirectLimit(kit.device, 32);
     const auto record = [&](CommandList list, uint32_t pass) {
         Oracle::begin(list, targets[pass], pipeline);
-        list.drawIndirect(kit.device.address(args[pass]), 32);
+        list.drawIndirect(kit.device.address(args[pass]), drawnPerPass);
         list.drawIndirect(kit.device.address(lone[pass]), 1);
         list.endRenderPass();
         test::transition(list, targets[pass], Layout::ColorAttachment, Layout::CopySrc);
@@ -911,7 +933,7 @@ TEST_CASE("counted draws in two passes of one list and in lists recorded on two 
     for (uint32_t pass = 0; pass < kPasses; ++pass)
     {
         CAPTURE(pass);
-        Image expected = drawnImage(records[pass], 32, Image(format));
+        Image expected = drawnImage(records[pass], drawnPerPass, Image(format));
         expected = drawnImage(loneRecords[pass], 1, expected);
         const std::string difference = differences(oracle.read(targets[pass], format), expected);
         INFO(difference);

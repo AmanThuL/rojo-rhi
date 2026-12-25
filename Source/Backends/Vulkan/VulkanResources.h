@@ -112,6 +112,9 @@ namespace rojoRHI::vulkan {
         bool deviceAddress = false;                // VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT.
         bool map = false;                          // Mapped whole, once.
         std::string_view label;
+#if defined(ROJORHI_VULKAN_SETS)
+        uint64_t singleBufferSize = 0; // An allocation for one buffer's range alone: that buffer's size, else 0.
+#endif
     };
 
     // The native calls the suballocator makes, so the cases can run it on the CPU. Each is free-threaded.
@@ -146,11 +149,15 @@ namespace rojoRHI::vulkan {
         VkBuffer dedicatedBuffer = VK_NULL_HANDLE; // Linked when the allocation is dedicated.
         VkImage dedicatedImage = VK_NULL_HANDLE;   // Linked when the allocation is dedicated.
         std::string_view label;
+#if defined(ROJORHI_VULKAN_SETS)
+        uint64_t singleBufferSize = 0; // A buffer's size, which an allocation for it alone takes its block's buffer of.
+#endif
     };
 
     // Places resources in per-type lists of blocks. Each memory type has its own mutex, taken on the creation and
     // retire paths; recording reaches it only through a claim that creates an arena page (which takes the buffer
-    // pool's lock after it). A type's mutex is a leaf: nothing else is taken under it but the native calls.
+    // pool's lock after it). A type's mutex is a leaf: nothing else is taken under it but the native calls, which in a
+    // `sets` build take the block table's writer mutex, a leaf below it.
     //
     // A resource the driver wants dedicated, or one larger than half the block size of the type it lands in, gets its
     // own allocation. The budget steers: a new block or dedicated allocation goes to the first type, in preference
@@ -401,6 +408,13 @@ namespace rojoRHI::vulkan {
         VkDeviceSize size = 0;       // The buffer's length, before any allocation padding.
         MemoryRange memory;          // `memory.host` is the buffer's byte 0 in host-visible memory.
         bool ownsMemory = false;     // False for a buffer placed in a heap.
+#if defined(ROJORHI_VULKAN_SETS)
+        // Unless it has usages of its own, a buffer is a range of its memory's one `VkBuffer`, which `buffer` names,
+        // `address` and `size` being the range's.
+        VkDeviceSize offset = 0; // The buffer's byte 0 in `buffer`.
+        bool ownsBuffer = true;  // False for a range, whose `VkBuffer` goes with its memory.
+        uint64_t identity = 0;   // Tells a range apart from the others of its `VkBuffer`, for the Debug tier.
+#endif
     };
 
     // The heap's one allocation.
@@ -474,6 +488,7 @@ namespace rojoRHI {
 } // namespace rojoRHI
 
 namespace rojoRHI::vulkan {
+#if !defined(ROJORHI_VULKAN_SETS)
     // One heap's bytes: its slots from byte 0, `slots` of `stride` bytes, then the driver's reserved range.
     struct HeapLayout
     {
@@ -513,11 +528,14 @@ namespace rojoRHI::vulkan {
     void bindDescriptorHeaps(DeviceImpl& impl, CommandListImpl& list);
 
     struct HeapLayout;
+#endif
 
     // The returned info chains the caller's usage structure, which must live through the descriptor write.
     VkImageViewCreateInfo imageViewInfo(VkImage image, Format format, const TextureViewDesc& desc, VkImageViewUsageCreateInfo& usage);
     VkSamplerCreateInfo samplerInfo(const SamplerDesc& desc);
+#if !defined(ROJORHI_VULKAN_SETS)
     VkHostAddressRangeEXT descriptorSlot(std::byte* host, const HeapLayout& layout, uint32_t slot);
+#endif
 } // namespace rojoRHI::vulkan
 
 namespace rojoRHI {

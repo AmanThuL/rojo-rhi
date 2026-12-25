@@ -187,6 +187,30 @@ TEST_CASE("each color space is created with its format on a metal layer", "[meta
     destroyDevice(device);
 }
 
+TEST_CASE("a swapchain that states RGBA8Unorm is refused as Unsupported and leaves the layer and its surface as they were", "[metal4]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    CA::MetalLayer* layer = newLayer(256, 256);
+    // Neither the refused format nor the one created below, so a configured layer is told from an untouched one.
+    layer->setPixelFormat(MTL::PixelFormatRGBA16Float);
+    const Counters before = device.counters();
+    const Result<Swapchain> refused = device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = Format::RGBA8Unorm });
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::Unsupported);
+    CHECK(refused.error().message.contains("RGBA8Unorm"));
+    CHECK(layer->pixelFormat() == MTL::PixelFormatRGBA16Float);
+    CHECK(layer->device() == nullptr);
+    CHECK(device.counters().cpuAllocations == before.cpuAllocations);
+    CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls);
+    // A surface the refusal had bound would end this creation with VU-rojo-present-0006.
+    const Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+    CHECK(layer->pixelFormat() == MTL::PixelFormatBGRA8Unorm);
+    CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls + 1);
+    device.destroy(swapchain);
+    destroyDevice(device);
+    releaseLayer(layer);
+}
+
 TEST_CASE("a swapchain takes its extent from the layer's drawable size", "[metal4]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
@@ -396,6 +420,12 @@ TEST_CASE("the next graphics submission after an acquire waits for the drawable,
     CHECK(device.counters().nativeHostCalls == before.nativeHostCalls + 1);
     CHECK(core::coreOf(device).pool<Texture>().lookup(image).status == core::LookupStatus::StaleGeneration);
     CHECK(SwapchainImpl::of(swapchain).native.drawable == nullptr);
+    // The graphics queue waits for the empty compute submission before the frame ends (VU-rojo-device-0006).
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
+    const std::array<FenceValue, 1> joined{ FenceValue{ fence, 1 } };
+    compute.submit({}, {}, joined);
+    graphics.submit({}, joined);
+    device.destroy(fence);
     device.endFrame();
     device.destroy(swapchain);
     destroyDevice(device);
@@ -627,5 +657,15 @@ TEST_CASE("VU-rojo-present-0002 a swapchain is created on an object that is not 
         const metal4::AutoreleasePool pool;
         NS::String* text = metal4::makeString("not a layer");
         (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = text });
+    });
+}
+
+TEST_CASE("VU-rojo-present-0006 an RGBA8Unorm swapchain is requested on the layer of a live swapchain", "[metal4][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        CA::MetalLayer* layer = newLayer(256, 256);
+        (void)test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+        (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = Format::RGBA8Unorm });
     });
 }

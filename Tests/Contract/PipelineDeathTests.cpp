@@ -17,6 +17,25 @@
 
 using namespace rojoRHI;
 
+namespace {
+    // Creates a pipeline of `gridMain`, which declares a threadgroup of 8 by 4 by 2, on a device whose group limits are
+    // lowered to `total` threads and `axes`: a shader above a device's own limits does not compile.
+    void createGridUnder(uint32_t total, std::array<uint32_t, 3> axes)
+    {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const std::vector<std::byte> blob = test::shaderLibraryFile("DispatchOracle");
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
+        // Lowered after the load, so only createPipeline sees them.
+        Limits& limits = core::coreOf(device).capabilities().limits;
+        limits.maxThreadsPerGroup = total;
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            limits.maxGroupSize[axis] = axes[axis];
+        }
+        (void)device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" } });
+    }
+} // namespace
+
 TEST_CASE("VU-rojo-pipeline-0001 a stage names an empty entry point", "[contract][death]")
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0001", [] {
@@ -108,6 +127,30 @@ TEST_CASE("VU-rojo-pipeline-0026 conservative rasterization is requested for lin
         core::coreOf(device).capabilities().conservativeRaster = true;
         GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" }, .primitive = PrimitiveClass::Line };
         desc.raster.conservative = true;
+        (void)device.createPipeline(desc);
+    });
+}
+
+TEST_CASE("VU-rojo-pipeline-0027 a mesh pipeline is created without meshTasks", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0027", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const std::vector<std::byte> blob = test::standardLibrary();
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
+        core::coreOf(device).capabilities().meshTasks = false;
+        (void)device.createPipeline(GraphicsPipelineDesc{ .mesh = { library, "msMain" } });
+    });
+}
+
+TEST_CASE("VU-rojo-pipeline-0028 wireframe fill is requested without the capability", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0028", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        const std::vector<std::byte> blob = test::standardLibrary();
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "death.library"), "shader library");
+        core::coreOf(device).capabilities().wireframe = false;
+        GraphicsPipelineDesc desc{ .vertex = { library, "vsMain" } };
+        desc.raster.fill = FillMode::Wireframe;
         (void)device.createPipeline(desc);
     });
 }
@@ -232,6 +275,26 @@ TEST_CASE("VU-rojo-pipeline-0013 a compute pipeline has no compute entry", "[con
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         (void)device.createPipeline(ComputePipelineDesc{});
     });
+}
+
+TEST_CASE("VU-rojo-pipeline-0030 a compute threadgroup holds more threads than the limit", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0030", [] { createGridUnder(63, { 8, 4, 2 }); });
+}
+
+TEST_CASE("VU-rojo-pipeline-0030 a compute threadgroup is wider than the x limit", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0030", [] { createGridUnder(64, { 7, 4, 2 }); });
+}
+
+TEST_CASE("VU-rojo-pipeline-0030 a compute threadgroup is taller than the y limit", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0030", [] { createGridUnder(64, { 8, 3, 2 }); });
+}
+
+TEST_CASE("VU-rojo-pipeline-0030 a compute threadgroup is deeper than the z limit", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-pipeline-0030", [] { createGridUnder(64, { 8, 4, 1 }); });
 }
 
 TEST_CASE("VU-rojo-format-0002 a color target has Format::Undefined", "[contract][death]")

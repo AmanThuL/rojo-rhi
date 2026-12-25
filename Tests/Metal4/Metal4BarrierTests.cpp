@@ -56,6 +56,11 @@ namespace {
         const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(lists, {}, signal);
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+            device.queue(QueueType::Graphics).submit({}, signal);
+        }
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
     }
@@ -448,6 +453,7 @@ TEST_CASE("an encoder that ran no command in a stage its opening barrier held re
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
     const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+    const Buffer c = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.c" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     list.barrier(std::array{ copyToCopy() });
@@ -459,7 +465,8 @@ TEST_CASE("an encoder that ran no command in a stage its opening barrier held re
     CHECK(barriersOf(list).pendingSource == metal4::kComputeStages);
     CHECK(barriersOf(list).pendingDestination == MTL::StageDispatch);
     CHECK(barriersOf(list).pendingVisibility == MTL4::VisibilityOptionDevice);
-    list.copyBuffer(b, 0, a, 0, 128);
+    // Into memory of its own: a barrier would change what is pending.
+    list.copyBuffer(a, 0, c, 0, 128);
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.encodersOpened == 2);
     CHECK(counts.nativeBarriers == 2);
@@ -472,6 +479,7 @@ TEST_CASE("an encoder that ran no command in a stage its opening barrier held re
     CHECK(counts2.nativeBarriers == 4);
     CHECK(barriersOf(list).pendingDestination == 0);
     submitAndWait(device, std::array{ list }, QueueType::Compute);
+    device.destroy(c);
     destroyDevice(device);
 }
 
@@ -480,6 +488,7 @@ TEST_CASE("an encoder-level barrier waits for a command in its destination stage
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
     const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+    const Buffer c = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.c" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Compute, "test.list");
     list.barrier(std::array{ copyToCopy() });
@@ -490,7 +499,7 @@ TEST_CASE("an encoder-level barrier waits for a command in its destination stage
     );
     CHECK(barriersOf(list).deferredDestination == MTL::StageDispatch);
     // A copy is a blit, which the barrier does not hold back: it stays held for a dispatch.
-    list.copyBuffer(b, 0, a, 0, 128);
+    list.copyBuffer(a, 0, c, 0, 128);
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.nativeBarriers == 1);
     CHECK(barriersOf(list).deferredDestination == MTL::StageDispatch);
@@ -501,6 +510,7 @@ TEST_CASE("an encoder-level barrier waits for a command in its destination stage
     CHECK(counts2.nativeBarriers == 2);
     CHECK(barriersOf(list).deferredDestination == 0);
     submitAndWait(device, std::array{ list }, QueueType::Compute);
+    device.destroy(c);
     destroyDevice(device);
 }
 
@@ -766,6 +776,10 @@ TEST_CASE("a texture barrier from Undefined adds ResourceAlias only for a placed
     CHECK(visibility(first) == aliasing);
     CHECK(visibility(over) == aliasing);
     CHECK(visibility(apart) == plain);
+    // The barrier from `CopySrc` needs `over` in that layout, moved by a list of its own.
+    CommandList move = device.acquireCommandList(QueueType::Graphics, "test.move");
+    test::transition(move, over, Layout::CopyDst, Layout::CopySrc);
+    lists.push_back(move);
     CHECK(visibility(over, Layout::CopySrc) == plain);
     for (CommandList list : lists)
     {
@@ -1441,19 +1455,25 @@ TEST_CASE("each batch of one global barrier lowers its own record, whether or no
 {
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
-    const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
+    const Buffer b = test::requireCreated(device.createBuffer({ .size = 1024, .label = "test.b" }), "buffer");
     const GlobalBarrier executionOnly{ .srcStage = Stage::Copy, .dstStage = Stage::Copy };
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Copy, "test.list");
     list.barrier(std::array{ copyToCopy() });
-    list.copyBuffer(a, 0, b, 0, 128);
+    // Every copy writes bytes of its own: an execution-only batch orders no write after a write.
+    uint64_t written = 0;
+    const auto copy = [&] {
+        list.copyBuffer(a, 0, b, written, 128);
+        written += 128;
+    };
+    copy();
     // Each batch stays in the open encoder, held back with its own visibility until the copy after it.
     // The helper checks inside itself, so it runs as a statement, never inside another assertion.
     const auto checkHeldVisibility = [&](const GlobalBarrier& global, MTL4::VisibilityOptions expected) {
         list.barrier(std::array{ global });
         const MTL4::VisibilityOptions held = barriersOf(list).deferredVisibility;
         CHECK(barriersOf(list).deferredDestination == MTL::StageBlit);
-        list.copyBuffer(b, 0, a, 0, 128);
+        copy();
         CHECK(barriersOf(list).deferredDestination == 0);
         CHECK(held == expected);
     };
@@ -1464,7 +1484,7 @@ TEST_CASE("each batch of one global barrier lowers its own record, whether or no
     // A batch of two records between them lowers both, and the next batch of one still lowers its own.
     list.barrier(std::array{ executionOnly, executionOnly });
     CHECK(barriersOf(list).deferredVisibility == MTL4::VisibilityOptionNone);
-    list.copyBuffer(a, 0, b, 0, 128);
+    copy();
     checkHeldVisibility(copyToCopy(), MTL4::VisibilityOptionDevice);
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.encodersOpened == 1);

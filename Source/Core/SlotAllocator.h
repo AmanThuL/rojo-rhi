@@ -26,7 +26,7 @@ namespace rojoRHI::core {
     // Hands out the indices of one global heap. A slot released at frame F returns to the free list only when `retire`
     // reaches F, so no slot is reused while unretired work may read it. Each slot keeps its allocator's `owner` word
     // and a `native` payload, the backend's object or null. A payload leaves its slot on release or replacement, waits
-    // for that frame, and is handed back exactly once: by `retire` or by `drain`. With `reserveLeading`, the `capacity`
+    // for that frame, and is handed back exactly once: by `retire` or by `drain`, unless `replaceNow` takes it. With `reserveLeading`, the `capacity`
     // the allocating calls take counts the slots after the reserved block. All operations take one mutex.
     class SlotAllocator
     {
@@ -163,6 +163,20 @@ namespace rojoRHI::core {
             m_pending.clear();
             m_reserved = 0;
         }
+
+#if defined(ROJORHI_VULKAN_SETS)
+        // As `replace`, with the owner word unchanged, but the previous payload, or null, waits for no frame: it is the
+        // caller's at once, and neither `retire` nor `drain` hands it back.
+        std::optional<void*> replaceNow(uint32_t index, void* native)
+        {
+            std::lock_guard lock(m_mutex);
+            if (index >= m_slots.size() || m_slots[index].state != SlotState::Assigned || !m_slots[index].inRange)
+            {
+                return std::nullopt;
+            }
+            return std::exchange(m_slots[index].native, native);
+        }
+#endif
 
         // A slot never handed out is Free.
         SlotState state(uint32_t index);

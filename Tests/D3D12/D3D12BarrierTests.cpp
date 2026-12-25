@@ -82,6 +82,9 @@ namespace {
 
         // Also lists the messages for the log.
         size_t count() const;
+
+        // Leaves out the validation tracker's advice, for a case that records redundant barriers to see them lowered.
+        size_t countBesidesAdvice() const;
     };
 
     MessageCollection::MessageCollection()
@@ -106,6 +109,21 @@ namespace {
             UNSCOPED_INFO("message: " << message);
         }
         return g_messages.size();
+    }
+
+    size_t MessageCollection::countBesidesAdvice() const
+    {
+        const std::lock_guard lock(g_messagesMutex);
+        size_t others = 0;
+        for (const std::string& message : g_messages)
+        {
+            if (!message.starts_with("tracker advice:"))
+            {
+                UNSCOPED_INFO("message: " << message);
+                ++others;
+            }
+        }
+        return others;
     }
 
     Device makeDevice()
@@ -395,7 +413,7 @@ TEST_CASE("a texture barrier that keeps ColorAttachment with only render-target 
     CHECK(sent([&] { list.barrier({}, {}, toCopy); }) == kOneBarrier);
     submitAndWait(device, list, done, 1);
     device.endFrame();
-    CHECK(messages.count() == 0u);
+    CHECK(messages.countBesidesAdvice() == 0u);
     device.destroy(target);
     device.destroy(sampled);
     device.destroy(done);
@@ -1360,16 +1378,21 @@ TEST_CASE("a discard behind a source stage adds the global barrier chapter 09 lo
     // The benchmark's native arm once recorded these global barriers too. Since the native-arm audit it writes its
     // barriers as a native author does and records none, so this case alone pins R's lowering.
     Device device = makeDevice();
-    const Texture color = makeTexture(
-        device,
-        { .format = Format::RGBA8Unorm,
-          .extent = { 4, 4, 1 },
-          .usage = TextureUsage::RenderTarget | TextureUsage::Sampled | TextureUsage::Storage,
-          .label = "test.color" }
-    );
-    const Texture depth = makeTexture(
-        device, { .format = Format::D32Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::DepthStencil | TextureUsage::Sampled, .label = "test.depth" }
-    );
+    // Each case discards a texture of its own: a second discard of one texture would owe a barrier chain to the first.
+    const auto color = [&] {
+        return makeTexture(
+            device,
+            { .format = Format::RGBA8Unorm,
+              .extent = { 4, 4, 1 },
+              .usage = TextureUsage::RenderTarget | TextureUsage::Sampled | TextureUsage::Storage,
+              .label = "test.color" }
+        );
+    };
+    const auto depth = [&] {
+        return makeTexture(
+            device, { .format = Format::D32Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::DepthStencil | TextureUsage::Sampled, .label = "test.depth" }
+        );
+    };
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.discards");
     constexpr uint32_t kNoAccess = static_cast<uint32_t>(D3D12_BARRIER_ACCESS_NO_ACCESS);
@@ -1386,14 +1409,14 @@ TEST_CASE("a discard behind a source stage adds the global barrier chapter 09 lo
     };
     const std::array<Case, 7> cases{ {
         // The composed frame: geometry's color targets and depth, the shadows, the lighting target, the bloom targets, ldr.
-        { color, Stage::ComputeShader, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x80, 0x40, kUav, kNoAccess } } },
-        { depth, Stage::DepthStencil, Stage::DepthStencil, kDepthAccess, Layout::DepthStencilWrite, { { 0x20, 0x20, 0x20, 0x60 } } },
-        { depth, Stage::ComputeShader, Stage::DepthStencil, kDepthAccess, Layout::DepthStencilWrite, { { 0x80, 0x20, kUav, kNoAccess } } },
-        { color, Stage::FragmentShader, Stage::ComputeShader, Access::ShaderWrite, Layout::ShaderWrite, { { 0x10, 0x80, kUav, kUav } } },
-        { color, Stage::FragmentShader, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x10, 0x40, kUav, kNoAccess } } },
-        { color, Stage::Copy, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x8280, 0x40, 0x410, kNoAccess } } },
+        { color(), Stage::ComputeShader, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x80, 0x40, kUav, kNoAccess } } },
+        { depth(), Stage::DepthStencil, Stage::DepthStencil, kDepthAccess, Layout::DepthStencilWrite, { { 0x20, 0x20, 0x20, 0x60 } } },
+        { depth(), Stage::ComputeShader, Stage::DepthStencil, kDepthAccess, Layout::DepthStencilWrite, { { 0x80, 0x20, kUav, kNoAccess } } },
+        { color(), Stage::FragmentShader, Stage::ComputeShader, Access::ShaderWrite, Layout::ShaderWrite, { { 0x10, 0x80, kUav, kUav } } },
+        { color(), Stage::FragmentShader, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x10, 0x40, kUav, kNoAccess } } },
+        { color(), Stage::Copy, Stage::ColorAttachment, Access::ColorAttachmentWrite, Layout::ColorAttachment, { { 0x8280, 0x40, 0x410, kNoAccess } } },
         // C10's target, behind every stage.
-        { color,
+        { color(),
           Stage::All,
           Stage::All,
           Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
@@ -1421,8 +1444,10 @@ TEST_CASE("a discard behind a source stage adds the global barrier chapter 09 lo
     const Fence done = makeFence(device, "test.done");
     submitAndWait(device, list, done, 1);
     device.endFrame();
-    device.destroy(color);
-    device.destroy(depth);
+    for (const Case& c : cases)
+    {
+        device.destroy(c.texture);
+    }
     device.destroy(done);
     destroyDevice(device);
 }
@@ -1636,6 +1661,11 @@ TEST_CASE("discards that share their stages and destination add one global barri
         makeTexture(device, { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = colorUsage, .label = "test.normal" }),
         makeTexture(device, { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = colorUsage, .label = "test.material" }),
     };
+    // Discarded by the second batch; a second discard of `colors` would owe a barrier chain to the first.
+    const std::array<Texture, 2> later = {
+        makeTexture(device, { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = colorUsage, .label = "test.laterNormal" }),
+        makeTexture(device, { .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = colorUsage, .label = "test.laterMaterial" }),
+    };
     const Texture depth = makeTexture(
         device, { .format = Format::D32Float, .extent = { 4, 4, 1 }, .usage = TextureUsage::DepthStencil | TextureUsage::Sampled, .label = "test.depth" }
     );
@@ -1689,7 +1719,7 @@ TEST_CASE("discards that share their stages and destination add one global barri
     // A batch global barrier from the compute shaders' writes to the color targets lowers to the color discards' barrier.
     const std::array<GlobalBarrier, 1> named = { GlobalBarrier{
         .srcStage = Stage::ComputeShader, .srcAccess = Access::ShaderWrite, .dstStage = Stage::ColorAttachment, .dstAccess = Access::ColorAttachmentWrite } };
-    const std::array<TextureBarrier, 2> again = { toTarget(colors[1]), toTarget(colors[2]) };
+    const std::array<TextureBarrier, 2> again = { toTarget(later[0]), toTarget(later[1]) };
     list.barrier(named, {}, again);
     {
         const d3d12::BarrierScratch& scratch = scratchOf(list);
@@ -1718,6 +1748,10 @@ TEST_CASE("discards that share their stages and destination add one global barri
     device.endFrame();
     CHECK(messages.count() == 0u);
     for (const Texture texture : colors)
+    {
+        device.destroy(texture);
+    }
+    for (const Texture texture : later)
     {
         device.destroy(texture);
     }

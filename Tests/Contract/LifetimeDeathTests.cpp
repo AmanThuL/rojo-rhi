@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/Death.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -128,8 +129,12 @@ TEST_CASE("VU-rojo-present-0019 a list recorded before a present is submitted af
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0019", [] {
         Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-        Swapchain swapchain =
-            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
+        Swapchain swapchain = test::requireCreated(
+            device.createSwapchain(
+                SwapchainDesc{ .nativeSurface = test::surface(), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+            ),
+            "swapchain"
+        );
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList first = device.acquireCommandList(QueueType::Graphics, "test.first");
@@ -173,6 +178,7 @@ TEST_CASE("VU-rojo-buffer-0019 a buffer is destroyed while an unsubmitted list's
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-buffer-0019", [] {
         PassKit kit(QueueType::Graphics, true);
+        test::requireIndirectDrawCount(kit.device);
         const Buffer args = kit.buffer(BufferUsage::IndirectArgs);
         const Buffer count = kit.buffer(BufferUsage::IndirectArgs);
         kit.readyToDraw();

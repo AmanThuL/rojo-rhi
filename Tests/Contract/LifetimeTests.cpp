@@ -149,7 +149,10 @@ TEST_CASE("a recycled list does not keep the swapchain images of its earlier fra
 #else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" }), "swapchain");
+    Swapchain swapchain = test::requireCreated(
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }),
+        "swapchain"
+    );
     // Each frame's list reuses the slot of the list `framesInFlight` frames before it: the first presented an image, and every
     // later one names none.
     for (uint32_t frame = 0; frame < 2 * DeviceDesc{}.framesInFlight + 1; ++frame)

@@ -229,6 +229,12 @@ namespace rojoRHI::core {
 
     void drawIndexed(CommandListCore& list, Buffer indices, IndexType type, uint32_t count, uint32_t instances, uint32_t firstIndex);
 
+    // Whether `x * y * z` is at most `maxTotal`. Three 32-bit counts can need 96 bits, so the product is never formed.
+    constexpr bool groupTotalWithin(uint32_t x, uint32_t y, uint32_t z, uint32_t maxTotal)
+    {
+        return z == 0 || uint64_t{ x } * y <= maxTotal / z;
+    }
+
     void drawMeshTasks(CommandListCore& list, uint32_t x, uint32_t y, uint32_t z);
 
     void dispatch(CommandListCore& list, uint32_t x, uint32_t y, uint32_t z);

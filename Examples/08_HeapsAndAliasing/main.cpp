@@ -60,7 +60,9 @@ int main(int argc, char** argv)
 
     Device device = check(createDevice({ .validation = example::kValidation, .label = "heaps-and-aliasing" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "heaps-and-aliasing" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "heaps-and-aliasing" }), "createSwapchain");
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kHeapsAndAliasingLibrary, "heaps-and-aliasing"), "loadShaderLibrary");
     const std::array transientColors{ ColorTarget{ .format = Format::RGBA16Float } };
@@ -78,7 +80,7 @@ int main(int argc, char** argv)
         ),
         "createPipeline"
     );
-    const std::array swapchainColors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array swapchainColors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline composite = check(
         device.createPipeline(
             GraphicsPipelineDesc{

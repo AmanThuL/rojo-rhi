@@ -9,6 +9,7 @@
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -51,6 +52,11 @@ namespace {
         const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(std::array{ list }, {}, signal);
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+            device.queue(QueueType::Graphics).submit({}, signal);
+        }
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
     }
@@ -129,6 +135,10 @@ TEST_CASE("copies share one encoder until a scope boundary closes it, and the ne
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::None);
     const core::RecordCounts& counts5 = countsOf(list);
     CHECK(counts5.nativeRecordCalls == 13 + 2 * label + 3);
+    // The last copy writes bytes the first wrote.
+    list.barrier(
+        std::array{ GlobalBarrier{ .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite } }
+    );
     list.copyBuffer(a, 0, b, 0, 64);
     const core::RecordCounts& counts6 = countsOf(list);
     CHECK(counts6.encodersOpened == 3);
@@ -163,6 +173,8 @@ TEST_CASE("a three-layer buffer-to-texture copy is three native copies and a 3D 
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Texture array = texture8(device, TextureType::Tex2DArray, 3);
     const Texture volume = texture8(device, TextureType::Tex3D, 1, 4);
+    // Read back from a second array, which needs no barrier after the copy into the first.
+    const Texture source = texture8(device, TextureType::Tex2DArray, 3);
     const Buffer upload = test::requireCreated(device.createBuffer({ .size = 4 * 2048, .memory = Memory::Upload, .label = "test.upload" }), "upload buffer");
     const Buffer readback =
         test::requireCreated(device.createBuffer({ .size = 2 * 2048, .memory = Memory::Readback, .label = "test.readback" }), "readback buffer");
@@ -170,6 +182,9 @@ TEST_CASE("a three-layer buffer-to-texture copy is three native copies and a 3D 
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     const BufferTextureLayout layout{ .offset = 0, .rowPitch = 256, .rowsPerImage = 8 };
+    test::moveNewTexture(list, array, Layout::CopyDst);
+    test::moveNewTexture(list, volume, Layout::CopyDst);
+    test::moveNewTexture(list, source, Layout::CopySrc);
     list.copyBufferToTexture(upload, layout, array, TextureRegion{ .layer = 0, .layers = 3, .extent = { 8, 8, 1 } });
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.nativeRecordCalls == 2 + 2 + label + 3);
@@ -177,11 +192,12 @@ TEST_CASE("a three-layer buffer-to-texture copy is three native copies and a 3D 
     const core::RecordCounts& counts2 = countsOf(list);
     CHECK(counts2.nativeRecordCalls == 7 + label + 1);
     // The texture-to-buffer direction splits the same way.
-    list.copyTextureToBuffer(array, TextureRegion{ .layer = 1, .layers = 2, .extent = { 8, 8, 1 } }, readback, layout);
+    list.copyTextureToBuffer(source, TextureRegion{ .layer = 1, .layers = 2, .extent = { 8, 8, 1 } }, readback, layout);
     const core::RecordCounts& counts3 = countsOf(list);
     CHECK(counts3.nativeRecordCalls == 8 + label + 2);
     CHECK(counts3.encodersOpened == 1);
     finish(device, list);
+    device.destroy(source);
     destroyDevice(device);
 }
 
@@ -205,6 +221,8 @@ TEST_CASE("end closes the open encoder before it ends the command buffer", "[met
     // The submission completes under the validation layer.
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
     device.queue(QueueType::Copy).submit(std::array{ list }, {}, signal);
+    // The graphics queue waits for the copy before the frame ends (VU-rojo-device-0006).
+    device.queue(QueueType::Graphics).submit({}, signal);
     CHECK(device.wait({ fence, 1 }, UINT64_MAX));
     device.endFrame();
     destroyDevice(device);

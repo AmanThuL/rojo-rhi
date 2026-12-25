@@ -186,11 +186,13 @@ namespace rojoRHI::core {
     {
         checkRecording(list);
         noteCommand(list);
+        // First: no mesh pipeline can be bound where this is false, and both mesh limits are 0 there.
+        ROJORHI_VU(list.device->capabilities().meshTasks, "VU-rojo-cmd-0077", "drawMeshTasks was recorded on a device without meshTasks");
         ROJORHI_VU(drawProblem(list, ShaderStage::Mesh, true).empty(), "VU-rojo-cmd-0027", "drawMeshTasks: {}", drawProblem(list, ShaderStage::Mesh, true));
         [[maybe_unused]] const Limits& limits = list.device->capabilities().limits;
         ROJORHI_VU(
             x <= limits.maxMeshTaskGroups && y <= limits.maxMeshTaskGroups && z <= limits.maxMeshTaskGroups &&
-                uint64_t{ x } * y * z <= limits.maxMeshTaskGroupsTotal,
+                groupTotalWithin(x, y, z, limits.maxMeshTaskGroupsTotal),
             "VU-rojo-cmd-0028",
             "drawMeshTasks launched {} by {} by {} groups, above the limits {} per dimension and {} in total",
             x,
@@ -231,6 +233,11 @@ namespace rojoRHI::core {
         ROJORHI_VU(
             list.pass.viewportSet && list.pass.scissorSet, "VU-rojo-indirect-0021", "drawIndirect: no viewport and scissor were set since the pass began"
         );
+        ROJORHI_VU(
+            list.device->capabilities().indirectDrawCount || (count.lo == 0 && count.hi == 0),
+            "VU-rojo-indirect-0024",
+            "drawIndirect was given a count on a device without indirectDrawCount"
+        );
 #ifndef NDEBUG
         // Resolving the addresses reads the buffer pool under its lock, so only the Debug tier does it.
         const ResolvedAddr first = resolveAddr(*list.device, list, args);
@@ -270,6 +277,11 @@ namespace rojoRHI::core {
         );
         ROJORHI_VU(
             list.pass.viewportSet && list.pass.scissorSet, "VU-rojo-indirect-0022", "drawIndexedIndirect: no viewport and scissor were set since the pass began"
+        );
+        ROJORHI_VU(
+            list.device->capabilities().indirectDrawCount || (count.lo == 0 && count.hi == 0),
+            "VU-rojo-indirect-0025",
+            "drawIndexedIndirect was given a count on a device without indirectDrawCount"
         );
 #ifndef NDEBUG
         // The records feed the Debug-tier checks only; reading them takes the buffer pool's lock.
@@ -322,6 +334,11 @@ namespace rojoRHI::core {
         );
         ROJORHI_VU(
             list.device->capabilities().meshTasksIndirect, "VU-rojo-indirect-0013", "drawMeshTasksIndirect was recorded on a device without meshTasksIndirect"
+        );
+        ROJORHI_VU(
+            list.device->capabilities().indirectDrawCount || (count.lo == 0 && count.hi == 0),
+            "VU-rojo-indirect-0026",
+            "drawMeshTasksIndirect was given a count on a device without indirectDrawCount"
         );
 #ifndef NDEBUG
         // Resolving the addresses reads the buffer pool under its lock, so only the Debug tier does it.

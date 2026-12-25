@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in
@@ -14,8 +14,9 @@ supports, and the reference value changes only through a new API version.
 
 ### Guaranteed capabilities
 
-Every device that meets the hardware floor supports at least the
-following; anything outside it is reported by `Device::formatCapabilities`. The table is read from
+Every device that meets a desktop hardware floor supports at least the
+following; anything outside it is reported by `Device::formatCapabilities`. Vulkan on Android
+guarantees [less](#guaranteed-capabilities-on-android). The table is read from
 the Apple7 pixel-format capability tables and the D3D12 required format support at feature level
 12_2 (the hardware floor). Every row is checked on Metal 4
 hardware by `Tests/Conformance/FormatConformanceTests.cpp`, which exercises each capability a device
@@ -80,9 +81,9 @@ and its typed unordered access together or not at all, so both cells are "report
 GeForce RTX 3080 Ti on driver 621.14 reports neither.
 `D16Unorm` filters on both, unlike `D32Float`: Apple's table gives `Depth16Unorm` Filter in every
 column, and D3D12 samples it through an `R16_UNORM` view. Vulkan
-1.4.368 requires less: no image feature of its three 16-bit normalized formats, no color attachment
-of `B10G11R11_UFLOAT_PACK32`, no blending of the two 32-bit float formats and no linear filter of a
-depth format, so the Vulkan floor is what would guarantee those cells there.
+1.4.368 requires less: no image feature but storage of its three 16-bit normalized formats, no color
+attachment of `B10G11R11_UFLOAT_PACK32`, no blending of the two 32-bit float formats and no linear
+filter of a depth format, so the desktop Vulkan floor is what guarantees those cells there.
 The BC3 to BC7 rows are BC1's row: Apple's table gives the BC formats Filter and nothing to write
 or render to, Microsoft's requires sampling them at any filter and disallows a render target and an
 unordered-access view, and Vulkan's `textureCompressionBC` covers all of them with BC1.
@@ -90,6 +91,22 @@ Multisampling, resolve and sparse residency are reported per device and are not 
 Linear filtering of an sRGB format decodes each texel to linear before it filters, and the result is
 within one 8-bit step, 1/255, of the exact linear mean: filtering units decode at a limited
 precision, and an RTX 3080 Ti returns its means on a grid of 1/512.
+
+### Guaranteed capabilities on Android
+
+On Android a cell is guaranteed only where Vulkan 1.3 requires it. Two depth formats are the
+design's own exceptions, since Vulkan requires neither by name: device creation refuses a device
+without `D32Float` as a depth attachment, or without `D32FloatS8` as a depth attachment whose depth
+aspect can be sampled. A row of the table above that is not listed here holds cell for cell.
+
+| `Format` | Guaranteed on Android | "yes" above, reported on Android |
+|---|---|---|
+| `BC1Unorm`, `BC1Unorm_sRGB`, `BC3Unorm`, `BC3Unorm_sRGB`, `BC4Unorm`, `BC5Unorm`, `BC6HUfloat`, `BC6HFloat`, `BC7Unorm`, `BC7Unorm_sRGB` | nothing | sampled, linear filter |
+| `R16Unorm`, `RG16Unorm`, `RGBA16Unorm` | nothing | sampled, linear filter, storage write, color attachment and blend |
+| `RG32Float` | sampled, storage write, color attachment | blend |
+| `RGBA32Float` | sampled, storage read and write, color attachment | blend |
+| `RG11B10Float` | sampled, linear filter, storage write | color attachment and blend |
+| `D16Unorm` | sampled, depth attachment | linear filter |
 
 ### `FormatCapabilities`
 
@@ -112,7 +129,9 @@ struct FormatCapabilities {
 every operation it names is supported for every texture type the device can create in that
 format. `sampleCounts` lists supported sample counts for attachments; a count missing from it is
 invalid in `TextureDesc::samples` for that format. Every value is at least the guaranteed
-capability in the table above. Capabilities are fixed for the lifetime of the device.
+capability in the table above, or on Android what
+[its section](#guaranteed-capabilities-on-android) keeps of it. Capabilities are fixed for the
+lifetime of the device.
 
 #### Valid usage
 - None.

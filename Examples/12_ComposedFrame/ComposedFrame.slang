@@ -55,7 +55,7 @@ float4 presentFragment(PresentVaryings input) : SV_Target
 {
     PresentRoot root = rojoRHI::root<PresentRoot>();
     float3 color = rojoRHI::texture2D(root.image).Sample(rojoRHI::sampler(root.sampler), input.uv).rgb;
-    // The scene's values are already what the swapchain's BGRA8Unorm images take, as in 10: copied unchanged.
+    // The scene's values are already what the swapchain's SDR images take, as in 10: copied unchanged.
     return float4(color, 1.0);
 }
 

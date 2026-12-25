@@ -172,7 +172,13 @@ TEST_CASE("capabilities report the features the device has", "[d3d12]")
     const uint32_t tier = DeviceImpl::of(*created).features.conservativeRasterTier;
     WARN("ConservativeRasterizationTier " << tier);
     CHECK(capabilities.conservativeRaster == (tier >= 1));
+    CHECK(capabilities.meshTasks);
     CHECK(capabilities.meshTasksIndirect);
+    CHECK(capabilities.wireframe);
+    CHECK(capabilities.vertexStageWrites);
+    CHECK(capabilities.indirectDrawCount);
+    CHECK(capabilities.scopeTimings);
+    CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
     destroyDevice(*created);
 }
 

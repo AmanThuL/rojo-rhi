@@ -154,10 +154,19 @@ namespace rojoRHI::d3d12 {
         capabilities.maxSamplers = impl.descriptors.samplerCapacity();
         capabilities.uploadInDeviceMemory = impl.features.gpuUploadHeap;
         capabilities.placementSparse = impl.features.tiledResourcesTier >= static_cast<uint32_t>(D3D12_TILED_RESOURCES_TIER_2);
+        // Feature level 12_2 has mesh shaders, the wireframe fill mode is core, and the direct and compute queues always
+        // write timestamps.
+        capabilities.meshTasks = true;
         capabilities.meshTasksIndirect = true;
+        capabilities.wireframe = true;
+        // Feature level 12_2 has UAV writes in every stage, and ExecuteIndirect takes a count buffer.
+        capabilities.vertexStageWrites = true;
+        capabilities.indirectDrawCount = true;
+        capabilities.scopeTimings = true;
         // Tier 1 rasterizes every pixel a triangle touches, overestimating by up to half a pixel; chapter 02 states it.
         capabilities.conservativeRaster = impl.features.conservativeRasterTier >= static_cast<uint32_t>(D3D12_CONSERVATIVE_RASTERIZATION_TIER_1);
         capabilities.upscalers = listUpscalers(impl);
+        capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
 
         // A buffer is as large as the adapter's memory, which is shared memory on an adapter with no dedicated memory, and no
         // larger than one resource's virtual address space.

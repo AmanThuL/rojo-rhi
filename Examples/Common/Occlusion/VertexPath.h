@@ -28,7 +28,7 @@ class VertexPath
         rojoRHI::Device device,
         rojoRHI::ShaderLibrary library,
         const SceneResources& scene,
-        rojoRHI::Format colorFormat = rojoRHI::Format::BGRA8Unorm
+        rojoRHI::Format colorFormat
     );
     void draw(
         rojoRHI::CommandList list, rojoRHI::Extent2D extent, const example::Mat4& viewProj, example::Vec3 eye, rojoRHI::ClearColor sky, const CullBuffers& cull

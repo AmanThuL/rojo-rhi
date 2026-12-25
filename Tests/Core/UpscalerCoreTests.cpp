@@ -190,6 +190,8 @@ TEST_CASE("an upscaler created in a reused slot starts with no frame stamp", "[c
 {
     UpscaleKit kit;
     kit.upscale();
+    // The list that names the upscaler is submitted before the destroy (VU-rojo-device-0007).
+    kit.nextFrame();
     kit.kit.device.destroy(kit.upscaler);
     // Retire the frame slots until the destroyed upscaler's slot is free to reuse.
     for (int frame = 0; frame < 3; ++frame)

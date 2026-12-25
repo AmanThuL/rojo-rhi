@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -43,13 +43,14 @@ struct Limits {
 
 `Limits` is reported as `Capabilities::limits` by `Device::capabilities` in
 [device](02-device.md) and is fixed for the lifetime of the device. Every value is at least the
-floor below. Each chapter that bounds an argument by a limit states the rule with its own
-identifier; this entry only defines the values.
+floor below, except that both mesh task limits are 0 where `Capabilities::meshTasks` is false, and
+that on Vulkan on the Android floor `maxDrawIndirectCount` has a floor of 1. Each chapter that bounds
+an argument by a limit states the rule with its own identifier; this entry only defines the values.
 
 | Field | Floor | Metal 4 (Apple7+) | D3D12 (FL 12_2) | Vulkan |
 |---|---|---|---|---|
-| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's size: 1,045,552 on the one GPU measured |
-| `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured |
+| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's aligned size, at most 1,048,576: 1,045,552 on the one GPU measured |
+| `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | the sampler heap's size less its reserved range, over the sampler descriptor's aligned size, at most 4,096: 4,080 on the one GPU measured |
 | `maxRootBlockSize` | 65,536 | bounded by `maxBufferLength` | 65,536, the constant buffer limit kept as the portable cap | bounded by the buffer, read through a device address |
 | `rootAlignment` | 256 | 4, raised to 256 | 256, `D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT` | 256; the floor checks that `minUniformBufferOffsetAlignment` is at most 256 |
 | `frameDataAlignment` | 256 | 256 | 256 | 256 |
@@ -64,11 +65,11 @@ identifier; this entry only defines the values.
 | `maxColorBytesPerSample` | 64 | 64, counted with Metal's per-format render-target sizes (*unverified*) | none below 8 targets of 16 bytes | none |
 | `maxSamplerAnisotropy` | 16 | 16 | 16 | `maxSamplerAnisotropy` |
 | `maxStorageClearsPerFrame` | 1,024 | `UINT32_MAX`: a storage clear is a dispatch of the backend's clear kernel and takes no descriptor | 1,024, one frame slot's block of the transient descriptor ring, which only storage clears use | none: `vkCmdClearColorImage` takes no descriptor |
-| `maxDrawIndirectCount` | 65,535 | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | 16,777,216, D3D12's verified count (unverified on Vulkan). The floor requires the native `maxDrawIndirectCount` to be `UINT32_MAX`. |
+| `maxDrawIndirectCount` | 65,535; 1 on Vulkan on the Android floor | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | 16,777,216, D3D12's verified count (unverified on Vulkan). The floor requires the native `maxDrawIndirectCount` to be `UINT32_MAX`. |
 | `maxDispatchGroups` | 65,535 | bounded by 32-bit grid counts (*unverified*) | 65,535, `D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION` | `maxComputeWorkGroupCount` |
 | `maxThreadsPerGroup` | 1,024 | `maxThreadsPerThreadgroup`, 1,024 | 1,024 | `maxComputeWorkGroupInvocations` |
 | `maxGroupSize` | 1,024 x 1,024 x 64 | 1,024 per axis from `maxThreadsPerThreadgroup` | 1,024 x 1,024 x 64 | `maxComputeWorkGroupSize` |
-| `maxGroupSharedMemory` | 32,768 | 32,768, `maxThreadgroupMemoryLength` | 32,768 | `maxComputeSharedMemorySize`, at least 16,384, per device |
+| `maxGroupSharedMemory` | 32,768 | 32,768, `maxThreadgroupMemoryLength` | 32,768 | `maxComputeSharedMemorySize`; the floor requires at least 32,768 |
 | `maxMeshTaskGroups` | 65,535 | *unverified* | 65,535 per dimension of `DispatchMesh` | `maxMeshWorkGroupCount` or `maxTaskWorkGroupCount` |
 | `maxMeshTaskGroupsTotal` | 4,194,304 | *unverified* | 2^22 total groups of `DispatchMesh` | the smaller of `maxMeshWorkGroupTotalCount` and `maxTaskWorkGroupTotalCount`, each at least 2^22 |
 
@@ -79,8 +80,8 @@ Notes on the floor:
   [memory and buffers](03-memory-and-buffers.md)), so many small buffers reduce the views
   available; few large buffers with suballocation avoid that. On D3D12 the held slots 0 and 1 and
   the transient ring (`framesInFlight` × 1,024 slots) sit outside `maxViews`, which is the view
-  heap size minus them. The floor is tier 3's heap of 1,000,000 less the largest reservation,
-  2 + 3 × 1,024.
+  heap size minus them. The desktop floor is tier 3's heap of 1,000,000 less the largest
+  reservation, 2 + 3 × 1,024.
 - `maxSamplers` is the Metal 4 value on Apple7 and Apple8, below D3D12's 2,048; inline samplers in
   Metal shaders count toward it. A device reports its own, larger value where it has one.
 - `rootAlignment` and `frameDataAlignment` are 256 everywhere because a D3D12 root constant
@@ -101,7 +102,10 @@ Notes on the floor:
   attachment format's bytes per texel, which is *unverified* against Metal's per-format
   render-target size table.
 - `maxGroupSize` takes its z floor of 64 from D3D12; Metal 4 allows 1,024 on every axis. A
-  threadgroup also stays within `maxThreadsPerGroup` in total.
+  compute entry's threadgroup also stays within `maxThreadsPerGroup` in total
+  (`VU-rojo-pipeline-0030` in [pipelines](06-pipelines-part2.md#computepipelinedesc)).
+- `maxGroupSharedMemory` is the program's to keep and is not checked, because no library format
+  records an entry's shared bytes.
 - `maxStorageClearsPerFrame` counts the mips that `CommandList::clearTexture` clears on textures
   with neither `RenderTarget` nor `DepthStencil` usage, over every list of one frame
   ([command recording](07-command-recording-part3.md)). D3D12 clears them through
@@ -117,7 +121,40 @@ Notes on the floor:
   384 MiB, within `maxBufferSize` on devices that allow it. Vulkan reports the same count, and its
   floor requires the native `maxDrawIndirectCount` at `UINT32_MAX`, since Vulkan bounds a stored GPU
   count by that limit and chapter 08 lets a count exceed `maxCount`; every report on gpuinfo.org
-  that carries the floor's extensions has it (queried 2026-12-02).
+  that carries the floor's extensions has it (queried 2026-12-02). Vulkan on the Android floor does
+  not require that value: a device there without `multiDrawIndirect` reports 1, and one below
+  `UINT32_MAX` reports `Capabilities::indirectDrawCount` as `false`.
+
+#### The Android floor
+
+The `Floor` column above binds Metal 4, D3D12 and Vulkan on a desktop. Vulkan has a second floor,
+on Android ([device](02-device.md#createdevice)), where a limit's floor is the desktop floor's or,
+where that is lower, what Vulkan 1.3 requires of every implementation. Two floors are the design's
+own: a device that leaves fewer than 65,536 view slots is refused, and `maxSamplers` keeps 996.
+`maxRootBlockSize`, `rootAlignment`, `frameDataAlignment`, `maxColorBytesPerSample`,
+`maxSamplerAnisotropy`, `maxStorageClearsPerFrame` and `maxDispatchGroups` are as above. Every
+other field is here:
+
+| Field | Floor on Android | Reported on Android |
+|---|---|---|
+| `maxViews` | 65,536 | the least of 1,048,576, the per-stage and per-set update-after-bind limits of sampled and of storage images, half of what `maxPerStageUpdateAfterBindResources` leaves after 8 color attachments, and half of what `maxUpdateAfterBindDescriptorsInAllPools` leaves after the sampler slots |
+| `maxSamplers` | 996 | the least of 4,096, `maxSamplerAllocationCount` less 16, and the per-stage and per-set update-after-bind sampler limits |
+| `maxBufferSize` | device | the smaller of the driver's `maxBufferSize` and `maxMemoryAllocationSize`, rounded down to the alignment the driver gives a buffer's memory |
+| `maxAddrOffset` | 536,870,911 | `maxBufferSize` − 1 |
+| `maxTextureDimension1D`, `maxTextureDimension2D`, `maxTextureDimensionCube` | 4,096 | from the device limits of the `Vulkan` column above |
+| `maxTextureDimension3D` | 256 | from the device limits of the `Vulkan` column above |
+| `maxTextureLayers` | 256 | `maxImageArrayLayers` |
+| `maxColorAttachments` | 4 | `maxColorAttachments`, at most 8 |
+| `maxDrawIndirectCount` | 1 | 1 without `multiDrawIndirect`; with it, `maxDrawIndirectCount`, at most 16,777,216 |
+| `maxThreadsPerGroup` | 128 | `maxComputeWorkGroupInvocations` |
+| `maxGroupSize` | 128 x 128 x 64 | `maxComputeWorkGroupSize` |
+| `maxGroupSharedMemory` | 16,384 | `maxComputeSharedMemorySize` |
+| `maxMeshTaskGroups`, `maxMeshTaskGroupsTotal` | none | 0: RojoRHI has no mesh shading on Android |
+
+`maxBufferSize` is rounded down because Vulkan may round a buffer's memory up to that alignment: a
+buffer of the reported size still fits one memory object. A larger memory object is `OutOfMemory`,
+whether a heap or a texture's own memory: any above `maxMemoryAllocationSize`, and a heap above
+the driver's `maxBufferSize`.
 
 #### Valid usage
 - None.

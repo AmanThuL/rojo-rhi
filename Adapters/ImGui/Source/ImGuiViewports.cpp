@@ -72,7 +72,7 @@ namespace rojoRHI::imgui {
             const std::string label = std::format("{}.viewport", state.label);
             Result<Swapchain> swapchain = state.device.createSwapchain(
                 SwapchainDesc{ .nativeSurface = surface,
-                               .format = detail::kPlatformFormat,
+                               .format = state.platformFormat,
                                .colorSpace = ColorSpace::SRGB,
                                .imageCount = 3,
                                .mode = PresentMode::Fifo,

@@ -33,6 +33,15 @@ namespace rojoRHI::core {
             return !record.swapchainImage;
         }
 
+#if defined(ROJORHI_VULKAN_SETS)
+        // A buffer is a range of its memory's one native buffer, so retiring it releases no native object; the backend
+        // counts what a memory object of the buffer's own takes with it.
+        bool releasesNative(const BufferRecord&)
+        {
+            return false;
+        }
+#endif
+
         void releaseSlotPayload(void (*hook)(void* context, void* native), void* context, void* native)
         {
             if (hook != nullptr)
@@ -64,6 +73,16 @@ namespace rojoRHI::core {
             }
             return true;
         }
+
+        // A test build's rojorhi_force_validation option validates every device, whatever its description asks for.
+#ifdef ROJORHI_FORCE_VALIDATION
+#ifdef NDEBUG
+#error "ROJORHI_FORCE_VALIDATION is for Debug builds: a Release build contains no validation tracker"
+#endif
+        constexpr bool kForceValidation = true;
+#else
+        constexpr bool kForceValidation = false;
+#endif
     } // namespace
 
     Result<void> validateDeviceDesc([[maybe_unused]] const DeviceDesc& desc)
@@ -101,7 +120,7 @@ namespace rojoRHI::core {
               PoolCapacity{ poolCapacity },
               PoolCapacity{ poolCapacity }
           ),
-          m_framesInFlight(desc.framesInFlight), m_validation(desc.validation), m_timesScopes(desc.scopeTimings),
+          m_framesInFlight(desc.framesInFlight), m_validation(kForceValidation || desc.validation), m_timesScopes(desc.scopeTimings),
           m_marksScopes(desc.debugMarkers || desc.enableCapture), m_recordsPipelines(desc.pipelineCacheData),
           m_label(resolveLabel(desc.label, "rojorhi.device.unnamed")), m_scopes(desc.framesInFlight), m_arena(desc.framesInFlight)
     {
@@ -139,33 +158,37 @@ namespace rojoRHI::core {
         if (frame > m_framesInFlight)
         {
             const uint64_t retired = frame - m_framesInFlight;
-            forEachPool([&](auto& pool) {
-                const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
-                pool.retire(retired, [&](auto& record) {
-                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
+            visitInRetireOrder(
+                [&](auto& pool) {
+                    const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
+                    pool.retire(retired, [&](auto& record) {
+                        if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
+                        {
+                            noteUpscalerReleased(record, "beginFrame's release of an XeSS upscaler");
+                        }
+                        if (hook != nullptr)
+                        {
+                            hook(m_hooks.context, record);
+                        }
+                        DeviceCounts::add(m_counts.deferredRetired);
+                        if (releasesNative(record))
+                        {
+                            DeviceCounts::add(m_counts.nativeCreateCalls);
+                        }
+                    });
+                },
+                [&] {
+                    // A destroyed view or sampler counts as retired, and as a native call where a backend's slots hold
+                    // native objects; what a released range or a replaced write leaves goes to the hooks uncounted.
+                    uint64_t heapReleases = m_views.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.view, m_hooks.context, native); });
+                    heapReleases += m_samplers.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
+                    DeviceCounts::add(m_counts.deferredRetired, heapReleases);
+                    if (m_hooks.countDescriptorSlotReleases)
                     {
-                        noteUpscalerReleased(record, "beginFrame's release of an XeSS upscaler");
+                        DeviceCounts::add(m_counts.nativeCreateCalls, heapReleases);
                     }
-                    if (hook != nullptr)
-                    {
-                        hook(m_hooks.context, record);
-                    }
-                    DeviceCounts::add(m_counts.deferredRetired);
-                    if (releasesNative(record))
-                    {
-                        DeviceCounts::add(m_counts.nativeCreateCalls);
-                    }
-                });
-            });
-            // A destroyed view or sampler is a native object released now and counted; the payloads a released range or
-            // a replaced write leaves go to the hooks uncounted.
-            const uint64_t heapReleases = m_views.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.view, m_hooks.context, native); }) +
-                                          m_samplers.retire(retired, [&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
-            DeviceCounts::add(m_counts.deferredRetired, heapReleases);
-            if (m_hooks.countDescriptorSlotReleases)
-            {
-                DeviceCounts::add(m_counts.nativeCreateCalls, heapReleases);
-            }
+                }
+            );
 #ifndef NDEBUG
             forgetRetiredFences(retired);
 #endif
@@ -239,25 +262,29 @@ namespace rojoRHI::core {
             m_swapchains.clear();
         }
         drain();
-        m_views.drain([&](void* native) { releaseSlotPayload(m_hooks.view, m_hooks.context, native); });
-        m_samplers.drain([&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
     }
 
     void DeviceCore::drain()
     {
-        forEachPool([&](auto& pool) {
-            const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
-            pool.drain([&](auto& record) {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
-                {
-                    noteUpscalerReleased(record, "destroyDevice's release of an XeSS upscaler");
-                }
-                if (hook != nullptr)
-                {
-                    hook(m_hooks.context, record);
-                }
-            });
-        });
+        visitInRetireOrder(
+            [&](auto& pool) {
+                const auto hook = m_hooks.forType<typename std::remove_reference_t<decltype(pool)>::HandleType>();
+                pool.drain([&](auto& record) {
+                    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(record)>, UpscalerRecord>)
+                    {
+                        noteUpscalerReleased(record, "destroyDevice's release of an XeSS upscaler");
+                    }
+                    if (hook != nullptr)
+                    {
+                        hook(m_hooks.context, record);
+                    }
+                });
+            },
+            [&] {
+                m_views.drain([&](void* native) { releaseSlotPayload(m_hooks.view, m_hooks.context, native); });
+                m_samplers.drain([&](void* native) { releaseSlotPayload(m_hooks.sampler, m_hooks.context, native); });
+            }
+        );
     }
 
     bool DeviceCore::drained()
@@ -327,7 +354,7 @@ namespace rojoRHI::core {
 
     void DeviceCore::submitScopes(const CommandListCore& list)
     {
-        if (!m_timesScopes)
+        if (!timesScopes())
         {
             return;
         }
@@ -522,7 +549,7 @@ namespace rojoRHI::core {
 
     bool DeviceCore::timesScopes() const
     {
-        return m_timesScopes;
+        return m_timesScopes && m_capabilities.scopeTimings;
     }
 
     bool DeviceCore::marksScopes() const
@@ -533,6 +560,16 @@ namespace rojoRHI::core {
     bool DeviceCore::recordsPipelines() const
     {
         return m_recordsPipelines;
+    }
+
+    void DeviceCore::requirePointSizeWrite()
+    {
+        m_requiresPointSizeWrite = true;
+    }
+
+    bool DeviceCore::requiresPointSizeWrite() const
+    {
+        return m_requiresPointSizeWrite;
     }
 
     Tracker& DeviceCore::tracker()

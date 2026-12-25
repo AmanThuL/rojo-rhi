@@ -601,7 +601,7 @@ TEST_CASE("a clear writes the value into every subresource of the range and noth
         const std::array<ClearValue, 3>& values = texture == target ? targetValues : storageValues;
         record(list, enter(texture));
         list.clearTexture(texture, {}, values[0]);
-        record(list, rewrite(texture));
+        record(list, rewrite(texture, kUpper));
         uint64_t calls = recordCalls(list);
         uint64_t writes = descriptorWrites(device);
         list.clearTexture(texture, kUpper, values[1]);
@@ -732,7 +732,11 @@ TEST_CASE("clears on two threads in one frame take distinct transient views", "[
             list.barrier({}, {}, std::array<TextureBarrier, 1>{ enter(textures[i]) });
             for (uint32_t k = 0; k < 4; ++k)
             {
-                list.barrier({}, {}, std::array<TextureBarrier, 1>{ rewrite(textures[i]) });
+                // The discard's barrier already orders the first clear.
+                if (k > 0)
+                {
+                    list.barrier({}, {}, std::array<TextureBarrier, 1>{ rewrite(textures[i]) });
+                }
                 list.clearTexture(textures[i], {}, { .color = { values[i], 0.0f, 0.0f, 0.0f } });
             }
             list.barrier({}, {}, std::array<TextureBarrier, 1>{ toCopySrc(textures[i]) });

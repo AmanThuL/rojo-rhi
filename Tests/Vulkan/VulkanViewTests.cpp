@@ -276,6 +276,7 @@ TEST_CASE("Vulkan maps sampler anisotropy and comparison toggles", "[vulkan]")
     CHECK(ignoredCompare.compareOp == VK_COMPARE_OP_NEVER);
 }
 
+#if !defined(ROJORHI_VULKAN_SETS)
 TEST_CASE("Vulkan descriptor slots use their heap stride for address and size", "[vulkan]")
 {
     std::array<std::byte, 256> bytes{};
@@ -287,6 +288,7 @@ TEST_CASE("Vulkan descriptor slots use their heap stride for address and size", 
     CHECK(last.address == bytes.data() + 192);
     CHECK(last.size == layout.stride);
 }
+#endif
 
 TEST_CASE("a failed descriptor write gives back its slot and its write count", "[vulkan]")
 {
@@ -310,13 +312,18 @@ TEST_CASE("a failed descriptor write gives back its slot and its write count", "
         CHECK(failed.error().message.contains("VK_ERROR_OUT_OF_HOST_MEMORY"));
         const Counters after = kit.device.counters();
         CHECK(after.descriptorWrites == before.descriptorWrites);
+#if defined(ROJORHI_VULKAN_SETS)
+        // The native object is made before the slot is taken, so a failure reaches no slot and no count.
+        CHECK(after.nativeCreateCalls == before.nativeCreateCalls);
+#else
         CHECK(after.nativeCreateCalls == before.nativeCreateCalls + 1);
+#endif
     }
 
     before = kit.device.counters();
     const Result<ViewIndex> nextView = kit.device.createView(*texture, {});
     REQUIRE(nextView.has_value());
-    // A fresh device hands out slots in order. The abandoned slot is the next one taken in each heap.
+    // A fresh device hands out slots in order. The abandoned slot, or on `sets` the one never taken, is the next one.
     CHECK(static_cast<uint32_t>(*nextView) == static_cast<uint32_t>(*firstView) + 1);
     CHECK(kit.device.counters().descriptorWrites == before.descriptorWrites + 1);
 
@@ -334,7 +341,12 @@ TEST_CASE("a failed descriptor write gives back its slot and its write count", "
         CHECK(failed.error().message.contains("VK_ERROR_OUT_OF_HOST_MEMORY"));
         const Counters after = kit.device.counters();
         CHECK(after.descriptorWrites == before.descriptorWrites);
+#if defined(ROJORHI_VULKAN_SETS)
+        // The native object is made before the slot is taken, so a failure reaches no slot and no count.
+        CHECK(after.nativeCreateCalls == before.nativeCreateCalls);
+#else
         CHECK(after.nativeCreateCalls == before.nativeCreateCalls + 1);
+#endif
     }
 
     before = kit.device.counters();

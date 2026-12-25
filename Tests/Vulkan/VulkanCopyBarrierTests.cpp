@@ -203,6 +203,10 @@ TEST_CASE("a texture written through the buffer form of copyBufferToTexture read
     }
     SECTION("BC1Unorm")
     {
+        if (!kit.device.formatCapabilities(Format::BC1Unorm).sampled)
+        {
+            SKIP("the device reports no BC1Unorm sampling");
+        }
         runBufferUpload(kit, Format::BC1Unorm, 16 * 8, 16);
     }
 }

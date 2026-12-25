@@ -1,7 +1,7 @@
 # 03. Memory and buffers (part 2)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part specifies placement heaps; memory classes, buffers, addresses, per-frame data and
 residency are in [part 1](03-memory-and-buffers.md). Placement serves transient aliasing, whose
@@ -40,7 +40,7 @@ result.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newHeap(descriptor)`, `MTL::ResidencySet::addAllocation` | `ID3D12Device::CreateHeap` | `vkAllocateMemory` |
+| Call | `MTL::Device::newHeap(descriptor)`, `MTL::ResidencySet::addAllocation` | `ID3D12Device::CreateHeap` | `vkAllocateMemory`; on the Android floor, with a `VkBuffer` over it, so a heap larger than `Limits::maxBufferSize` is an `OutOfMemory` error there |
 | Cost | native | native | native |
 
 ### `Device::placementRequirements`
@@ -67,7 +67,7 @@ returns a size and an alignment of 0. A caller tests for a size of 0 before it u
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::heapBufferSizeAndAlign`, `MTL::Device::heapTextureSizeAndAlign` | `ID3D12Device12::GetResourceAllocationInfo3`, with the castable formats the texture is created with | `vkGetDeviceBufferMemoryRequirements`, `vkGetDeviceImageMemoryRequirements` |
+| Call | `MTL::Device::heapBufferSizeAndAlign`, `MTL::Device::heapTextureSizeAndAlign` | `ID3D12Device12::GetResourceAllocationInfo3`, with the castable formats the texture is created with | `vkGetDeviceBufferMemoryRequirements`, `vkGetDeviceImageMemoryRequirements`; on the Android floor a buffer's alignment is at least 16 |
 | Cost | native | native | native |
 
 ### `Placement`
@@ -92,5 +92,5 @@ created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` o
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Heap::newBuffer(length, options, offset)`, `MTL::Heap::newTexture(descriptor, offset)` | `ID3D12Device10::CreatePlacedResource2` | `vkBindBufferMemory`, `vkBindImageMemory` at `offset` |
+| Call | `MTL::Heap::newBuffer(length, options, offset)`, `MTL::Heap::newTexture(descriptor, offset)` | `ID3D12Device10::CreatePlacedResource2` | `vkBindBufferMemory`, `vkBindImageMemory` at `offset`; on the Android floor a placed buffer is a range of the heap's `VkBuffer`, with no bind |
 | Cost | native | native | native |

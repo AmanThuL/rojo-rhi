@@ -11,6 +11,7 @@
 #include "Metal4Presentation.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
@@ -72,6 +73,12 @@ namespace {
         device.queue(QueueType::Graphics).submit(std::array{ kit.kit.list }, {}, signal);
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
+    }
+
+    // Two upscales write the same output, so a barrier lies between them (VU-rojo-sync-0021).
+    void orderUpscales(CommandList list)
+    {
+        list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::ComputeShader, Access::ShaderWrite, Stage::ComputeShader, Access::ShaderWrite } });
     }
 
     void runFrames(Device device, uint32_t count)
@@ -264,6 +271,7 @@ TEST_CASE("an upscale sends its debug group, a carrier encoder with the fence up
     const Buffer a = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
     const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     const Upscaler other = test::requireCreated(kit.kit.device.createUpscaler(kit.desc), "upscaler");
+    orderUpscales(kit.kit.list);
     kit.kit.list.copyBuffer(a, 0, b, 0, 256);
     const core::RecordCounts open = countsOf(kit.kit.list);
     kit.kit.list.upscale(other, kit.params);
@@ -313,6 +321,8 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const uint64_t baseline = countsOf(kit.kit.list).nativeRecordCalls - plain.nativeRecordCalls;
         kit.kit.list.beginScope("test.scope");
         kit.kit.list.endScope();
+        // The second fill writes bytes the first wrote. The upscale takes this barrier's compute part, so the count holds.
+        kit.kit.list.barrier(std::array{ copyToCopy() });
         kit.upscale();
         const core::RecordCounts before = countsOf(kit.kit.list);
         kit.kit.list.fillBuffer(target, 0, 256, 0x01020304u);
@@ -347,6 +357,7 @@ TEST_CASE("the encoder after an upscale waits on its fence, once", "[metal4]")
         const Buffer a = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
         const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
         const Texture c = kit.make(Format::RGBA8Unorm, kit.desc.input, TextureUsage::RenderTarget);
+        test::moveNewTexture(kit.kit.list, c, Layout::CopyDst);
         kit.upscale();
         kit.kit.list.copyBuffer(a, 0, b, 0, 256);
         kit.kit.list.clearTexture(c, {}, ClearValue{});
@@ -389,6 +400,7 @@ TEST_CASE("the first compute and the first render encoder after an upscale each 
     const Buffer b = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.b" }), "buffer");
     const Buffer d = test::requireCreated(kit.kit.device.createBuffer({ .size = 256, .label = "test.d" }), "buffer");
     const Texture c = kit.make(Format::RGBA8Unorm, kit.desc.input, TextureUsage::RenderTarget);
+    test::moveNewTexture(kit.kit.list, c, Layout::CopyDst);
     kit.kit.list.fillBuffer(b, 0, 256, 0x01020304u);
     kit.kit.list.barrier(std::array{ copyToCopy() });
     kit.upscale();
@@ -421,19 +433,29 @@ TEST_CASE("a render pass after an upscale waits on its fence on the render encod
     kit.upscale();
     // The same pass twice: the first render encoder after the upscale waits on its fence for every render stage, the second
     // owes nothing.
+    struct PassCounts
+    {
+        uint64_t calls;
+        uint64_t barriers;
+    };
     const auto pass = [&] {
         const core::RecordCounts before = countsOf(kit.kit.list);
         kit.kit.readyToDraw();
         kit.kit.list.draw(3);
         kit.kit.list.endRenderPass();
-        return countsOf(kit.kit.list).nativeRecordCalls - before.nativeRecordCalls;
+        const core::RecordCounts& after = countsOf(kit.kit.list);
+        return PassCounts{ after.nativeRecordCalls - before.nativeRecordCalls, after.nativeBarriers - before.nativeBarriers };
     };
-    const uint64_t first = pass();
+    const PassCounts first = pass();
     CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kComputeStages);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, kit.upscaler).fence);
-    const uint64_t second = pass();
-    // The first pass's wait on the fence; the second pass's beginRenderPass ends the first pass's encoder, which stayed open.
-    CHECK(first == second);
+    const PassCounts second = pass();
+    // The first pass's wait on the fence; the second pass's beginRenderPass ends the first pass's encoder, which stayed open,
+    // and the second also records one barrier, which the kit puts between two passes on its reused target.
+    CHECK(second.calls == first.calls + 1);
+    // The barrier count pins that extra call to the kit's barrier, not to a second wait on the fence.
+    CHECK(first.barriers == 0);
+    CHECK(second.barriers == 1);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == metal4::kComputeStages);
     submitAndWait(kit);
     kit.kit.destroyDevice();
@@ -483,6 +505,7 @@ TEST_CASE("a null reactive binds the cleared mask, a given one binds itself", "[
     kit.params.motionScaleY = -2.0f;
     kit.params.preExposure = 2.0f;
     kit.params.reset = true;
+    orderUpscales(kit.kit.list);
     kit.upscale();
     CHECK(state.scaler->reactiveMaskTexture() == nativeOf(kit.kit.device, kit.params.reactive));
     CHECK(state.scaler->exposureTexture() == nativeOf(kit.kit.device, kit.params.exposure));
@@ -547,6 +570,7 @@ TEST_CASE("a content extent below the scaler's range is raised to the smallest i
     CHECK(state.scaler->inputContentHeight() == UpscaleKit::kInput);
     kit.nextFrame();
     kit.params.inputContent = { smallest, smallest - 1 };
+    orderUpscales(kit.kit.list);
     kit.upscale();
     CHECK(state.scaler->inputContentWidth() == smallest);
     CHECK(state.scaler->inputContentHeight() == smallest);

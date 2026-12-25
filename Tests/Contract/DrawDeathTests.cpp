@@ -4,12 +4,16 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Core/DeviceCore.h"
+#include "Support/Conformance.h"
 #include "Support/Death.h"
+#include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -187,6 +191,7 @@ TEST_CASE("VU-rojo-cmd-0023 draw is recorded with a mesh pipeline bound", "[cont
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0023", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         kit.readyToDraw(true);
         kit.list.draw(3);
     });
@@ -251,6 +256,7 @@ TEST_CASE("VU-rojo-cmd-0027 drawMeshTasks is recorded with a vertex pipeline bou
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0027", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         kit.readyToDraw();
         kit.list.drawMeshTasks(1, 1, 1);
     });
@@ -260,6 +266,7 @@ TEST_CASE("VU-rojo-cmd-0027 drawMeshTasks is recorded before a viewport and scis
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0027", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         kit.beginSimplePass();
         kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 1, PrimitiveClass::Triangle, false, true));
         kit.list.drawMeshTasks(1, 1, 1);
@@ -271,6 +278,10 @@ TEST_CASE("VU-rojo-cmd-0028 drawMeshTasks launches more groups than a dimension 
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const uint32_t limit = device.capabilities().limits.maxMeshTaskGroups;
     destroyDevice(device);
+    if (limit == 0)
+    {
+        SKIP(test::kNoMeshShading);
+    }
     if (limit == UINT32_MAX)
     {
         SKIP("maxMeshTaskGroups is UINT32_MAX, so no uint32_t group count exceeds it");
@@ -278,7 +289,7 @@ TEST_CASE("VU-rojo-cmd-0028 drawMeshTasks launches more groups than a dimension 
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0028", [limit] {
         PassKit kit;
         kit.readyToDraw(true);
-        kit.list.drawMeshTasks(1, 1, limit + 1);
+        kit.list.drawMeshTasks(0, 1, limit + 1);
     });
 }
 
@@ -286,9 +297,24 @@ TEST_CASE("VU-rojo-cmd-0028 drawMeshTasks launches more groups in total than all
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0028", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         kit.readyToDraw(true);
         const Limits limits = kit.device.capabilities().limits;
         kit.list.drawMeshTasks(limits.maxMeshTaskGroups, limits.maxMeshTaskGroups, 2);
+    });
+}
+
+TEST_CASE("VU-rojo-cmd-0077 drawMeshTasks is recorded on a device without meshTasks", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-cmd-0077", [] {
+        PassKit kit;
+        kit.readyToDraw();
+        // As such a device is: its mesh limits are 0 and no mesh pipeline can be bound, so this rule speaks before both.
+        Capabilities& capabilities = core::coreOf(kit.device).capabilities();
+        capabilities.meshTasks = false;
+        capabilities.limits.maxMeshTaskGroups = 0;
+        capabilities.limits.maxMeshTaskGroupsTotal = 0;
+        kit.list.drawMeshTasks(1, 1, 1);
     });
 }
 
@@ -356,6 +382,7 @@ TEST_CASE("VU-rojo-indirect-0001 drawIndirect is recorded with a mesh pipeline b
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0001", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         const Addr args = readyIndirect(kit, true);
         kit.list.drawIndirect(args, 1);
     });
@@ -392,8 +419,11 @@ TEST_CASE("VU-rojo-indirect-0002 drawIndirect reads records past the end of the 
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0002", [] {
         PassKit kit;
-        const Addr args = readyIndirect(kit);
-        kit.list.drawIndirect(args, 4096 / 20);
+        kit.readyToDraw();
+        // From byte 256 the most records of a 4096-byte buffer pass its end. A lower limit starts them nearer the end.
+        const uint32_t count = test::withinIndirectLimit(kit.device, 4096 / 20);
+        const uint64_t offset = std::max<uint64_t>(256, 4096 - uint64_t{ count } * sizeof(DrawIndirectArgs) + 4);
+        kit.list.drawIndirect(kit.device.address(kit.buffer(BufferUsage::IndirectArgs), offset), count);
     });
 }
 
@@ -408,11 +438,11 @@ TEST_CASE("VU-rojo-indirect-0003 drawIndirect is given a maxCount of zero", "[co
 
 TEST_CASE("VU-rojo-indirect-0003 drawIndirect is given a maxCount above the limit", "[contract][death]")
 {
-    // The buffer holds 70,000 records, fewer than the limit plus one on every backend, so the count rule must come first.
+    // The buffer holds fewer records than the limit plus one, so the count rule must come first.
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0003", [] {
         PassKit kit;
         kit.readyToDraw();
-        const Buffer big = kit.buffer(BufferUsage::IndirectArgs, 20ull * 70000);
+        const Buffer big = kit.buffer(BufferUsage::IndirectArgs, 20ull * test::withinIndirectLimit(kit.device, 70'000));
         kit.list.drawIndirect(kit.device.address(big), kit.device.capabilities().limits.maxDrawIndirectCount + 1);
     });
 }
@@ -421,6 +451,7 @@ TEST_CASE("VU-rojo-indirect-0004 drawIndirect is given a count address not 4 byt
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0004", [] {
         PassKit kit;
+        test::requireIndirectDrawCount(kit.device);
         const Addr args = readyIndirect(kit);
         kit.list.drawIndirect(args, 1, args + 1026);
     });
@@ -430,8 +461,29 @@ TEST_CASE("VU-rojo-indirect-0004 drawIndirect is given a count in a buffer witho
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0004", [] {
         PassKit kit;
+        test::requireIndirectDrawCount(kit.device);
         const Addr args = readyIndirect(kit);
         kit.list.drawIndirect(args, 1, plainAddress(kit));
+    });
+}
+
+TEST_CASE("VU-rojo-indirect-0024 drawIndirect is given a count on a device without indirectDrawCount", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0024", [] {
+        PassKit kit;
+        const Addr args = readyIndirect(kit);
+        core::coreOf(kit.device).capabilities().indirectDrawCount = false;
+        kit.list.drawIndirect(args, 1, args + 64);
+    });
+}
+
+TEST_CASE("VU-rojo-indirect-0025 drawIndexedIndirect is given a count on a device without indirectDrawCount", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0025", [] {
+        PassKit kit;
+        const Addr args = readyIndirect(kit);
+        core::coreOf(kit.device).capabilities().indirectDrawCount = false;
+        kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt16, args, 1, args + 64);
     });
 }
 
@@ -465,8 +517,11 @@ TEST_CASE("VU-rojo-indirect-0008 drawIndexedIndirect reads records past the end 
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0008", [] {
         PassKit kit;
-        const Addr args = readyIndirect(kit);
-        kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt16, args, 4096 / 24);
+        kit.readyToDraw();
+        const uint32_t count = test::withinIndirectLimit(kit.device, 4096 / 24);
+        const uint64_t offset = std::max<uint64_t>(256, 4096 - uint64_t{ count } * sizeof(DrawIndexedIndirectArgs) + 4);
+        const Addr args = kit.device.address(kit.buffer(BufferUsage::IndirectArgs), offset);
+        kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt16, args, count);
     });
 }
 
@@ -492,6 +547,7 @@ TEST_CASE("VU-rojo-indirect-0010 drawIndexedIndirect is given a count address no
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0010", [] {
         PassKit kit;
+        test::requireIndirectDrawCount(kit.device);
         const Addr args = readyIndirect(kit);
         kit.list.drawIndexedIndirect(kit.buffer(BufferUsage::Index), IndexType::UInt16, args, 1, args + 1026);
     });
@@ -510,6 +566,7 @@ TEST_CASE("VU-rojo-indirect-0014 drawMeshTasksIndirect is given the null address
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0014", [] {
         PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
         kit.readyToDraw(true);
         kit.list.drawMeshTasksIndirect(Addr{}, 1);
     });
@@ -519,6 +576,7 @@ TEST_CASE("VU-rojo-indirect-0014 drawMeshTasksIndirect is given a buffer without
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0014", [] {
         PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
         kit.readyToDraw(true);
         kit.list.drawMeshTasksIndirect(plainAddress(kit), 1);
     });
@@ -528,6 +586,7 @@ TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount of ze
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0015", [] {
         PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
         const Addr args = readyIndirect(kit, true);
         kit.list.drawMeshTasksIndirect(args, 0);
     });
@@ -535,15 +594,9 @@ TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount of ze
 
 TEST_CASE("VU-rojo-indirect-0015 drawMeshTasksIndirect is given a maxCount above the limit with a small buffer", "[contract][death]")
 {
-    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
-    const bool indirect = device.capabilities().meshTasksIndirect;
-    destroyDevice(device);
-    if (!indirect)
-    {
-        SKIP("the device reports no meshTasksIndirect");
-    }
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0015", [] {
         PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
         const Addr args = readyIndirect(kit, true);
         kit.list.drawMeshTasksIndirect(args, kit.device.capabilities().limits.maxDrawIndirectCount + 1);
     });
@@ -553,8 +606,20 @@ TEST_CASE("VU-rojo-indirect-0016 drawMeshTasksIndirect is given a count in a buf
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0016", [] {
         PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
         const Addr args = readyIndirect(kit, true);
         kit.list.drawMeshTasksIndirect(args, 1, plainAddress(kit));
+    });
+}
+
+TEST_CASE("VU-rojo-indirect-0026 drawMeshTasksIndirect is given a count on a device without indirectDrawCount", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0026", [] {
+        PassKit kit;
+        test::requireMeshTasksIndirect(kit.device);
+        const Addr args = readyIndirect(kit, true);
+        core::coreOf(kit.device).capabilities().indirectDrawCount = false;
+        kit.list.drawMeshTasksIndirect(args, 1, args + 64);
     });
 }
 
@@ -620,6 +685,7 @@ TEST_CASE("VU-rojo-indirect-0023 drawMeshTasksIndirect is recorded before a view
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-indirect-0023", [] {
         PassKit kit;
+        test::requireMeshShading(kit.device);
         const Addr args = kit.device.address(kit.buffer(BufferUsage::IndirectArgs), 256);
         kit.beginSimplePass();
         kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 1, PrimitiveClass::Triangle, false, true));

@@ -4,10 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Conformance.h"
+#include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -80,11 +83,14 @@ TEST_CASE("every direct draw and dispatch records in the state its entry require
     kit.list.drawIndexed(indices16, IndexType::UInt16, 32);
     kit.list.drawIndexed(indices32, IndexType::UInt32, 8, 2, 8, -1, 1);
     kit.list.endRenderPass();
-    kit.readyToDraw(true);
-    kit.list.drawMeshTasks(1, 1, 1);
     const Limits limits = kit.device.capabilities().limits;
-    kit.list.drawMeshTasks(limits.maxMeshTaskGroups, 1, 1);
-    kit.list.endRenderPass();
+    if (test::hasMeshShading(kit.device))
+    {
+        kit.readyToDraw(true);
+        kit.list.drawMeshTasks(1, 1, 1);
+        kit.list.drawMeshTasks(std::min(limits.maxMeshTaskGroups, limits.maxMeshTaskGroupsTotal), 1, 1);
+        kit.list.endRenderPass();
+    }
     kit.list.setPipeline(kit.compute());
     kit.list.dispatch(1, 1, 1);
     kit.list.dispatch(limits.maxDispatchGroups, limits.maxDispatchGroups, 0);
@@ -109,16 +115,21 @@ TEST_CASE("indirect draws take records and an optional count from IndirectArgs b
     const Buffer indices32 = kit.initializedBuffer(BufferUsage::Index, zeroIndices);
     const Buffer indices16 = kit.initializedBuffer(BufferUsage::Index, zeroIndices);
     const Addr records = kit.device.address(args);
-    const Addr count = kit.device.address(args, 1020);
+    const Addr count = test::countWhereSupported(kit.device, kit.device.address(args, 1020));
+    const uint32_t four = test::withinIndirectLimit(kit.device, 4);
+    const uint32_t ten = test::withinIndirectLimit(kit.device, 10);
     kit.readyToDraw();
-    kit.list.drawIndirect(records, 10);
-    kit.list.drawIndirect(records + 256, 4, count);
-    kit.list.drawIndexedIndirect(indices32, IndexType::UInt32, records, 10, count);
+    kit.list.drawIndirect(records, ten);
+    kit.list.drawIndirect(records + 256, four, count);
+    kit.list.drawIndexedIndirect(indices32, IndexType::UInt32, records, ten, count);
     kit.list.drawIndexedIndirect(indices16, IndexType::UInt16, records, 1);
     kit.list.endRenderPass();
-    kit.readyToDraw(true);
-    kit.list.drawMeshTasksIndirect(records, 64, count);
-    kit.list.endRenderPass();
+    if (kit.device.capabilities().meshTasksIndirect)
+    {
+        kit.readyToDraw(true);
+        kit.list.drawMeshTasksIndirect(records, 64, count);
+        kit.list.endRenderPass();
+    }
     kit.list.setPipeline(kit.compute());
     kit.list.dispatchIndirect(records + 1012);
     kit.finish();
@@ -135,11 +146,12 @@ TEST_CASE("a pass records a root, executes, then draws directly under each root 
     }
     const Addr records = kit.list.uploadFrameData(std::as_bytes(std::span(draws)), 4);
     const Addr first = kit.list.pushRoot(Root{ .albedo = 1 });
+    const uint32_t ten = test::withinIndirectLimit(kit.device, 10);
     kit.readyToDraw();
     // An execute, a direct draw that reads the root recorded before the execute, a root, a direct and a lone draw, then a root
     // and a draw that follow a lone one.
     kit.list.setRoot(first);
-    kit.list.drawIndirect(records, 10);
+    kit.list.drawIndirect(records, ten);
     kit.list.draw(3);
     const Addr second = kit.list.pushRoot(Root{ .albedo = 2 });
     kit.list.draw(3);
@@ -147,12 +159,12 @@ TEST_CASE("a pass records a root, executes, then draws directly under each root 
     kit.list.setRoot(first);
     kit.list.draw(3);
     kit.list.setRoot(second);
-    kit.list.drawIndirect(records, 10);
+    kit.list.drawIndirect(records, ten);
     kit.list.endRenderPass();
     // A pass whose encoder only executes, then a dispatch under the root recorded last.
     kit.readyToDraw();
     kit.list.setRoot(first);
-    kit.list.drawIndirect(records, 10);
+    kit.list.drawIndirect(records, ten);
     kit.list.endRenderPass();
     kit.list.setPipeline(kit.compute());
     kit.list.dispatch(1, 1, 1);
@@ -165,13 +177,14 @@ TEST_CASE("frame data serves as the records and count of indirect commands", "[c
 {
     PassKit kit;
     const std::array<DrawIndirectArgs, 2> draws{};
-    const std::array<uint32_t, 1> drawCount{ 2 };
+    const uint32_t two = test::withinIndirectLimit(kit.device, 2);
+    const std::array<uint32_t, 1> drawCount{ two };
     const std::array<DispatchIndirectArgs, 1> dispatches{};
     const Addr records = kit.list.uploadFrameData(std::as_bytes(std::span(draws)), 4);
-    const Addr count = kit.list.uploadFrameData(std::as_bytes(std::span(drawCount)), 4);
+    const Addr count = test::countWhereSupported(kit.device, kit.list.uploadFrameData(std::as_bytes(std::span(drawCount)), 4));
     const Addr groups = kit.list.uploadFrameData(std::as_bytes(std::span(dispatches)), 4);
     kit.readyToDraw();
-    kit.list.drawIndirect(records, 2, count);
+    kit.list.drawIndirect(records, two, count);
     kit.list.endRenderPass();
     kit.list.setPipeline(kit.compute());
     kit.list.dispatchIndirect(groups);
@@ -182,7 +195,7 @@ TEST_CASE("an indirect draw of the largest allowed maxCount names a sufficiently
 {
     PassKit kit;
     const Limits limits = kit.device.capabilities().limits;
-    const uint64_t size = uint64_t{ limits.maxDrawIndirectCount } * sizeof(DrawIndexedIndirectArgs);
+    const uint64_t size = uint64_t{ limits.maxDrawIndirectCount } * sizeof(DrawIndirectArgs);
     if (size > limits.maxBufferSize)
     {
         // Chapter 15 bounds the count and the buffer size separately, so a device may allow more records than one buffer holds.

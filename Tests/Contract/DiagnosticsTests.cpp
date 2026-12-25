@@ -30,6 +30,7 @@ namespace {
         QueueType queue;
         uint32_t depth;
         double gpuMilliseconds;
+        double gpuBeginMilliseconds;
     };
 
     std::vector<Seen> seenBy(Device device)
@@ -37,7 +38,7 @@ namespace {
         std::vector<Seen> seen;
         for (const ScopeTiming& timing : device.scopeTimings())
         {
-            seen.push_back({ std::string(timing.label), timing.frame, timing.queue, timing.depth, timing.gpuMilliseconds });
+            seen.push_back({ std::string(timing.label), timing.frame, timing.queue, timing.depth, timing.gpuMilliseconds, timing.gpuBeginMilliseconds });
         }
         return seen;
     }
@@ -70,6 +71,12 @@ namespace {
         }
     }
 
+    // Two upscales write the same output, so a barrier lies between them (VU-rojo-sync-0021).
+    void orderUpscales(CommandList list)
+    {
+        list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::ComputeShader, Access::ShaderWrite, Stage::ComputeShader, Access::ShaderWrite } });
+    }
+
     ResourceAccess fragmentRead(Buffer buffer)
     {
         return ResourceAccess{ .buffer = buffer, .stage = Stage::FragmentShader, .access = Access::ShaderRead };
@@ -90,7 +97,9 @@ TEST_CASE("declareAccess before a draw is accepted on a device without validatio
 
 TEST_CASE("declareAccess calls accumulate and the next draw consumes them", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
@@ -111,7 +120,9 @@ TEST_CASE("declareAccess calls accumulate and the next draw consumes them", "[co
 
 TEST_CASE("declareAccess names a compute stage for a dispatch and an empty span is a no-op", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
     kit.list.setPipeline(kit.compute());
@@ -126,7 +137,9 @@ TEST_CASE("declareAccess names a compute stage for a dispatch and an empty span 
 
 TEST_CASE("declareAccess accepts a read of a Storage-only texture after its producer", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Storage);
     test::transition(kit.list, texture, Layout::Undefined, Layout::CopyDst);
@@ -149,6 +162,7 @@ TEST_CASE("declareAccess accepts a read of a Storage-only texture after its prod
 
 TEST_CASE("scopeTimings is empty until a frame has retired", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     CHECK(device.scopeTimings().empty());
     device.beginFrame();
@@ -168,6 +182,7 @@ TEST_CASE("scopeTimings is empty until a frame has retired", "[contract]")
 
 TEST_CASE("scopeTimings reports the scopes of the frame beginFrame waited for, parents first", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -201,6 +216,7 @@ TEST_CASE("scopeTimings reports the scopes of the frame beginFrame waited for, p
 
 TEST_CASE("scopeTimings is empty again for the next retired frame when it had no scopes", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -255,6 +271,7 @@ TEST_CASE("a device that neither times nor marks scopes records nested scopes in
 
 TEST_CASE("every render pass forms a scope labeled with the pass label, defaulted when empty", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const Texture target = test::requireCreated(
         device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 8, 8, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }),
@@ -269,6 +286,11 @@ TEST_CASE("every render pass forms a scope labeled with the pass label, defaulte
     list.beginScope("inside");
     list.endScope();
     list.endRenderPass();
+    // The second pass loads and stores what the first stored.
+    list.barrier(
+        std::array<GlobalBarrier, 1>{ GlobalBarrier{
+            Stage::ColorAttachment, Access::ColorAttachmentWrite, Stage::ColorAttachment, Access::ColorAttachmentRead | Access::ColorAttachmentWrite } }
+    );
     list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 8, 8 } });
     list.endRenderPass();
     submit(device, list);
@@ -289,6 +311,7 @@ TEST_CASE("every render pass forms a scope labeled with the pass label, defaulte
 
 TEST_CASE("an empty render pass, an empty scope inside it and an empty scope outside a pass report a time and no warning", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     // A cleared target of many tiles: Metal 4 left unwritten a fragment-stage timestamp on an encoder that draws nothing
     // for such a target.
@@ -323,6 +346,7 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
     // Chapter 14, `ScopeTiming`: a scope that records nothing is still a row, with a duration of about zero.
     const std::vector<Seen> seen = seenBy(device);
     device.endFrame();
+    device.destroy(target);
     destroyDevice(device);
     setMessageCallback(nullptr, nullptr);
     REQUIRE(seen.size() == 4);
@@ -335,14 +359,21 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
         CAPTURE(scope.label);
         CHECK(scope.frame == 1);
         CHECK(scope.gpuMilliseconds >= 0.0);
+        // Chapter 14, `ScopeTiming`: a scope that reports a time begins above zero, and one whose timestamps were never
+        // written reports zero in both fields. A backend that runs no GPU writes none.
+        if (test::runsOnGpu())
+        {
+            CHECK(scope.gpuBeginMilliseconds > 0.0);
+        }
     }
-    // On Metal 4 the warning check is the one that matters: an entry that resolves unwritten reads 0, so a non-negative
-    // duration proves nothing, while the frame's warning names every claimed pair the GPU never wrote.
+    // A non-negative duration proves nothing about an unwritten pair: the begin time above and the frame's warning, which
+    // names claimed pairs the GPU never wrote, do.
     CHECK(g_warnings.empty());
 }
 
 TEST_CASE("an empty scope label is replaced by the scope default", "[contract]")
 {
+    test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -362,12 +393,14 @@ TEST_CASE("an empty scope label is replaced by the scope default", "[contract]")
 TEST_CASE("an upscale forms a scope named params.label, defaulted to rojorhi.upscale.unnamed", "[contract]")
 {
     test::requireUpscaleCompletion();
+    test::requireScopeTimings();
     UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
     Device device = kit.kit.device;
     kit.params.label = "named.upscale";
     kit.upscale();
     kit.nextFrame();
     kit.params.label = {};
+    orderUpscales(kit.kit.list);
     kit.upscale();
     kit.nextFrame();
     kit.nextFrame();
@@ -401,6 +434,11 @@ TEST_CASE("a device created without scopeTimings reports no scope after frames w
         kit.kit.list.beginScope("inside");
         kit.kit.list.endScope();
         kit.kit.list.endRenderPass();
+        // No upscale precedes the first.
+        if (frame != 0)
+        {
+            orderUpscales(kit.kit.list);
+        }
         kit.upscale();
         kit.nextFrame();
         // From the third iteration on, this beginFrame waited for a frame that recorded scopes, passes and an upscale.

@@ -55,6 +55,35 @@ TEST_CASE("the RTX 3080 Ti's sampler heap holds 4,080 sampler slots, then the re
     CHECK(layout.alignment == 0x20);
 }
 
+TEST_CASE("heaps of 2 GiB are laid out at 1,048,576 view slots and 4,096 sampler slots, then their reserved ranges", "[vulkan]")
+{
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT heap = rtx3080Ti();
+    heap.maxResourceHeapSize = 2ull << 30;
+    heap.maxSamplerHeapSize = 2ull << 30;
+    heap.imageDescriptorSize = 64;
+    heap.imageDescriptorAlignment = 64;
+
+    const HeapLayout resource = resourceHeapLayout(heap);
+    CHECK(resource.slots == 1'048'576);
+    CHECK(resource.reservedOffset == 67'108'864);
+    CHECK(resource.size == 67'108'864 + 0x17a00);
+
+    const HeapLayout sampler = samplerHeapLayout(heap);
+    CHECK(sampler.slots == 4'096);
+    CHECK(sampler.reservedOffset == 131'072);
+    CHECK(sampler.size == 131'072 + 0x200);
+
+    // Smaller descriptors make smaller heaps: the bounds are on slots and not on bytes.
+    heap.imageDescriptorSize = 32;
+    heap.imageDescriptorAlignment = 32;
+    heap.samplerDescriptorSize = 16;
+    heap.samplerDescriptorAlignment = 16;
+    CHECK(resourceHeapLayout(heap).slots == 1'048'576);
+    CHECK(resourceHeapLayout(heap).size == 33'554'432 + 0x17a00);
+    CHECK(samplerHeapLayout(heap).slots == 4'096);
+    CHECK(samplerHeapLayout(heap).size == 65'536 + 0x200);
+}
+
 TEST_CASE("a resource heap's reserved range starts where both the image and buffer descriptor alignments allow", "[vulkan]")
 {
     VkPhysicalDeviceDescriptorHeapPropertiesEXT heap = rtx3080Ti();

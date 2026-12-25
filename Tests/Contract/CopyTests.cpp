@@ -5,6 +5,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -29,10 +30,23 @@ namespace {
         return TextureRegion{ .extent = { width, height, depth } };
     }
 
+    // Orders the earlier copy-stage commands, which made the `earlier` accesses, before the later ones.
+    void orderCopies(CommandList list, Access earlier, Access later)
+    {
+        list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::Copy, earlier, Stage::Copy, later } });
+    }
+
     // A clear needs every subresource in CopyDst (VU-rojo-cmd-0072).
     Texture inCopyDst(PassKit& kit, Texture texture)
     {
         transition(kit.list, texture, Layout::Undefined, Layout::CopyDst);
+        return texture;
+    }
+
+    // For a texture a case both copies from and copies into.
+    Texture inGeneral(PassKit& kit, Texture texture)
+    {
+        transition(kit.list, texture, Layout::Undefined, Layout::General);
         return texture;
     }
 
@@ -96,8 +110,11 @@ TEST_CASE("copyBuffer copies between every pair of buffers the copy roles allow"
     const Buffer upload = kit.buffer(BufferUsage::None, 256, Memory::Upload);
     const Buffer readback = kit.buffer(BufferUsage::None, 256, Memory::Readback);
     kit.list.copyBuffer(gpu, 0, other, 0, 256);
+    orderCopies(kit.list, Access::CopyRead, Access::CopyWrite);
     kit.list.copyBuffer(upload, 0, gpu, 0, 256);
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyRead);
     kit.list.copyBuffer(gpu, 0, readback, 0, 256);
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyWrite);
     kit.list.copyBuffer(upload, 4, readback, 8, 4);
     kit.finish();
 }
@@ -107,7 +124,9 @@ TEST_CASE("copyBuffer within one buffer accepts ranges that touch but do not ove
     PassKit kit;
     const Buffer gpu = kit.buffer(BufferUsage::None, 256);
     kit.list.copyBuffer(gpu, 0, gpu, 64, 64);
+    orderCopies(kit.list, Access::CopyRead | Access::CopyWrite, Access::CopyRead | Access::CopyWrite);
     kit.list.copyBuffer(gpu, 64, gpu, 0, 64);
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyWrite);
     kit.list.copyBuffer(gpu, 192, gpu, 0, 64);
     kit.finish();
 }
@@ -120,10 +139,18 @@ TEST_CASE("copies are recorded on every queue type's list", "[contract]")
         const Buffer a = kit.buffer(BufferUsage::None, kBig);
         const Buffer b = kit.buffer(BufferUsage::None, kBig);
         const Texture texture = kit.texture();
+        const Texture copy = kit.texture();
+        // `texture` is written and then read. A Copy list finds both in General and takes no layout barrier.
+        if (type != QueueType::Copy)
+        {
+            inGeneral(kit, texture);
+            inCopyDst(kit, copy);
+        }
         kit.list.copyBuffer(a, 0, b, 0, 64);
         kit.list.copyBufferToTexture(a, { .rowPitch = 256 }, texture, TextureRegion{ .extent = { 4, 1, 1 } });
+        orderCopies(kit.list, Access::CopyWrite, Access::CopyRead | Access::CopyWrite);
         kit.list.copyTextureToBuffer(texture, TextureRegion{ .extent = { 4, 1, 1 } }, b, { .rowPitch = 256 });
-        kit.list.copyTexture(texture, box(8, 8), kit.texture(), box(8, 8));
+        kit.list.copyTexture(texture, box(8, 8), copy, box(8, 8));
         kit.finish();
     }
 }
@@ -132,10 +159,11 @@ TEST_CASE("copyBufferToTexture and copyTextureToBuffer take regions of mips, lay
 {
     PassKit kit;
     const Buffer buffer = kit.buffer(BufferUsage::None, kBig);
-    const Texture layered = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 4, 3);
+    const Texture layered = inGeneral(kit, kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 4, 3));
     const BufferTextureLayout layout{ .offset = 512, .rowPitch = 256, .rowsPerImage = 16 };
     const TextureRegion region{ .mip = 1, .layer = 1, .layers = 2, .offset = { 8, 8, 0 }, .extent = { 16, 16, 1 } };
     kit.list.copyBufferToTexture(buffer, layout, layered, region);
+    orderCopies(kit.list, Access::CopyRead | Access::CopyWrite, Access::CopyRead | Access::CopyWrite);
     kit.list.copyTextureToBuffer(layered, region, buffer, layout);
     const Texture volume = test::requireCreated(
         kit.device.createTexture(
@@ -143,6 +171,8 @@ TEST_CASE("copyBufferToTexture and copyTextureToBuffer take regions of mips, lay
         ),
         "volume texture"
     );
+    inCopyDst(kit, volume);
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyRead);
     kit.list.copyBufferToTexture(buffer, { .rowPitch = 256, .rowsPerImage = 16 }, volume, box(16, 16, 4));
     kit.finish();
 }
@@ -152,7 +182,7 @@ TEST_CASE("a layout reaching exactly the end of the buffer is accepted", "[contr
     PassKit kit;
     // 4 rows of 256 bytes, the last one holding only 16 bytes of the 4 by 4 texels: 3 * 256 + 16 bytes from offset 512.
     const Buffer buffer = kit.buffer(BufferUsage::None, 512 + 3 * 256 + 16);
-    kit.list.copyBufferToTexture(buffer, { .offset = 512, .rowPitch = 256 }, kit.texture(), box(4, 4));
+    kit.list.copyBufferToTexture(buffer, { .offset = 512, .rowPitch = 256 }, inCopyDst(kit, kit.texture()), box(4, 4));
     kit.finish();
 }
 
@@ -182,9 +212,10 @@ TEST_CASE("a 3D region with a 2049-row stride round trips each depth slice", "[c
 
 TEST_CASE("a block-compressed region follows blocks and may end at the mip's edge", "[contract]")
 {
+    test::requireSampled(Format::BC1Unorm);
     PassKit kit;
     const Buffer buffer = kit.buffer(BufferUsage::None, kBig);
-    const Texture bc1 = kit.texture(Format::BC1Unorm, TextureUsage::Sampled, 7);
+    const Texture bc1 = inCopyDst(kit, kit.texture(Format::BC1Unorm, TextureUsage::Sampled, 7));
     kit.list.copyBufferToTexture(buffer, { .rowPitch = 256 }, bc1, TextureRegion{ .offset = { 4, 8, 0 }, .extent = { 8, 4, 1 } });
     // Mip 5 is 2 by 2 texels: not a multiple of the block size, but the box reaches the mip's edge.
     kit.list.copyBufferToTexture(buffer, { .rowPitch = 256 }, bc1, TextureRegion{ .mip = 5, .extent = { 2, 2, 1 } });
@@ -194,28 +225,35 @@ TEST_CASE("a block-compressed region follows blocks and may end at the mip's edg
 TEST_CASE("copyTexture copies between textures of one format or of sRGB partners", "[contract]")
 {
     PassKit kit;
-    const Texture linear = kit.texture(Format::RGBA8Unorm);
-    const Texture srgb = kit.texture(Format::RGBA8Unorm_sRGB);
-    const Texture layered = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 1, 4);
+    const Texture linear = inGeneral(kit, kit.texture(Format::RGBA8Unorm));
+    const Texture srgb = inGeneral(kit, kit.texture(Format::RGBA8Unorm_sRGB));
+    const Texture layered = inGeneral(kit, kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 1, 4));
     kit.list.copyTexture(linear, box(64, 64), srgb, box(64, 64));
-    kit.list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::Copy, Access::CopyWrite, Stage::Copy, Access::CopyRead | Access::CopyWrite } });
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyRead | Access::CopyWrite);
     kit.list.copyTexture(srgb, box(16, 16), linear, box(16, 16));
     kit.list.copyTexture(
         layered, TextureRegion{ .layers = 2, .extent = { 8, 8, 1 } }, layered, TextureRegion{ .layer = 2, .layers = 2, .extent = { 8, 8, 1 } }
     );
+    // Disjoint boxes of layer 3 are still one subresource.
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyWrite);
     kit.list.copyTexture(
         layered, TextureRegion{ .layer = 1, .extent = { 8, 8, 1 } }, layered, TextureRegion{ .layer = 3, .offset = { 8, 8, 0 }, .extent = { 8, 8, 1 } }
     );
-    const Texture bc1 = kit.texture(Format::BC1Unorm);
-    const Texture bc1Srgb = kit.texture(Format::BC1Unorm_sRGB);
-    kit.list.copyTexture(bc1, box(16, 8), bc1Srgb, box(16, 8));
+    // A device need not sample a BC format.
+    if (kit.device.formatCapabilities(Format::BC1Unorm).sampled && kit.device.formatCapabilities(Format::BC1Unorm_sRGB).sampled)
+    {
+        const Texture bc1 = kit.texture(Format::BC1Unorm);
+        transition(kit.list, bc1, Layout::Undefined, Layout::CopySrc);
+        const Texture bc1Srgb = inCopyDst(kit, kit.texture(Format::BC1Unorm_sRGB));
+        kit.list.copyTexture(bc1, box(16, 8), bc1Srgb, box(16, 8));
+    }
     kit.finish();
 }
 
 TEST_CASE("copyTexture accepts regions of different mips of one texture", "[contract]")
 {
     PassKit kit;
-    const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 3);
+    const Texture texture = inGeneral(kit, kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 3));
     kit.list.copyTexture(texture, box(8, 8), texture, TextureRegion{ .mip = 1, .extent = { 8, 8, 1 } });
     kit.finish();
 }
@@ -227,6 +265,7 @@ TEST_CASE("fillBuffer fills a ShaderWrite buffer on a Graphics and a Compute lis
         PassKit kit(type);
         const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite, 256);
         kit.list.fillBuffer(buffer, 0, 256, 0xDEADBEEFu);
+        orderCopies(kit.list, Access::CopyWrite, Access::CopyWrite);
         kit.list.fillBuffer(buffer, 4, 4, 0);
         kit.finish();
     }
@@ -261,6 +300,7 @@ TEST_CASE("copies, fills and clears record again after a render pass", "[contrac
     kit.beginSimplePass();
     kit.list.endRenderPass();
     kit.list.fillBuffer(buffer, 0, 16, 1);
+    orderCopies(kit.list, Access::CopyWrite, Access::CopyRead);
     kit.list.copyBuffer(buffer, 0, kit.buffer(BufferUsage::None, 256), 0, 16);
     kit.finish();
 }
@@ -299,7 +339,12 @@ TEST_CASE("clearTexture accepts maxStorageClearsPerFrame storage mips in each of
         test::transition(lists[0], attachment, Layout::Undefined, Layout::CopyDst);
         for (uint32_t cleared = 0; cleared < limit; cleared += 4)
         {
-            lists[cleared < limit / 2 ? 0 : 1].clearTexture(storage, {}, {});
+            CommandList list = lists[cleared < limit / 2 ? 0 : 1];
+            if (cleared != 0)
+            {
+                orderCopies(list, Access::CopyWrite, Access::CopyWrite);
+            }
+            list.clearTexture(storage, {}, {});
         }
         lists[1].clearTexture(attachment, {}, {});
         for (CommandList& list : lists)

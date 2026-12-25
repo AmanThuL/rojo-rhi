@@ -9,6 +9,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if defined(ROJORHI_VULKAN_SETS)
+#include <algorithm>
+#endif
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -71,21 +74,85 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     const Capabilities& capabilities = created->capabilities();
     CHECK(capabilities.adapterName == std::string_view(impl.floor.properties.core.properties.deviceName));
     CHECK(capabilities.floorName.starts_with("Vulkan 1."));
+#if defined(ROJORHI_VULKAN_SETS)
+    const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties);
+#else
     const vulkan::HeapSlots slots = vulkan::heapSlots(impl.floor.properties.descriptorHeap);
+#endif
     CHECK(capabilities.maxViews == slots.views);
     CHECK(capabilities.maxSamplers == slots.samplers);
     CHECK(capabilities.limits.maxViews == slots.views);
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(capabilities.maxViews >= 65'536);
+#else
     CHECK(capabilities.maxViews >= 996'926);
+#endif
     CHECK(capabilities.maxSamplers >= 996);
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK_FALSE(capabilities.meshTasks);
+    CHECK_FALSE(capabilities.meshTasksIndirect);
+    CHECK(capabilities.limits.maxMeshTaskGroups == 0);
+    CHECK(impl.core.requiresPointSizeWrite());
+#else
+    CHECK(capabilities.meshTasks);
     CHECK(capabilities.meshTasksIndirect);
+    CHECK_FALSE(impl.core.requiresPointSizeWrite());
+#endif
+#if defined(__ANDROID__)
+    CHECK(capabilities.sdrSwapchainFormat == Format::RGBA8Unorm);
+#else
+    CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
+#endif
     CHECK(capabilities.upscalers.empty());
-    CHECK(capabilities.limits.maxDrawIndirectCount == 16'777'216);
     const VkPhysicalDeviceLimits& nativeLimits = impl.floor.properties.core.properties.limits;
+#if defined(ROJORHI_VULKAN_SETS)
+    // A `sets` device reports what it has of what the Android floor leaves optional.
+    const VkPhysicalDeviceFeatures& features = impl.floor.features.core.features;
+    const bool multiDraw = features.multiDrawIndirect == VK_TRUE;
+    const bool countedDraws = impl.floor.features.v12.drawIndirectCount == VK_TRUE && nativeLimits.maxDrawIndirectCount == UINT32_MAX;
+    const bool calibrated = impl.floor.extensions.calibratedTimestamps || impl.floor.extensions.calibratedTimestampsExt;
+    CHECK(capabilities.wireframe == (features.fillModeNonSolid == VK_TRUE));
+    CHECK(capabilities.vertexStageWrites == (features.vertexPipelineStoresAndAtomics == VK_TRUE));
+    CHECK(capabilities.indirectDrawCount == countedDraws);
+    CHECK(capabilities.scopeTimings == (calibrated && impl.timestamps.frequency(QueueType::Graphics) != 0.0));
+    CHECK(capabilities.limits.maxDrawIndirectCount == (multiDraw ? std::min<uint32_t>(nativeLimits.maxDrawIndirectCount, 16'777'216) : 1u));
+    // Without `textureCompressionBC` a device may still sample single BC formats, as the format's own features say.
+    const VkFormatFeatureFlags2 bc1 = impl.floor.formatFeatures[static_cast<size_t>(Format::BC1Unorm)];
+    const bool samplesBc1 = features.textureCompressionBC == VK_TRUE || (bc1 & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) != 0;
+    CHECK(created->formatCapabilities(Format::BC1Unorm).sampled == samplesBc1);
+#if defined(ROJORHI_VULKAN_FEATURES_FLOOR)
+    CHECK_FALSE(capabilities.wireframe);
+    CHECK_FALSE(capabilities.vertexStageWrites);
+    CHECK_FALSE(capabilities.indirectDrawCount);
+    CHECK_FALSE(capabilities.scopeTimings);
+    CHECK(capabilities.limits.maxDrawIndirectCount == 1);
+    CHECK_FALSE(created->formatCapabilities(Format::BC1Unorm).sampled);
+    // Every limit of the floor's table is at its bound, whatever the device has above it.
+    for (const vulkan::FloorLimit& limit : vulkan::floorLimits())
+    {
+        INFO(limit.name);
+        CHECK(limit.get(impl.floor) == limit.bound);
+    }
+#endif
+#else
+    CHECK(capabilities.wireframe);
+    CHECK(capabilities.vertexStageWrites);
+    CHECK(capabilities.indirectDrawCount);
+    CHECK(capabilities.scopeTimings);
+    CHECK(capabilities.limits.maxDrawIndirectCount == 16'777'216);
     CHECK(nativeLimits.maxDrawIndirectCount == UINT32_MAX);
+    CHECK(created->formatCapabilities(Format::BC1Unorm).sampled);
+#endif
     CHECK(capabilities.limits.maxStorageClearsPerFrame == UINT32_MAX);
     CHECK(capabilities.limits.maxAddrOffset == capabilities.limits.maxBufferSize - 1);
     // A guaranteed cell, and one the core's ceiling clears whatever the device says.
-    CHECK(created->formatCapabilities(Format::BC1Unorm).sampled);
+#if defined(ROJORHI_VULKAN_SETS)
+    // The alignment came from the driver: a storage buffer's is a multiple of the storage offset alignment.
+    CHECK(impl.bufferAlignment % nativeLimits.minStorageBufferOffsetAlignment == 0);
+    const uint64_t largest = std::min(impl.floor.properties.v13.maxBufferSize, impl.floor.properties.v11.maxMemoryAllocationSize);
+    CHECK(capabilities.limits.maxBufferSize == largest - largest % impl.bufferAlignment);
+    CHECK(created->formatCapabilities(Format::RGBA8Unorm).sampled);
+#endif
     CHECK_FALSE(created->formatCapabilities(Format::R32Uint).blend);
     CHECK_FALSE(created->formatCapabilities(Format::RGBA8Unorm).sparse);
     destroyDevice(*created);

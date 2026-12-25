@@ -43,12 +43,17 @@ namespace {
     constexpr Cell kUntouched{ 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
 
     // AbiVertex's root: `output` takes one `uint4` per vertex.
-    struct VertexRoot
+    struct alignas(16) VertexRoot
     {
         Addr output;
         uint32_t firstVertex;
         uint32_t verticesPerInstance;
+        uint32_t lowestDraw = 0;
+        uint32_t verticesPerDraw = 0;
+        uint32_t drawCount = 0;
+        uint32_t pad = 0;
     };
+    static_assert(sizeof(VertexRoot) == 32);
 
     // No standard entry reads this root.
     struct UnreadRoot
@@ -238,7 +243,7 @@ namespace {
     {
         const std::array barriers{ TextureBarrier{ .texture = target,
                                                    .dstStage = Stage::ColorAttachment,
-                                                   .dstAccess = Access::ColorAttachmentWrite,
+                                                   .dstAccess = Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
                                                    .oldLayout = Layout::Undefined,
                                                    .newLayout = Layout::ColorAttachment } };
         list.barrier({}, {}, barriers);
@@ -289,8 +294,10 @@ TEST_CASE("the first draw after setRoot costs the root, b1 and the draw; the nex
     // The draw-record constant is unset after acquisition.
     CHECK(binding.dirty(d3d12::kDrawIdDirty));
     toColorAttachment(list, target);
-    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+    // The draws cover the whole target, so the pass may leave its earlier contents undefined.
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::DontCare } };
     list.beginRenderPass(passOver(colors));
+    CHECK(stateOf(list).pass.targets[0].BeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_DISCARD);
     list.setPipeline(pipeline);
     list.setViewport(kFull);
     list.setScissor(kFullRect);
@@ -852,6 +859,9 @@ TEST_CASE("a pass's starting blend factor goes out with its first draw whose pip
     list.endRenderPass();
     run(device, list, done);
     CHECK(messages.count() == 0u);
+    device.destroy(constant);
+    device.destroy(plain);
+    device.destroy(library);
     device.destroy(target);
     device.destroy(done);
     destroyDevice(device);

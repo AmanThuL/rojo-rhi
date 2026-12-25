@@ -1,7 +1,7 @@
 # 08. GPU-driven rendering
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 GPU-driven work reads its arguments from GPU memory when it executes. A shader, usually a culling
 pass, writes argument records and optionally a draw count; a barrier orders those writes before the
@@ -19,8 +19,9 @@ Rules shared by every entry in this chapter:
 - Records are tightly packed: record `i` starts at `args + i * sizeof(Record)`. Every field is a
   32-bit integer, so a record has the same natural layout on every target and needs 4-byte
   alignment.
-- A null `count` means exactly `maxCount` draws. A non-null `count` names one `uint32` read when
-  the command executes, and the command issues `min(count, maxCount)` draws.
+- A null `count` means exactly `maxCount` draws. A non-null `count`, valid only where
+  `Capabilities::indirectDrawCount` is true ([device](02-device.md#capabilities)), names one `uint32`
+  read when the command executes, and the command issues `min(count, maxCount)` draws.
 - A GPU write on the same queue to the records or the count is ordered before the command by a
   barrier whose destination stage and destination access are both `IndirectArgs`
   ([synchronization](09-synchronization.md)). CPU writes are visible through submission, and
@@ -57,7 +58,6 @@ lowerings; a `maxCount` loop of plain indirect draws fails the budget by `maxCou
 ## Argument records
 
 ### `DrawIndirectArgs`
-
 ```cpp
 struct DrawIndirectArgs {        // 20 bytes, 4-byte aligned
     uint32_t drawId;
@@ -92,7 +92,6 @@ One non-indexed draw read by `CommandList::drawIndirect`.
 | Cost | cheap: one load for `drawId` | native | cheap: one load for `drawId` |
 
 ### `DrawIndexedIndirectArgs`
-
 ```cpp
 struct DrawIndexedIndirectArgs { // 24 bytes, 4-byte aligned
     uint32_t drawId;
@@ -131,7 +130,6 @@ One indexed draw read by `CommandList::drawIndexedIndirect`.
 | Cost | cheap: one load for `drawId` | native | cheap: one load for `drawId` |
 
 ### `DrawMeshTasksIndirectArgs`
-
 ```cpp
 struct DrawMeshTasksIndirectArgs { // 16 bytes, 4-byte aligned
     uint32_t drawId;
@@ -160,7 +158,6 @@ Each of `x`, `y` and `z` must be at most `Limits::maxMeshTaskGroups`, and their 
 | Cost | cheap: one load for `drawId` | native | cheap: one load for `drawId` |
 
 ### `DispatchIndirectArgs`
-
 ```cpp
 struct DispatchIndirectArgs {    // 12 bytes, 4-byte aligned
     uint32_t x, y, z;
@@ -184,7 +181,6 @@ the dispatch a no-op. Each must be at most `Limits::maxDispatchGroups`
 ## Commands
 
 ### `CommandList::drawIndirect`
-
 ```cpp
 void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count = {}) noexcept;
 ```
@@ -198,6 +194,7 @@ the bound pipeline and root. Draws execute in record order.
 - `VU-rojo-indirect-0021` A viewport and a scissor have been set since `beginRenderPass`.
 - `VU-rojo-indirect-0002` `args` is non-null and 4-byte aligned, and `maxCount` records from
   `args` lie in one buffer created with `BufferUsage::IndirectArgs`.
+- `VU-rojo-indirect-0024` `count` is null where `Capabilities::indirectDrawCount` is false.
 - `VU-rojo-indirect-0003` `maxCount` is greater than zero and at most
   `Limits::maxDrawIndirectCount` ([limits](15-formats-and-limits-part2.md#limits)).
 - `VU-rojo-indirect-0004` A non-null `count` is 4-byte aligned and lies in a buffer created with
@@ -209,11 +206,10 @@ the bound pipeline and root. Draws execute in record order.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawPrimitives` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; otherwise a backend kernel ahead of the render encoder encodes the records below `min(count, maxCount)` into an indirect command buffer, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the vertex and fragment stages, which `MTL4::RenderCommandEncoder::executeCommandsInBuffer` runs with the range the kernel wrote; recorded after the render encoder opened, it splits the pass, which resumes with `Load`; when `maxCount` is 1 with a count, the kernel writes one native record instead, with no instances when `count` is 0, for one indirect `drawPrimitives` with the caller's record bound at `buffer(3)` | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW` in the command signature; `count` as the count buffer; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawIndirect2KHR`, or `vkCmdDrawIndirectCount2KHR` with a count, from `VK_KHR_device_address_commands`, which the floor requires; each takes its ranges by address with the storage-usage flag |
-| Cost | costly: two native calls per draw ahead of the execute (none at `maxCount` 1 for consecutive draws of one kind with no frame data between them, whose writers share one dispatch of two to four calls), a compute encoder and a barrier per batch, a store and a load of every attachment per split, about 48 ns of GPU time per drawn record against 9.5 ns native and about 670 bytes of indirect-command-buffer memory per command before the commands bound their own buffers, as a prototype measured; native when `maxCount` is 1 and `count` is null: the indirect draw, after one argument-table write when the record differs from the one bound | cheap: index→resource lookup for `args` and `count` | native |
+| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawPrimitives` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; otherwise a backend kernel ahead of the render encoder encodes the records below `min(count, maxCount)` into an indirect command buffer, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the vertex and fragment stages, which `MTL4::RenderCommandEncoder::executeCommandsInBuffer` runs with the range the kernel wrote; recorded after the render encoder opened, it splits the pass, which resumes with `Load`; when `maxCount` is 1 with a count, the kernel writes one native record instead, with no instances when `count` is 0, for one indirect `drawPrimitives` with the caller's record bound at `buffer(3)` | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW` in the command signature; `count` as the count buffer; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawIndirect2KHR`, or `vkCmdDrawIndirectCount2KHR` with a count, from `VK_KHR_device_address_commands`, which the desktop floor requires; each takes its ranges by address with the storage-usage flag. Android floor: `vkCmdDrawIndirect` or `vkCmdDrawIndirectCount`, on the buffer and offset looked up from each address |
+| Cost | costly: two native calls per draw ahead of the execute (none at `maxCount` 1 for consecutive draws of one kind with no frame data between them, whose writers share one dispatch of two to four calls), a compute encoder and a barrier per batch, a store and a load of every attachment per split, about 48 ns of GPU time per drawn record against 9.5 ns native and about 670 bytes of indirect-command-buffer memory per command before the commands bound their own buffers, as a prototype measured; native when `maxCount` is 1 and `count` is null: the indirect draw, after one argument-table write when the record differs from the one bound | cheap: index→resource lookup for `args` and `count` | native on the desktop floor; cheap on the Android floor: a table lookup for `args` and for `count` |
 
 ### `CommandList::drawIndexedIndirect`
-
 ```cpp
 void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount,
                                       Addr count = {}) noexcept;
@@ -230,6 +226,7 @@ in record order.
 - `VU-rojo-indirect-0007` `indices` was created with `BufferUsage::Index`.
 - `VU-rojo-indirect-0008` `args` is non-null and 4-byte aligned, and `maxCount` records from
   `args` lie in one buffer created with `BufferUsage::IndirectArgs`.
+- `VU-rojo-indirect-0025` `count` is null where `Capabilities::indirectDrawCount` is false.
 - `VU-rojo-indirect-0009` `maxCount` is greater than zero and at most
   `Limits::maxDrawIndirectCount` ([limits](15-formats-and-limits-part2.md#limits)).
 - `VU-rojo-indirect-0010` A non-null `count` is 4-byte aligned and lies in a buffer created with
@@ -241,18 +238,18 @@ in record order.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | as for `drawIndirect`, with `MTL4::RenderCommandEncoder::drawIndexedPrimitives` and the index buffer by GPU address and length: native for a lone record with a null count, else a kernel-encoded indirect command buffer ahead of the render encoder, or at `maxCount` 1 with a count a written native record | `IASetIndexBuffer` with a view of the whole buffer by GPU virtual address, unless the list holds that view, then `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED`; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdBindIndexBuffer3KHR`, then `vkCmdDrawIndexedIndirect2KHR`, or `vkCmdDrawIndexedIndirectCount2KHR` with a count |
-| Cost | costly: as for `drawIndirect`, native when `maxCount` is 1 and `count` is null, with about 690 bytes of indirect-command-buffer memory per record before the commands bound their own buffers, as a prototype measured | cheap: index→resource lookup for `args` and `count` | native |
+| Call | as for `drawIndirect`, with `MTL4::RenderCommandEncoder::drawIndexedPrimitives` and the index buffer by GPU address and length: native for a lone record with a null count, else a kernel-encoded indirect command buffer ahead of the render encoder, or at `maxCount` 1 with a count a written native record | `IASetIndexBuffer` with a view of the whole buffer by GPU virtual address, unless the list holds that view, then `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED`; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdBindIndexBuffer3KHR`, then `vkCmdDrawIndexedIndirect2KHR`, or `vkCmdDrawIndexedIndirectCount2KHR` with a count. Android floor: `vkCmdBindIndexBuffer`, then `vkCmdDrawIndexedIndirect` or `vkCmdDrawIndexedIndirectCount`, on the buffer and offset looked up from each address |
+| Cost | costly: as for `drawIndirect`, native when `maxCount` is 1 and `count` is null, with about 690 bytes of indirect-command-buffer memory per record before the commands bound their own buffers, as a prototype measured | cheap: index→resource lookup for `args` and `count` | native on the desktop floor; cheap on the Android floor: a table lookup for `args` and for `count` |
 
 ### `CommandList::drawMeshTasksIndirect`
-
 ```cpp
 void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count = {}) noexcept;
 ```
 
 Issues up to `maxCount` mesh-task draws whose `DrawMeshTasksIndirectArgs` records start at `args`.
 Draws execute in record order. Metal's feature tables list indirect mesh draws from the Apple9
-family, above the Apple7 floor (*unverified*), so support is reported per device.
+family, above the Apple7 floor (*unverified*), so support is reported per device. A call with a
+`count` needs both `meshTasksIndirect` and `indirectDrawCount`.
 
 #### Valid usage
 - `VU-rojo-indirect-0012` Recorded inside a render pass with a graphics pipeline that has a mesh
@@ -260,6 +257,7 @@ family, above the Apple7 floor (*unverified*), so support is reported per device
 - `VU-rojo-indirect-0023` A viewport and a scissor have been set since `beginRenderPass`.
 - `VU-rojo-indirect-0013` The device reports `Capabilities::meshTasksIndirect`
   ([device](02-device.md)).
+- `VU-rojo-indirect-0026` `count` is null where `Capabilities::indirectDrawCount` is false.
 - `VU-rojo-indirect-0014` `args` is non-null and 4-byte aligned, and `maxCount` records from
   `args` lie in one buffer created with `BufferUsage::IndirectArgs`.
 - `VU-rojo-indirect-0015` `maxCount` is greater than zero and at most
@@ -273,11 +271,10 @@ family, above the Apple7 floor (*unverified*), so support is reported per device
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawMeshThreadgroups` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; when `maxCount` is 1 with a count, the kernel writes one native record, with no groups when `count` is 0, for one such draw; above 1, a kernel-encoded indirect command buffer as for `drawIndirect`, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the object, mesh and fragment stages | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH`; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawMeshTasksIndirect2EXT`, or `vkCmdDrawMeshTasksIndirectCount2EXT` with a count |
+| Call | when `maxCount` is 1 and `count` is null, `MTL4::RenderCommandEncoder::drawMeshThreadgroups` with the indirect buffer address at record offset 4 and the record bound at `buffer(3)`, on the render encoder with no kernel; when `maxCount` is 1 with a count, the kernel writes one native record, with no groups when `count` is 0, for one such draw; above 1, a kernel-encoded indirect command buffer as for `drawIndirect`, whose commands inherit no buffer and bind the root recorded with the call, the view and sampler tables and their own record at `buffer(0)` to `buffer(3)` on the object, mesh and fragment stages | `ExecuteIndirect` with a root constant and `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH`; the resource and offset are looked up from each `Addr`'s heap index | `vkCmdDrawMeshTasksIndirect2EXT`, or `vkCmdDrawMeshTasksIndirectCount2EXT` with a count; none on the Android floor, which reports `meshTasksIndirect` false |
 | Cost | costly: as for `drawIndirect`, with 1,536 bytes of indirect-command-buffer memory per command for its twelve bindings as measured on an Apple M3 Max, against 1,280 with one in a prototype, checked for correctness and not timed; native when `maxCount` is 1 and `count` is null | cheap: index→resource lookup for `args` and `count` | native |
 
 ### `CommandList::dispatchIndirect`
-
 ```cpp
 void CommandList::dispatchIndirect(Addr args) noexcept;
 ```
@@ -296,5 +293,5 @@ record at `args`. The threadgroup size comes from the pipeline.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::dispatchThreadgroups` with an indirect buffer address, on the lazily opened compute encoder | `ExecuteIndirect` with a `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH` command signature; the resource and offset are looked up from the `Addr`'s heap index | `vkCmdDispatchIndirect2KHR` |
-| Cost | native | cheap: index→resource lookup for `args` | native |
+| Call | `MTL4::ComputeCommandEncoder::dispatchThreadgroups` with an indirect buffer address, on the lazily opened compute encoder | `ExecuteIndirect` with a `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH` command signature; the resource and offset are looked up from the `Addr`'s heap index | `vkCmdDispatchIndirect2KHR`; on the Android floor `vkCmdDispatchIndirect`, on the buffer and offset looked up from the address |
+| Cost | native | cheap: index→resource lookup for `args` | native on the desktop floor; cheap on the Android floor: a table lookup for `args` |

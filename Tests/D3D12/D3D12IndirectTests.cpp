@@ -40,12 +40,17 @@ namespace {
     constexpr Cell kUntouched{ 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
 
     // AbiVertex's root: `output` takes one `uint4` per vertex.
-    struct VertexRoot
+    struct alignas(16) VertexRoot
     {
         Addr output;
         uint32_t firstVertex;
         uint32_t verticesPerInstance;
+        uint32_t lowestDraw = 0;
+        uint32_t verticesPerDraw = 0;
+        uint32_t drawCount = 0;
+        uint32_t pad = 0;
     };
+    static_assert(sizeof(VertexRoot) == 32);
 
     // No standard entry reads this root.
     struct UnreadRoot

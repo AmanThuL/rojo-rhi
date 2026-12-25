@@ -16,8 +16,8 @@
 
 // Version
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 3
-#define ROJORHI_VERSION_PATCH 3
+#define ROJORHI_VERSION_MINOR 4
+#define ROJORHI_VERSION_PATCH 0
 
 namespace rojoRHI {
     // Fundamentals
@@ -859,7 +859,7 @@ namespace rojoRHI {
 
     enum class WindowSystem : uint8_t
     {
-        Platform, ///< The backend's one surface type: a CA::MetalLayer*, or an HWND on Windows.
+        Platform, ///< The backend's one surface type: a CA::MetalLayer*, an HWND on Windows, or an ANativeWindow* on Android.
         Xlib,     ///< nativeDisplay is a Display*; nativeSurface holds the Window by value.
         Xcb,      ///< nativeDisplay is an xcb_connection_t*; nativeSurface holds the window.
         Wayland,  ///< nativeDisplay is a wl_display*; nativeSurface is a wl_surface*.
@@ -867,8 +867,8 @@ namespace rojoRHI {
 
     struct SwapchainDesc
     {
-        void* nativeSurface = nullptr; ///< The surface windowSystem names: for Platform, a CA::MetalLayer* on Metal 4, an HWND on Windows.
-        Format format = Format::BGRA8Unorm;
+        void* nativeSurface = nullptr;      ///< The surface windowSystem names: for Platform, see WindowSystem::Platform.
+        Format format = Format::BGRA8Unorm; ///< For ColorSpace::SRGB, state Capabilities::sdrSwapchainFormat.
         ColorSpace colorSpace = ColorSpace::SRGB;
         uint32_t imageCount = 3;
         PresentMode mode = PresentMode::Fifo;
@@ -1066,9 +1066,15 @@ namespace rojoRHI {
         uint32_t maxSamplers = 0;
         bool uploadInDeviceMemory = false; ///< Memory::Upload is device-local.
         bool placementSparse = false;
+        bool meshTasks = false; ///< Mesh pipelines and drawMeshTasks work.
         bool meshTasksIndirect = false;
+        bool wireframe = false;         ///< FillMode::Wireframe works.
+        bool vertexStageWrites = false; ///< A vertex entry may write memory and use Storage views.
+        bool indirectDrawCount = false; ///< An indirect draw may read its draw count from the GPU.
         bool conservativeRaster = false;
-        bool capture = false; ///< Device::beginCapture can start a capture in this process.
+        bool scopeTimings = false;                      ///< The device can time the scopes DeviceDesc::scopeTimings asks for.
+        bool capture = false;                           ///< Device::beginCapture can start a capture in this process.
+        Format sdrSwapchainFormat = Format::BGRA8Unorm; ///< The format to state for ColorSpace::SRGB on this platform. Since 1.4.0.
         std::span<const UpscalerSupport> upscalers;
         Limits limits;
     };

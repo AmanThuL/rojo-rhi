@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part defines the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer
 atomically through an `Addr`. The model, the layout rules and the root block are in
@@ -15,6 +15,12 @@ because no tier can diagnose a shader's use of them.
 reference published with 1.1.0 also described six more, a minimum, a maximum, a bitwise and, a
 bitwise or, an exchange and a weak compare-and-exchange, as since 1.1.0. No release has had them:
 the module never defined them, and this version's reference no longer describes them.
+
+An atomic operation on a texture is not part of this version either. The shading language's own
+interlocked functions can compile when given an element of an `rwTexture*` form, and what they do
+is outside this reference: where the SPIR-V lowering compiles one, it yields a module that SPIR-V
+validation rejects, because the module's writable textures carry no format, and no backend is
+tested with one. Count through an `Addr` with `atomicAdd`.
 
 A 64-bit atomic maximum is not part of this version. It would be a capability bit:
 Metal has it only on some Apple silicon GPUs

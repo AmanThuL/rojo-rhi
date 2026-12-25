@@ -7,6 +7,7 @@
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -31,6 +32,36 @@ namespace {
         AllPools,
         CommandPools,
     };
+
+    // Moves a new target out of Undefined in a frame of its own, outside every count.
+    void moveToAttachment(Device device, Texture target)
+    {
+        device.beginFrame();
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.move");
+        test::moveNewTexture(list, target, Layout::ColorAttachment);
+        list.end();
+        device.queue(QueueType::Graphics).submit(std::array{ list });
+        device.endFrame();
+    }
+
+    // A target with a layer for each pass of the larger measurement, so no two passes of a list write the same layer and
+    // none owes a barrier.
+    Texture passTargets(Device device)
+    {
+        const Texture target = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .type = TextureType::Tex2DArray,
+                             .format = Format::RGBA8Unorm,
+                             .extent = { kEdge, kEdge, 1 },
+                             .layers = 2 * kCommands,
+                             .usage = TextureUsage::RenderTarget,
+                             .label = "test.target" }
+            ),
+            "texture"
+        );
+        moveToAttachment(device, target);
+        return target;
+    }
 
     template<typename Record> uint64_t poolsOpenedBy(Device device, Record record, uint32_t count, Counting counting)
     {
@@ -85,13 +116,15 @@ TEST_CASE("a buffer copy and a fill open a command pool only under the validatio
 {
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Buffer source = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.source" }), "buffer");
-    const Buffer target = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "buffer");
+    const Buffer target =
+        test::requireCreated(device.createBuffer({ .size = 128 * kCommands, .usage = BufferUsage::ShaderWrite, .label = "test.target" }), "buffer");
+    // Each command writes 64 bytes of its own, so no two commands of a list overlap.
     checkPoolsPerCommand(
         device,
         [&](CommandList list, uint32_t count) {
             for (uint32_t i = 0; i < count; ++i)
             {
-                list.copyBuffer(source, 0, target, 0, 64);
+                list.copyBuffer(source, 0, target, uint64_t{ 64 } * i, 64);
             }
         },
         1
@@ -101,7 +134,7 @@ TEST_CASE("a buffer copy and a fill open a command pool only under the validatio
         [&](CommandList list, uint32_t count) {
             for (uint32_t i = 0; i < count; ++i)
             {
-                list.fillBuffer(target, 0, 64, 0xABu * 0x01010101u);
+                list.fillBuffer(target, uint64_t{ 64 } * i, 64, 0xABu * 0x01010101u);
             }
         },
         1
@@ -112,7 +145,7 @@ TEST_CASE("a buffer copy and a fill open a command pool only under the validatio
         [&](CommandList list, uint32_t count) {
             for (uint32_t i = 0; i < count; ++i)
             {
-                list.fillBuffer(target, 0, 64, 0x01020304u);
+                list.fillBuffer(target, uint64_t{ 64 } * i, 64, 0x01020304u);
             }
         },
         1
@@ -138,6 +171,7 @@ TEST_CASE("a draw opens a command pool only under the validation layer", "[metal
         ),
         "texture"
     );
+    moveToAttachment(device, target);
     const std::array<uint16_t, 3> values{ 0, 1, 2 };
     const Buffer indices = test::requireCreated(
         device.createBuffer(BufferDesc{ .size = sizeof(values), .usage = BufferUsage::Index, .label = "test.indices" }, std::as_bytes(std::span(values))),
@@ -190,19 +224,14 @@ TEST_CASE("a scope between encoders and a render pass open their command pools o
         2,
         Counting::CommandPools
     );
-    const Texture target = test::requireCreated(
-        device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
-        ),
-        "texture"
-    );
+    const Texture target = passTargets(device);
     // A pass writes its two timestamps on its render encoder, which opens no pool, and ends that encoder once.
     checkPoolsPerCommand(
         device,
         [&](CommandList list, uint32_t count) {
             for (uint32_t i = 0; i < count; ++i)
             {
-                const std::array attachments{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+                const std::array attachments{ ColorAttachment{ .texture = target, .layer = i, .load = LoadOp::Clear } };
                 list.beginRenderPass(RenderPassDesc{ .colors = attachments, .area = { 0, 0, kEdge, kEdge }, .label = "test.pass" });
                 list.endRenderPass();
             }
@@ -216,16 +245,11 @@ TEST_CASE("a scope between encoders and a render pass open their command pools o
 TEST_CASE("a render pass opens one pool for its debug group and one around its descriptor and encoder factory", "[metal4]")
 {
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
-    const Texture target = test::requireCreated(
-        device.createTexture(
-            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
-        ),
-        "texture"
-    );
+    const Texture target = passTargets(device);
     const auto passes = [&](CommandList list, uint32_t count) {
         for (uint32_t i = 0; i < count; ++i)
         {
-            const std::array attachments{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+            const std::array attachments{ ColorAttachment{ .texture = target, .layer = i, .load = LoadOp::Clear } };
             list.beginRenderPass(RenderPassDesc{ .colors = attachments, .area = { 0, 0, kEdge, kEdge }, .label = "test.pass" });
             list.endRenderPass();
         }
@@ -257,6 +281,7 @@ TEST_CASE("counted draws open their kernel and replay command pools only under t
         ),
         "texture"
     );
+    moveToAttachment(device, target);
     std::vector<DrawIndirectArgs> draws;
     for (uint32_t i = 0; i < kRecords; ++i)
     {
@@ -317,6 +342,7 @@ TEST_CASE("mesh draws open a command pool only under the validation layer", "[me
         ),
         "texture"
     );
+    moveToAttachment(device, target);
     const std::array<DrawMeshTasksIndirectArgs, 1> args{ DrawMeshTasksIndirectArgs{ .drawId = 0, .x = 1, .y = 1, .z = 1 } };
     const Buffer records = test::requireCreated(
         device.createBuffer(BufferDesc{ .size = sizeof(args), .usage = BufferUsage::IndirectArgs, .label = "test.records" }, std::as_bytes(std::span(args))),
@@ -353,6 +379,7 @@ TEST_CASE("a list empties its pass descriptor's attachments without an autorelea
     );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const std::array attachments{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(RenderPassDesc{ .colors = attachments, .area = { 0, 0, kEdge, kEdge }, .label = "test.pass" });
     list.endRenderPass();

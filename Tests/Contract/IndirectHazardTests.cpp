@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
@@ -71,14 +72,18 @@ TEST_CASE("indirect draws read records and a count a copy wrote, after a global 
     kit.list.copyBuffer(source, 0, args, 0, kBytes);
     global(kit.list, Stage::Copy, Access::CopyWrite, Stage::IndirectArgs, Access::IndirectArgs);
     const Addr records = kit.device.address(args);
-    const Addr count = kit.device.address(args, kCountOffset);
+    const Addr count = test::countWhereSupported(kit.device, kit.device.address(args, kCountOffset));
+    const uint32_t four = test::withinIndirectLimit(kit.device, 4);
     kit.readyToDraw();
-    kit.list.drawIndirect(records, 4, count);
-    kit.list.drawIndexedIndirect(indices, IndexType::UInt32, records, 4, count);
+    kit.list.drawIndirect(records, four, count);
+    kit.list.drawIndexedIndirect(indices, IndexType::UInt32, records, four, count);
     kit.list.endRenderPass();
-    kit.readyToDraw(true);
-    kit.list.drawMeshTasksIndirect(records, 4, count);
-    kit.list.endRenderPass();
+    if (kit.device.capabilities().meshTasksIndirect)
+    {
+        kit.readyToDraw(true);
+        kit.list.drawMeshTasksIndirect(records, 4, count);
+        kit.list.endRenderPass();
+    }
     kit.finish();
 #endif
 }
@@ -94,14 +99,18 @@ TEST_CASE("indirect commands read arguments only the CPU wrote with no barrier",
     );
     const Buffer indices = kit.initializedBuffer(BufferUsage::Index, kZeroIndices);
     const Addr records = kit.device.address(args);
-    const Addr count = kit.device.address(args, kCountOffset);
+    const Addr count = test::countWhereSupported(kit.device, kit.device.address(args, kCountOffset));
+    const uint32_t four = test::withinIndirectLimit(kit.device, 4);
     kit.readyToDraw();
-    kit.list.drawIndirect(records, 4, count);
-    kit.list.drawIndexedIndirect(indices, IndexType::UInt32, records, 4, count);
+    kit.list.drawIndirect(records, four, count);
+    kit.list.drawIndexedIndirect(indices, IndexType::UInt32, records, four, count);
     kit.list.endRenderPass();
-    kit.readyToDraw(true);
-    kit.list.drawMeshTasksIndirect(records, 4, count);
-    kit.list.endRenderPass();
+    if (kit.device.capabilities().meshTasksIndirect)
+    {
+        kit.readyToDraw(true);
+        kit.list.drawMeshTasksIndirect(records, 4, count);
+        kit.list.endRenderPass();
+    }
     kit.list.setPipeline(kit.compute());
     kit.list.dispatchIndirect(records);
     kit.finish();

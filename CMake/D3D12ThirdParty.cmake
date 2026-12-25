@@ -208,6 +208,21 @@ function(rojorhi_d3d12_fetch_fidelityfx root pin files)
     file(WRITE "${marker}" "${expected}\n")
 endfunction()
 
+# Removes the directories of earlier pins beside `keep`: those this file names, `<base>-` and 12 lowercase hex digits,
+# and nothing else. The build directory's _deps/ is shared with the consumer, whose own directories, such as
+# `<base>-src` and `<base>-build` of a FetchContent of the same name, are left alone.
+function(rojorhi_d3d12_remove_earlier base keep)
+    get_filename_component(parent "${base}" DIRECTORY)
+    get_filename_component(name "${base}" NAME)
+    string(REPEAT "[0-9a-f]" 12 id)
+    file(GLOB earlier LIST_DIRECTORIES TRUE "${parent}/${name}-*")
+    list(FILTER earlier INCLUDE REGEX "/${name}-${id}$")
+    list(REMOVE_ITEM earlier "${keep}")
+    if(earlier)
+        file(REMOVE_RECURSE ${earlier})
+    endif()
+endfunction()
+
 # Fetches every pin of `setup` into `<base>-<id>`, where <id> is the start of the SHA-256 of every pin and hash, and
 # sets `out_var` to that directory: the Agility SDK and WARP NuGet packages, the DXC release archive and the FidelityFX
 # files, from the URLs `xmake setup` fetches them from. A changed pin is a new directory, so every include path and
@@ -223,13 +238,7 @@ function(rojorhi_d3d12_fetch base setup out_var)
     string(SHA256 id "${pins}")
     string(SUBSTRING "${id}" 0 12 id)
     set(root "${base}-${id}")
-    get_filename_component(parent "${base}" DIRECTORY)
-    get_filename_component(name "${base}" NAME)
-    file(GLOB earlier LIST_DIRECTORIES TRUE "${parent}/${name}-*")
-    list(REMOVE_ITEM earlier "${root}")
-    if(earlier)
-        file(REMOVE_RECURSE ${earlier})
-    endif()
+    rojorhi_d3d12_remove_earlier("${base}" "${root}")
     set(${out_var} "${root}" PARENT_SCOPE)
     file(MAKE_DIRECTORY "${root}")
     rojorhi_d3d12_fetch_archive("${root}" agility

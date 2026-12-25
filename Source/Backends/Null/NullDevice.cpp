@@ -187,9 +187,15 @@ namespace rojoRHI {
         capabilities.maxSamplers = capabilities.limits.maxSamplers;
         capabilities.uploadInDeviceMemory = true;
         capabilities.placementSparse = true;
+        capabilities.meshTasks = true;
         capabilities.meshTasksIndirect = true;
+        capabilities.wireframe = true;
+        capabilities.vertexStageWrites = true;
+        capabilities.indirectDrawCount = true;
         capabilities.conservativeRaster = true;
+        capabilities.scopeTimings = true;
         capabilities.capture = false;
+        capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
         capabilities.upscalers = kUpscalers;
         impl->core.setFormatTable(core::formatCeilings());
         impl->core.setTileExtents(core::standardTileExtent);

@@ -1,9 +1,9 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanSwapchainTests.cpp
-/// @brief Exercises Win32 Vulkan swapchain negotiation, acquisition, presentation and retirement.
+/// @brief Exercises Vulkan swapchain negotiation, acquisition, presentation and retirement.
 //----------------------------------------------------------------------------------------------------------------------
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__ANDROID__)
 
 #include <rojoRHI/RHI.h>
 
@@ -19,6 +19,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#if defined(__ANDROID__)
+#include "Support/Android/ReaderWindow.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -27,6 +31,7 @@
 #include <cstring>
 #include <exception>
 #include <format>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -41,6 +46,22 @@ using namespace std::chrono_literals;
 
 namespace {
     constexpr Extent2D kSurfaceExtent{ 256, 256 };
+    // Capabilities::sdrSwapchainFormat, which an Android surface takes where it need not take BGRA8Unorm.
+#if defined(__ANDROID__)
+    constexpr Format kSdrFormat = Format::RGBA8Unorm;
+    constexpr VkFormat kSdrNativeFormat = VK_FORMAT_R8G8B8A8_UNORM;
+    constexpr std::string_view kSdrFormatName = "RGBA8Unorm";
+    constexpr bool kPresentsHdr = false;
+    using PlatformSurfaceCreateInfo = VkAndroidSurfaceCreateInfoKHR;
+    using PfnCreatePlatformSurface = PFN_vkCreateAndroidSurfaceKHR;
+#else
+    constexpr Format kSdrFormat = Format::BGRA8Unorm;
+    constexpr VkFormat kSdrNativeFormat = VK_FORMAT_B8G8R8A8_UNORM;
+    constexpr std::string_view kSdrFormatName = "BGRA8Unorm";
+    constexpr bool kPresentsHdr = true;
+    using PlatformSurfaceCreateInfo = VkWin32SurfaceCreateInfoKHR;
+    using PfnCreatePlatformSurface = PFN_vkCreateWin32SurfaceKHR;
+#endif
     constexpr auto kCheckpointTimeout = 2s;
     constexpr uint64_t kTestWaitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(kCheckpointTimeout).count();
     constexpr std::string_view kMissingAcquireDiagnostic = "UNASSIGNED-non-acquired-swapchain-image-used";
@@ -48,7 +69,7 @@ namespace {
 
     bool presentationExtensionsEnabled(const DeviceImpl& impl)
     {
-        return impl.surfaceExtensions.win32Surface && impl.swapchainExtensions.presentWait2 && impl.swapchainExtensions.swapchainMaintenance1;
+        return impl.surfaceExtensions.platformSurface && impl.swapchainExtensions.presentWait2 && impl.swapchainExtensions.swapchainMaintenance1;
     }
 
     enum class Presentation
@@ -271,9 +292,11 @@ namespace {
         bool waitForCheckpoint() const
         {
             return waitUntil([&] {
+#if defined(_WIN32)
                 // Service synchronous Win32 messages to this thread's windows while the other thread calls into WSI.
                 MSG message{};
                 PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+#endif
                 return m_reached.load(std::memory_order_acquire);
             });
         }
@@ -715,12 +738,22 @@ namespace {
         return nullptr;
     }
 
+    PfnCreatePlatformSurface& platformSurfaceEntry(DeviceImpl& impl)
+    {
+#if defined(__ANDROID__)
+        return impl.vki.vkCreateAndroidSurfaceKHR;
+#else
+        return impl.vki.vkCreateWin32SurfaceKHR;
+#endif
+    }
+
     struct SurfaceProbe
     {
         explicit SurfaceProbe(DeviceImpl& impl)
             : device(DeviceImpl::wrap(&impl)), capabilities(impl.vki.vkGetPhysicalDeviceSurfaceCapabilities2KHR, queryCapabilities),
-              support(impl.vki.vkGetPhysicalDeviceSurfaceSupportKHR, querySupport), createWin32Surface(impl.vki.vkCreateWin32SurfaceKHR, createSurface),
-              create(impl.vkd.vkCreateSwapchainKHR, createSwapchain), images(impl.vkd.vkGetSwapchainImagesKHR, queryImages)
+              support(impl.vki.vkGetPhysicalDeviceSurfaceSupportKHR, querySupport), formats(impl.vki.vkGetPhysicalDeviceSurfaceFormatsKHR, queryFormats),
+              createPlatformSurface(platformSurfaceEntry(impl), createSurface), create(impl.vkd.vkCreateSwapchainKHR, createSwapchain),
+              images(impl.vkd.vkGetSwapchainImagesKHR, queryImages)
         {
             s_probe = this;
         }
@@ -733,11 +766,13 @@ namespace {
         bool supportsQueue = true;
         bool supportsPresentId = true;
         bool supportsPresentWait = true;
+        std::optional<VkFormat> onlyFormat; // the surface lists this format alone, in the sRGB color space
         std::optional<VkExtent2D> extent;
         std::optional<uint32_t> minImages;
         std::optional<uint32_t> maxImages;
         std::optional<std::pair<VkExtent2D, VkExtent2D>> scaledBounds;
         bool failCreate = false;
+        VkResult createFailure = VK_ERROR_INITIALIZATION_FAILED; // failCreate's result
         bool inflateImageCapacity = false;
         uint32_t reportedMinImages = 0;
         uint32_t observedMinImages = 0;
@@ -757,6 +792,11 @@ namespace {
         VkColorSpaceKHR imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
         VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
         std::optional<VkPresentScalingFlagsKHR> scalingBehavior;
+        std::optional<VkSurfaceTransformFlagBitsKHR> currentTransform;
+        std::optional<VkSurfaceTransformFlagsKHR> supportedTransforms;
+        std::optional<VkCompositeAlphaFlagsKHR> supportedCompositeAlpha;
+        VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_FLAG_BITS_MAX_ENUM_KHR;
+        VkSurfaceTransformFlagBitsKHR preTransform = VK_SURFACE_TRANSFORM_FLAG_BITS_MAX_ENUM_KHR;
 
       private:
         static VKAPI_ATTR VkResult VKAPI_CALL
@@ -792,6 +832,18 @@ namespace {
             auto& caps = output->surfaceCapabilities;
             probe.minImageExtent = caps.minImageExtent;
             probe.maxImageExtent = caps.maxImageExtent;
+            if (probe.currentTransform)
+            {
+                caps.currentTransform = *probe.currentTransform;
+            }
+            if (probe.supportedTransforms)
+            {
+                caps.supportedTransforms = *probe.supportedTransforms;
+            }
+            if (probe.supportedCompositeAlpha)
+            {
+                caps.supportedCompositeAlpha = *probe.supportedCompositeAlpha;
+            }
             if (probe.minImages)
             {
                 caps.minImageCount = std::max(caps.minImageCount, *probe.minImages);
@@ -829,12 +881,32 @@ namespace {
         }
 
         static VKAPI_ATTR VkResult VKAPI_CALL
-        createSurface(VkInstance instance, const VkWin32SurfaceCreateInfoKHR* info, const VkAllocationCallbacks* allocator, VkSurfaceKHR* output) noexcept
+        queryFormats(VkPhysicalDevice physical, VkSurfaceKHR surface, uint32_t* count, VkSurfaceFormatKHR* output) noexcept
+        {
+            auto& probe = *s_probe;
+            if (!probe.onlyFormat)
+            {
+                return probe.formats.native(physical, surface, count, output);
+            }
+            if (output != nullptr)
+            {
+                if (*count == 0)
+                {
+                    return VK_INCOMPLETE;
+                }
+                *output = { *probe.onlyFormat, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
+            }
+            *count = 1;
+            return VK_SUCCESS;
+        }
+
+        static VKAPI_ATTR VkResult VKAPI_CALL
+        createSurface(VkInstance instance, const PlatformSurfaceCreateInfo* info, const VkAllocationCallbacks* allocator, VkSurfaceKHR* output) noexcept
         {
             auto& probe = *s_probe;
             ++probe.surfaceCreateCalls;
             probe.nativeCreateCallsAtSurfaceCreate = probe.device.counters().nativeCreateCalls;
-            return probe.createWin32Surface.native(instance, info, allocator, output);
+            return probe.createPlatformSurface.native(instance, info, allocator, output);
         }
 
         static VKAPI_ATTR VkResult VKAPI_CALL
@@ -848,6 +920,8 @@ namespace {
             probe.imageFormat = info->imageFormat;
             probe.imageColorSpace = info->imageColorSpace;
             probe.presentMode = info->presentMode;
+            probe.preTransform = info->preTransform;
+            probe.compositeAlpha = info->compositeAlpha;
             const auto* scaling =
                 findStructure<VkSwapchainPresentScalingCreateInfoKHR>(info->pNext, VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_KHR);
             probe.scalingBehavior = scaling != nullptr ? std::optional{ scaling->scalingBehavior } : std::nullopt;
@@ -855,7 +929,7 @@ namespace {
             {
                 return VK_ERROR_INITIALIZATION_FAILED;
             }
-            return probe.failCreate ? VK_ERROR_INITIALIZATION_FAILED : probe.create.native(device, info, allocator, output);
+            return probe.failCreate ? probe.createFailure : probe.create.native(device, info, allocator, output);
         }
 
         static VKAPI_ATTR VkResult VKAPI_CALL queryImages(VkDevice device, VkSwapchainKHR swapchain, uint32_t* count, VkImage* output) noexcept
@@ -882,7 +956,8 @@ namespace {
         const Device device;
         Patch<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR> capabilities;
         Patch<PFN_vkGetPhysicalDeviceSurfaceSupportKHR> support;
-        Patch<PFN_vkCreateWin32SurfaceKHR> createWin32Surface;
+        Patch<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR> formats;
+        Patch<PfnCreatePlatformSurface> createPlatformSurface;
         Patch<PFN_vkCreateSwapchainKHR> create;
         Patch<PFN_vkGetSwapchainImagesKHR> images;
     };
@@ -929,6 +1004,7 @@ namespace {
         }
 
         std::optional<VkResult> acquireResult;
+        bool reportSuboptimal = false; // A native acquire's success becomes VK_SUBOPTIMAL_KHR.
         std::optional<VkResult> waitResult;
         VkSwapchainKHR waitResultSwapchain = VK_NULL_HANDLE;
         std::chrono::milliseconds waitDelay = 0ms;
@@ -971,7 +1047,7 @@ namespace {
                         probe.m_impl.vkd.vkWaitForFences(device, 2, probe.m_hostWaitFences.data(), VK_FALSE, UINT64_MAX), "vkWaitForFences for test acquire"
                     );
                 }
-                return result;
+                return probe.reportSuboptimal && result == VK_SUCCESS ? VK_SUBOPTIMAL_KHR : result;
             }
             if (*probe.acquireResult == VK_TIMEOUT)
             {
@@ -1034,6 +1110,7 @@ namespace {
         size_t nativeSubmits = 0;
         size_t nativePresents = 0;
         std::optional<VkResult> rejectResult;
+        bool reportSuboptimal = false; // A native present's success becomes VK_SUBOPTIMAL_KHR.
         VkSemaphore deferHandoffForAcquire = VK_NULL_HANDLE;
         VkCommandBuffer unorderedGraphics = VK_NULL_HANDLE;
         std::optional<VkResult> unorderedSubmit;
@@ -1132,7 +1209,8 @@ namespace {
             if (!probe.rejectResult)
             {
                 ++probe.nativePresents;
-                return probe.present.native(queue, info);
+                const VkResult presented = probe.present.native(queue, info);
+                return presented == VK_SUCCESS && probe.reportSuboptimal ? VK_SUBOPTIMAL_KHR : presented;
             }
             return submitRejectedPresent(probe.submit.native, queue, call.semaphore, call.fence, *probe.rejectResult);
         }
@@ -1146,7 +1224,7 @@ namespace {
 
     SwapchainDesc describe(uint32_t latency = 2, uint32_t surface = 0)
     {
-        return { .nativeSurface = test::surface(surface), .maxLatency = latency, .label = "test.vulkan.swapchain" };
+        return { .nativeSurface = test::surface(surface), .format = kSdrFormat, .maxLatency = latency, .label = "test.vulkan.swapchain" };
     }
 
     Swapchain makeSwapchain(Device device, const SwapchainDesc& desc)
@@ -1257,6 +1335,7 @@ namespace {
         CHECK(swapchain.acquire().bits == 0);
     }
 
+#if defined(_WIN32)
     struct WindowSize
     {
         explicit WindowSize(void* surface) : window(static_cast<HWND>(surface))
@@ -1272,6 +1351,13 @@ namespace {
         void grow() const
         {
             REQUIRE(SetWindowPos(window, nullptr, 0, 0, original.right - original.left + 32, original.bottom - original.top + 32, flags) != FALSE);
+        }
+
+        Extent2D clientExtent() const
+        {
+            RECT client = {};
+            REQUIRE(GetClientRect(window, &client) != FALSE);
+            return { static_cast<uint32_t>(client.right - client.left), static_cast<uint32_t>(client.bottom - client.top) };
         }
 
         static constexpr UINT flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER;
@@ -1338,6 +1424,46 @@ namespace {
         static constexpr const wchar_t* kClassName = L"RojoRHIVulkanTeardownTestSurface";
         const HINSTANCE m_instance = GetModuleHandleW(nullptr);
     };
+#else
+    // A window's size is its buffers' geometry, which the surface reports as its current extent.
+    struct WindowSize
+    {
+        explicit WindowSize(void* surface) : window(static_cast<ANativeWindow*>(surface))
+        {
+        }
+
+        ~WindowSize()
+        {
+            ANativeWindow_setBuffersGeometry(window, kSurfaceExtent.width, kSurfaceExtent.height, 0);
+        }
+
+        void grow() const
+        {
+            REQUIRE(ANativeWindow_setBuffersGeometry(window, kSurfaceExtent.width + 32, kSurfaceExtent.height + 32, 0) == 0);
+        }
+
+        // Of a grown window.
+        Extent2D clientExtent() const
+        {
+            return { kSurfaceExtent.width + 32, kSurfaceExtent.height + 32 };
+        }
+
+        ANativeWindow* window;
+    };
+
+    // A window of the case's own. destroy takes its consumer away, which loses a surface on it.
+    struct OwnedWindow
+    {
+        void destroy()
+        {
+            reader.loseConsumer();
+            handle = nullptr;
+        }
+
+        test::ReaderWindow reader;
+        ANativeWindow* handle = reader.window();
+    };
+#endif
 } // namespace
 
 TEST_CASE("Vulkan refuses presentation without VK_KHR_surface", "[vulkan]")
@@ -1348,12 +1474,12 @@ TEST_CASE("Vulkan refuses presentation without VK_KHR_surface", "[vulkan]")
     checkUnsupported(test.device, { .nativeSurface = window.handle }, VK_KHR_SURFACE_EXTENSION_NAME);
 }
 
-TEST_CASE("Vulkan refuses presentation without VK_KHR_win32_surface", "[vulkan]")
+TEST_CASE("Vulkan refuses presentation without its platform's surface extension", "[vulkan]")
 {
     OwnedWindow window;
     TestDevice test(Presentation::Optional);
-    const Patch missing(test.impl.surfaceExtensions.win32Surface, false);
-    checkUnsupported(test.device, { .nativeSurface = window.handle }, VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+    const Patch missing(test.impl.surfaceExtensions.platformSurface, false);
+    checkUnsupported(test.device, { .nativeSurface = window.handle }, ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION);
 }
 
 TEST_CASE("Vulkan refuses presentation without VK_KHR_swapchain", "[vulkan]")
@@ -1412,7 +1538,7 @@ TEST_CASE("Vulkan refuses presentation on a graphics family with one queue", "[v
         SKIP("the single-queue refusal requires the Vulkan presentation extensions");
     }
     SurfaceProbe surface(test.impl);
-    const Result<Swapchain> created = test.device.createSwapchain({ .nativeSurface = window.handle });
+    const Result<Swapchain> created = test.device.createSwapchain({ .nativeSurface = window.handle, .format = kSdrFormat });
     CHECK(surface.surfaceCreateCalls == 0);
     CHECK(surface.createCalls == 0);
     REQUIRE_FALSE(created.has_value());
@@ -1445,7 +1571,7 @@ TEST_CASE("Vulkan counts the successful surface and swapchain creates for a fres
     TestDevice test;
     SurfaceProbe surface(test.impl);
     const uint64_t before = test.device.counters().nativeCreateCalls;
-    const Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle });
+    const Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle, .format = kSdrFormat });
     REQUIRE(surface.surfaceCreateCalls == 1);
     REQUIRE(surface.createCalls == 1);
     CHECK(surface.nativeCreateCallsAtSurfaceCreate - before == 0);
@@ -1497,7 +1623,7 @@ TEST_CASE("Vulkan creates swapchains with the requested present mode and color s
         VkColorSpaceKHR nativeSpace;
         std::string_view name;
     } spaces[] = {
-        { ColorSpace::SRGB, Format::BGRA8Unorm, VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, "SRGB" },
+        { ColorSpace::SRGB, kSdrFormat, kSdrNativeFormat, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, "SRGB" },
         { ColorSpace::ExtendedLinear, Format::RGBA16Float, VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, "ExtendedLinear" },
         { ColorSpace::HDR10, Format::RGB10A2Unorm, VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT, "HDR10" },
     };
@@ -1518,9 +1644,10 @@ TEST_CASE("Vulkan creates swapchains with the requested present mode and color s
     SurfaceProbe surface(test.impl);
     for (const auto& space : spaces)
     {
-        const bool offersSpace = std::ranges::any_of(*offeredFormats, [&](const VkSurfaceFormatKHR& pair) {
-            return pair.format == space.nativeFormat && pair.colorSpace == space.nativeSpace;
-        });
+        // Chapter 11: Vulkan on Android takes SRGB alone, whatever the surface lists.
+        const bool offersSpace = (kPresentsHdr || space.space == ColorSpace::SRGB) && std::ranges::any_of(*offeredFormats, [&](const VkSurfaceFormatKHR& pair) {
+                                     return pair.format == space.nativeFormat && pair.colorSpace == space.nativeSpace;
+                                 });
         desc.colorSpace = space.space;
         desc.format = space.format;
         for (const auto& mode : modes)
@@ -1543,6 +1670,70 @@ TEST_CASE("Vulkan creates swapchains with the requested present mode and color s
             test.device.destroy(swapchain);
         }
     }
+}
+
+TEST_CASE("Vulkan takes only the SRGB format that the surface lists", "[vulkan]")
+{
+    struct SdrFormat
+    {
+        Format format;
+        VkFormat native;
+        std::string_view name;
+    };
+    constexpr SdrFormat bgra{ Format::BGRA8Unorm, VK_FORMAT_B8G8R8A8_UNORM, "BGRA8Unorm" };
+    constexpr SdrFormat rgba{ Format::RGBA8Unorm, VK_FORMAT_R8G8B8A8_UNORM, "RGBA8Unorm" };
+    TestDevice test;
+    SwapchainDesc desc = describe();
+    const Swapchain baseline = makeSwapchain(test.device, desc);
+    const VkSurfaceKHR native = SwapchainImpl::of(baseline).surface;
+    const auto offeredFormats = vulkan::enumerate<VkSurfaceFormatKHR>("vkGetPhysicalDeviceSurfaceFormatsKHR", [&](uint32_t* count, VkSurfaceFormatKHR* data) {
+        return test.impl.vki.vkGetPhysicalDeviceSurfaceFormatsKHR(test.impl.physical, native, count, data);
+    });
+    REQUIRE(offeredFormats.has_value());
+    test.device.destroy(baseline);
+
+    SurfaceProbe surface(test.impl);
+    for (const auto& [listed, unlisted] : { std::pair{ bgra, rgba }, std::pair{ rgba, bgra } })
+    {
+        CAPTURE(listed.name);
+        surface.onlyFormat = listed.native;
+        const size_t creates = surface.createCalls;
+        desc.format = unlisted.format;
+        const Result<Swapchain> refused = test.device.createSwapchain(desc);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().category == ErrorCategory::Unsupported);
+        CHECK(refused.error().message.contains(std::format("{}/SRGB", unlisted.name)));
+        CHECK_FALSE(refused.error().message.contains(listed.name));
+        CHECK(surface.createCalls == creates);
+
+        // The driver gets a format only where its surface lists it. Otherwise the create call fails in front of it.
+        const bool offered = std::ranges::any_of(*offeredFormats, [&](const VkSurfaceFormatKHR& pair) {
+            return pair.format == listed.native && pair.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        });
+        surface.failCreate = !offered;
+        desc.format = listed.format;
+        const Result<Swapchain> accepted = test.device.createSwapchain(desc);
+        CHECK(surface.createCalls == creates + 1);
+        CHECK(surface.imageFormat == listed.native);
+        CHECK(surface.imageColorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+        if (offered)
+        {
+            INFO((accepted ? "ok" : accepted.error().message));
+            REQUIRE(accepted.has_value());
+            test.device.destroy(*accepted);
+        }
+        else
+        {
+            REQUIRE_FALSE(accepted.has_value());
+            CHECK(accepted.error().message.contains("vkCreateSwapchainKHR"));
+        }
+    }
+
+    // A refusal and a failed creation leave the device and the window usable.
+    surface.onlyFormat.reset();
+    surface.failCreate = false;
+    desc.format = kSdrFormat;
+    test.device.destroy(makeSwapchain(test.device, desc));
 }
 
 TEST_CASE("Vulkan raises the requested image count to the surface minimum", "[vulkan]")
@@ -1578,7 +1769,7 @@ TEST_CASE("Vulkan refuses a swapchain whose window exceeds the image limit", "[v
     const Result<Swapchain> created = test.device.createSwapchain(desc);
     REQUIRE_FALSE(created.has_value());
     CHECK(created.error().category == ErrorCategory::Unsupported);
-    CHECK(created.error().message.contains("BGRA8Unorm"));
+    CHECK(created.error().message.contains(kSdrFormatName));
     CHECK(created.error().message.contains("257x256"));
     CHECK(created.error().message.contains("format maxExtent and framebuffer limits"));
     CHECK(surface.createCalls == 0);
@@ -1814,8 +2005,9 @@ TEST_CASE("Vulkan checks each concrete scaled extent bound independently", "[vul
     }
     SECTION("an unspecified maximum leaves the minimum in force")
     {
-        const VkExtent2D lower = surface.minImageExtent;
-        REQUIRE(lower.width > 1);
+        // The bounds below are the probe's own: a surface whose minimum is one pixel, as on Android, takes two.
+        VkExtent2D lower = surface.minImageExtent;
+        lower.width = std::max(lower.width, 2u);
         surface.scaledBounds = std::pair{ lower, unspecified };
         requested.width = lower.width - 1;
     }
@@ -1879,9 +2071,7 @@ TEST_CASE("Vulkan defers a resize whose old present outlasts the latency wait", 
     {
         checkDeferredResize(requested);
         window.grow();
-        RECT client = {};
-        REQUIRE(GetClientRect(window.window, &client) != FALSE);
-        requested = { static_cast<uint32_t>(client.right - client.left), static_cast<uint32_t>(client.bottom - client.top) };
+        requested = window.clientExtent();
         REQUIRE(requested.width > windowExtent.width);
         checkDeferredResize(requested);
     }
@@ -2309,9 +2499,32 @@ TEST_CASE("Vulkan graphics submission consumes the acquire semaphore and present
     }
 }
 
-TEST_CASE("Vulkan submit timing leaves graphics wait and signal semaphores unchanged", "[vulkan]")
+TEST_CASE("Vulkan refuses an SDR format the surface lacks and names the capability to state", "[vulkan]")
 {
     TestDevice test;
+    SwapchainDesc desc = describe();
+    desc.format = desc.format == Format::BGRA8Unorm ? Format::RGBA8Unorm : Format::BGRA8Unorm;
+    const Result<Swapchain> created = test.device.createSwapchain(desc);
+    if (created)
+    {
+        test.device.destroy(*created);
+        SKIP("the surface takes both SDR formats");
+    }
+    INFO(created.error().message);
+    CHECK(created.error().category == ErrorCategory::Unsupported);
+    CHECK(created.error().message.contains("Capabilities::sdrSwapchainFormat"));
+}
+
+TEST_CASE("Vulkan submit timing leaves graphics wait and signal semaphores unchanged", "[vulkan]")
+{
+#if !defined(_WIN32)
+    SKIP("setSubmitTiming needs the calibrated performance counter of Windows");
+#endif
+    TestDevice test;
+    if (!test.device.capabilities().scopeTimings)
+    {
+        SKIP("the device reports no scope timings, and setSubmitTiming needs calibrated timestamps");
+    }
     Swapchain swapchain = makeSwapchain(test.device, describe());
     const Result<Fence> ready = test.device.createFence(1, "test.submitTiming.ready");
     const Result<Fence> done = test.device.createFence(0, "test.submitTiming.done");
@@ -3019,7 +3232,7 @@ TEST_CASE("Vulkan counts one WSI create when taking over a retained surface", "[
 {
     OwnedWindow window;
     TestDevice test;
-    const SwapchainDesc desc{ .nativeSurface = window.handle };
+    const SwapchainDesc desc{ .nativeSurface = window.handle, .format = kSdrFormat };
     const Swapchain original = makeSwapchain(test.device, desc);
     const SwapchainImpl& state = SwapchainImpl::of(original);
     const VkSwapchainKHR oldHandle = state.current.handle;
@@ -3059,11 +3272,16 @@ TEST_CASE("Vulkan destroys an idle retained swapchain when its window is reused"
         test.device.destroy(swapchain);
     }
     REQUIRE(test.impl.vkd.vkWaitForFences(test.impl.device, 1, &lastPresent, VK_TRUE, UINT64_MAX) == VK_SUCCESS);
-    // Cycling back to this frame slot waits for the frame timeline and releases its non-WSI objects.
+    // Cycling back to this frame slot waits for the frame timeline and releases its non-WSI objects, on Android all.
     for (uint32_t i = 0; i < test.impl.core.framesInFlight(); ++i)
     {
         const Frame frame(test.device);
     }
+#if defined(__ANDROID__)
+    CHECK(test.impl.presentation.swapchains.empty());
+    CHECK(destroyed.swapchainDestroys == 1);
+    CHECK(destroyed.surfaceDestroys == 1);
+#else
     REQUIRE(test.impl.presentation.swapchains.size() == 1);
     const SwapchainImpl& retained = *test.impl.presentation.swapchains.front();
     CHECK(retained.retired);
@@ -3072,6 +3290,7 @@ TEST_CASE("Vulkan destroys an idle retained swapchain when its window is reused"
     CHECK(retained.current.acquirePool.empty());
     CHECK(destroyed.swapchainDestroys == 0);
     CHECK(destroyed.surfaceDestroys == 0);
+#endif
 
     SurfaceProbe surface(test.impl);
     const Swapchain replacement = makeSwapchain(test.device, desc);
@@ -3138,7 +3357,7 @@ TEST_CASE("Vulkan releases a retained swapchain after its window is destroyed", 
         SKIP("checking retained swapchain destruction after its window is gone requires the Khronos validation layer");
     }
     MessageCollection messages(test.impl);
-    Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle, .label = "test.vulkan.swapchain" });
+    Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle, .format = kSdrFormat, .label = "test.vulkan.swapchain" });
     const SwapchainImpl& state = SwapchainImpl::of(swapchain);
     SwapchainDestroyProbe destroyed(test.impl, state.current.handle, state.surface);
     {
@@ -3177,7 +3396,7 @@ TEST_CASE("Vulkan does not take over a retained surface whose frames have passed
 
     std::optional<OwnedWindow> window(std::in_place);
     TestDevice test;
-    SwapchainDesc desc{ .nativeSurface = window->handle, .label = "test.vulkan.swapchain" };
+    SwapchainDesc desc{ .nativeSurface = window->handle, .format = kSdrFormat, .label = "test.vulkan.swapchain" };
     const Swapchain swapchain = makeSwapchain(test.device, desc);
     const SwapchainImpl& state = SwapchainImpl::of(swapchain);
     const VkSwapchainKHR oldHandle = state.current.handle;
@@ -3265,7 +3484,7 @@ TEST_CASE("Vulkan rejects a retained surface when querying its frame progress fa
 
     std::optional<OwnedWindow> window(std::in_place);
     TestDevice test;
-    SwapchainDesc desc{ .nativeSurface = window->handle, .label = "test.vulkan.retainedSurface" };
+    SwapchainDesc desc{ .nativeSurface = window->handle, .format = kSdrFormat, .label = "test.vulkan.retainedSurface" };
     const Swapchain swapchain = makeSwapchain(test.device, desc);
     const SwapchainImpl& state = SwapchainImpl::of(swapchain);
     const VkSwapchainKHR oldHandle = state.current.handle;
@@ -3377,8 +3596,8 @@ TEST_CASE("Vulkan acquire on the window's own thread does not wait on a present 
 {
     OwnedWindow window;
     TestDevice test;
-    Swapchain first = makeSwapchain(test.device, { .nativeSurface = test::surface(), .imageCount = 2, .maxLatency = 1 });
-    Swapchain second = makeSwapchain(test.device, { .nativeSurface = window.handle, .imageCount = 2, .maxLatency = 1 });
+    Swapchain first = makeSwapchain(test.device, { .nativeSurface = test::surface(), .format = kSdrFormat, .imageCount = 2, .maxLatency = 1 });
+    Swapchain second = makeSwapchain(test.device, { .nativeSurface = window.handle, .format = kSdrFormat, .imageCount = 2, .maxLatency = 1 });
     Queue graphics = test.device.queue(QueueType::Graphics);
     {
         const Frame frame(test.device);
@@ -3404,7 +3623,7 @@ TEST_CASE("Vulkan Compute submits from the window's thread do not wait on a bloc
 {
     OwnedWindow window;
     TestDevice test;
-    Swapchain first = makeSwapchain(test.device, { .nativeSurface = window.handle });
+    Swapchain first = makeSwapchain(test.device, { .nativeSurface = window.handle, .format = kSdrFormat });
     Swapchain second = makeSwapchain(test.device, describe(2, 1));
     const Result<Fence> done = test.device.createFence(0, "test.swapchain.computeDone");
     REQUIRE(done.has_value());
@@ -3450,7 +3669,7 @@ TEST_CASE("Vulkan texture creation on the window's thread does not wait on a blo
     const vulkan::ForceGraphicsQueueCount count(2);
     OwnedWindow window;
     TestDevice test;
-    Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle });
+    Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window.handle, .format = kSdrFormat });
     Queue graphics = test.device.queue(QueueType::Graphics);
     const VkQueue nativeGraphics = QueueImpl::of(graphics).native;
     const VkQueue spare = test.impl.presentation.spareQueue;
@@ -3607,6 +3826,12 @@ TEST_CASE("Vulkan releases a destroyed swapchain's native handles without a same
             {
                 const Frame frame(test.device);
             }
+#if defined(__ANDROID__)
+            // A paused program may never see this window again, so nothing waits for a next swapchain on it.
+            CHECK(test.impl.presentation.swapchains.empty());
+            CHECK(probe.swapchainDestroys == 1);
+            CHECK(probe.surfaceDestroys == 1);
+#else
             REQUIRE(test.impl.presentation.swapchains.size() == 1);
             CHECK(test.impl.presentation.swapchains.front()->current.images.empty());
             CHECK(probe.swapchainDestroys == 0);
@@ -3621,6 +3846,7 @@ TEST_CASE("Vulkan releases a destroyed swapchain's native handles without a same
             test.device.destroy(other);
             CHECK(probe.swapchainDestroys == 0);
             CHECK(probe.surfaceDestroys == 0);
+#endif
         }
 
         MessageCollection messages(test.impl);
@@ -3706,5 +3932,148 @@ TEST_CASE("Vulkan clears and presents with latency one and two under validation"
         }
     }
 }
+
+#if defined(__ANDROID__)
+TEST_CASE("Vulkan on Android keeps the identity pre-transform and its swapchain when a swapchain is suboptimal", "[vulkan]")
+{
+    TestDevice test;
+    SurfaceProbe surface(test.impl);
+    // A rotated display: the surface's current transform is not the identity.
+    surface.currentTransform = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    const Swapchain swapchain = makeSwapchain(test.device, describe());
+    CHECK(surface.preTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR);
+    const VkSwapchainKHR handle = SwapchainImpl::of(swapchain).current.handle;
+
+    AcquireProbe acquire(test.impl);
+    PresentProbe present(test.impl);
+    presentFrame(test.device, swapchain);
+    present.reportSuboptimal = true;
+    presentFrame(test.device, swapchain);
+    present.reportSuboptimal = false;
+    acquire.reportSuboptimal = true;
+    presentFrame(test.device, swapchain);
+    presentFrame(test.device, swapchain);
+    CHECK(surface.createCalls == 1);
+    CHECK(SwapchainImpl::of(swapchain).current.handle == handle);
+}
+
+TEST_CASE("Vulkan on Android refuses a surface without the identity transform, one of no extent too", "[vulkan]")
+{
+    TestDevice test;
+    SurfaceProbe surface(test.impl);
+    surface.supportedTransforms = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    checkUnsupported(test.device, describe(), "the identity pre-transform");
+    surface.extent = VkExtent2D{};
+    checkUnsupported(test.device, describe(), "the identity pre-transform");
+    CHECK(surface.createCalls == 0);
+}
+
+TEST_CASE("Vulkan on Android takes the first composite alpha a surface offers, opaque first", "[vulkan]")
+{
+    using Offer = std::pair<VkCompositeAlphaFlagsKHR, VkCompositeAlphaFlagBitsKHR>;
+    TestDevice test;
+    SurfaceProbe surface(test.impl);
+    // The driver never sees the creation: the emulator's surface offers inherited alone.
+    surface.failCreate = true;
+    for (const auto& [offered, taken] :
+         { Offer{ VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR | VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR },
+           Offer{ VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR | VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR },
+           Offer{ VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR | VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR },
+           Offer{ VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR } })
+    {
+        CAPTURE(offered);
+        surface.supportedCompositeAlpha = offered;
+        CHECK_FALSE(test.device.createSwapchain(describe()).has_value());
+        CHECK(surface.compositeAlpha == taken);
+    }
+}
+
+TEST_CASE("Vulkan on Android refuses a window that another producer takes before the native swapchain", "[vulkan]")
+{
+    TestDevice test;
+    SurfaceProbe surface(test.impl);
+    surface.failCreate = true;
+    surface.createFailure = VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
+    checkUnsupported(test.device, describe(), "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR");
+}
+
+// Chapter 11's lost surface, a real one. The acquire is what finds it here: no present wait is due, one frame having been
+// presented under a latency of two. Validation layer 1.4.363 reports VUID-vkWaitForPresent2KHR-None-10815 and
+// VUID-VkPresentInfoKHR-presentId2Supported-10822 when a present wait or a present meets a lost surface first, asking it
+// for capabilities it can no longer answer, so no case here does that on a real loss. The mocked cases cover those calls.
+TEST_CASE("Vulkan acquires null on an Android surface whose consumer is gone, until the swapchain is recreated", "[vulkan]")
+{
+    OwnedWindow lost;
+    OwnedWindow next;
+    TestDevice test;
+    const SwapchainDesc desc{ .nativeSurface = lost.handle, .format = kSdrFormat, .maxLatency = 2, .label = "test.vulkan.lostSurface" };
+    Swapchain swapchain = makeSwapchain(test.device, desc);
+    presentFrame(test.device, swapchain);
+
+    lost.reader.loseConsumer();
+    checkNullAcquire(test.device, swapchain);
+    CHECK(SwapchainImpl::of(swapchain).status == vulkan::SwapchainStatus::SurfaceLost);
+    swapchain.resize(kSurfaceExtent);
+    checkNullAcquire(test.device, swapchain);
+
+    test.device.destroy(swapchain);
+    // The window that lost its consumer takes no swapchain: the refusal is a result, not an abort.
+    CHECK_FALSE(test.device.createSwapchain(desc).has_value());
+    const Swapchain replacement = makeSwapchain(test.device, { .nativeSurface = next.handle, .format = kSdrFormat });
+    presentFrame(test.device, replacement);
+}
+
+// A paused program: the swapchain goes with its frame pending, then the system takes the window, and no other comes. The
+// native swapchain and surface outlive the window and go at a later frame.
+TEST_CASE("Vulkan on Android frees a swapchain destroyed with work pending after its window is released", "[vulkan]")
+{
+    auto window = std::make_unique<test::ReaderWindow>();
+    TestDevice test;
+    const Swapchain swapchain = makeSwapchain(test.device, { .nativeSurface = window->window(), .format = kSdrFormat });
+    const SwapchainImpl& state = SwapchainImpl::of(swapchain);
+    SwapchainDestroyProbe destroyed(test.impl, state.current.handle, state.surface);
+    // Past the first frame, the work can pass before the frame watermark reaches the swapchain's last frame.
+    presentFrame(test.device, swapchain);
+    VkFence lastPresent = VK_NULL_HANDLE;
+    const uint64_t retired = test.device.counters().deferredDestructionsRetired;
+    uint64_t deferred = 0;
+    {
+        const Frame frame(test.device);
+        presentInFrame(test.device, swapchain);
+        REQUIRE(state.current.lastPresentId == 2);
+        lastPresent = state.current.presents.back().fence;
+        test.device.destroy(swapchain);
+        CHECK(destroyed.swapchainDestroys == 0);
+        deferred = state.current.deferredRetirements;
+        window.reset();
+    }
+    REQUIRE(test.impl.vkd.vkWaitForFences(test.impl.device, 1, &lastPresent, VK_TRUE, kTestWaitNs) == VK_SUCCESS);
+    for (uint32_t i = 0; i < test.impl.core.framesInFlight(); ++i)
+    {
+        const Frame frame(test.device);
+    }
+    CHECK(destroyed.swapchainDestroys == 1);
+    CHECK(destroyed.surfaceDestroys == 1);
+    CHECK(test.impl.presentation.swapchains.empty());
+    // The swapchain, and the texture handles of the two acquired images.
+    CHECK(deferred == 1);
+    CHECK(test.device.counters().deferredDestructionsRetired == retired + deferred + 2);
+}
+
+TEST_CASE("Vulkan refuses a swapchain on an Android window that another surface holds", "[vulkan]")
+{
+    OwnedWindow window;
+    TestDevice test;
+    TestDevice other;
+    const SwapchainDesc desc{ .nativeSurface = window.handle, .format = kSdrFormat, .label = "test.vulkan.heldWindow" };
+    const Swapchain first = makeSwapchain(test.device, desc);
+    checkUnsupported(other.device, desc, "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR");
+    presentFrame(test.device, first);
+    test.device.destroy(first);
+    test.destroy();
+    const Swapchain second = makeSwapchain(other.device, desc);
+    presentFrame(other.device, second);
+}
+#endif
 
 #endif

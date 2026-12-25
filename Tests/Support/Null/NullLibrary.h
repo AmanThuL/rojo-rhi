@@ -6,6 +6,7 @@
 
 #include "Core/Pipelines.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -16,7 +17,8 @@ namespace rojoRHI::test {
     struct LibraryEntry
     {
         std::string name;
-        std::string stage; // vertex, fragment, task, mesh or compute; any other word builds a malformed library.
+        std::string stage;                          // vertex, fragment, task, mesh or compute; any other word builds a malformed library.
+        std::array<uint32_t, 3> size = { 1, 1, 1 }; // The threadgroup size, on a compute entry's line alone.
     };
 
     // The magic line, `abi <abi>` and one `entry` line per entry. A test passes another `magic` or `abi` to build a library

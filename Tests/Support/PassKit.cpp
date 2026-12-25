@@ -49,7 +49,7 @@ namespace rojoRHI::test {
     } // namespace
 
     PassKit::PassKit(QueueType listType, bool validation, bool scopeTimings, bool debugMarkers, std::source_location made)
-        : type(listType), m_validation(validation), m_moveTargets(!validation && layoutsAreNative())
+        : type(listType), m_moveTargets(!validation)
     {
         const Result<Device> created =
             createDevice(DeviceDesc{ .validation = validation, .scopeTimings = scopeTimings, .debugMarkers = debugMarkers, .pipelineCacheData = false });
@@ -96,9 +96,9 @@ namespace rojoRHI::test {
         const Texture texture = requireCreated(created, "color target");
         if (m_moveTargets && type == QueueType::Graphics)
         {
-            // A new texture is Undefined (chapter 09). The cases that only begin and end passes record no barrier, which
-            // Metal and the Null backend ignore and the D3D12 runtime rejects, so the kit moves the texture for them.
-            transition(list, texture, Layout::Undefined, Layout::ColorAttachment);
+            // A new texture is Undefined (chapter 09), and a pass takes it in an attachment layout. The cases that only begin
+            // and end passes record no barrier, so the kit moves the texture for them.
+            moveNewTexture(list, texture, Layout::ColorAttachment);
         }
         return texture;
     }
@@ -111,7 +111,7 @@ namespace rojoRHI::test {
         const Texture texture = requireCreated(created, "depth target");
         if (m_moveTargets && type == QueueType::Graphics)
         {
-            transition(list, texture, Layout::Undefined, Layout::DepthStencilWrite);
+            moveNewTexture(list, texture, Layout::DepthStencilWrite);
         }
         return texture;
     }
@@ -131,7 +131,7 @@ namespace rojoRHI::test {
         }
         else
         {
-            desc.vertex = { loaded, "vsMain" };
+            desc.vertex = { loaded, primitive == PrimitiveClass::Point ? "vsPointsMain" : "vsMain" };
         }
         desc.raster.depthBias = depthBias;
         return requireCreated(device.createPipeline(desc), "graphics pipeline");
@@ -178,10 +178,7 @@ namespace rojoRHI::test {
         else
         {
             color = target();
-            if (m_validation)
-            {
-                transition(list, color, Layout::Undefined, Layout::ColorAttachment);
-            }
+            transition(list, color, Layout::Undefined, Layout::ColorAttachment);
         }
         const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = color } };
         list.beginRenderPass(fullPass(colors));
@@ -242,10 +239,7 @@ namespace rojoRHI::test {
         list.end();
         const std::array<CommandList, 1> lists{ list };
         device.queue(type).submit(lists);
-        if (m_validation)
-        {
-            joinQueues();
-        }
+        joinQueues();
         device.endFrame();
         destroyDevice();
     }
@@ -373,6 +367,18 @@ namespace rojoRHI::test {
                                                                       .dstStage = Stage::All,
                                                                       .dstAccess = accessesOf(newLayout),
                                                                       .oldLayout = oldLayout,
+                                                                      .newLayout = newLayout } };
+        list.barrier({}, {}, barriers);
+    }
+
+    void moveNewTexture(CommandList list, Texture texture, Layout newLayout)
+    {
+        const std::array<TextureBarrier, 1> barriers{ TextureBarrier{ .texture = texture,
+                                                                      .srcStage = Stage::None,
+                                                                      .srcAccess = Access::None,
+                                                                      .dstStage = Stage::All,
+                                                                      .dstAccess = accessesOf(newLayout),
+                                                                      .oldLayout = Layout::Undefined,
                                                                       .newLayout = newLayout } };
         list.barrier({}, {}, barriers);
     }

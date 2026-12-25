@@ -212,19 +212,24 @@ namespace {
 
 TEST_CASE("a swapchain's back buffers carry the format, count and flags of its descriptor", "[d3d12]")
 {
+    const auto [format, expected] =
+        GENERATE(std::pair{ Format::BGRA8Unorm, DXGI_FORMAT_B8G8R8A8_UNORM }, std::pair{ Format::RGBA8Unorm, DXGI_FORMAT_R8G8B8A8_UNORM });
+    CAPTURE(expected);
     const MessageCollection messages;
     Device device = makeDevice();
     for (const uint32_t count : { 2u, 3u })
     {
         Swapchain swapchain = makeSwapchain(
-            device, SwapchainDesc{ .nativeSurface = test::surface(count - 2), .imageCount = count, .maxLatency = count - 1, .label = "test.swapchain" }
+            device,
+            SwapchainDesc{
+                .nativeSurface = test::surface(count - 2), .format = format, .imageCount = count, .maxLatency = count - 1, .label = "test.swapchain" }
         );
         d3d12::SwapchainNative& native = nativeOf(swapchain);
         DXGI_SWAP_CHAIN_DESC1 desc = {};
         REQUIRE(SUCCEEDED(native.swapchain->GetDesc1(&desc)));
         CHECK(desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD);
         CHECK(desc.BufferCount == count);
-        CHECK(desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM);
+        CHECK(desc.Format == expected);
         CHECK((desc.Flags & static_cast<UINT>(DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) != 0);
         CHECK((desc.Flags & static_cast<UINT>(DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) == 0);
         const Extent2D extent = SwapchainImpl::of(swapchain).core.extent;
@@ -238,6 +243,13 @@ TEST_CASE("a swapchain's back buffers carry the format, count and flags of its d
         CHECK(native.waitable != nullptr);
         REQUIRE(native.images.size() == count);
         checkBackBuffers(swapchain, L"test.swapchain");
+        for (const std::unique_ptr<d3d12::TexturePayload>& image : native.images)
+        {
+            CHECK(image->resource->GetDesc().Format == expected);
+            CHECK(image->resourceFormat == expected);
+        }
+        presentFrame(device, swapchain);
+        device.destroy(swapchain);
     }
     destroyDevice(device);
     CHECK(messages.count() == 0);
@@ -250,9 +262,10 @@ TEST_CASE("each color space sets its DXGI color space", "[d3d12]")
     CHECK(d3d12::colorSpaceOf(ColorSpace::HDR10) == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
     const MessageCollection messages;
     Device device = makeDevice();
-    constexpr std::array<std::pair<ColorSpace, Format>, 3> kSpaces = {
-        { { ColorSpace::SRGB, Format::BGRA8Unorm }, { ColorSpace::ExtendedLinear, Format::RGBA16Float }, { ColorSpace::HDR10, Format::RGB10A2Unorm } }
-    };
+    constexpr std::array<std::pair<ColorSpace, Format>, 4> kSpaces = { { { ColorSpace::SRGB, Format::BGRA8Unorm },
+                                                                         { ColorSpace::ExtendedLinear, Format::RGBA16Float },
+                                                                         { ColorSpace::HDR10, Format::RGB10A2Unorm },
+                                                                         { ColorSpace::SRGB, Format::RGBA8Unorm } } };
     for (uint32_t i = 0; i < kSpaces.size(); ++i)
     {
         const auto [space, format] = kSpaces[i];
@@ -268,6 +281,7 @@ TEST_CASE("each color space sets its DXGI color space", "[d3d12]")
             DXGI_SWAP_CHAIN_DESC1 desc = {};
             REQUIRE(SUCCEEDED(native.swapchain->GetDesc1(&desc)));
             CHECK(desc.Format == d3d12::dxgiFormat(format));
+            device.destroy(*created);
         }
         else
         {
@@ -342,6 +356,7 @@ TEST_CASE("acquire returns the current back buffer and present counts one submit
         CHECK(d3d12::presentSucceeded(native.presented));
         device.endFrame();
     }
+    device.destroy(swapchain);
     destroyDevice(device);
     CHECK(messages.count() == 0);
 }
@@ -442,6 +457,7 @@ TEST_CASE("an occluded present succeeds", "[d3d12]")
         }
         device.endFrame();
     }
+    device.destroy(swapchain);
     destroyDevice(device);
     // The surface goes back to a hidden window of its first extent for the cases that follow.
     ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -672,6 +688,7 @@ TEST_CASE("a destroyed swapchain's window takes a new swapchain before the old o
     device.endFrame();
     presentFrame(device, third);
     checkBackBuffers(third, L"test.third");
+    device.destroy(third);
     destroyDevice(device);
     CHECK(messages.count() == 0);
 }
@@ -697,6 +714,8 @@ TEST_CASE("two swapchains acquire and present in one frame", "[d3d12]")
         CHECK(device.counters().nativeSubmitCalls - before.nativeSubmitCalls == 2);
         device.endFrame();
     }
+    device.destroy(a);
+    device.destroy(b);
     destroyDevice(device);
     CHECK(messages.count() == 0);
 }

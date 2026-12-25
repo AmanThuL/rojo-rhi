@@ -267,7 +267,7 @@ namespace rojoRHI {
             // The reflection autoreleases, under the call's pool. Only a vertex, task or mesh entry can read the identifier.
             const uint8_t reserved = metal4::reservedBuffers(native->reflectionForFunction(metal4::makeString(entry.name)));
             const bool drawStage = entry.stage == core::ShaderStage::Vertex || entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh;
-            record.entries.push_back({ entry.name, entry.stage, drawStage && (reserved & metal4::kDrawRecordBit) != 0 });
+            record.entries.push_back({ entry.name, entry.stage, drawStage && (reserved & metal4::kDrawRecordBit) != 0, false, entry.size });
             payload->sizes.push_back(entry.size);
             payload->reserved.push_back(reserved);
         }

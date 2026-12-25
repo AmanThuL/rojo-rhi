@@ -98,12 +98,14 @@ int main()
 
     Device device = check(createDevice({ .validation = example::kValidation, .scopeTimings = true, .label = "culling" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "culling" }), "createSwapchain");
-    example::Overlay overlay(window, device, Format::BGRA8Unorm);
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "culling" }), "createSwapchain");
+    example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kGpuDrivenCullingLibrary, "culling"), "loadShaderLibrary");
     Pipeline cull = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cull" }, .label = "cull" }), "createPipeline");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline scene = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "sceneVertex" },

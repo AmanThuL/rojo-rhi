@@ -44,13 +44,20 @@ namespace {
     }
 
     // The entry stores one `uint4` per vertex; vertex v of instance i lands at i * verticesPerInstance + v - lowestVertex,
-    // lowestVertex being the smallest vertexIndex the draw yields.
-    struct VertexRoot
+    // lowestVertex being the smallest vertexIndex the draw yields. A draw's region starts
+    // (drawId - lowestDraw) * verticesPerDraw cells further on, and a draw outside the drawCount regions stores nothing;
+    // a verticesPerDraw of 0 puts every draw in one region, unchecked.
+    struct alignas(16) VertexRoot
     {
         Addr output;
         uint32_t lowestVertex;
         uint32_t verticesPerInstance;
+        uint32_t lowestDraw = 0;
+        uint32_t verticesPerDraw = 0;
+        uint32_t drawCount = 0;
+        uint32_t pad = 0;
     };
+    static_assert(sizeof(VertexRoot) == 32);
 
     struct FragmentRoot
     {
@@ -70,6 +77,7 @@ TEST_CASE("AbiVertex stores vertexIndex, a zero-based instanceIndex and drawId 0
     constexpr uint32_t kVertices = 3;
     constexpr uint32_t kInstances = 2;
     test::GpuKit kit;
+    test::requireVertexStageWrites(kit.device);
     const ShaderLibrary library = loadLibrary(kit.device, "AbiVertex");
     // No fragment entry and no depth format: the pipeline does not rasterize, so only the stores are observable.
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
@@ -192,15 +200,24 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
     const bool indexed = GENERATE(false, true);
     // On Metal 4 a maxCount of 1 with a null count is a native indirect draw of the bound record, and with a count the writer
     // kernel's native record; above 1 the indirect command buffer's commands bind their records, with the count of 1 or
-    // none, every record being the same draw.
-    const uint32_t maxCount = GENERATE(1u, 4u);
+    // none.
+    const uint32_t wanted = GENERATE(1u, 4u);
     const bool counted = GENERATE(false, true);
+    test::GpuKit kit;
+    test::requireVertexStageWrites(kit.device);
+    if (counted)
+    {
+        test::requireIndirectDrawCount(kit.device);
+    }
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
     CAPTURE(indexed, maxCount, counted);
     constexpr uint32_t kFirstVertex = 5;
     constexpr uint32_t kVertices = 3;
-    constexpr uint32_t kInstances = 2;
     constexpr uint32_t kDrawId = 42;
-    test::GpuKit kit;
+    // Each record has a drawId and an instance count of its own, and the drawIds descend, so a record that reads another's
+    // drawId, or one counted up from the first, does not fill a region as expected.
+    const auto drawIdOf = [maxCount](uint32_t record) { return kDrawId + maxCount - 1 - record; };
+    const auto instancesOf = [](uint32_t record) { return 2 + record; };
     const ShaderLibrary library = loadLibrary(kit.device, "AbiVertex");
     const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
     const Pipeline pipeline = test::requireCreated(
@@ -212,20 +229,26 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
         ),
         "target texture"
     );
-    constexpr uint64_t kOutputBytes = uint64_t{ kVertices } * kInstances * 4 * sizeof(uint32_t);
-    const Buffer output = kit.buffer(kOutputBytes, Memory::Gpu, BufferUsage::ShaderWrite);
+    // A region for each drawId, sized for the most instances, since two draws' stores to one cell are unordered within a pass.
+    // Cells no draw stores to keep the sentinel the buffer starts with.
+    using Cell = std::array<uint32_t, 4>;
+    constexpr uint32_t kSentinel = 0xDEADBEEFu;
+    const uint32_t drawCells = kVertices * instancesOf(maxCount - 1);
+    const std::vector<Cell> untouched(size_t{ maxCount } * drawCells, Cell{ kSentinel, kSentinel, kSentinel, kSentinel });
+    const uint64_t outputBytes = untouched.size() * sizeof(Cell);
+    const Buffer output = kit.buffer(outputBytes, Memory::Gpu, BufferUsage::ShaderWrite, std::as_bytes(std::span(untouched)));
     // Read from index 1 with baseVertex -5, which vertexIndex excludes, the indices name the vertices 12, 10 and 11; the
     // non-indexed draw names 0 to 2 whatever its firstVertex.
     const std::array<uint16_t, 4> indices{ 0, 12, 10, 11 };
     const Buffer indexBuffer = kit.buffer(sizeof(indices), Memory::Gpu, BufferUsage::Index, std::as_bytes(std::span(indices)));
-    // Every record is the same draw; the count stops after the first.
+    // The count stops after the first record.
     std::vector<std::byte> records;
     for (uint32_t i = 0; i < maxCount; ++i)
     {
         if (indexed)
         {
             const DrawIndexedIndirectArgs record{
-                .drawId = kDrawId, .indexCount = kVertices, .instanceCount = kInstances, .firstIndex = 1, .baseVertex = -5, .firstInstance = 7
+                .drawId = drawIdOf(i), .indexCount = kVertices, .instanceCount = instancesOf(i), .firstIndex = 1, .baseVertex = -5, .firstInstance = 7
             };
             const auto* first = reinterpret_cast<const std::byte*>(&record);
             records.insert(records.end(), first, first + sizeof(record));
@@ -233,7 +256,7 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
         else
         {
             const DrawIndirectArgs record{
-                .drawId = kDrawId, .vertexCount = kVertices, .instanceCount = kInstances, .firstVertex = kFirstVertex, .firstInstance = 7
+                .drawId = drawIdOf(i), .vertexCount = kVertices, .instanceCount = instancesOf(i), .firstVertex = kFirstVertex, .firstInstance = 7
             };
             const auto* first = reinterpret_cast<const std::byte*>(&record);
             records.insert(records.end(), first, first + sizeof(record));
@@ -251,7 +274,7 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
     list.setViewport(Viewport{ .width = 4.0f, .height = 4.0f });
     list.setScissor(Rect2D{ 0, 0, 4, 4 });
     const uint32_t lowestVertex = indexed ? 10u : 0u;
-    list.pushRoot(VertexRoot{ kit.device.address(output), lowestVertex, kVertices });
+    list.pushRoot(VertexRoot{ kit.device.address(output), lowestVertex, kVertices, kDrawId, drawCells, maxCount });
     if (indexed)
     {
         list.drawIndexedIndirect(indexBuffer, IndexType::UInt16, kit.device.address(args), maxCount, countAddress);
@@ -263,15 +286,20 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
     list.endRenderPass();
     kit.run(std::array{ list });
     const std::vector<std::byte> bytes = kit.readBuffer(output);
-    REQUIRE(bytes.size() == kOutputBytes);
-    std::vector<uint32_t> observed(bytes.size() / sizeof(uint32_t));
+    REQUIRE(bytes.size() == outputBytes);
+    std::vector<Cell> observed(untouched.size());
     std::memcpy(observed.data(), bytes.data(), bytes.size());
-    std::vector<uint32_t> expected;
-    for (uint32_t instance = 0; instance < kInstances; ++instance)
+    std::vector<Cell> expected = untouched;
+    const uint32_t drawn = counted ? 1 : maxCount;
+    for (uint32_t record = 0; record < drawn; ++record)
     {
-        for (uint32_t vertex = lowestVertex; vertex < lowestVertex + kVertices; ++vertex)
+        const size_t region = size_t{ drawIdOf(record) - kDrawId } * drawCells;
+        for (uint32_t instance = 0; instance < instancesOf(record); ++instance)
         {
-            expected.insert(expected.end(), { vertex, instance, kDrawId, 0u });
+            for (uint32_t vertex = 0; vertex < kVertices; ++vertex)
+            {
+                expected[region + size_t{ instance } * kVertices + vertex] = { lowestVertex + vertex, instance, drawIdOf(record), 0u };
+            }
         }
     }
     CHECK(observed == expected);
@@ -280,11 +308,12 @@ TEST_CASE("AbiVertex reads the record's drawId through drawIndirect, firstInstan
 TEST_CASE("AbiFragment adds the record's drawId", "[conformance]")
 {
     test::requireGpu();
-    const uint32_t maxCount = GENERATE(1u, 4u);
-    CAPTURE(maxCount);
+    const uint32_t wanted = GENERATE(1u, 4u);
     constexpr uint32_t kEdge = 256;
     constexpr uint32_t kDrawId = 3;
     test::GpuKit kit;
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+    CAPTURE(maxCount);
     const ShaderLibrary oracle = loadLibrary(kit.device, "DrawOracle");
     const ShaderLibrary fragment = loadLibrary(kit.device, "AbiFragment");
     const std::array targets{ ColorTarget{ .format = Format::RGBA16Float } };
@@ -327,7 +356,9 @@ TEST_CASE("AbiFragment adds the record's drawId", "[conformance]")
     list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
     list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
     list.pushRoot(FragmentRoot{ static_cast<uint32_t>(view), static_cast<uint32_t>(sampler), 0, 0 });
-    list.drawIndirect(kit.device.address(args), maxCount, maxCount == 1 ? Addr{} : kit.device.address(count));
+    // With a count above 1 where the device takes one; the records are alike, so the image is the same without.
+    const Addr counted = maxCount == 1 ? Addr{} : test::countWhereSupported(kit.device, kit.device.address(count));
+    list.drawIndirect(kit.device.address(args), maxCount, counted);
     list.endRenderPass();
     test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
@@ -354,7 +385,8 @@ TEST_CASE("AbiMesh's portable mesh entry covers exactly the pixels of the draws'
 {
     test::requireGpu();
     test::GpuKit kit;
-    // The direct draw runs on every device; the indirect forms only where the device reports meshTasksIndirect.
+    test::requireMeshShading(kit.device);
+    // The direct draw runs on every such device; the indirect forms only where the device reports meshTasksIndirect.
     const bool indirect = kit.device.capabilities().meshTasksIndirect;
     constexpr uint32_t kEdge = 16;
     const ShaderLibrary library = loadLibrary(kit.device, "AbiMesh");

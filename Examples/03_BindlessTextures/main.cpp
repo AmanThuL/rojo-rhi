@@ -69,10 +69,12 @@ int main()
 
     Device device = check(createDevice({ .validation = example::kValidation, .label = "bindless" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "bindless" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "bindless" }), "createSwapchain");
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kBindlessTexturesLibrary, "bindless"), "loadShaderLibrary");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline pipeline = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "bindlessVertex" }, .fragment = { library, "bindlessFragment" }, .colors = colors, .label = "bindless" }

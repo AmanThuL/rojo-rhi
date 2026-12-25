@@ -116,6 +116,7 @@ TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and
     {
         GraphicsPipelineDesc desc = standardDesc(library);
         desc.primitive = primitive;
+        desc.vertex = { library, primitive == PrimitiveClass::Point ? "vsPointsMain" : "vsMain" };
         const metal4::PipelineState& state = stateOf(device, create(device, desc));
         CHECK(state.listType == native);
         // Each has a fragment entry, which may read the front face; a point has one vertex, so no order of its vertices
@@ -126,6 +127,7 @@ TEST_CASE("a vertex pipeline's payload holds its raster state, list topology and
     const StencilFaceState replace{ .pass = StencilOp::Replace };
     GraphicsPipelineDesc points = standardDesc(library, { .cull = CullMode::Back }, { .stencilTest = true, .front = replace, .back = replace });
     points.primitive = PrimitiveClass::Point;
+    points.vertex = { library, "vsPointsMain" };
     const Pipeline pointed = create(device, points);
     const metal4::PipelineState& pointedState = stateOf(device, pointed);
     CHECK_FALSE(pointedState.setsWinding);

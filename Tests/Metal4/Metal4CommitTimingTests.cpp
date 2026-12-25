@@ -120,6 +120,8 @@ TEST_CASE("a sink on one queue reports nothing of another queue's commits", "[me
         CHECK(compute.times[0].queue == QueueType::Compute);
         CHECK(compute.times[0].serial == 1);
     }
+    // The graphics queue waits for the compute copy before the frame ends (VU-rojo-device-0006).
+    device.queue(QueueType::Graphics).submit({}, std::array{ FenceValue{ fence, 2 } });
     device.endFrame();
     metal4::setCommitTiming(device.queue(QueueType::Compute), nullptr, nullptr);
     destroyDevice(device);

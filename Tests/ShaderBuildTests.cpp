@@ -433,7 +433,8 @@ TEST_CASE("every Vulkan library entry's module holds that one entry point", "[ab
     CHECK(stages == std::set<std::string>{ "vertex", "fragment", "compute", "task", "mesh" });
 }
 
-// A .vklib is the header of chapter 05's library section, its drawid line included, then each entry's module.
+// A .vklib is the header of chapter 05's library section, its drawid and vertexwrites lines included, then each entry's
+// module. The pointsize line is the Null library's alone here.
 TEST_CASE("every conformance shader packages a Vulkan library with its drawid line", "[abi]")
 {
     // The entries whose module reads DrawIndex; every other file reads it in none. AbiMesh's `meshPortableMain` reads
@@ -443,6 +444,10 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         { "DrawOracle", "drawid oracleVertexMain" }, { "MeshOracle", "drawid oracleTaskMain oracleMeshOnlyMain" },
         { "MeshRootOracle", "drawid rootTaskMain" },
     };
+    // The files with a vertex entry that writes memory or uses a storage image; no other file has the line.
+    const std::map<std::string_view, std::string> writes = { { "AbiVertex", "vertexwrites vertexMain" } };
+    // The files with a vertex entry that stores a point size; no other .nulllib has the line.
+    const std::map<std::string_view, std::string> sizes = { { "PointFaceOracle", "pointsize pointFaceVertexMain" }, { "Standard", "pointsize vsPointsMain" } };
     for (const std::string_view name : kConformanceShaders)
     {
         const std::filesystem::path directory = "Shaders";
@@ -454,15 +459,29 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         CHECK(lines[1] == "abi 3");
 
         // The entry lines are the Null library's, in its order, each with a threadgroup size and a byte count; the
-        // drawid line follows them, once, the Null library's own, and the spirv line ends the header.
+        // drawid line follows them, once, the Null library's own, then its vertexwrites line if it has one, and the
+        // spirv line ends the header.
         std::size_t nullEnd = 0;
         std::vector<std::string> nullLines = headerLines(readFile(directory / (std::string(name) + ".nulllib")), "\n", nullEnd);
         REQUIRE(nullLines.size() >= 4);
         nullLines.erase(nullLines.begin(), nullLines.begin() + 2);
+        if (const auto sizer = sizes.find(name); sizer != sizes.end())
+        {
+            CHECK(nullLines.back() == sizer->second);
+            nullLines.pop_back();
+        }
+        const auto written = writes.find(name);
+        const std::size_t extra = written != writes.end() ? 1 : 0;
+        if (extra != 0)
+        {
+            CHECK(nullLines.back() == written->second);
+            CHECK(lines[lines.size() - 2] == written->second);
+            nullLines.pop_back();
+        }
         const std::string nullDrawId = nullLines.back();
         nullLines.pop_back();
-        REQUIRE(lines.size() == nullLines.size() + 4);
-        CHECK(lines[lines.size() - 2] == nullDrawId);
+        REQUIRE(lines.size() == nullLines.size() + 4 + extra);
+        CHECK(lines[lines.size() - 2 - extra] == nullDrawId);
         REQUIRE(library.entries.size() == nullLines.size());
         std::size_t total = 0;
         std::string modules;
@@ -470,7 +489,8 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         {
             const VulkanEntry& entry = library.entries[index];
             INFO(lines[index + 2]);
-            CHECK(std::format("entry {} {}", entry.name, entry.stage) == nullLines[index]);
+            const std::string nullSize = entry.stage == "compute" ? " " + entry.size : "";
+            CHECK(std::format("entry {} {}{}", entry.name, entry.stage, nullSize) == nullLines[index]);
             const bool sized = entry.stage != "vertex" && entry.stage != "fragment";
             CHECK((sized ? entry.size != "0 0 0" : entry.size == "0 0 0"));
             CHECK(lines[index + 2] == std::format("entry {} {} {} {}", entry.name, entry.stage, entry.size, entry.bytes.size()));
@@ -482,7 +502,7 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
             modules += readFile(directory / file);
         }
         const auto named = expected.find(name);
-        CHECK(lines[lines.size() - 2] == (named != expected.end() ? named->second : std::string("drawid")));
+        CHECK(lines[lines.size() - 2 - extra] == (named != expected.end() ? named->second : std::string("drawid")));
         CHECK(lines.back() == std::format("spirv {}", total));
         CHECK(library.bytes.size() - library.payload == total);
         CHECK(library.bytes.substr(library.payload) == modules);

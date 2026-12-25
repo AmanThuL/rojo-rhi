@@ -63,12 +63,14 @@ int main()
     Device device = check(createDevice({ .validation = example::kValidation, .scopeTimings = true, .label = "async-compute" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "async-compute" }), "createSwapchain");
-    example::Overlay overlay(window, device, Format::BGRA8Unorm);
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "async-compute" }), "createSwapchain");
+    example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kAsyncComputeLibrary, "async-compute"), "loadShaderLibrary");
     Pipeline simulate = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "simulate" }, .label = "simulate" }), "createPipeline");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm,
+    const std::array colors{ ColorTarget{ .format = swapchainFormat,
                                           .blend = { .enable = true, .srcColor = BlendFactor::One, .dstColor = BlendFactor::One } } };
     Pipeline particles = check(
         device.createPipeline(
@@ -121,7 +123,7 @@ int main()
             const std::array stepAccesses{ ResourceAccess{ .buffer = previous, .stage = Stage::ComputeShader, .access = Access::ShaderRead },
                                            ResourceAccess{ .buffer = next, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } };
             step.declareAccess(stepAccesses);
-            step.dispatch(kParticleCount / 256, 1, 1);
+            step.dispatch(kParticleCount / 128, 1, 1);
             step.endScope();
             step.end();
 

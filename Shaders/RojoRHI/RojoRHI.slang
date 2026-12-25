@@ -3,24 +3,23 @@
 /// @brief The RojoRHI shader module: the reserved bindings and the entries every shader imports.
 //----------------------------------------------------------------------------------------------------------------------
 
-// Lowerings, as emitted by the pinned Slang (v2026.14.1):
+// Lowerings, as emitted by the pinned Slang (v2026.14.1); SPIR-V is both SPIR-V lowerings, heap and sets, unless named:
 //
 //   root<T>()      Metal   a raw `const device` buffer at `[[buffer(0)]]`, read at offset 0 (Slang emits `device`;
 //                          the build restores the `const`, Tools/metal_readonly_buffers.py); the push-constant
-//                          declaration exists only under the SPIR-V target macro, so Metal takes no index for it
+//                          declaration exists only under the SPIR-V target macros, so Metal takes no index for it
 //                  SPIR-V  `PushConstant` block holding the root `Addr`, converted with `OpConvertUToPtr` to a
 //                          `PhysicalStorageBuffer` pointer to T
 //                  HLSL    `ByteAddressBuffer gRootBytes : register(t0)`, bound as a root SRV
 //   load / store   Metal   `device` pointer from (hi << 32) | lo, plus `index * sizeof(T)`
 //                  SPIR-V  the same address as a `PhysicalStorageBuffer` pointer
-//                  HLSL    `ByteAddressBuffer` from `ResourceDescriptorHeap[base.x]` for load and
-//                          `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(base.x + 1)]`
-//                          for store, at byte offset `base.y + index * sizeof(T)`: the D3D12 `Addr` is (heap
-//                          index, byte offset). `LoadAligned` and `StoreAligned` make a 2- or 4-component vector
-//                          `T`, or a struct member of that kind at an offset that is a multiple of its size, one
-//                          `Load2`/`Load4` or `Store2`/`Store4`, where plain `Load<T>` splits it into 4-byte
-//                          scalars; any other member stays 4-byte scalars. D3D12 raw access needs only 4-byte
-//                          alignment
+//                  HLSL    `ByteAddressBuffer` from `ResourceDescriptorHeap[base.x]` for load and `RWByteAddressBuffer`
+//                          from `ResourceDescriptorHeap[NonUniformResourceIndex(base.x + 1)]` for store, at byte offset
+//                          `base.y + index * sizeof(T)`: the D3D12 `Addr` is (heap index, byte offset). `LoadAligned`
+//                          and `StoreAligned` make a 2- or 4-component vector `T`, or a struct member of that kind at
+//                          an offset that is a multiple of its size, one `Load2`/`Load4` or `Store2`/`Store4`, where
+//                          plain `Load<T>` splits it into 4-byte scalars; any other member stays 4-byte scalars. D3D12
+//                          raw access needs only 4-byte alignment
 //   atomicAdd      Metal   `atomic_fetch_add_explicit` on an `atomic_uint device*`, `memory_order_relaxed`
 //                  SPIR-V  `OpAtomicIAdd` on a `PhysicalStorageBuffer` uint pointer, Device scope, relaxed semantics
 //                  HLSL    `RWByteAddressBuffer.InterlockedAdd` at `base.y + index * 4`, the final raw-UAV
@@ -29,24 +28,22 @@
 //                  HLSL    `NonUniformResourceIndex` on the heap index
 //                  SPIR-V  `NonUniformResourceIndex`, which Slang decorates `NonUniform` only where the index
 //                          reaches a descriptor; an index used for a pointer carries no decoration, and the
-//                          marker on the index does not survive `DescriptorHandle`, so every SPIR-V texture,
+//                          marker on the index does not survive `DescriptorHandle`, so every SPIR-V heap texture,
 //                          storage-texture and sampler fetch wraps its handle in `nonuniform(...)` instead
 //                          (`OpCapability ShaderNonUniform`, correct for a uniform index too)
-//
 //   (D3D12 note)   the emitted HLSL has `NonUniformResourceIndex(...)` in the return of the helper behind
-//                  `nonUniform(uint)` and around every store's `base.x + 1`; the other heap indexing sites
-//                  (`load`, texture and sampler) are a plain `ResourceDescriptorHeap[...]` or
-//                  `SamplerDescriptorHeap[...]`. DXC keeps the qualifier through that function return and the
-//                  `uint2` pack and unpack (load, texture, sampler) and drops it through the addition, which is
-//                  why the store marks its index. The project's Windows build checks the DXIL handle flag of each
-//                  fetch kind
+//                  `nonUniform(uint)` and around every store's `base.x + 1`; the other heap indexing sites (`load`,
+//                  texture and sampler) are a plain `ResourceDescriptorHeap[...]` or `SamplerDescriptorHeap[...]`. DXC
+//                  keeps the qualifier through that function return and the `uint2` pack and unpack (load, texture,
+//                  sampler) and drops it through the addition, which is why the store marks its index. The project's
+//                  Windows build checks the DXIL handle flag of each fetch kind
 //   texture*,      Metal   `((device T*)gViewIds)[view]`, T the MSL texture type, from the ID table at
 //   rwTexture*,            `[[buffer(1)]]`; written as `__intrinsic_asm` because Slang's `Load<Texture>` emits an
 //   wTexture*              `as_type` from `ulong` that the Metal compiler rejects
 //                  HLSL    `ResourceDescriptorHeap[view]`
-//                  SPIR-V  the runtime descriptor arrays Slang names `__slang_resource_heap`
-//                          (`DescriptorHandle`); `-capability spvDescriptorHeapEXT` is not used. Layout Slang
-//                          picked: samplers at set 1 binding 0; sampled and storage images at set 1 binding 2
+//                  SPIR-V  heap: the slot's `DescriptorHandle`, which `-capability spvDescriptorHeapEXT` lowers to the
+//                          resource and sampler heaps, with no descriptor set or binding. Sets: the arrays of one
+//                          descriptor set, declared at the end of this file
 //                  write-only: `wTexture*` returns Slang's write-only `WTexture*`, which has `Store` and no
 //                          read: an `access::write` texture on Metal, the `RWTexture*` of the same shape on HLSL,
 //                          and on SPIR-V a storage image of `Unknown` format written with `OpImageWrite`, needing
@@ -81,22 +78,25 @@
 //                          Metal compiler rejects
 //                  HLSL    `Load(int2, int)` and `Load(int3, int)`; `GetDimensions` with its sample-count output
 //                  SPIR-V  `OpImageFetch` with the `Sample` operand; `OpImageQuerySize` and `OpImageQuerySamples`
-//   target macro   the build passes exactly one of ROJORHI_TARGET_METAL, ROJORHI_TARGET_SPIRV and
-//                  ROJORHI_TARGET_HLSL (HLSL also for DXIL); the `#error`s above fail a compile with none or
-//                  several. Each target's declarations are under its own `#if`, so no target sees another's
-//                  bindings, and the function bodies that touch them use the macro too
-//
+//   target macro   the build passes exactly one of ROJORHI_TARGET_METAL, ROJORHI_TARGET_SPIRV (heap),
+//                  ROJORHI_TARGET_SPIRV_SETS and ROJORHI_TARGET_HLSL (HLSL also for DXIL); the `#error` below fails a
+//                  compile with none or several. Each target's declarations are under an `#if` of its own, the two
+//                  SPIR-V lowerings sharing theirs, so no target sees another's bindings, and the bodies do likewise
 // The HLSL and DXIL invocations compile with `-profile sm_6_6` for `ResourceDescriptorHeap`.
 
-#if !defined(ROJORHI_TARGET_METAL) && !defined(ROJORHI_TARGET_SPIRV) && !defined(ROJORHI_TARGET_HLSL)
-#error "RojoRHI: compile with exactly one of -D ROJORHI_TARGET_METAL, -D ROJORHI_TARGET_SPIRV, -D ROJORHI_TARGET_HLSL"
+#if defined(ROJORHI_TARGET_METAL) + defined(ROJORHI_TARGET_SPIRV) + defined(ROJORHI_TARGET_SPIRV_SETS) + \
+    defined(ROJORHI_TARGET_HLSL) != 1
+#error "RojoRHI: compile with exactly one -D ROJORHI_TARGET_<METAL, SPIRV, SPIRV_SETS or HLSL>"
 #endif
-#if (defined(ROJORHI_TARGET_METAL) && defined(ROJORHI_TARGET_SPIRV)) || \
-    (defined(ROJORHI_TARGET_METAL) && defined(ROJORHI_TARGET_HLSL)) || \
-    (defined(ROJORHI_TARGET_SPIRV) && defined(ROJORHI_TARGET_HLSL))
-#error "RojoRHI: more than one of ROJORHI_TARGET_METAL, ROJORHI_TARGET_SPIRV, ROJORHI_TARGET_HLSL is defined"
+#if !defined(ROJORHI_TARGET_SPIRV_SETS) // The sets lowering's accessors are at the end, so that no line here moves.
+#define sampledAt viewAt
+#define multisampledAt viewAt
+#define storageAt viewAt
+#define samplerAt heapAt
+#define ROJORHI_SETS_FORCE_INLINE
+#else
+#define ROJORHI_SETS_FORCE_INLINE [ForceInline]
 #endif
-
 module RojoRHI;
 
 namespace rojoRHI
@@ -118,7 +118,7 @@ namespace rojoRHI
         uint drawId;
     };
 
-#if defined(ROJORHI_TARGET_SPIRV)
+#if defined(ROJORHI_TARGET_SPIRV) || defined(ROJORHI_TARGET_SPIRV_SETS)
     [[vk::push_constant]] ConstantBuffer<PushData> gPush;
 
     // The draw index, an entry-point input of the task, mesh and vertex shaders that read a record.
@@ -137,7 +137,7 @@ namespace rojoRHI
     /// The vertex-stage system values the built-ins read; a vertex entry point takes it as a parameter.
     public struct VertexIds
     {
-#if defined(ROJORHI_TARGET_SPIRV)
+#if defined(ROJORHI_TARGET_SPIRV) || defined(ROJORHI_TARGET_SPIRV_SETS)
         // The raw Vulkan indices: Slang's SV_VertexID and SV_InstanceID on SPIR-V subtract the base.
         uint vertexId : SV_VulkanVertexID;
         uint instanceId : SV_VulkanInstanceID;
@@ -165,7 +165,7 @@ namespace rojoRHI
 
     public T root<T>()
     {
-#if defined(ROJORHI_TARGET_SPIRV)
+#if defined(ROJORHI_TARGET_SPIRV) || defined(ROJORHI_TARGET_SPIRV_SETS)
         return *pointerAt<T>(gPush.root, 0);
 #else
         return gRootBytes.Load<T>(0);
@@ -207,7 +207,7 @@ namespace rojoRHI
         return old;
     }
 
-    public uint nonUniform(uint index)
+    ROJORHI_SETS_FORCE_INLINE public uint nonUniform(uint index)
     {
 #if defined(ROJORHI_TARGET_METAL)
         return index;
@@ -255,32 +255,32 @@ namespace rojoRHI
 
     public Texture1D<T> texture1D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture1D<T>>(view);
+        return sampledAt<Texture1D<T>>(view);
     }
 
     public Texture1DArray<T> texture1DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture1DArray<T>>(view);
+        return sampledAt<Texture1DArray<T>>(view);
     }
 
     public Texture2D<T> texture2D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture2D<T>>(view);
+        return sampledAt<Texture2D<T>>(view);
     }
 
     public Texture2DArray<T> texture2DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture2DArray<T>>(view);
+        return sampledAt<Texture2DArray<T>>(view);
     }
 
     public Texture2DMS<T> texture2DMS<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture2DMS<T>>(view);
+        return multisampledAt<Texture2DMS<T>>(view);
     }
 
     public Texture2DMSArray<T> texture2DMSArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture2DMSArray<T>>(view);
+        return multisampledAt<Texture2DMSArray<T>>(view);
     }
 
     // Sample `sample` of the texel at `coord`. Metal reads through the texture's own `read`, which takes unsigned
@@ -342,67 +342,67 @@ namespace rojoRHI
 
     public Texture3D<T> texture3D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<Texture3D<T>>(view);
+        return sampledAt<Texture3D<T>>(view);
     }
 
     public TextureCube<T> textureCube<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<TextureCube<T>>(view);
+        return sampledAt<TextureCube<T>>(view);
     }
 
     public TextureCubeArray<T> textureCubeArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<TextureCubeArray<T>>(view);
+        return sampledAt<TextureCubeArray<T>>(view);
     }
 
     public RWTexture1D<T> rwTexture1D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<RWTexture1D<T>>(view);
+        return storageAt<RWTexture1D<T>>(view);
     }
 
     public RWTexture1DArray<T> rwTexture1DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<RWTexture1DArray<T>>(view);
+        return storageAt<RWTexture1DArray<T>>(view);
     }
 
     public RWTexture2D<T> rwTexture2D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<RWTexture2D<T>>(view);
+        return storageAt<RWTexture2D<T>>(view);
     }
 
     public RWTexture2DArray<T> rwTexture2DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<RWTexture2DArray<T>>(view);
+        return storageAt<RWTexture2DArray<T>>(view);
     }
 
     public RWTexture3D<T> rwTexture3D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<RWTexture3D<T>>(view);
+        return storageAt<RWTexture3D<T>>(view);
     }
 
     public WTexture1D<T> wTexture1D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<WTexture1D<T>>(view);
+        return storageAt<WTexture1D<T>>(view);
     }
 
     public WTexture1DArray<T> wTexture1DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<WTexture1DArray<T>>(view);
+        return storageAt<WTexture1DArray<T>>(view);
     }
 
     public WTexture2D<T> wTexture2D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<WTexture2D<T>>(view);
+        return storageAt<WTexture2D<T>>(view);
     }
 
     public WTexture2DArray<T> wTexture2DArray<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<WTexture2DArray<T>>(view);
+        return storageAt<WTexture2DArray<T>>(view);
     }
 
     public WTexture3D<T> wTexture3D<T : ITexelElement = float4>(uint view)
     {
-        return viewAt<WTexture3D<T>>(view);
+        return storageAt<WTexture3D<T>>(view);
     }
 
     public SamplerState sampler(uint index)
@@ -410,7 +410,7 @@ namespace rojoRHI
 #if defined(ROJORHI_TARGET_METAL)
         return metalTableAt<SamplerState>(gSamplerIds, index);
 #else
-        return heapAt<SamplerState>(index);
+        return samplerAt<SamplerState>(index);
 #endif
     }
 
@@ -419,7 +419,7 @@ namespace rojoRHI
 #if defined(ROJORHI_TARGET_METAL)
         return metalTableAt<SamplerComparisonState>(gSamplerIds, index);
 #else
-        return heapAt<SamplerComparisonState>(index);
+        return samplerAt<SamplerComparisonState>(index);
 #endif
     }
 
@@ -446,7 +446,7 @@ namespace rojoRHI
     {
 #if defined(ROJORHI_TARGET_METAL)
         return gDrawRecordBytes.Load<uint>(0);
-#elif defined(ROJORHI_TARGET_SPIRV)
+#elif defined(ROJORHI_TARGET_SPIRV) || defined(ROJORHI_TARGET_SPIRV_SETS)
         uint64_t record = (uint64_t(gPush.record.y) << 32) | uint64_t(gPush.record.x);
         return *(uint*)(record + uint64_t(gDrawIndex) * uint64_t(gPush.recordStride));
 #else
@@ -469,3 +469,50 @@ namespace rojoRHI
 
 /// The shader ABI version; changing a reserved binding or the value a built-in returns bumps it.
 public static const uint ROJORHI_SHADER_ABI_VERSION = 3; // Mirrored by core::kShaderAbiVersion in Source/Core/Pipelines.h.
+
+// The sets lowering, ROJORHI_TARGET_SPIRV_SETS: SPIR-V that binds through one descriptor set, holds no descriptor heap
+// and is compiled with no `spvDescriptorHeapEXT`. It stands here, after everything else, so that it moves no line of
+// the other lowerings, whose MSL and HLSL name this file's lines; a declaration may follow its use.
+//
+//   texture*       set 0, binding 0: the sampled images, one runtime array
+//   rwTexture*,    set 0, binding 1: the storage images, one runtime array
+//   wTexture*
+//   sampler,       set 0, binding 2: the samplers, one runtime array
+//   comparisonSampler
+//
+// Every index into the three is marked `NonUniformResourceIndex`, which is correct for a uniform index too, but that of
+// `texture2DMS` and `texture2DMSArray`, whose view index is dynamically uniform here (chapter 05 part 2). Everything
+// else is the SPIR-V lowering above: the push data, the draw index, the vertex indices and the pointers.
+//
+// `nonUniform(uint)` is inlined under this lowering: Slang drops its mark at the return otherwise, and the build check,
+// which refuses a mark on a multisample access, would never see the caller's.
+namespace rojoRHI
+{
+#if defined(ROJORHI_TARGET_SPIRV_SETS)
+    [[vk::binding(0, 0)]] __DynamicResource gSampledImages[];
+    [[vk::binding(1, 0)]] __DynamicResource gStorageImages[];
+    [[vk::binding(2, 0)]] __DynamicResource<__DynamicResourceKind.Sampler> gSamplers[];
+
+    // Entry `view` of the sampled or storage images, or `index` of the samplers, as the opaque type V.
+    V sampledAt<V : IOpaqueDescriptor & __IDynamicResourceCastable<__DynamicResourceKind.General>>(uint view)
+    {
+        return gSampledImages[NonUniformResourceIndex(view)].as<V>();
+    }
+
+    // As `sampledAt`, unmarked: a driver's shader compiler ends the process on a marked multisample fetch.
+    V multisampledAt<V : IOpaqueDescriptor & __IDynamicResourceCastable<__DynamicResourceKind.General>>(uint view)
+    {
+        return gSampledImages[view].as<V>();
+    }
+
+    V storageAt<V : IOpaqueDescriptor & __IDynamicResourceCastable<__DynamicResourceKind.General>>(uint view)
+    {
+        return gStorageImages[NonUniformResourceIndex(view)].as<V>();
+    }
+
+    V samplerAt<V : IOpaqueDescriptor & __IDynamicResourceCastable<__DynamicResourceKind.Sampler>>(uint index)
+    {
+        return gSamplers[NonUniformResourceIndex(index)].as<V>();
+    }
+#endif
+}

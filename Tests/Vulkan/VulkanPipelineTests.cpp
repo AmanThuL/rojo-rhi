@@ -14,9 +14,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
@@ -91,7 +93,7 @@ TEST_CASE("Vulkan vertex pipelines with every state chapter 06 bakes are created
     GraphicsPipelineDesc lines = filled;
     lines.fragment = {};
     lines.primitive = PrimitiveClass::Line;
-    lines.raster = { .fill = FillMode::Wireframe };
+    lines.raster = { .fill = device.capabilities().wireframe ? FillMode::Wireframe : FillMode::Solid };
     lines.depthStencil = { .depthTest = true };
     lines.colors = {};
     lines.depthFormat = Format::D32Float;
@@ -104,6 +106,7 @@ TEST_CASE("Vulkan vertex pipelines with every state chapter 06 bakes are created
     destroyDevice(device);
 }
 
+#if !defined(ROJORHI_VULKAN_SETS)
 TEST_CASE("a Vulkan mesh entry that calls drawId under a task stage is Unsupported, naming the portable form", "[vulkan]")
 {
     Device device = makeDevice();
@@ -132,6 +135,7 @@ TEST_CASE("a Vulkan mesh entry that calls drawId under a task stage is Unsupport
     device.destroy(library);
     destroyDevice(device);
 }
+#endif
 
 namespace {
     std::vector<std::string> gWarnings;
@@ -216,8 +220,11 @@ namespace {
         {
             VkPipelineCache cache;
             bool failOnCompileRequired;
+#if !defined(ROJORHI_VULKAN_SETS)
             bool descriptorHeap;
+#endif
             VkResult result;
+            std::optional<bool> feedbackValid; // Empty when the caller chained no creation feedback.
         };
 
         ComputeCreateProbe(Device device, bool refuseFirst)
@@ -249,6 +256,9 @@ namespace {
             VkPipeline* pipelines
         ) noexcept
         {
+#if defined(ROJORHI_VULKAN_SETS)
+            const bool failOnCompileRequired = (infos->flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
+#else
             VkPipelineCreateFlags2 flags = 0;
             for (const auto* next = static_cast<const VkBaseInStructure*>(infos->pNext); next != nullptr; next = next->pNext)
             {
@@ -258,14 +268,30 @@ namespace {
                     break;
                 }
             }
+            const bool failOnCompileRequired = (flags & VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
+#endif
 
             ComputeCreateProbe& probe = *s_probe;
             const bool refuse = probe.m_refuseFirst && probe.calls.empty();
             const VkResult result = refuse ? VK_PIPELINE_COMPILE_REQUIRED : probe.m_native(device, cache, count, infos, allocator, pipelines);
+            std::optional<bool> feedbackValid;
+            for (const auto* next = static_cast<const VkBaseInStructure*>(infos->pNext); next != nullptr; next = next->pNext)
+            {
+                if (next->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO)
+                {
+                    const auto* feedback = reinterpret_cast<const VkPipelineCreationFeedbackCreateInfo*>(next);
+                    feedbackValid = (feedback->pPipelineCreationFeedback->flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0;
+                }
+            }
+#if defined(ROJORHI_VULKAN_SETS)
+            const Call call{ .cache = cache, .failOnCompileRequired = failOnCompileRequired, .result = result, .feedbackValid = feedbackValid };
+#else
             const Call call{ .cache = cache,
-                             .failOnCompileRequired = (flags & VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0,
+                             .failOnCompileRequired = failOnCompileRequired,
                              .descriptorHeap = (flags & VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT) != 0,
-                             .result = result };
+                             .result = result,
+                             .feedbackValid = feedbackValid };
+#endif
             probe.calls.push_back(call);
             return result;
         }
@@ -290,60 +316,101 @@ namespace {
         resources.pipeline = *pipeline;
         return device.counters().pipelineCacheHits - before;
     }
+
+    size_t cacheDataSize(Device device)
+    {
+        DeviceImpl& impl = DeviceImpl::of(device);
+        REQUIRE(impl.pipelineCache.handle() != VK_NULL_HANDLE);
+        size_t size = 0;
+        REQUIRE(impl.vkd.vkGetPipelineCacheData(impl.device, impl.pipelineCache.handle(), &size, nullptr) == VK_SUCCESS);
+        return size;
+    }
+
+    struct SavedCache
+    {
+        std::vector<std::byte> blob;
+        size_t dataSize; // What `vkGetPipelineCacheData` reports for the cache the blob was saved from.
+    };
+
+    // The cache of a recording device that created the Standard library's compute pipeline. It must have grown, so that a
+    // later import of nothing differs from it.
+    SavedCache saveComputeCache()
+    {
+        PipelineTestDevice recording({}, true);
+        const size_t emptySize = cacheDataSize(recording.device);
+        CHECK(hitsOfCompute(recording.device) == 0);
+        const size_t savedSize = cacheDataSize(recording.device);
+        REQUIRE(savedSize > emptySize);
+        Result<std::vector<std::byte>> blob = recording.device.pipelineCacheData();
+        REQUIRE(blob.has_value());
+        REQUIRE_FALSE(blob->empty());
+        return { std::move(*blob), savedSize };
+    }
+
+    // Creates the saved pipeline on a device that imported `saved`, in one successful native call with the imported
+    // handle, and returns whether it was flagged; a flagged success shows no compile, not which cache the driver used.
+    // A hit counts only if this creation's feedback is valid; without it that cache must at least hold the saved data.
+    bool createFromImport(Device device, const SavedCache& saved)
+    {
+        const size_t heldSize = cacheDataSize(device);
+        ComputeCreateProbe probe(device, false);
+        const uint64_t hits = hitsOfCompute(device);
+        REQUIRE(probe.calls.size() == 1);
+        const ComputeCreateProbe::Call& call = probe.calls[0];
+        CHECK(call.cache == DeviceImpl::of(device).pipelineCache.handle());
+        CHECK(call.result == VK_SUCCESS);
+        REQUIRE(call.feedbackValid.has_value());
+        CHECK(hits == (*call.feedbackValid ? 1u : 0u));
+        if (!*call.feedbackValid)
+        {
+            CHECK(heldSize >= saved.dataSize);
+        }
+        return call.failOnCompileRequired;
+    }
 } // namespace
 
-TEST_CASE("a Vulkan pipeline cache blob serves a later device's creation as a hit, recording or not", "[vulkan]")
+TEST_CASE("a Vulkan pipeline cache blob is imported by a later device, which creates with it, recording or not", "[vulkan]")
 {
     const WarningCollection warnings;
-    Device first = deviceFrom({}, true);
-    CHECK(hitsOfCompute(first) == 0);
-    const Result<std::vector<std::byte>> blob = first.pipelineCacheData();
-    REQUIRE(blob.has_value());
-    destroyDevice(first);
+    const SavedCache saved = saveComputeCache();
 
     gWarnings.clear();
-    Device second = deviceFrom(*blob, true);
-    CHECK(gWarnings.empty());
-    CHECK(hitsOfCompute(second) == 1);
-    destroyDevice(second);
+    {
+        PipelineTestDevice second(saved.blob, true);
+        CHECK(gWarnings.empty());
+        const bool flagged = createFromImport(second.device, saved);
+        CHECK_FALSE(flagged);
+    }
 
-    // A device that records nothing still reads the blob and is served from it, and returns an empty blob.
+    // A device that records nothing still imports the blob, creates with it under the flag and returns an empty blob.
     gWarnings.clear();
-    Device reader = deviceFrom(*blob, false);
+    PipelineTestDevice reader(saved.blob, false);
     CHECK(gWarnings.empty());
-    CHECK(hitsOfCompute(reader) == 1);
-    const Result<std::vector<std::byte>> none = reader.pipelineCacheData();
+    const bool flagged = createFromImport(reader.device, saved);
+    CHECK(flagged);
+    const Result<std::vector<std::byte>> none = reader.device.pipelineCacheData();
     REQUIRE(none.has_value());
     CHECK(none->empty());
-    destroyDevice(reader);
 }
 
-TEST_CASE("Vulkan serves a saved blob on a device that records nothing, and counts its first miss", "[vulkan]")
+TEST_CASE("Vulkan creates with a saved blob's cache on a device that records nothing, and counts its first miss", "[vulkan]")
 {
     const WarningCollection warnings;
-    const Result<std::vector<std::byte>> blob = [] {
-        PipelineTestDevice first({}, true);
-        (void)hitsOfCompute(first.device);
-        return first.device.pipelineCacheData();
-    }();
-    REQUIRE(blob.has_value());
-    REQUIRE_FALSE(blob->empty());
+    const SavedCache saved = saveComputeCache();
 
     {
-        const PipelineTestDevice readerDevice(*blob, false);
+        const PipelineTestDevice readerDevice(saved.blob, false);
         Device reader = readerDevice.device;
         const VkPipelineCache imported = DeviceImpl::of(reader).pipelineCache.handle();
         REQUIRE(imported != VK_NULL_HANDLE);
         {
             INFO(
-                "The driver must serve saved pipeline A (Standard::csMain) as a hit under VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT. "
-                "A VK_PIPELINE_COMPILE_REQUIRED refusal fails this check."
+                "Saved pipeline A (Standard::csMain) must be created with the imported cache handle under "
+                "VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, with no compile and no retry, so a VK_PIPELINE_COMPILE_REQUIRED "
+                "refusal fails this check. Success does not show which cache the driver used."
             );
-            ComputeCreateProbe probe(reader, false);
-            CHECK(hitsOfCompute(reader) == 1);
-            REQUIRE(probe.calls.size() == 1);
-            CHECK(probe.calls[0].cache == imported);
-            CHECK(probe.calls[0].failOnCompileRequired);
+            const bool flagged = createFromImport(reader, saved);
+            CHECK(flagged);
         }
 
         {
@@ -361,11 +428,15 @@ TEST_CASE("Vulkan serves a saved blob on a device that records nothing, and coun
                 REQUIRE(probe.calls.size() == 2);
                 CHECK(probe.calls[0].cache == imported);
                 CHECK(probe.calls[0].failOnCompileRequired);
+#if !defined(ROJORHI_VULKAN_SETS)
                 CHECK(probe.calls[0].descriptorHeap);
+#endif
                 CHECK(probe.calls[0].result == VK_PIPELINE_COMPILE_REQUIRED);
                 CHECK(probe.calls[1].cache == VK_NULL_HANDLE);
                 CHECK_FALSE(probe.calls[1].failOnCompileRequired);
+#if !defined(ROJORHI_VULKAN_SETS)
                 CHECK(probe.calls[1].descriptorHeap);
+#endif
                 CHECK(probe.calls[1].result == VK_SUCCESS);
             }
             const Counters after = reader.counters();

@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanSwapchain.cpp
-/// @brief Implements Vulkan swapchain creation, acquisition, resizing and retirement on Win32; `VulkanPresentation.h` declares it.
+/// @brief Implements Vulkan swapchain creation, acquisition, resizing and retirement; `VulkanPresentation.h` declares it.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "VulkanPresentation.h"
@@ -24,7 +24,7 @@
 #include <vector>
 
 namespace rojoRHI {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     namespace {
         using namespace vulkan;
         using Clock = std::chrono::steady_clock;
@@ -36,6 +36,81 @@ namespace rojoRHI {
             const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
             return remaining > 0 ? static_cast<uint64_t>(remaining) : 0;
         }
+
+        // The window system's part of presentation: the surface of a window, the transform an image is presented with and
+        // the color spaces offered. The rest of the file is the same on every platform.
+#if defined(_WIN32)
+        Result<void> createPlatformSurface(DeviceImpl& device, void* window, VkSurfaceKHR& surface)
+        {
+            VkWin32SurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+            info.hwnd = static_cast<HWND>(window);
+            // VUID-VkWin32SurfaceCreateInfoKHR-hinstance-01307 requires a valid instance for this Win32 window.
+            info.hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(info.hwnd, GWLP_HINSTANCE));
+            if (info.hinstance == nullptr)
+            {
+                return std::unexpected(Error{ ErrorCategory::DriverFailure, "the HWND has no Win32 module instance" });
+            }
+            const VkResult made = device.vki.vkCreateWin32SurfaceKHR(device.instance, &info, nullptr, &surface);
+            if (made != VK_SUCCESS)
+            {
+                surface = VK_NULL_HANDLE;
+                return std::unexpected(failure(made, "vkCreateWin32SurfaceKHR"));
+            }
+            return {};
+        }
+
+        // The current transform is supported, as required by VUID-VkSwapchainCreateInfoKHR-preTransform-01279.
+        VkSurfaceTransformFlagBitsKHR preTransformOf(const VkSurfaceCapabilitiesKHR& caps)
+        {
+            return caps.currentTransform;
+        }
+
+        bool presentsColorSpace(ColorSpace)
+        {
+            return true;
+        }
+#else
+        // A window takes one producer: another device's swapchain, one of the caller's own, EGL or a canvas.
+        std::unexpected<Error> windowHeld(std::string_view call)
+        {
+            return std::unexpected(
+                Error{ ErrorCategory::Unsupported,
+                       std::format(
+                           "Vulkan swapchain creation: another surface or producer holds the window ({} failed with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR)", call
+                       ) }
+            );
+        }
+
+        Result<void> createPlatformSurface(DeviceImpl& device, void* window, VkSurfaceKHR& surface)
+        {
+            VkAndroidSurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
+            info.window = static_cast<ANativeWindow*>(window);
+            const VkResult made = device.vki.vkCreateAndroidSurfaceKHR(device.instance, &info, nullptr, &surface);
+            if (made == VK_SUCCESS)
+            {
+                return {};
+            }
+            surface = VK_NULL_HANDLE;
+            if (made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR)
+            {
+                return windowHeld("vkCreateAndroidSurfaceKHR");
+            }
+            return std::unexpected(failure(made, "vkCreateAndroidSurfaceKHR"));
+        }
+
+        // The compositor rotates: the consumer renders for the window as it is, whatever the display's rotation. Where the
+        // surface's current transform differs, a present returns VK_SUBOPTIMAL_KHR, which is a success here.
+        VkSurfaceTransformFlagBitsKHR preTransformOf(const VkSurfaceCapabilitiesKHR&)
+        {
+            return VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        }
+
+        // HDR and wide gamut are not offered on Android, whatever the surface lists.
+        bool presentsColorSpace(ColorSpace space)
+        {
+            return space == ColorSpace::SRGB;
+        }
+#endif
 
         QueueImpl& graphicsQueue(DeviceImpl& device)
         {
@@ -58,7 +133,7 @@ namespace rojoRHI {
             const auto& logical = device.swapchainExtensions;
             const std::pair<bool, const char*> required[] = {
                 { instance.surface, VK_KHR_SURFACE_EXTENSION_NAME },
-                { instance.win32Surface, VK_KHR_WIN32_SURFACE_EXTENSION_NAME },
+                { instance.platformSurface, ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION },
                 { logical.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME },
                 { instance.surfaceCapabilities2, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME },
                 { logical.presentId2, "VK_KHR_present_id2 (presentId2)" },
@@ -87,13 +162,22 @@ namespace rojoRHI {
             std::unreachable();
         }
 
-        std::string_view colorSpaceName(ColorSpace space)
+        std::string_view swapchainFormatName(Format format)
         {
+            const std::span<const FormatGuarantee> formats = formatGuarantees();
+            const auto entry = std::ranges::find(formats, format, &FormatGuarantee::format);
+            return entry == formats.end() ? "Undefined" : entry->name;
+        }
+
+        // The requested format and color space, as a refusal names them.
+        std::string formatPairName(Format format, ColorSpace space)
+        {
+            const std::string_view name = swapchainFormatName(format);
             switch (space)
             {
-            case ColorSpace::SRGB: return "BGRA8Unorm/SRGB";
-            case ColorSpace::ExtendedLinear: return "RGBA16Float/ExtendedLinear";
-            case ColorSpace::HDR10: return "RGB10A2Unorm/HDR10";
+            case ColorSpace::SRGB: return std::format("{}/SRGB", name);
+            case ColorSpace::ExtendedLinear: return std::format("{}/ExtendedLinear", name);
+            case ColorSpace::HDR10: return std::format("{}/HDR10", name);
             }
             std::unreachable();
         }
@@ -270,6 +354,17 @@ namespace rojoRHI {
             return released;
         }
 
+        // Destroys a swapchain whose work has passed, with its surface, and counts its deferred releases as retired.
+        void freeSwapchain(DeviceImpl& device, SwapchainImpl& swapchain)
+        {
+            releaseGenerationObjects(device, swapchain.current);
+            for (SwapchainGeneration& generation : swapchain.previous)
+            {
+                releaseGenerationObjects(device, generation);
+            }
+            core::DeviceCounts::add(device.core.counts().nativeCreateCalls, dropSwapchain(device, swapchain));
+        }
+
         Result<bool> generationFramesPassed(DeviceImpl& device, const SwapchainGeneration& generation)
         {
             // The frame signal must have been submitted on the host and passed on the device.
@@ -305,6 +400,19 @@ namespace rojoRHI {
             }
             return status == VK_SUCCESS;
         }
+
+#if defined(__ANDROID__)
+        // Whether nothing on the device or in the presentation engine uses any generation of `swapchain`.
+        Result<bool> swapchainWorkPassed(DeviceImpl& device, const SwapchainImpl& swapchain)
+        {
+            Result<bool> passed = generationWorkPassed(device, swapchain.current);
+            for (auto previous = swapchain.previous.begin(); passed && *passed && previous != swapchain.previous.end(); ++previous)
+            {
+                passed = generationWorkPassed(device, *previous);
+            }
+            return passed;
+        }
+#endif
 
         Result<void> dropPassedGenerations(DeviceImpl& device, SwapchainImpl& swapchain)
         {
@@ -589,13 +697,6 @@ namespace rojoRHI {
             }
         }
 
-        std::string_view swapchainFormatName(Format format)
-        {
-            const std::span<const FormatGuarantee> formats = formatGuarantees();
-            const auto entry = std::ranges::find(formats, format, &FormatGuarantee::format);
-            return entry == formats.end() ? "Undefined" : entry->name;
-        }
-
         Result<VkExtent2D> queryMaxImageExtent(DeviceImpl& device, const SwapchainImpl& swapchain, const VkSwapchainCreateInfoKHR& create)
         {
             VkPhysicalDeviceImageFormatInfo2 info{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
@@ -610,7 +711,10 @@ namespace rojoRHI {
             {
                 return unsupported(
                     std::format(
-                        "swapchain format {} at extent {}x{}", swapchainFormatName(swapchain.core.format), create.imageExtent.width, create.imageExtent.height
+                        "swapchain format {} at extent {}x{}",
+                        formatPairName(swapchain.core.format, swapchain.core.colorSpace),
+                        create.imageExtent.width,
+                        create.imageExtent.height
                     )
                 );
             }
@@ -674,7 +778,13 @@ namespace rojoRHI {
             // VUID-VkSwapchainCreateInfoKHR-imageFormat-01273 requires one advertised format and color space pair.
             if (!std::ranges::any_of(*formats, [&](const VkSurfaceFormatKHR& entry) { return entry.format == format && entry.colorSpace == space; }))
             {
-                return unsupported(std::format("the surface format and color space {}", colorSpaceName(swapchain.core.colorSpace)));
+                Error refused =
+                    unsupported(std::format("the surface format and color space {}", formatPairName(swapchain.core.format, swapchain.core.colorSpace))).error();
+                if (swapchain.core.colorSpace == ColorSpace::SRGB)
+                {
+                    refused.message += "; for ColorSpace::SRGB state Capabilities::sdrSwapchainFormat";
+                }
+                return std::unexpected(std::move(refused));
             }
             const auto modes = enumerate<VkPresentModeKHR>("vkGetPhysicalDeviceSurfacePresentModesKHR", [&](uint32_t* count, VkPresentModeKHR* data) {
                 const VkResult result = device.vki.vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, swapchain.surface, count, data);
@@ -690,6 +800,12 @@ namespace rojoRHI {
             if (std::ranges::find(*modes, mode) == modes->end())
             {
                 return unsupported(std::format("the surface present mode {}", presentModeName(swapchain.core.mode)));
+            }
+            // VUID-VkSwapchainCreateInfoKHR-preTransform-01279 requires a supported transform.
+            const VkSurfaceTransformFlagBitsKHR preTransform = preTransformOf(caps);
+            if ((caps.supportedTransforms & preTransform) == 0)
+            {
+                return unsupported("the identity pre-transform on the surface");
             }
             // Creation uses the surface extent. Resize uses the requested extent.
             const bool unspecified = unspecifiedExtent(caps.currentExtent);
@@ -721,8 +837,7 @@ namespace rojoRHI {
             info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             // EXCLUSIVE image ownership is per family. Rendering and presentation use the same family.
             info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            // The current transform is supported, as required by VUID-VkSwapchainCreateInfoKHR-preTransform-01279.
-            info.preTransform = caps.currentTransform;
+            info.preTransform = preTransform;
             // Opaque is the lowest bit. VUID-VkSwapchainCreateInfoKHR-compositeAlpha-01280 requires an advertised bit.
             info.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(1u << std::countr_zero(caps.supportedCompositeAlpha));
             info.presentMode = mode;
@@ -745,7 +860,7 @@ namespace rojoRHI {
                     Error{ ErrorCategory::Unsupported,
                            std::format(
                                "swapchain format {} extent {}x{} exceeds the image limit {}x{} (format maxExtent and framebuffer limits)",
-                               swapchainFormatName(swapchain.core.format),
+                               formatPairName(swapchain.core.format, swapchain.core.colorSpace),
                                extent.width,
                                extent.height,
                                limit.width,
@@ -809,6 +924,13 @@ namespace rojoRHI {
             {
                 swapchain.current.handle = VK_NULL_HANDLE;
                 noteWsiResult(swapchain, created);
+#if defined(__ANDROID__)
+                // Another producer can take the window after the surface was made.
+                if (created == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR)
+                {
+                    return windowHeld("vkCreateSwapchainKHR");
+                }
+#endif
                 return std::unexpected(failure(created, "vkCreateSwapchainKHR"));
             }
             core::DeviceCounts::add(device.core.counts().nativeCreateCalls);
@@ -837,19 +959,9 @@ namespace rojoRHI {
 
         Result<void> createSurface(DeviceImpl& device, SwapchainImpl& swapchain)
         {
-            VkWin32SurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
-            info.hwnd = static_cast<HWND>(swapchain.core.surface);
-            // VUID-VkWin32SurfaceCreateInfoKHR-hinstance-01307 requires a valid instance for this Win32 window.
-            info.hinstance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(info.hwnd, GWLP_HINSTANCE));
-            if (info.hinstance == nullptr)
+            if (Result<void> made = createPlatformSurface(device, swapchain.core.surface, swapchain.surface); !made)
             {
-                return std::unexpected(Error{ ErrorCategory::DriverFailure, "the HWND has no Win32 module instance" });
-            }
-            const VkResult made = device.vki.vkCreateWin32SurfaceKHR(device.instance, &info, nullptr, &swapchain.surface);
-            if (made != VK_SUCCESS)
-            {
-                swapchain.surface = VK_NULL_HANDLE;
-                return std::unexpected(failure(made, "vkCreateWin32SurfaceKHR"));
+                return made;
             }
             core::DeviceCounts::add(device.core.counts().nativeCreateCalls);
             nameObject(device, VK_OBJECT_TYPE_SURFACE_KHR, swapchain.surface, swapchain.core.label + ".surface");
@@ -885,19 +997,40 @@ namespace rojoRHI {
     }
 
     namespace vulkan {
+#if defined(_WIN32)
         bool isWindowSurface(const void* surface)
         {
             return IsWindow(static_cast<HWND>(const_cast<void*>(surface))) != FALSE;
         }
+#endif
 
         Result<void> retireSwapchains(DeviceImpl& device, uint64_t frame)
         {
             auto& presentation = device.presentation;
             std::lock_guard lock(presentation.mutex);
-            // vkDestroySwapchainKHR can send a synchronous message to the HWND's thread, so frame-slot reuse
+            // On Win32 vkDestroySwapchainKHR can send a synchronous message to the window's thread, so frame-slot reuse
             // releases only non-WSI objects. Same-window creation can take over a binding with frames still pending.
             // A window destroyed with open-frame work and never reused keeps at most one current swapchain
             // and surface pair until device teardown, along with any older resize generations of that swapchain.
+            // Android sends no such message, and each resume can bring another window, so there both go here too.
+#if defined(__ANDROID__)
+            for (auto entry = presentation.swapchains.begin(); entry != presentation.swapchains.end();)
+            {
+                SwapchainImpl& swapchain = **entry;
+                const Result<bool> passed = swapchain.retired ? swapchainWorkPassed(device, swapchain) : false;
+                if (!passed)
+                {
+                    return std::unexpected(passed.error());
+                }
+                if (!*passed)
+                {
+                    ++entry;
+                    continue;
+                }
+                freeSwapchain(device, swapchain);
+                entry = presentation.swapchains.erase(entry);
+            }
+#endif
             std::vector<SwapchainGeneration*> ready;
             const auto check = [&](SwapchainGeneration& generation) -> Result<void> {
                 if ((generation.acquireCommandPool != VK_NULL_HANDLE || generation.deferredRetirements != 0) && generation.retiredFrame <= frame)
@@ -971,13 +1104,13 @@ namespace rojoRHI {
         {
             return std::unexpected(std::move(checked.error()));
         }
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         auto swapchain = std::make_unique<SwapchainImpl>();
         swapchain->core = core::prepareSwapchain(device.core, desc, {}, false);
         swapchain->requestedImages = desc.imageCount;
         auto& presentation = device.presentation;
         std::unique_ptr<SwapchainImpl> previous;
-        // Reserve the HWND and detach any destroyed owner under the presentation mutex. Core registration uses its
+        // Reserve the window and detach any destroyed owner under the presentation mutex. Core registration uses its
         // own mutex inside this one. Generation retirement and shared acquire barrier initialization also use the
         // presentation mutex. WSI calls and the bounded wait for presentation-engine progress run with it released.
         // Creation takes no submit lock and only polls frame completion. The reservation spans the one-second
@@ -1010,10 +1143,17 @@ namespace rojoRHI {
             {
                 return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("Vulkan presentation requires {}", missing) });
             }
+            if (!presentsColorSpace(desc.colorSpace))
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::Unsupported,
+                           std::format("Vulkan on Android presents ColorSpace::SRGB only, not {}", formatPairName(desc.format, desc.colorSpace)) }
+                );
+            }
             if (desc.colorSpace != ColorSpace::SRGB && !device.surfaceExtensions.swapchainColorspace)
             {
                 return std::unexpected(
-                    Error{ ErrorCategory::Unsupported, std::format("{} requires VK_EXT_swapchain_colorspace", colorSpaceName(desc.colorSpace)) }
+                    Error{ ErrorCategory::Unsupported, std::format("{} requires VK_EXT_swapchain_colorspace", formatPairName(desc.format, desc.colorSpace)) }
                 );
             }
             if (presentation.spareQueue == VK_NULL_HANDLE)
@@ -1059,7 +1199,8 @@ namespace rojoRHI {
                     swapchain->surface = previous->surface;
                     return createGeneration(device, *swapchain, std::nullopt, previous.get());
                 }
-                // Once the frames pass Win32 may recycle the HWND. Finish present retirement before binding it afresh.
+                // Once the frames pass the window may be another one at the same address, as Win32 recycles an HWND. Finish
+                // present retirement before binding it afresh.
                 const VkResult waited = waitForPresentationRetirement(device, *previous, Clock::now() + kAcquireTimeout);
                 if (waited == VK_TIMEOUT)
                 {
@@ -1072,12 +1213,7 @@ namespace rojoRHI {
                 {
                     return std::unexpected(failure(waited, "vkWaitForFences for Vulkan swapchain creation"));
                 }
-                releaseGenerationObjects(device, previous->current);
-                for (SwapchainGeneration& generation : previous->previous)
-                {
-                    releaseGenerationObjects(device, generation);
-                }
-                core::DeviceCounts::add(device.core.counts().nativeCreateCalls, dropSwapchain(device, *previous));
+                freeSwapchain(device, *previous);
                 previous.reset();
             }
             if (Result<void> made = createSurface(device, *swapchain); !made)
@@ -1130,7 +1266,7 @@ namespace rojoRHI {
 
     void Swapchain::resize([[maybe_unused]] Extent2D extent) noexcept
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         SwapchainImpl& swapchain = SwapchainImpl::of(*this);
         core::resizeSwapchain(swapchain.core, extent);
         // Chapter 11 leaves the old generation in place without native calls or waits for an over-limit extent.
@@ -1140,7 +1276,7 @@ namespace rojoRHI {
             return;
         }
         DeviceImpl& device = deviceOf(swapchain);
-        // The live entry reserves the HWND. The presentation mutex protects the retired list and shared acquire barrier
+        // The live entry reserves the window. The presentation mutex protects the retired list and shared acquire barrier
         // initialization, outside WSI calls.
         // Resize takes no submit lock. Valid usage places it after endFrame has submitted this frame's signal and
         // before the next beginFrame. The frame wait and the one-second wait on the presentation engine cover queued work.
@@ -1173,7 +1309,7 @@ namespace rojoRHI {
 
     Texture Swapchain::acquire() noexcept
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         SwapchainImpl& swapchain = SwapchainImpl::of(*this);
         core::checkAcquireImage(swapchain.core);
         // Chapter 11 returns null at once, without a native call or wait, when the swapchain has no images.
@@ -1267,12 +1403,12 @@ namespace rojoRHI {
 
     void Device::destroy([[maybe_unused]] Swapchain handle) noexcept
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         DeviceImpl& device = DeviceImpl::of(*this);
         SwapchainImpl& swapchain = SwapchainImpl::of(handle);
         auto& presentation = device.presentation;
         std::unique_ptr<SwapchainImpl> removed;
-        // The presentation mutex protects the core removal, detaching the entry and reserving its HWND. Core removal
+        // The presentation mutex protects the core removal, detaching the entry and reserving its window. Core removal
         // takes the core registry mutex and releases the acquired texture, if any. Poll and destroy WSI handles unlocked.
         // Destruction takes no submit lock and waits for neither a frame signal nor a present fence.
         {

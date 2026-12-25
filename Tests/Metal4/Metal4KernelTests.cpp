@@ -10,6 +10,7 @@
 #include "Metal4Pipelines.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -44,6 +45,11 @@ namespace {
         const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(std::array{ list }, {}, signal);
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+            device.queue(QueueType::Graphics).submit({}, signal);
+        }
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
     }
@@ -96,10 +102,13 @@ TEST_CASE("an unequal-pattern fill runs the fill kernel on the open encoder and 
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
     const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.fill" }), "buffer");
+    // The copy and the last fill write their own buffers, so that no two writes overlap.
+    const Buffer copied = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.copied" }), "buffer");
+    const Buffer scopeFill = test::requireCreated(device.createBuffer({ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "test.scopeFill" }), "buffer");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
-    list.copyBuffer(a, 0, buffer, 0, 256);
+    list.copyBuffer(a, 0, copied, 0, 256);
     const core::RecordCounts& counts = countsOf(list);
     REQUIRE(counts.nativeRecordCalls == 2 + 2 + label + 1);
     list.fillBuffer(buffer, 4, 120, 0x01020304u);
@@ -118,12 +127,14 @@ TEST_CASE("an unequal-pattern fill runs the fill kernel on the open encoder and 
     // A fill on a list with no open encoder opens one first and sets the pipeline on it.
     list.beginScope("test.scope");
     const uint64_t scoped = countsOf(list).nativeRecordCalls;
-    list.fillBuffer(buffer, 0, 256, 0xDEADBEEFu);
+    list.fillBuffer(scopeFill, 0, 256, 0xDEADBEEFu);
     const core::RecordCounts& counts4 = countsOf(list);
     CHECK(counts4.nativeRecordCalls == scoped + 2 + label + 6);
     CHECK(counts4.encodersOpened == 2);
     list.endScope();
     finish(device, list);
+    device.destroy(copied);
+    device.destroy(scopeFill);
     destroyDevice(device);
 }
 
@@ -136,10 +147,11 @@ TEST_CASE("fill parameters take arena space but count as no frame data upload", 
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const core::CommandListCore& listCore = core::coreOf(list);
     CHECK(core::pageUsedBytes(listCore) == 0);
-    list.fillBuffer(buffer, 0, 256, 0x11223344u);
+    // The fills write halves of their own, so they owe no barrier.
+    list.fillBuffer(buffer, 0, 128, 0x11223344u);
     CHECK(core::pageUsedBytes(listCore) >= 8);
     const uint64_t used = core::pageUsedBytes(listCore);
-    list.fillBuffer(buffer, 0, 128, 0x55667788u);
+    list.fillBuffer(buffer, 128, 128, 0x55667788u);
     CHECK(core::pageUsedBytes(listCore) > used);
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.frameDataUploads == 0);
@@ -232,6 +244,7 @@ TEST_CASE("a kernel pipeline is set once per open encoder and forgotten when the
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
+    test::moveNewTexture(list, texture, Layout::CopyDst);
     // Two fills on one encoder set the pipeline once: the encoder opens (3), the first fill counts six calls, the second
     // five.
     list.fillBuffer(buffer, 0, 64, 0x01020304u);

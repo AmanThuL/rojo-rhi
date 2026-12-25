@@ -45,6 +45,12 @@ namespace {
     {
         Result<Device> device = createDevice({ .framesInFlight = kFramesInFlight, .pipelineCacheData = false });
         REQUIRE(device.has_value());
+        // `setSubmitTiming` aborts on a device without calibrated timestamps.
+        if (!device->capabilities().scopeTimings)
+        {
+            destroyDevice(*device);
+            SKIP("the device reports no scope timings");
+        }
         return *device;
     }
 

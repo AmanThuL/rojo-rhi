@@ -1,12 +1,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanDraws.cpp
-/// @brief Records Vulkan pipeline binding, shader push data, draws and dispatches; `VulkanRecording.h` declares the list state.
+/// @brief Records Vulkan pipeline binding, push data or push constants, draws and dispatches; `VulkanRecording.h` declares the list state.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
 #include "Core/Recording.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanBlocks.h"
+#endif
 #include "VulkanDevice.h"
 #include "VulkanPipelines.h"
 #include "VulkanRecording.h"
@@ -19,16 +22,32 @@
 
 namespace rojoRHI {
     namespace {
+#if defined(ROJORHI_VULKAN_SETS)
+        // `VulkanSets.h` owns the push constants' layout.
+        static_assert(vulkan::kPushRootOffset == 0);
+        constexpr uint32_t kRecordOffset = vulkan::kPushRecordOffset;
+        constexpr uint32_t kStrideOffset = vulkan::kPushStrideOffset;
+        constexpr uint32_t kPushDataBytes = vulkan::kPushBytes;
+#else
         // Chapter 05 places the root `Addr` at 0, the record `Addr` at 8 and the record stride at 16.
         constexpr uint32_t kRecordOffset = 8;
         constexpr uint32_t kStrideOffset = 16;
         constexpr uint32_t kPushDataBytes = 20;
+#endif
         constexpr uint32_t kDrawCommandOffset = sizeof(uint32_t);
 
         static_assert(sizeof(DrawIndirectArgs) == kDrawCommandOffset + sizeof(VkDrawIndirectCommand));
         static_assert(sizeof(DrawIndexedIndirectArgs) == kDrawCommandOffset + sizeof(VkDrawIndexedIndirectCommand));
         static_assert(sizeof(DrawMeshTasksIndirectArgs) == kDrawCommandOffset + sizeof(VkDrawMeshTasksIndirectCommandEXT));
 
+#if defined(ROJORHI_VULKAN_SETS)
+        void pushData(CommandListImpl& list, const void* data, size_t size, uint32_t offset = 0)
+        {
+            DeviceImpl& impl = vulkan::deviceOf(list);
+            impl.vkd.vkCmdPushConstants(list.native.commands, impl.globalSet.pipelineLayout, vulkan::kShaderStages, offset, static_cast<uint32_t>(size), data);
+            core::noteNativeCall(list.core);
+        }
+#else
         void pushData(CommandListImpl& list, const void* data, size_t size, uint32_t offset = 0)
         {
             VkPushDataInfoEXT push{ VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT };
@@ -37,6 +56,7 @@ namespace rojoRHI {
             vulkan::deviceOf(list).vkd.vkCmdPushDataEXT(list.native.commands, &push);
             core::noteNativeCall(list.core);
         }
+#endif
 
         void pushBlock(CommandListImpl& list, VkDeviceAddress root, VkDeviceAddress record, uint32_t stride, uint32_t begin, uint32_t end)
         {
@@ -106,17 +126,61 @@ namespace rojoRHI {
             {
                 DeviceImpl& impl = vulkan::deviceOf(list);
                 const vulkan::NativeBuffer& buffer = *vulkan::bufferPayload(impl.core, indices);
+#if defined(ROJORHI_VULKAN_SETS)
+                // The range's offset, a multiple of 16, is a multiple of the index size
+                // (VUID-vkCmdBindIndexBuffer-offset-08783). The bind runs to the end of the block's buffer.
+                impl.vkd.vkCmdBindIndexBuffer(native.commands, buffer.buffer, buffer.offset, vulkan::indexTypeOf(type));
+#else
                 VkBindIndexBuffer3InfoKHR bind{ VK_STRUCTURE_TYPE_BIND_INDEX_BUFFER_3_INFO_KHR };
                 bind.addressRange = { buffer.address, buffer.size };
                 bind.addressFlags = vulkan::kBufferRangeFlags;
                 bind.indexType = vulkan::indexTypeOf(type);
                 impl.vkd.vkCmdBindIndexBuffer3KHR(native.commands, &bind);
+#endif
                 core::noteNativeCall(list.core);
                 native.indexBuffer = indices;
                 native.indexType = type;
             }
         }
 
+#if defined(ROJORHI_VULKAN_SETS)
+        void recordIndirectDraw(
+            CommandListImpl& list,
+            Addr args,
+            uint32_t recordStride,
+            uint32_t maxCount,
+            Addr count,
+            PFN_vkCmdDrawIndirect draw,
+            PFN_vkCmdDrawIndirectCount drawCounted
+        )
+        {
+            const VkDeviceAddress record = vulkan::decodeAddress(args);
+            const VkDeviceAddress countAddress = vulkan::decodeAddress(count);
+            const std::optional<vulkan::BlockRange> records = vulkan::blockRange(list, record);
+            std::optional<vulkan::BlockRange> counted;
+            if (countAddress != 0)
+            {
+                counted = vulkan::blockRange(list, countAddress);
+            }
+            if (!records || (countAddress != 0 && !counted))
+            {
+                return;
+            }
+            prepareDraw(list, record, recordStride);
+            // The first command follows its record's drawId. The stride is the record stride, at least the command's size
+            // and a multiple of four, and never 0 (VUID-vkCmdDrawIndirectCount-stride-03110).
+            const VkDeviceSize offset = records->offset + kDrawCommandOffset;
+            if (!counted)
+            {
+                draw(list.native.commands, records->buffer, offset, maxCount, recordStride);
+            }
+            else
+            {
+                drawCounted(list.native.commands, records->buffer, offset, counted->buffer, counted->offset, maxCount, recordStride);
+            }
+            core::noteNativeCall(list.core);
+        }
+#else
         void recordIndirectDraw(
             CommandListImpl& list,
             Addr args,
@@ -166,6 +230,7 @@ namespace rojoRHI {
             }
             core::noteNativeCall(list.core);
         }
+#endif
     } // namespace
 
     // A record's payload is fixed from creation to retirement, so it is read with no lock.
@@ -193,7 +258,8 @@ namespace rojoRHI {
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         // An `Addr` is the buffer's device address, so the next draw or dispatch pushes it as is.
-        // Push data has no pipeline layout to match and survives every pipeline bind.
+        // Push data has no pipeline layout to match and survives every pipeline bind, as the push constants of a `sets`
+        // build's one layout do.
         core::setRoot(list.core, root);
     }
 
@@ -234,9 +300,14 @@ namespace rojoRHI {
         {
             return;
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        // A `sets` build creates no mesh pipeline, so no valid list reaches this.
+        vulkan::notImplemented("CommandList::drawMeshTasks");
+#else
         prepareDirectDraw(list);
         vulkan::deviceOf(list).vkd.vkCmdDrawMeshTasksEXT(list.native.commands, x, y, z);
         core::noteNativeCall(list.core);
+#endif
     }
 
     void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
@@ -248,7 +319,11 @@ namespace rojoRHI {
             return;
         }
         const vulkan::DeviceTable& vk = vulkan::deviceOf(list).vkd;
+#if defined(ROJORHI_VULKAN_SETS)
+        recordIndirectDraw(list, args, sizeof(DrawIndirectArgs), maxCount, count, vk.vkCmdDrawIndirect, vk.vkCmdDrawIndirectCount);
+#else
         recordIndirectDraw(list, args, sizeof(DrawIndirectArgs), maxCount, count, vk.vkCmdDrawIndirect2KHR, vk.vkCmdDrawIndirectCount2KHR);
+#endif
     }
 
     void CommandList::drawIndexedIndirect(Buffer indices, IndexType type, Addr args, uint32_t maxCount, Addr count) noexcept
@@ -261,7 +336,11 @@ namespace rojoRHI {
         }
         bindIndexBuffer(list, indices, type);
         const vulkan::DeviceTable& vk = vulkan::deviceOf(list).vkd;
+#if defined(ROJORHI_VULKAN_SETS)
+        recordIndirectDraw(list, args, sizeof(DrawIndexedIndirectArgs), maxCount, count, vk.vkCmdDrawIndexedIndirect, vk.vkCmdDrawIndexedIndirectCount);
+#else
         recordIndirectDraw(list, args, sizeof(DrawIndexedIndirectArgs), maxCount, count, vk.vkCmdDrawIndexedIndirect2KHR, vk.vkCmdDrawIndexedIndirectCount2KHR);
+#endif
     }
 
     void CommandList::drawMeshTasksIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
@@ -272,10 +351,14 @@ namespace rojoRHI {
         {
             return;
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        vulkan::notImplemented("CommandList::drawMeshTasksIndirect");
+#else
         const vulkan::DeviceTable& vk = vulkan::deviceOf(list).vkd;
         recordIndirectDraw(
             list, args, sizeof(DrawMeshTasksIndirectArgs), maxCount, count, vk.vkCmdDrawMeshTasksIndirect2EXT, vk.vkCmdDrawMeshTasksIndirectCount2EXT
         );
+#endif
     }
 
     void CommandList::dispatch(uint32_t x, uint32_t y, uint32_t z) noexcept
@@ -295,11 +378,21 @@ namespace rojoRHI {
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::dispatchIndirect(list.core, args);
+#if defined(ROJORHI_VULKAN_SETS)
+        const std::optional<vulkan::BlockRange> command = vulkan::blockRange(list, vulkan::decodeAddress(args));
+        if (!command)
+        {
+            return;
+        }
+        prepareDispatch(list);
+        vulkan::deviceOf(list).vkd.vkCmdDispatchIndirect(list.native.commands, command->buffer, command->offset);
+#else
         prepareDispatch(list);
         VkDispatchIndirect2InfoKHR info{ VK_STRUCTURE_TYPE_DISPATCH_INDIRECT_2_INFO_KHR };
         info.addressRange = { vulkan::decodeAddress(args), sizeof(VkDispatchIndirectCommand) };
         info.addressFlags = vulkan::kBufferRangeFlags;
         vulkan::deviceOf(list).vkd.vkCmdDispatchIndirect2KHR(list.native.commands, &info);
+#endif
         core::noteNativeCall(list.core);
     }
 } // namespace rojoRHI

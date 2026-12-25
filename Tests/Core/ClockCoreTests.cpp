@@ -82,7 +82,9 @@ TEST_CASE("signals that each follow the one before keep each value's own clock",
 
 TEST_CASE("a queue's running clock joins the clock of the value it waits on, and a CPU wait raises the host clock", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
@@ -183,7 +185,9 @@ TEST_CASE("pruning keeps a value whose stored meet the host clock does not cover
 
 TEST_CASE("a fence signalled every frame keeps about framesInFlight values", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);

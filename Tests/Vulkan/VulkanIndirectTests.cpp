@@ -6,6 +6,7 @@
 
 #include "Core/Recording.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "VulkanDevice.h"
 #include "VulkanRecording.h"
 #include "VulkanResources.h"
@@ -17,9 +18,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <initializer_list>
 #include <span>
 #include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 using namespace rojoRHI;
 
@@ -27,7 +30,6 @@ namespace {
     constexpr uint32_t kEdge = 256;
     constexpr uint32_t kRowBytes = kEdge * sizeof(float);
     constexpr uint32_t kTexels = kEdge * kEdge;
-    constexpr VkAddressCommandFlagsKHR kRangeFlags = VK_ADDRESS_COMMAND_FULLY_BOUND_BIT_KHR | VK_ADDRESS_COMMAND_STORAGE_BUFFER_USAGE_BIT_KHR;
 
     Device makeDevice()
     {
@@ -61,15 +63,23 @@ namespace {
         Fence done = {};
     };
 
-    // Vulkan only borrows the push bytes for the duration of vkCmdPushDataEXT.
+    // Vulkan only borrows the push bytes for the duration of the push command: vkCmdPushDataEXT, or on a sets build
+    // vkCmdPushConstants.
     struct Push
     {
         Push() = default;
 
+#if defined(ROJORHI_VULKAN_SETS)
+        Push(VkPipelineLayout, VkShaderStageFlags stages, uint32_t offset, uint32_t size, const void* values) : offset(offset), size(size), stages(stages)
+        {
+            std::memcpy(bytes.data(), values, std::min<size_t>(size, bytes.size()));
+        }
+#else
         explicit Push(const VkPushDataInfoEXT& info) : offset(info.offset), size(info.data.size)
         {
             std::memcpy(bytes.data(), info.data.address, std::min<size_t>(size, bytes.size()));
         }
+#endif
 
         template<typename T> T at(uint32_t byteOffset) const
         {
@@ -80,11 +90,18 @@ namespace {
 
         uint32_t offset = 0;
         size_t size = 0;
+#if defined(ROJORHI_VULKAN_SETS)
+        VkShaderStageFlags stages = 0;
+#endif
         std::array<std::byte, 20> bytes = {};
     };
 
-    // Each probe replaces one device entry while it lives and forwards every call to the original entry.
-    template<typename Info, auto Entry, typename Observation = Info> class CommandProbe
+    // Each probe replaces one device entry while it lives and forwards every call to the original entry. An observation
+    // is a copy of the structure the command takes, or else its arguments after the command buffer, in their order.
+    template<auto Entry, typename Observation, typename Function = std::remove_cvref_t<decltype(std::declval<vulkan::DeviceTable&>().*Entry)>>
+    class CommandProbe;
+
+    template<auto Entry, typename Observation, typename... Args> class CommandProbe<Entry, Observation, void(VKAPI_PTR*)(VkCommandBuffer, Args...)>
     {
       public:
         explicit CommandProbe(Device device) : m_entry(DeviceImpl::of(device).vkd.*Entry), m_native(m_entry)
@@ -107,18 +124,25 @@ namespace {
         size_t count = 0;
 
       private:
-        using Function = void(VKAPI_PTR*)(VkCommandBuffer, const Info*);
+        using Function = void(VKAPI_PTR*)(VkCommandBuffer, Args...);
 
-        static VKAPI_ATTR void VKAPI_CALL observe(VkCommandBuffer commands, const Info* info) noexcept
+        static VKAPI_ATTR void VKAPI_CALL observe(VkCommandBuffer commands, Args... args) noexcept
         {
             CommandProbe& probe = *s_probe;
             if (probe.count < probe.calls.size())
             {
-                probe.calls[probe.count] = Observation(*info);
+                if constexpr (requires { Observation(*args...); })
+                {
+                    probe.calls[probe.count] = Observation(*args...);
+                }
+                else
+                {
+                    probe.calls[probe.count] = Observation{ args... };
+                }
                 probe.commandBuffers[probe.count] = commands;
             }
             ++probe.count;
-            probe.m_native(commands, info);
+            probe.m_native(commands, args...);
         }
 
         static inline thread_local CommandProbe* s_probe = nullptr;
@@ -126,14 +150,124 @@ namespace {
         Function m_native;
     };
 
-    using PushProbe = CommandProbe<VkPushDataInfoEXT, &vulkan::DeviceTable::vkCmdPushDataEXT, Push>;
-    using DrawProbe = CommandProbe<VkDrawIndirect2InfoKHR, &vulkan::DeviceTable::vkCmdDrawIndirect2KHR>;
-    using CountedDrawProbe = CommandProbe<VkDrawIndirectCount2InfoKHR, &vulkan::DeviceTable::vkCmdDrawIndirectCount2KHR>;
-    using CountedIndexedDrawProbe = CommandProbe<VkDrawIndirectCount2InfoKHR, &vulkan::DeviceTable::vkCmdDrawIndexedIndirectCount2KHR>;
-    using CountedMeshDrawProbe = CommandProbe<VkDrawIndirectCount2InfoKHR, &vulkan::DeviceTable::vkCmdDrawMeshTasksIndirectCount2EXT>;
-    using IndexedDrawProbe = CommandProbe<VkDrawIndirect2InfoKHR, &vulkan::DeviceTable::vkCmdDrawIndexedIndirect2KHR>;
-    using MeshDrawProbe = CommandProbe<VkDrawIndirect2InfoKHR, &vulkan::DeviceTable::vkCmdDrawMeshTasksIndirect2EXT>;
-    using IndexBindProbe = CommandProbe<VkBindIndexBuffer3InfoKHR, &vulkan::DeviceTable::vkCmdBindIndexBuffer3KHR>;
+#if defined(ROJORHI_VULKAN_SETS)
+    using PushProbe = CommandProbe<&vulkan::DeviceTable::vkCmdPushConstants, Push>;
+
+    // A sets build records the classic commands, which take a buffer and an offset in place of an address range.
+    struct DrawCall
+    {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        uint32_t drawCount;
+        uint32_t stride;
+    };
+
+    struct CountedDrawCall
+    {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        VkBuffer countBuffer;
+        VkDeviceSize countOffset;
+        uint32_t maxDrawCount;
+        uint32_t stride;
+    };
+
+    struct IndexBindCall
+    {
+        VkBuffer buffer;
+        VkDeviceSize offset;
+        VkIndexType indexType;
+    };
+
+    using DrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndirect, DrawCall>;
+    using CountedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndirectCount, CountedDrawCall>;
+    using CountedIndexedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndexedIndirectCount, CountedDrawCall>;
+    using IndexedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndexedIndirect, DrawCall>;
+    using IndexBindProbe = CommandProbe<&vulkan::DeviceTable::vkCmdBindIndexBuffer, IndexBindCall>;
+
+    // The stride of a one-record draw: a sets build passes the record's.
+    template<typename Record, typename Command> constexpr uint32_t kOneRecordStride = sizeof(Record);
+
+    // `buffer` and `offset` name byte `byteOffset` of `expected`'s own range of its block's buffer.
+    void checkRange(Device device, VkBuffer buffer, VkDeviceSize offset, Buffer expected, VkDeviceSize byteOffset)
+    {
+        const vulkan::NativeBuffer& range = *vulkan::bufferPayload(DeviceImpl::of(device).core, expected);
+        CHECK(buffer == range.buffer);
+        CHECK(offset == range.offset + byteOffset);
+    }
+
+    // The first command follows the drawId at the start of `args`. The command takes no range, so no size is checked.
+    void checkDraw(Device device, const DrawCall& draw, Buffer args, VkDeviceSize, uint32_t stride, uint32_t drawCount)
+    {
+        checkRange(device, draw.buffer, draw.offset, args, 4);
+        CHECK(draw.stride == stride);
+        CHECK(draw.drawCount == drawCount);
+    }
+
+    void checkCountedDraw(Device device, const CountedDrawCall& draw, Buffer args, VkDeviceSize, uint32_t stride, uint32_t maxDrawCount, Buffer count)
+    {
+        checkRange(device, draw.buffer, draw.offset, args, 4);
+        CHECK(draw.stride == stride);
+        CHECK(draw.maxDrawCount == maxDrawCount);
+        checkRange(device, draw.countBuffer, draw.countOffset, count, 0);
+    }
+
+    // The bind takes no size.
+    void checkIndexBind(Device device, const IndexBindCall& bind, Buffer indices, VkIndexType type)
+    {
+        checkRange(device, bind.buffer, bind.offset, indices, 0);
+        CHECK(bind.indexType == type);
+    }
+#else
+    using PushProbe = CommandProbe<&vulkan::DeviceTable::vkCmdPushDataEXT, Push>;
+
+    constexpr VkAddressCommandFlagsKHR kRangeFlags = VK_ADDRESS_COMMAND_FULLY_BOUND_BIT_KHR | VK_ADDRESS_COMMAND_STORAGE_BUFFER_USAGE_BIT_KHR;
+
+    using DrawCall = VkDrawIndirect2InfoKHR;
+    using CountedDrawCall = VkDrawIndirectCount2InfoKHR;
+    using IndexBindCall = VkBindIndexBuffer3InfoKHR;
+
+    using DrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndirect2KHR, DrawCall>;
+    using CountedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndirectCount2KHR, CountedDrawCall>;
+    using CountedIndexedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndexedIndirectCount2KHR, CountedDrawCall>;
+    using CountedMeshDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawMeshTasksIndirectCount2EXT, CountedDrawCall>;
+    using IndexedDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawIndexedIndirect2KHR, DrawCall>;
+    using MeshDrawProbe = CommandProbe<&vulkan::DeviceTable::vkCmdDrawMeshTasksIndirect2EXT, DrawCall>;
+    using IndexBindProbe = CommandProbe<&vulkan::DeviceTable::vkCmdBindIndexBuffer3KHR, IndexBindCall>;
+
+    // The stride of a one-record draw: the range holds the command alone, so its size is the stride.
+    template<typename Record, typename Command> constexpr uint32_t kOneRecordStride = sizeof(Command);
+
+    // The first command follows the drawId at the start of `args`.
+    void checkDraw(Device device, const DrawCall& draw, Buffer args, VkDeviceSize rangeSize, uint32_t stride, uint32_t drawCount)
+    {
+        CHECK(draw.addressRange.address == vulkan::decodeAddress(device.address(args)) + 4);
+        CHECK(draw.addressRange.size == rangeSize);
+        CHECK(draw.addressRange.stride == stride);
+        CHECK(draw.addressFlags == kRangeFlags);
+        CHECK(draw.drawCount == drawCount);
+    }
+
+    void checkCountedDraw(Device device, const CountedDrawCall& draw, Buffer args, VkDeviceSize rangeSize, uint32_t stride, uint32_t maxDrawCount, Buffer count)
+    {
+        CHECK(draw.addressRange.address == vulkan::decodeAddress(device.address(args)) + 4);
+        CHECK(draw.addressRange.size == rangeSize);
+        CHECK(draw.addressRange.stride == stride);
+        CHECK(draw.addressFlags == kRangeFlags);
+        CHECK(draw.maxDrawCount == maxDrawCount);
+        CHECK(draw.countAddressRange.address == vulkan::decodeAddress(device.address(count)));
+        CHECK(draw.countAddressRange.size == 4u);
+        CHECK(draw.countAddressFlags == kRangeFlags);
+    }
+
+    void checkIndexBind(Device device, const IndexBindCall& bind, Buffer indices, VkIndexType type)
+    {
+        CHECK(bind.addressRange.address == vulkan::decodeAddress(device.address(indices)));
+        CHECK(bind.addressRange.size == 12u);
+        CHECK(bind.addressFlags == kRangeFlags);
+        CHECK(bind.indexType == type);
+    }
+#endif
 
     ShaderLibrary load(Device device, std::string_view name)
     {
@@ -159,6 +293,7 @@ namespace {
         return create(device, { .vertex = { library, "oracleVertexMain" }, .fragment = { library, "oracleFragmentMain" }, .label = "test.draw" });
     }
 
+#if !defined(ROJORHI_VULKAN_SETS)
     Pipeline meshPipeline(Device device, bool withTask = false)
     {
         const ShaderLibrary library = load(device, "MeshOracle");
@@ -171,6 +306,7 @@ namespace {
         }
         return create(device, desc);
     }
+#endif
 
     template<typename T, size_t N> Buffer input(Device device, const std::array<T, N>& values, BufferUsage usage = BufferUsage::IndirectArgs)
     {
@@ -231,7 +367,7 @@ namespace {
         float red;
     };
 
-    void checkPixels(IndirectTestResources& resources, CommandList list, Buffer readback, std::initializer_list<ExpectedPixel> pixels)
+    void checkPixels(IndirectTestResources& resources, CommandList list, Buffer readback, const std::vector<ExpectedPixel>& pixels)
     {
         list.endRenderPass();
         const std::array transition{ TextureBarrier{ .texture = resources.target,
@@ -256,6 +392,12 @@ namespace {
         CHECK(std::ranges::count_if(actual, [](float value) { return value != 0.0f; }) == static_cast<std::ptrdiff_t>(pixels.size()));
     }
 
+    // `wanted` records from one call, or as many as the device takes.
+    uint32_t drawsPerCall(Device device, uint32_t wanted)
+    {
+        return std::min(wanted, device.capabilities().limits.maxDrawIndirectCount);
+    }
+
     uint64_t recordCalls(CommandList list)
     {
         return core::coreOf(list).counts.nativeRecordCalls;
@@ -263,6 +405,9 @@ namespace {
 
     void checkRecordPush(const Push& push, uint32_t offset, VkDeviceAddress address, uint32_t stride)
     {
+#if defined(ROJORHI_VULKAN_SETS)
+        CHECK(push.stages == vulkan::kShaderStages);
+#endif
         REQUIRE(push.offset == offset);
         REQUIRE(push.size == 20u - offset);
         CHECK(push.at<VkDeviceAddress>(8) == address);
@@ -303,11 +448,7 @@ TEST_CASE("a lone Vulkan indirect draw pushes the root and record and uses the c
     CHECK(draws.commandBuffers[1] == commands);
     for (const auto& draw : std::span(draws.calls).first(draws.count))
     {
-        CHECK(draw.addressRange.address == vulkan::decodeAddress(at) + 4);
-        CHECK(draw.addressRange.size == sizeof(VkDrawIndirectCommand));
-        CHECK(draw.addressRange.stride == sizeof(VkDrawIndirectCommand));
-        CHECK(draw.addressFlags == kRangeFlags);
-        CHECK(draw.drawCount == 1u);
+        checkDraw(device, draw, args, sizeof(VkDrawIndirectCommand), kOneRecordStride<DrawIndirectArgs, VkDrawIndirectCommand>, 1);
     }
 }
 
@@ -331,6 +472,7 @@ TEST_CASE("a direct Vulkan draw after an indirect draw pushes the zero record an
 
 TEST_CASE("a Vulkan counted draw with a GPU count of 0 draws nothing and the next direct draw reads drawId 0", "[vulkan]")
 {
+    test::requireIndirectDrawCount();
     IndirectTestResources resources;
     Device device = resources.device;
     const Pipeline pipeline = drawPipeline(device);
@@ -347,61 +489,66 @@ TEST_CASE("a Vulkan counted draw with a GPU count of 0 draws nothing and the nex
     REQUIRE(pushes.count == 2u);
     checkRecordPush(pushes.calls[1], 8, DeviceImpl::of(device).zeroRecord.address, 0);
     REQUIRE(draws.count == 1u);
-    const VkDrawIndirectCount2InfoKHR& draw = draws.calls[0];
-    CHECK(draw.addressRange.address == vulkan::decodeAddress(device.address(args)) + 4);
-    CHECK(draw.addressRange.size == sizeof(VkDrawIndirectCommand));
-    CHECK(draw.addressRange.stride == sizeof(VkDrawIndirectCommand));
-    CHECK(draw.addressFlags == kRangeFlags);
-    CHECK(draw.countAddressRange.address == vulkan::decodeAddress(device.address(counted)));
-    CHECK(draw.countAddressRange.size == 4u);
-    CHECK(draw.countAddressFlags == kRangeFlags);
-    CHECK(draw.maxDrawCount == 1u);
+    checkCountedDraw(device, draws.calls[0], args, sizeof(VkDrawIndirectCommand), kOneRecordStride<DrawIndirectArgs, VkDrawIndirectCommand>, 1, counted);
 }
 
 TEST_CASE("a one-record Vulkan counted draw of each kind passes the tight command size as its stride", "[vulkan]")
 {
+    test::requireIndirectDrawCount();
     IndirectTestResources resources;
     Device device = resources.device;
     const Pipeline pipeline = drawPipeline(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     const Pipeline mesh = meshPipeline(device);
+#endif
     const Buffer indices = indexBuffer(device);
     const Buffer readback = readbackBuffer(device);
     const Buffer args = input(device, std::array{ DrawIndirectArgs{ .drawId = 11, .vertexCount = 3, .instanceCount = 1 } });
     const Buffer indexedArgs = input(device, std::array{ DrawIndexedIndirectArgs{ .drawId = 19, .indexCount = 3, .instanceCount = 1 } });
+#if !defined(ROJORHI_VULKAN_SETS)
     const Buffer meshArgs = input(device, std::array{ DrawMeshTasksIndirectArgs{ .drawId = 27, .x = 1, .y = 1, .z = 1 } });
+#endif
     const Buffer counted = input(device, std::array{ 1u });
     const Addr count = device.address(counted);
     CountedDrawProbe draws(device);
     CountedIndexedDrawProbe indexed(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     CountedMeshDrawProbe meshes(device);
+#endif
     CommandList list = beginPass(resources, pipeline);
     list.drawIndirect(device.address(args), 1, count);
     list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs), 1, count);
+#if defined(ROJORHI_VULKAN_SETS)
+    checkPixels(resources, list, readback, { { 11, 12 }, { 19, 20 } });
+#else
     list.setPipeline(mesh);
     list.drawMeshTasksIndirect(device.address(meshArgs), 1, count);
     checkPixels(resources, list, readback, { { 11, 12 }, { 19, 20 }, { 27, 28 } });
+    REQUIRE(meshes.count == 1u);
+#endif
 
     REQUIRE(draws.count == 1u);
     REQUIRE(indexed.count == 1u);
-    REQUIRE(meshes.count == 1u);
-    const auto checkDraw = [count](const VkDrawIndirectCount2InfoKHR& draw, Addr record, VkDeviceSize commandSize) {
+    const auto check = [&](const CountedDrawCall& draw, Buffer record, VkDeviceSize commandSize, uint32_t stride) {
         CAPTURE(commandSize);
-        CHECK(draw.addressRange.address == vulkan::decodeAddress(record) + 4);
-        CHECK(draw.addressRange.size == commandSize);
-        CHECK(draw.addressRange.stride == commandSize);
-        CHECK(draw.maxDrawCount == 1u);
-        CHECK(draw.countAddressRange.address == vulkan::decodeAddress(count));
-        CHECK(draw.countAddressRange.size == 4u);
+        checkCountedDraw(device, draw, record, commandSize, stride, 1, counted);
     };
-    checkDraw(draws.calls[0], device.address(args), sizeof(VkDrawIndirectCommand));
-    checkDraw(indexed.calls[0], device.address(indexedArgs), sizeof(VkDrawIndexedIndirectCommand));
-    checkDraw(meshes.calls[0], device.address(meshArgs), sizeof(VkDrawMeshTasksIndirectCommandEXT));
+    check(draws.calls[0], args, sizeof(VkDrawIndirectCommand), kOneRecordStride<DrawIndirectArgs, VkDrawIndirectCommand>);
+    check(indexed.calls[0], indexedArgs, sizeof(VkDrawIndexedIndirectCommand), kOneRecordStride<DrawIndexedIndirectArgs, VkDrawIndexedIndirectCommand>);
+#if !defined(ROJORHI_VULKAN_SETS)
+    check(meshes.calls[0], meshArgs, sizeof(VkDrawMeshTasksIndirectCommandEXT), kOneRecordStride<DrawMeshTasksIndirectArgs, VkDrawMeshTasksIndirectCommandEXT>);
+#endif
 }
 
+#if !defined(ROJORHI_VULKAN_SETS)
 TEST_CASE("a Vulkan indirect mesh draw uses stride 16 and the next direct mesh draw pushes the zero record", "[vulkan]")
 {
     IndirectTestResources resources;
     Device device = resources.device;
+    if (drawsPerCall(device, 2) < 2)
+    {
+        SKIP("maxDrawIndirectCount is 1, so no call has a stride between records");
+    }
     const Pipeline pipeline = meshPipeline(device, true);
     const Buffer readback = readbackBuffer(device);
     const std::array records{ DrawMeshTasksIndirectArgs{ .drawId = 7, .x = 1, .y = 1, .z = 1 },
@@ -436,12 +583,9 @@ TEST_CASE("a Vulkan indirect mesh draw uses stride 16 and the next direct mesh d
     checkRecordPush(pushes.calls[1], 8, address, 16);
     checkRecordPush(pushes.calls[2], 8, zero, 0);
     REQUIRE(draws.count == 1u);
-    CHECK(draws.calls[0].addressRange.address == address + 4);
-    CHECK(draws.calls[0].addressRange.size == 28u);
-    CHECK(draws.calls[0].addressRange.stride == 16u);
-    CHECK(draws.calls[0].addressFlags == kRangeFlags);
-    CHECK(draws.calls[0].drawCount == 2u);
+    checkDraw(device, draws.calls[0], args, 28, 16, 2);
 }
+#endif
 
 TEST_CASE("Vulkan drawIndexedIndirect shares the index cache with drawIndexed", "[vulkan]")
 {
@@ -467,19 +611,10 @@ TEST_CASE("Vulkan drawIndexedIndirect shares the index cache with drawIndexed", 
     run(resources, list);
 
     REQUIRE(binds.count == 4u);
-    CHECK(binds.calls[0].addressRange.address == vulkan::decodeAddress(device.address(indices)));
-    CHECK(binds.calls[0].indexType == VK_INDEX_TYPE_UINT16);
-    CHECK(binds.calls[1].addressRange.address == vulkan::decodeAddress(device.address(indices)));
-    CHECK(binds.calls[1].indexType == VK_INDEX_TYPE_UINT32);
-    CHECK(binds.calls[2].addressRange.address == vulkan::decodeAddress(device.address(other)));
-    CHECK(binds.calls[2].indexType == VK_INDEX_TYPE_UINT32);
-    CHECK(binds.calls[3].addressRange.address == vulkan::decodeAddress(device.address(indices)));
-    CHECK(binds.calls[3].indexType == VK_INDEX_TYPE_UINT32);
-    for (const auto& bind : std::span(binds.calls).first(binds.count))
-    {
-        CHECK(bind.addressRange.size == 12u);
-        CHECK(bind.addressFlags == kRangeFlags);
-    }
+    checkIndexBind(device, binds.calls[0], indices, VK_INDEX_TYPE_UINT16);
+    checkIndexBind(device, binds.calls[1], indices, VK_INDEX_TYPE_UINT32);
+    checkIndexBind(device, binds.calls[2], other, VK_INDEX_TYPE_UINT32);
+    checkIndexBind(device, binds.calls[3], indices, VK_INDEX_TYPE_UINT32);
 }
 
 TEST_CASE("Vulkan maxCount 0 records nothing", "[vulkan]")
@@ -490,7 +625,9 @@ TEST_CASE("Vulkan maxCount 0 records nothing", "[vulkan]")
     IndirectTestResources resources;
     Device device = resources.device;
     const Pipeline pipeline = drawPipeline(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     const Pipeline mesh = meshPipeline(device);
+#endif
     const Buffer indices = indexBuffer(device);
     const Buffer args = input(device, std::array{ DrawIndexedIndirectArgs{ .indexCount = 3, .instanceCount = 1 } });
     const Addr at = device.address(args);
@@ -498,72 +635,130 @@ TEST_CASE("Vulkan maxCount 0 records nothing", "[vulkan]")
     IndexBindProbe binds(device);
     DrawProbe draws(device);
     IndexedDrawProbe indexed(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     MeshDrawProbe meshes(device);
+#endif
     CommandList list = beginPass(resources, pipeline);
     (void)list.pushRoot(std::array{ 1u, 2u, 3u, 4u });
     const uint64_t beforeDraws = recordCalls(list);
     list.drawIndirect(at, 0);
     list.drawIndexedIndirect(indices, IndexType::UInt32, at, 0);
     const uint64_t afterDraws = recordCalls(list);
+#if !defined(ROJORHI_VULKAN_SETS)
     list.setPipeline(mesh);
     const uint64_t beforeMesh = recordCalls(list);
     list.drawMeshTasksIndirect(at, 0);
-    const uint64_t afterMesh = recordCalls(list);
+    CHECK(recordCalls(list) == beforeMesh);
+#endif
     list.endRenderPass();
     run(resources, list);
 
     CHECK(afterDraws == beforeDraws);
-    CHECK(afterMesh == beforeMesh);
     CHECK(pushes.count == 0u);
     CHECK(binds.count == 0u);
     CHECK(draws.count == 0u);
     CHECK(indexed.count == 0u);
+#if !defined(ROJORHI_VULKAN_SETS)
     CHECK(meshes.count == 0u);
+#endif
 #endif
 }
 
 TEST_CASE("Vulkan counted draws skip a count of 0 and clamp a count above maxCount", "[vulkan]")
 {
+    test::requireIndirectDrawCount();
     IndirectTestResources resources;
     Device device = resources.device;
     const Pipeline pipeline = drawPipeline(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     const Pipeline mesh = meshPipeline(device);
+#endif
     const Buffer indices = indexBuffer(device);
     const Buffer readback = readbackBuffer(device);
     const Buffer counts = input(device, std::array{ 0u, 3u });
     const Addr zero = device.address(counts);
     const Addr above = device.address(counts, sizeof(uint32_t));
 
-    // The first two records have a zero count, and the next three have a count clamped to two.
+    // A call of count 0 names the records from 0, and one whose count is above its maxCount those from 2.
+    const uint32_t perCall = drawsPerCall(device, 2);
     std::array<DrawIndirectArgs, 5> draws;
     std::array<DrawIndexedIndirectArgs, 5> indexed;
+#if !defined(ROJORHI_VULKAN_SETS)
     std::array<DrawMeshTasksIndirectArgs, 5> meshes;
+#endif
     for (uint32_t i = 0; i < draws.size(); ++i)
     {
         draws[i] = { .drawId = 10 + i, .vertexCount = 3, .instanceCount = 1 };
         indexed[i] = { .drawId = 20 + i, .indexCount = 3, .instanceCount = 1 };
+#if !defined(ROJORHI_VULKAN_SETS)
         meshes[i] = { .drawId = 30 + i, .x = 1, .y = 1, .z = 1 };
+#endif
     }
     const Buffer args = input(device, draws);
     const Buffer indexedArgs = input(device, indexed);
+#if !defined(ROJORHI_VULKAN_SETS)
     const Buffer meshArgs = input(device, meshes);
+#endif
     CommandList list = beginPass(resources, pipeline);
-    list.drawIndirect(device.address(args), 2, zero);
-    list.drawIndirect(device.address(args, 2 * sizeof(DrawIndirectArgs)), 2, above);
-    list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs), 2, zero);
-    list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs, 2 * sizeof(DrawIndexedIndirectArgs)), 2, above);
+    list.drawIndirect(device.address(args), perCall, zero);
+    list.drawIndirect(device.address(args, 2 * sizeof(DrawIndirectArgs)), perCall, above);
+    list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs), perCall, zero);
+    list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs, 2 * sizeof(DrawIndexedIndirectArgs)), perCall, above);
+#if !defined(ROJORHI_VULKAN_SETS)
     list.setPipeline(mesh);
-    list.drawMeshTasksIndirect(device.address(meshArgs), 2, zero);
-    list.drawMeshTasksIndirect(device.address(meshArgs, 2 * sizeof(DrawMeshTasksIndirectArgs)), 2, above);
-    checkPixels(resources, list, readback, { { 12, 13 }, { 13, 14 }, { 22, 23 }, { 23, 24 }, { 32, 33 }, { 33, 34 } });
+    list.drawMeshTasksIndirect(device.address(meshArgs), perCall, zero);
+    list.drawMeshTasksIndirect(device.address(meshArgs, 2 * sizeof(DrawMeshTasksIndirectArgs)), perCall, above);
+#endif
+    std::vector<ExpectedPixel> expected;
+    for (uint32_t i = 0; i < perCall; ++i)
+    {
+        expected.push_back({ 12 + i, static_cast<float>(13 + i) });
+        expected.push_back({ 22 + i, static_cast<float>(23 + i) });
+#if !defined(ROJORHI_VULKAN_SETS)
+        expected.push_back({ 32 + i, static_cast<float>(33 + i) });
+#endif
+    }
+    checkPixels(resources, list, readback, expected);
+}
+
+TEST_CASE("a Vulkan counted draw reads its records and its count from frame data", "[vulkan]")
+{
+    test::requireIndirectDrawCount();
+    IndirectTestResources resources;
+    Device device = resources.device;
+    const Pipeline pipeline = drawPipeline(device);
+    const Buffer readback = readbackBuffer(device);
+    CommandList list = beginPass(resources, pipeline);
+    // An earlier upload, so neither address is the first byte of its arena page.
+    const std::array earlier{ 1u, 2u, 3u, 4u };
+    (void)list.uploadFrameData(std::as_bytes(std::span(earlier)));
+    const std::array records{ DrawIndirectArgs{ .drawId = 5, .vertexCount = 3, .instanceCount = 1 },
+                              DrawIndirectArgs{ .drawId = 9, .vertexCount = 3, .instanceCount = 1 } };
+    const Addr args = list.uploadFrameData(std::as_bytes(std::span(records)), 16);
+    const std::array drawCount{ 2u };
+    const Addr count = list.uploadFrameData(std::as_bytes(std::span(drawCount)), 16);
+    const uint32_t perCall = drawsPerCall(device, 2);
+    list.drawIndirect(args, perCall, count);
+    std::vector<ExpectedPixel> expected{ { 5, 6 } };
+    if (perCall == 2)
+    {
+        expected.push_back({ 9, 10 });
+    }
+    checkPixels(resources, list, readback, expected);
 }
 
 TEST_CASE("two Vulkan records of each indirect draw kind return both drawIds", "[vulkan]")
 {
     IndirectTestResources resources;
     Device device = resources.device;
+    if (drawsPerCall(device, 2) < 2)
+    {
+        SKIP("maxDrawIndirectCount is 1, so no call has a stride between records");
+    }
     const Pipeline pipeline = drawPipeline(device);
+#if !defined(ROJORHI_VULKAN_SETS)
     const Pipeline mesh = meshPipeline(device);
+#endif
     const Buffer indices = indexBuffer(device);
     const Buffer readback = readbackBuffer(device);
     const Buffer args = input(
@@ -576,22 +771,32 @@ TEST_CASE("two Vulkan records of each indirect draw kind return both drawIds", "
         std::array{ DrawIndexedIndirectArgs{ .drawId = 23, .indexCount = 3, .instanceCount = 1 },
                     DrawIndexedIndirectArgs{ .drawId = 51, .indexCount = 3, .instanceCount = 1 } }
     );
+#if !defined(ROJORHI_VULKAN_SETS)
     const Buffer meshArgs = input(
         device,
         std::array{ DrawMeshTasksIndirectArgs{ .drawId = 29, .x = 1, .y = 1, .z = 1 }, DrawMeshTasksIndirectArgs{ .drawId = 61, .x = 1, .y = 1, .z = 1 } }
     );
+#endif
     CommandList list = beginPass(resources, pipeline);
     list.drawIndirect(device.address(args), 2);
     list.drawIndexedIndirect(indices, IndexType::UInt32, device.address(indexedArgs), 2);
+#if defined(ROJORHI_VULKAN_SETS)
+    checkPixels(resources, list, readback, { { 17, 18 }, { 43, 44 }, { 23, 24 }, { 51, 52 } });
+#else
     list.setPipeline(mesh);
     list.drawMeshTasksIndirect(device.address(meshArgs), 2);
     checkPixels(resources, list, readback, { { 17, 18 }, { 43, 44 }, { 23, 24 }, { 51, 52 }, { 29, 30 }, { 61, 62 } });
+#endif
 }
 
 TEST_CASE("Vulkan indirect draws update the pushed stride when the record address stays the same", "[vulkan]")
 {
     IndirectTestResources resources;
     Device device = resources.device;
+    if (drawsPerCall(device, 2) < 2)
+    {
+        SKIP("maxDrawIndirectCount is 1, so no call has a stride between records");
+    }
     const Pipeline pipeline = drawPipeline(device);
     const Buffer indices = indexBuffer(device);
     const Buffer readback = readbackBuffer(device);

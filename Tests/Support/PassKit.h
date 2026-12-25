@@ -31,12 +31,12 @@ namespace rojoRHI::test {
 
         void acquireList();
 
-        // Where layouts are native and the kit does not validate, a Graphics kit first records the barrier that moves it to
-        // `ColorAttachment`, which a pass needs and the case does not record.
+        // A Graphics kit that does not validate first records the barrier that moves it to `ColorAttachment`, which a pass
+        // needs and the case does not record. A validating kit leaves that move to the case, which records or omits it.
         Texture target(Format format = Format::RGBA8Unorm, uint32_t samples = 1, uint32_t mips = 1, uint32_t layers = 1);
 
-        // Where layouts are native and the kit does not validate, a Graphics kit first records the barrier that moves it to
-        // `DepthStencilWrite`.
+        // A Graphics kit that does not validate first records the barrier that moves it to `DepthStencilWrite`. A validating
+        // kit leaves that move to the case.
         Texture depthTarget(Format format = Format::D32Float, uint32_t samples = 1);
 
         Pipeline graphics(
@@ -68,7 +68,7 @@ namespace rojoRHI::test {
         // before it, which another queue signalled (VU-rojo-queue-0009).
         void joinQueues();
 
-        // A validating kit's queues are joined before the frame ends and the device is destroyed through `destroyDevice()`.
+        // Submits the list, joins the queues, ends the frame and destroys the device through `destroyDevice()`.
         // Destroy the kit's device only through `finish()` or `destroyDevice()`, which is how the registry knows it is gone.
         void finish();
 
@@ -84,8 +84,7 @@ namespace rojoRHI::test {
       private:
         ShaderLibrary ensureLibrary();
 
-        bool m_validation;
-        bool m_moveTargets;     //`target` and `depthTarget` move what they create out of `Undefined` (`layoutsAreNative`).
+        bool m_moveTargets;     // `target` and `depthTarget` move what they create out of `Undefined`; false on a validating kit.
         Texture m_simpleTarget; // This holds the current list's reusable color attachment after its first simple pass.
         Fence m_join;           // The fence `joinQueues` signals and waits on; null until its first call.
         uint64_t m_joined = 0;
@@ -115,4 +114,8 @@ namespace rojoRHI::test {
     // as the destination, as a caller ordering any use before it and any use after it would. A discard from `Undefined`
     // names no source access, as VU-rojo-sync-0016 requires.
     void transition(CommandList list, Texture texture, Layout oldLayout, Layout newLayout, const SubresourceRange& range = {});
+
+    // Moves a texture nothing has used out of `Undefined`. It names no source stage, so it orders no earlier work and adds
+    // nothing to the barrier Metal 4 holds pending for the list, which the Metal 4 cases read.
+    void moveNewTexture(CommandList list, Texture texture, Layout newLayout);
 } // namespace rojoRHI::test

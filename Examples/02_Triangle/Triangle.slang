@@ -33,7 +33,9 @@ Varyings triangleVertex(rojoRHI::VertexIds ids)
     float2 p = float2(c * vertex.position.x - s * vertex.position.y, s * vertex.position.x + c * vertex.position.y);
 
     Varyings output;
-    output.position = float4(p.x / root.aspect, p.y, 0.0, 1.0);
+    // The window's shorter side spans the clip square, so a portrait window shows the whole triangle too.
+    float2 fit = root.aspect > 1.0 ? float2(1.0 / root.aspect, 1.0) : float2(1.0, root.aspect);
+    output.position = float4(p * fit, 0.0, 1.0);
     output.color = vertex.color;
     return output;
 }

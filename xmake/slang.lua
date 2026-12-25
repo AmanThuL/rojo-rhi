@@ -20,6 +20,11 @@
 --                        gets Slang `-fp-mode precise` on every target, DXIL also DXC's `-Gis` and the
 --                        metallib `-fno-fast-math -ffp-contract=off`. A name that is not an entry file of
 --                        the target fails the build before any compile
+--   slang.sets           optional: true also compiles every entry file for the module's sets lowering
+--                        (ROJORHI_TARGET_SPIRV_SETS, without spvDescriptorHeapEXT) to <name>.sets.spv, and each
+--                        entry of a file of several alone to <name>.<entry>.sets.spv, and checks each module with
+--                        Tools/check_spirv_sets.py; a module that fails fails the build. Only a sets build's library,
+--                        <name>.sets.vklib, holds them
 --
 -- Inputs: every add_files input declares at least one [shader("<stage>")] entry outside comments, or the build
 -- fails; shared modules are reached through slang.includedirs, never listed. Outputs are flat, so basenames are
@@ -40,7 +45,8 @@
 -- alone, with the .vklib's `drawid` line, which the Null backend loads; the .d3d12lib's `drawid` line is read from
 -- each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
 -- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
--- binds through the two descriptor heaps and holds no descriptor set or binding. Metallibs target the
+-- binds through the two descriptor heaps and holds no descriptor set or binding. Under slang.sets the build also
+-- writes the sets lowering's <name>.sets.spv and <name>.<entry>.sets.spv, on every host. Metallibs target the
 -- macOS 26 deployment floor. Tools/metal_readonly_buffers.py rewrites each .metal slangc writes before anything
 -- reads it, restoring `const` on the four reserved ByteAddressBuffers that the pinned Slang (2026.14.1) lowers to a
 -- writable `uint32_t device*`, which makes the Metal compiler warn on every non-void vertex function, and failing
@@ -70,11 +76,14 @@
 -- skipped while it is newer than every entry, every module under moduledir and slang.includedirs, the compiler
 -- and this rule. A shader library is also rebuilt when its metallib or DXIL, reflection, SPIR-V or the packaging
 -- tool is newer. Each entry file's compile policy (the target's full name, namespace included, the compiler's
--- path and version, the -I directories in order, whether the Metal toolchain and DXIL probes passed, and the
--- precision flags) is recorded in <name>.precision: a record that is missing or names another policy removes
--- every name the file writes first, so a changed policy or a probe that flips between builds rebuilds the whole
--- file under one policy, even when the build that changed it failed partway. The first build after the record
--- was introduced, or after it gained the probes, the target or the outputs, rebuilds every file once.
+-- path and version, the -I directories in order, the Metal compiler and macOS SDK where the Metal toolchain
+-- probe passed, whether the DXIL probe passed, the content of the two scripts that shape a library's bytes, the sets
+-- flags where the sets modules are compiled, and the precision flags) is recorded in <name>.precision: a record
+-- that is missing or names another policy removes every name the file writes first, so a changed policy, a Metal
+-- compiler replaced by an Xcode update or a probe that flips between builds rebuilds the whole file under one
+-- policy, even when the build that changed it failed partway. The first build after the record was introduced,
+-- or after it gained the probes, the target, the outputs, the Metal compiler or the scripts, rebuilds every file once.
+-- xmake/metal_compiler.lua says what names that compiler.
 --
 -- The record also lists, one `output` line each, the outputs of the file. Before a file's first compile its
 -- record lists what the build writes and what it still owns of the last listing, starting `pending` under a
@@ -257,6 +266,12 @@ rule("rojorhi.slang")
         local readonly_tool = path.join(root, "Tools", "metal_readonly_buffers.py")
         assert(os.isfile(readonly_tool), format("rojorhi.slang: %s is missing", readonly_tool))
         local newest = math.max(os.mtime(slangc), os.mtime(rule_file), os.mtime(readonly_tool))
+        -- A sets build of the Vulkan backend loads <name>.sets.vklib, so it takes the sets modules whatever the
+        -- target asks.
+        local sets_binding = get_config("rojorhi_backend") == "vulkan" and get_config("rojorhi_vulkan_binding") == "sets"
+        local sets = sets_binding or target:values("slang.sets")
+        local sets_tool = path.join(root, "Tools", "check_spirv_sets.py")
+        assert(not sets or os.isfile(sets_tool), format("rojorhi.slang: %s is missing", sets_tool))
         local modules = os.files(path.join(moduledir, "**.slang"))
         for _, dir in ipairs(includedirs) do
             table.join2(modules, os.files(path.join(dir, "**.slang")))
@@ -305,6 +320,23 @@ rule("rojorhi.slang")
             end
             return result
         end
+        -- The sets lowering's modules, as the SPIR-V ones: the file's, <name>.sets.spv, and in a file of several,
+        -- each entry's, <name>.<entry>.sets.spv, and in a sets build their library, <name>.sets.vklib. Only a target
+        -- that opts in, or a sets build, owns the modules' names, and only a sets build the library's.
+        local function sets_names(name, entries)
+            local result = {}
+            if not sets then
+                return result
+            end
+            table.insert(result, name .. ".sets.spv")
+            for _, module_file in ipairs(spirv_names(name, entries)) do
+                table.insert(result, (module_file:gsub("%.spv$", ".sets.spv")))
+            end
+            if sets_binding then
+                table.insert(result, name .. ".sets.vklib")
+            end
+            return result
+        end
         local produced, writers = {}, {}
         for _, source in ipairs(sources) do
             local name = path.basename(source)
@@ -313,7 +345,8 @@ rule("rojorhi.slang")
                 table.insert(own, name .. "." .. extension)
             end
             for _, output in ipairs(table.join(own, dxil_names(name, entries_of[source]),
-                                               spirv_names(name, entries_of[source]))) do
+                                               spirv_names(name, entries_of[source]),
+                                               sets_names(name, entries_of[source]))) do
                 if writers[output:lower()] then
                     os.raise("rojorhi.slang: %s and %s both write %s", writers[output:lower()], source, output)
                 end
@@ -429,19 +462,31 @@ rule("rojorhi.slang")
         for _, dir in ipairs(includedirs) do
             table.join2(include_args, {"-I", dir})
         end
-        -- Each file's record names the target, the compiler, its version, the -I directories and both probes
-        -- besides its precision flags, so a probe that flips rebuilds every output of the file, not only those it
-        -- gates.
+        -- Each file's record names the target, the compiler, its version, the -I directories, the Metal compiler
+        -- and the DXIL probe besides its precision flags, so a probe that flips rebuilds every output of the file,
+        -- not only those it gates.
         local version_out, version_err = os.iorunv(slangc, {"-version"})
         local version = ((version_out or "") .. (version_err or "")):trim()
         -- The SPIR-V flags bind through the descriptor heaps; the record names them, so a module built
         -- under other bindings is rebuilt, whatever its time.
         local spirv_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name",
                              "-capability", "spvDescriptorHeapEXT"}
-        local common_policy = format("target %s\nslangc %s %s\nincludes %s\nmetallib %s\ndxil %s\nspirv %s\n",
+        -- The sets lowering binds through one descriptor set, so it takes no heap capability.
+        local sets_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"}
+        local metal = has_metal and import("metal_compiler", {rootdir = path.join(root, "xmake")})
+        local metallib_policy = metal and metal() or "no"
+        -- The record names the content of the two scripts that shape a library's bytes, so a changed one rebuilds
+        -- each file once, also where a kept output is no older than the script.
+        local scripts = format("shader_library.py %s\nmetal_readonly_buffers.py %s\n", hash.sha256(tool),
+                               hash.sha256(readonly_tool))
+        local common_policy = format("target %s\nslangc %s %s\nincludes %s\nmetallib %s\ndxil %s\nspirv %s\n%s",
                                      target:fullname(), path.absolute(slangc), version, table.concat(include_args, " "),
-                                     has_metal and "yes" or "no", dxil_available and "yes" or "no",
-                                     table.concat(spirv_flags, " "))
+                                     metallib_policy, dxil_available and "yes" or "no",
+                                     table.concat(spirv_flags, " "), scripts)
+        -- Only where the sets modules are compiled, so the records of other builds stay as they are.
+        if sets then
+            common_policy = common_policy .. format("sets %s\n", table.concat(sets_flags, " "))
+        end
 
         -- A compile writes its outputs under .partial/, by the same names, and they replace the outputs only once
         -- it succeeds; the outputs are removed first, so a failed compile leaves none. `compile` receives the
@@ -493,13 +538,15 @@ rule("rojorhi.slang")
                 for _, extension in ipairs(extensions) do
                     os.rm(path.join(outdir, name .. "." .. extension))
                 end
-                for _, output in ipairs(table.join(dxil_names(name, entries), spirv_names(name, entries))) do
+                for _, output in ipairs(table.join(dxil_names(name, entries), spirv_names(name, entries),
+                                                   sets_names(name, entries))) do
                     os.rm(path.join(outdir, output))
                 end
             end
             -- The outputs this build writes, by the probes; each is listed in the record before it is compiled.
             local writes = table.join({name .. ".metal", name .. ".metal.json", name .. ".spv", name .. ".vklib",
-                                       name .. ".hlsl", name .. ".nulllib"}, spirv_names(name, entries))
+                                       name .. ".hlsl", name .. ".nulllib"}, spirv_names(name, entries),
+                                      sets_names(name, entries))
             if has_metal then
                 table.join2(writes, {name .. ".metallib", name .. ".metal4lib"})
             end
@@ -591,6 +638,29 @@ rule("rojorhi.slang")
                 table.join2(entry_args, {"--spirv-entry", entry.name .. "=" .. module_file})
                 table.insert(entry_files, module_file)
             end
+            -- The sets lowering's modules: the file's and, for several entries, each entry's alone, as above. The check
+            -- runs before a module is published, so one that fails it is not kept and the next build compiles it again.
+            local sets_built = false
+            local function sets_module(file, entry_flags)
+                local module_file = path.join(outdir, file)
+                if stale(module_file) or os.mtime(module_file) < math.max(os.mtime(sets_tool), os.mtime(tool)) then
+                    publish({module_file}, function (module_out)
+                        run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_SPIRV_SETS", "-target", "spirv"},
+                            entry_flags, sets_flags, {"-o", module_out}))
+                        run(python, "check_spirv_sets", {sets_tool, module_out})
+                    end)
+                    sets_built = true
+                end
+            end
+            if sets then
+                sets_module(name .. ".sets.spv", {})
+                if #entries > 1 then
+                    for _, entry in ipairs(entries) do
+                        sets_module(format("%s.%s.sets.spv", name, entry.name),
+                                    {"-entry", entry.name, "-stage", entry.stage})
+                    end
+                end
+            end
             -- The Vulkan library is each entry's module behind the header, with its drawid line. Times are whole
             -- seconds, so a module or reflection this build republished repackages it whatever the times say.
             local vklib = path.join(outdir, name .. ".vklib")
@@ -605,6 +675,25 @@ rule("rojorhi.slang")
                         "--reflection", reflection, "--spirv", spv}, entry_args, {"--out", vklib_out}))
                 end)
                 vklib_built = true
+            end
+            -- A sets build's library is the same container over the sets modules, under its own magic line.
+            if sets_binding then
+                local sets_lib = path.join(outdir, name .. ".sets.vklib")
+                local file_module = path.join(outdir, name .. ".sets.spv")
+                local sets_args = {}
+                local inputs = math.max(newest, os.mtime(reflection), os.mtime(tool), os.mtime(file_module))
+                for _, entry in ipairs(entries) do
+                    local module_file = #entries == 1 and file_module
+                                        or path.join(outdir, format("%s.%s.sets.spv", name, entry.name))
+                    inputs = math.max(inputs, os.mtime(module_file))
+                    table.join2(sets_args, {"--spirv-entry", entry.name .. "=" .. module_file})
+                end
+                if sets_built or reflection_built or not os.isfile(sets_lib) or os.mtime(sets_lib) < inputs then
+                    publish({sets_lib}, function (lib_out)
+                        run(python, "shader_library", table.join({tool, "--format", "vulkan-sets", "--module", module,
+                            "--reflection", reflection, "--spirv", file_module}, sets_args, {"--out", lib_out}))
+                    end)
+                end
             end
             -- HLSL has no single-output form for several entries, so its text is the compiler's
             -- standard output, which holds every entry of the file.
@@ -632,13 +721,12 @@ rule("rojorhi.slang")
             end
 
             if has_metal then
-                -- The hardware floor is macOS 26; without the flag the AIR targets the host SDK's version.
                 local lib = path.join(outdir, name .. ".metallib")
                 local lib_built = false
                 if stale(lib) then
                     publish({lib}, function (lib_out)
                         run("xcrun", "metal", table.join({"-sdk", "macosx", "metal", "-std=metal4.0",
-                            "-mmacosx-version-min=26.0"}, metal_args, {"-o", lib_out, msl}))
+                            metal.minimum_flag()}, metal_args, {"-o", lib_out, msl}))
                     end)
                     lib_built = true
                 end
@@ -718,8 +806,10 @@ rule("rojorhi.slang")
             end
             local backend = get_config("rojorhi_backend")
             local embed_format = (backend == "metal4" or backend == "d3d12" or backend == "vulkan") and backend or "null"
-            -- A Vulkan library is a .vklib (chapter 05); every other format names its file after itself.
-            local extension = embed_format == "vulkan" and ".vklib" or ("." .. embed_format .. "lib")
+            -- A Vulkan library is a .vklib (chapter 05), a sets build's a .sets.vklib; every other format names its
+            -- file after itself.
+            local vulkan_extension = sets_binding and ".sets.vklib" or ".vklib"
+            local extension = embed_format == "vulkan" and vulkan_extension or ("." .. embed_format .. "lib")
             local embed_tool = path.join(root, "Tools", "embed_library.py")
             assert(os.isfile(embed_tool), format("rojorhi.slang: %s is missing", embed_tool))
             local args = {embed_tool, "--out", path.join(config.builddir(), "rojorhi", target:name(), embed),

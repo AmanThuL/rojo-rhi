@@ -44,7 +44,9 @@ namespace {
 
     Swapchain makeSwapchain(Device device, uint32_t index = 0)
     {
-        Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(index), .label = "test.swapchain" });
+        Result<Swapchain> created = device.createSwapchain(
+            SwapchainDesc{ .nativeSurface = test::surface(index), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+        );
         REQUIRE(created.has_value());
         return *created;
     }
@@ -130,7 +132,47 @@ TEST_CASE("a swapchain is created from a description with every default", "[cont
 {
     void* const surface = test::surface(0);
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = surface }).has_value());
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = surface });
+    // Chapter 11: an Android surface need not list the default format, BGRA8Unorm, and creation then refuses it.
+    if (!created && device.capabilities().sdrSwapchainFormat != SwapchainDesc{}.format && created.error().category == ErrorCategory::Unsupported &&
+        created.error().message.contains("BGRA8Unorm"))
+    {
+        const std::string refusal = created.error().message;
+        destroyDevice(device);
+        SKIP("the surface does not take the default format: " << refusal);
+    }
+    CHECK(created.has_value());
+    destroyDevice(device);
+}
+
+TEST_CASE("a swapchain that states the capabilities' SDR format is created and presents", "[contract]")
+{
+    void* const surface = test::surface(0);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Format format = device.capabilities().sdrSwapchainFormat;
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .format = format });
+    REQUIRE(created.has_value());
+    presentFrame(device, *created);
+    destroyDevice(device);
+}
+
+TEST_CASE("a swapchain that states the other SDR format presents or is refused as Unsupported", "[contract]")
+{
+    void* const surface = test::surface(0);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const bool bgraStated = device.capabilities().sdrSwapchainFormat == Format::BGRA8Unorm;
+    const Format other = bgraStated ? Format::RGBA8Unorm : Format::BGRA8Unorm;
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .format = other });
+    if (!created)
+    {
+        const Error error = created.error();
+        destroyDevice(device);
+        INFO(error.message);
+        REQUIRE(error.category == ErrorCategory::Unsupported);
+        CHECK(error.message.contains(bgraStated ? "RGBA8Unorm" : "BGRA8Unorm"));
+        SKIP("the surface does not take the other SDR format: " << error.message);
+    }
+    presentFrame(device, *created);
     destroyDevice(device);
 }
 
@@ -158,7 +200,11 @@ TEST_CASE("each color space is created with its format", "[contract]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Result<Swapchain> srgb = device.createSwapchain(
-        { .nativeSurface = test::surface(0), .format = Format::BGRA8Unorm, .colorSpace = ColorSpace::SRGB, .imageCount = 2, .maxLatency = 1 }
+        { .nativeSurface = test::surface(0),
+          .format = device.capabilities().sdrSwapchainFormat,
+          .colorSpace = ColorSpace::SRGB,
+          .imageCount = 2,
+          .maxLatency = 1 }
     );
     CHECK(srgb.has_value());
 
@@ -201,8 +247,13 @@ TEST_CASE("every image count and available present mode is accepted", "[contract
         {
             CAPTURE(imageCount, name);
             void* window = test::surface(surface++);
-            const Result<Swapchain> created =
-                device.createSwapchain({ .nativeSurface = window, .imageCount = imageCount, .mode = mode, .maxLatency = imageCount == 2 ? 1u : imageCount });
+            const Result<Swapchain> created = device.createSwapchain(
+                { .nativeSurface = window,
+                  .format = device.capabilities().sdrSwapchainFormat,
+                  .imageCount = imageCount,
+                  .mode = mode,
+                  .maxLatency = imageCount == 2 ? 1u : imageCount }
+            );
             if (!created)
             {
                 INFO(created.error().message);
@@ -396,7 +447,8 @@ TEST_CASE("a resize past the texture limit acquires null immediately and recover
     const Result<Device> createdDevice = createDevice(desc);
     REQUIRE(createdDevice.has_value());
     Device device = *createdDevice;
-    const Result<Swapchain> createdSwapchain = device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .label = "test.swapchain" });
+    const Result<Swapchain> createdSwapchain =
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" });
     if (!createdSwapchain.has_value())
     {
         destroyDevice(device);
@@ -566,7 +618,7 @@ TEST_CASE("a destroyed swapchain's surface takes a new swapchain", "[contract]")
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Swapchain first = makeSwapchain(device);
     device.destroy(first);
-    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = surface }).has_value());
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = surface, .format = device.capabilities().sdrSwapchainFormat }).has_value());
     destroyDevice(device);
 }
 

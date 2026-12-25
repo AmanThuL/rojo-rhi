@@ -27,8 +27,10 @@ namespace {
     FloorQuery passingQuery()
     {
         FloorQuery query;
+#if !defined(ROJORHI_VULKAN_SETS)
         query.extensions = ExtensionSet{ true, true, true, true, true, true, false };
         query.extensions.calibratedTimestamps = true;
+#endif
         for (const FloorFeature& feature : floorFeatures())
         {
             if (feature.need != FeatureNeed::Optional)
@@ -37,8 +39,35 @@ namespace {
             }
         }
         VkPhysicalDeviceProperties& properties = query.properties.core.properties;
+#if defined(ROJORHI_VULKAN_SETS)
+        properties.apiVersion = VK_API_VERSION_1_3;
+#else
         properties.apiVersion = VK_API_VERSION_1_4;
+#endif
         VkPhysicalDeviceLimits& limits = properties.limits;
+#if defined(ROJORHI_VULKAN_SETS)
+        // The least Vulkan 1.3 allows, which is the Android floor.
+        limits.minUniformBufferOffsetAlignment = 256;
+        limits.maxImageDimension1D = 4'096;
+        limits.maxImageDimension2D = 4'096;
+        limits.maxFramebufferWidth = 4'096;
+        limits.maxFramebufferHeight = 4'096;
+        limits.maxImageDimension3D = 256;
+        limits.maxImageDimensionCube = 4'096;
+        limits.maxImageArrayLayers = 256;
+        limits.maxColorAttachments = 4;
+        limits.maxSamplerAnisotropy = 16.0f;
+        limits.maxSamplerLodBias = 2.0f;
+        limits.maxDrawIndirectCount = 1;
+        limits.maxComputeWorkGroupCount[0] = 65'535;
+        limits.maxComputeWorkGroupCount[1] = 65'535;
+        limits.maxComputeWorkGroupCount[2] = 65'535;
+        limits.maxComputeWorkGroupInvocations = 128;
+        limits.maxComputeWorkGroupSize[0] = 128;
+        limits.maxComputeWorkGroupSize[1] = 128;
+        limits.maxComputeWorkGroupSize[2] = 64;
+        limits.maxComputeSharedMemorySize = 16'384;
+#else
         limits.minUniformBufferOffsetAlignment = 256;
         limits.maxImageDimension1D = 16'384;
         limits.maxImageDimension2D = 16'384;
@@ -59,7 +88,22 @@ namespace {
         limits.maxComputeWorkGroupSize[1] = 1'024;
         limits.maxComputeWorkGroupSize[2] = 64;
         limits.maxComputeSharedMemorySize = 32'768;
+#endif
         query.properties.v13.maxBufferSize = uint64_t{ 1 } << 29;
+#if defined(ROJORHI_VULKAN_SETS)
+        query.properties.v11.maxMemoryAllocationSize = uint64_t{ 1 } << 29;
+        // The two counts at the floor are the set's limits that a case lowers; every other bound is above them.
+        VkPhysicalDeviceVulkan12Properties& v12 = query.properties.v12;
+        v12.maxPerStageDescriptorUpdateAfterBindSampledImages = 1u << 20;
+        v12.maxPerStageDescriptorUpdateAfterBindStorageImages = 1u << 20;
+        v12.maxDescriptorSetUpdateAfterBindSampledImages = 65'536;
+        v12.maxDescriptorSetUpdateAfterBindStorageImages = 1u << 20;
+        v12.maxPerStageDescriptorUpdateAfterBindSamplers = 4'000;
+        v12.maxDescriptorSetUpdateAfterBindSamplers = 996;
+        v12.maxPerStageUpdateAfterBindResources = UINT32_MAX;
+        v12.maxUpdateAfterBindDescriptorsInAllPools = UINT32_MAX;
+        limits.maxSamplerAllocationCount = 4'000;
+#else
         VkPhysicalDeviceMeshShaderPropertiesEXT& mesh = query.properties.meshShader;
         for (int i = 0; i < 3; ++i)
         {
@@ -75,6 +119,7 @@ namespace {
         heap.samplerDescriptorSize = 32;
         heap.samplerDescriptorAlignment = 32;
         heap.maxSamplerHeapSize = uint64_t{ 996 } * 32;
+#endif
         for (const FormatGuarantee& row : formatGuarantees())
         {
             VkFormatFeatureFlags2 features = 0;
@@ -131,6 +176,14 @@ TEST_CASE("the Vulkan floor accepts a device that reports exactly the floor", "[
     CHECK(checkFloor("Test GPU", passingQuery()).has_value());
 }
 
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("the Vulkan floor names Vulkan 1.3 when the device reports 1.2", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    query.properties.core.properties.apiVersion = VK_API_VERSION_1_2;
+    CHECK(contains(refusal(query), "Vulkan 1.3 (the device reports 1.2.0)"));
+}
+#else
 TEST_CASE("the Vulkan floor names Vulkan 1.4 when the device reports 1.3", "[vulkan]")
 {
     FloorQuery query = passingQuery();
@@ -165,6 +218,7 @@ TEST_CASE("the Vulkan floor takes VK_EXT_calibrated_timestamps where the KHR spe
     query.extensions.calibratedTimestampsExt = true;
     CHECK(checkFloor("Test GPU", query).has_value());
 }
+#endif
 
 TEST_CASE("the Vulkan floor names each required feature the device lacks", "[vulkan]")
 {
@@ -181,8 +235,188 @@ TEST_CASE("the Vulkan floor names each required feature the device lacks", "[vul
         INFO(feature.name);
         CHECK(contains(refusal(query), std::string("the feature ") + std::string(feature.name)));
     }
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(required == 43); // The Android floor's required features.
+#else
     CHECK(required > 40);
+#endif
 }
+
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("the Android floor's mask clears the optional features, the extensions but presentation's and the BC formats", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    for (const FloorFeature& feature : floorFeatures())
+    {
+        feature.set(query.features, VK_TRUE);
+    }
+    query.extensions.memoryBudget = true;
+    query.extensions.depthRangeUnrestricted = true;
+    query.extensions.calibratedTimestamps = true;
+    query.extensions.calibratedTimestampsExt = true;
+    query.extensions.presentation.swapchain = true;
+    const FloorQuery before = query;
+    maskToAndroidFloor(query);
+
+    std::vector<std::string_view> cleared;
+    for (const FloorFeature& feature : floorFeatures())
+    {
+        INFO(feature.name);
+        CHECK((feature.get(query.features) == VK_FALSE) == (feature.need == FeatureNeed::Optional));
+        if (feature.need == FeatureNeed::Optional)
+        {
+            cleared.push_back(feature.name.substr(feature.name.find("::") + 2));
+        }
+    }
+    std::ranges::sort(cleared);
+    CHECK(
+        cleared ==
+        std::vector<std::string_view>{ "drawIndirectCount", "fillModeNonSolid", "multiDrawIndirect", "textureCompressionBC", "vertexPipelineStoresAndAtomics" }
+    );
+    CHECK_FALSE(query.extensions.memoryBudget);
+    CHECK_FALSE(query.extensions.depthRangeUnrestricted);
+    CHECK_FALSE(query.extensions.calibratedTimestamps);
+    CHECK_FALSE(query.extensions.calibratedTimestampsExt);
+    CHECK(query.extensions.presentation.swapchain);
+    for (const FormatGuarantee& row : formatGuarantees())
+    {
+        INFO(row.name);
+        const size_t index = static_cast<size_t>(row.format);
+        CHECK(query.formatFeatures[index] == (row.name.starts_with("BC") ? 0 : before.formatFeatures[index]));
+    }
+    // What is left is a device the floor accepts.
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+TEST_CASE("the Android floor's mask lowers each limit to the floor's bound", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    for (const FloorLimit& limit : floorLimits())
+    {
+        // Better than the floor: twice a count or a size, half an alignment.
+        limit.set(query, limit.atMost ? limit.bound / 2 : limit.bound * 2);
+    }
+    VkPhysicalDeviceLimits& native = query.properties.core.properties.limits;
+    native.maxFramebufferWidth = 1u << 20;
+    native.maxFramebufferHeight = 1u << 20;
+    maskToAndroidFloor(query);
+
+    for (const FloorLimit& limit : floorLimits())
+    {
+        INFO(limit.name);
+        CHECK(limit.get(query) == limit.bound);
+    }
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+// A device is never given more than it has, so a limit short of the floor stays short and the floor still refuses it.
+TEST_CASE("the Android floor's mask raises no count or size", "[vulkan]")
+{
+    for (const FloorLimit& limit : floorLimits())
+    {
+        INFO(limit.name);
+        FloorQuery query = passingQuery();
+        const uint64_t past = limit.atMost ? limit.bound * 2 : limit.bound - 1;
+        limit.set(query, past);
+        maskToAndroidFloor(query);
+        CHECK(limit.get(query) == past);
+    }
+}
+
+TEST_CASE("the Android floor's mask leaves the short limit of several the one named", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    query.properties.v12.maxDescriptorSetUpdateAfterBindSampledImages = 100'000;
+    query.properties.v12.maxDescriptorSetUpdateAfterBindStorageImages = 32'768;
+    maskToAndroidFloor(query);
+    CHECK(contains(refusal(query), "maxDescriptorSetUpdateAfterBindStorageImages"));
+}
+
+TEST_CASE("a sets build's floor requires exactly its 43 features", "[vulkan]")
+{
+    constexpr std::array<std::string_view, 43> expected{
+        // Vulkan 1.0.
+        "VkPhysicalDeviceFeatures::fullDrawIndexUint32",
+        "VkPhysicalDeviceFeatures::drawIndirectFirstInstance",
+        "VkPhysicalDeviceFeatures::samplerAnisotropy",
+        "VkPhysicalDeviceFeatures::shaderStorageImageExtendedFormats",
+        "VkPhysicalDeviceFeatures::shaderStorageImageReadWithoutFormat",
+        "VkPhysicalDeviceFeatures::shaderStorageImageWriteWithoutFormat",
+        "VkPhysicalDeviceFeatures::imageCubeArray",
+        "VkPhysicalDeviceFeatures::independentBlend",
+        "VkPhysicalDeviceFeatures::fragmentStoresAndAtomics",
+        "VkPhysicalDeviceFeatures::shaderInt64",
+        "VkPhysicalDeviceFeatures::shaderInt16",
+        "VkPhysicalDeviceFeatures::depthClamp",
+        "VkPhysicalDeviceFeatures::depthBiasClamp",
+        "VkPhysicalDeviceFeatures::shaderImageGatherExtended",
+        "VkPhysicalDeviceFeatures::shaderSampledImageArrayDynamicIndexing",
+        "VkPhysicalDeviceFeatures::shaderStorageImageArrayDynamicIndexing",
+        // Vulkan 1.1.
+        "VkPhysicalDeviceVulkan11Features::shaderDrawParameters",
+        "VkPhysicalDeviceVulkan11Features::storageBuffer16BitAccess",
+        // Vulkan 1.2.
+        "VkPhysicalDeviceVulkan12Features::bufferDeviceAddress",
+        "VkPhysicalDeviceVulkan12Features::timelineSemaphore",
+        "VkPhysicalDeviceVulkan12Features::scalarBlockLayout",
+        "VkPhysicalDeviceVulkan12Features::vulkanMemoryModel",
+        "VkPhysicalDeviceVulkan12Features::vulkanMemoryModelDeviceScope",
+        "VkPhysicalDeviceVulkan12Features::shaderInt8",
+        "VkPhysicalDeviceVulkan12Features::storageBuffer8BitAccess",
+        "VkPhysicalDeviceVulkan12Features::hostQueryReset",
+        "VkPhysicalDeviceVulkan12Features::shaderSampledImageArrayNonUniformIndexing",
+        "VkPhysicalDeviceVulkan12Features::shaderStorageImageArrayNonUniformIndexing",
+        "VkPhysicalDeviceVulkan12Features::runtimeDescriptorArray",
+        "VkPhysicalDeviceVulkan12Features::descriptorBindingSampledImageUpdateAfterBind",
+        "VkPhysicalDeviceVulkan12Features::descriptorBindingStorageImageUpdateAfterBind",
+        "VkPhysicalDeviceVulkan12Features::descriptorBindingUpdateUnusedWhilePending",
+        "VkPhysicalDeviceVulkan12Features::descriptorBindingPartiallyBound",
+        "VkPhysicalDeviceVulkan12Features::separateDepthStencilLayouts",
+        "VkPhysicalDeviceVulkan12Features::uniformBufferStandardLayout",
+        "VkPhysicalDeviceVulkan12Features::subgroupBroadcastDynamicId",
+        // Vulkan 1.3.
+        "VkPhysicalDeviceVulkan13Features::dynamicRendering",
+        "VkPhysicalDeviceVulkan13Features::synchronization2",
+        "VkPhysicalDeviceVulkan13Features::maintenance4",
+        "VkPhysicalDeviceVulkan13Features::shaderDemoteToHelperInvocation",
+        "VkPhysicalDeviceVulkan13Features::subgroupSizeControl",
+        "VkPhysicalDeviceVulkan13Features::computeFullSubgroups",
+        "VkPhysicalDeviceVulkan13Features::pipelineCreationCacheControl",
+    };
+    std::vector<std::string_view> required;
+    for (const FloorFeature& feature : floorFeatures())
+    {
+        if (feature.need != FeatureNeed::Optional)
+        {
+            required.push_back(feature.name);
+        }
+    }
+    CHECK(required.size() == 43);
+    for (const std::string_view name : expected)
+    {
+        CAPTURE(name);
+        CHECK(std::ranges::count(required, name) == 1);
+    }
+}
+
+// An optional row is enabled where the device has it and never refused.
+TEST_CASE("a sets device without BC, vertex-stage writes, multi-draw and counted draws meets the floor", "[vulkan]")
+{
+    for (const std::string_view name : { "VkPhysicalDeviceFeatures::textureCompressionBC",
+                                         "VkPhysicalDeviceFeatures::vertexPipelineStoresAndAtomics",
+                                         "VkPhysicalDeviceFeatures::multiDrawIndirect",
+                                         "VkPhysicalDeviceVulkan12Features::drawIndirectCount" })
+    {
+        CAPTURE(name);
+        const auto feature = std::ranges::find(floorFeatures(), name, &FloorFeature::name);
+        REQUIRE(feature != floorFeatures().end());
+        CHECK(feature->need == FeatureNeed::Optional);
+        FloorQuery query = passingQuery();
+        feature->set(query.features, VK_FALSE);
+        CHECK(checkFloor("Test GPU", query).has_value());
+    }
+}
+#endif
 
 TEST_CASE("the Vulkan floor is met without unified image layouts", "[vulkan]")
 {
@@ -205,10 +439,27 @@ TEST_CASE("the Vulkan floor names each limit it checks past its bound", "[vulkan
         const std::string_view side = limit.atMost ? "above its ceiling of" : "below its floor of";
         CHECK(contains(refusal(query), std::format("{} is {}, {} {}", limit.name, past, side, limit.bound)));
     }
-    // One row for each limit chapter 02's cell names, the two heaps' slots and the LOD bias among them.
+    // One row for each limit chapter 02's cell names, the two slot counts and the LOD bias among them.
+#if defined(ROJORHI_VULKAN_SETS)
+    // No mesh shading, so neither of its two rows; no draw count, which may be 1; no LOD bias, which the backend never sets.
+    CHECK(floorLimits().size() == 18);
+#else
     CHECK(floorLimits().size() == 21);
+#endif
 }
 
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("a sets build's floor accepts a native draw count of one record or of 65535", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    for (const uint32_t count : std::array<uint32_t, 3>{ 1, 65'535, UINT32_MAX })
+    {
+        CAPTURE(count);
+        query.properties.core.properties.limits.maxDrawIndirectCount = count;
+        CHECK(checkFloor("Test GPU", query).has_value());
+    }
+}
+#else
 TEST_CASE("the Vulkan floor refuses a device whose native draw count is below UINT32_MAX", "[vulkan]")
 {
     FloorQuery query = passingQuery();
@@ -222,21 +473,34 @@ TEST_CASE("the Vulkan floor refuses a device whose native draw count is below UI
     native.maxDrawIndirectCount = UINT32_MAX;
     CHECK(checkFloor("Test GPU", query).has_value());
 }
+#endif
 
 TEST_CASE("the Vulkan floor refuses a device whose framebuffer is shorter than its 2D images", "[vulkan]")
 {
     FloorQuery query = passingQuery();
+#if defined(ROJORHI_VULKAN_SETS)
+    query.properties.core.properties.limits.maxFramebufferHeight = 2'048;
+    CHECK(contains(
+        refusal(query), "maxImageDimension2D, maxFramebufferWidth and maxFramebufferHeight (Limits::maxTextureDimension2D) is 2048, below its floor of 4096"
+    ));
+#else
     query.properties.core.properties.limits.maxFramebufferHeight = 8'192;
     CHECK(contains(
         refusal(query), "maxImageDimension2D, maxFramebufferWidth and maxFramebufferHeight (Limits::maxTextureDimension2D) is 8192, below its floor of 16384"
     ));
+#endif
 }
 
 TEST_CASE("the Vulkan floor refuses a device whose framebuffer is narrower than its 1D images", "[vulkan]")
 {
     FloorQuery query = passingQuery();
+#if defined(ROJORHI_VULKAN_SETS)
+    query.properties.core.properties.limits.maxFramebufferWidth = 2'048;
+    CHECK(contains(refusal(query), "maxImageDimension1D and maxFramebufferWidth (Limits::maxTextureDimension1D) is 2048, below its floor of 4096"));
+#else
     query.properties.core.properties.limits.maxFramebufferWidth = 8'192;
     CHECK(contains(refusal(query), "maxImageDimension1D and maxFramebufferWidth (Limits::maxTextureDimension1D) is 8192, below its floor of 16384"));
+#endif
 }
 
 TEST_CASE("each Vulkan texture extent row takes the least of its image and framebuffer limits", "[vulkan]")
@@ -279,6 +543,9 @@ TEST_CASE("Vulkan reports the least of the image and framebuffer extents as each
 {
     DeviceImpl impl(DeviceDesc{});
     impl.floor.properties.v13.maxBufferSize = uint64_t{ 1 } << 29;
+#if defined(ROJORHI_VULKAN_SETS)
+    impl.floor.properties.v11.maxMemoryAllocationSize = uint64_t{ 1 } << 30;
+#endif
     VkPhysicalDeviceLimits& native = impl.floor.properties.core.properties.limits;
     raiseTextureExtentLimits(native);
     uint32_t expected1D = kLargeTextureExtent;
@@ -331,6 +598,52 @@ TEST_CASE("Vulkan reports the least of the image and framebuffer extents as each
     CHECK(limits.maxTextureDimensionCube == expectedCube);
 }
 
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("a sets build reports one indirect draw on a device without multiDrawIndirect", "[vulkan]")
+{
+    for (const bool multiDraw : { false, true })
+    {
+        CAPTURE(multiDraw);
+        DeviceImpl impl(DeviceDesc{});
+        impl.floor.features.core.features.multiDrawIndirect = multiDraw ? VK_TRUE : VK_FALSE;
+        impl.floor.properties.core.properties.limits.maxDrawIndirectCount = 65'535;
+        REQUIRE(reportCapabilities(impl).has_value());
+        CHECK(impl.core.capabilities().limits.maxDrawIndirectCount == (multiDraw ? 65'535u : 1u));
+    }
+}
+
+TEST_CASE("a sets build reports as maxBufferSize the smaller of the buffer and memory allocation sizes, aligned down", "[vulkan]")
+{
+    constexpr uint64_t oneGiB = uint64_t{ 1 } << 30;
+    constexpr uint64_t alignment = 4'096;
+    struct Sizes
+    {
+        uint64_t buffer;
+        uint64_t allocation;
+        uint64_t expected;
+    };
+    constexpr Sizes cases[] = {
+        { 4 * oneGiB, oneGiB, oneGiB },
+        { oneGiB, 4 * oneGiB, oneGiB },
+        { 4 * oneGiB, oneGiB + 100, oneGiB },
+        { 4 * oneGiB, oneGiB - 1, oneGiB - alignment },
+        { oneGiB - 1, 4 * oneGiB, oneGiB - alignment },
+    };
+    for (const auto& [buffer, allocation, expected] : cases)
+    {
+        CAPTURE(buffer, allocation);
+        DeviceImpl impl(DeviceDesc{});
+        impl.bufferAlignment = alignment;
+        impl.floor.properties.v13.maxBufferSize = buffer;
+        impl.floor.properties.v11.maxMemoryAllocationSize = allocation;
+        REQUIRE(reportCapabilities(impl).has_value());
+        const Limits& limits = impl.core.capabilities().limits;
+        CHECK(limits.maxBufferSize == expected);
+        CHECK(limits.maxAddrOffset == expected - 1);
+    }
+}
+#endif
+
 TEST_CASE("the heaps' slots are the size less the reserved range over the descriptor's stride", "[vulkan]")
 {
     // The RTX 3080 Ti on driver 621.14.
@@ -353,6 +666,200 @@ TEST_CASE("the heaps' slots are the size less the reserved range over the descri
     CHECK(heapSlots(heap).views == 522'776);
 }
 
+TEST_CASE("the heaps' slots are at most 1,048,576 views and 4,096 samplers", "[vulkan]")
+{
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT heap{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT };
+    heap.maxResourceHeapSize = 2ull << 30;
+    heap.minResourceHeapReservedRange = 96'768;
+    heap.imageDescriptorSize = 64;
+    heap.imageDescriptorAlignment = 64;
+    heap.maxSamplerHeapSize = 2ull << 30;
+    heap.minSamplerHeapReservedRange = 512;
+    heap.samplerDescriptorSize = 32;
+    heap.samplerDescriptorAlignment = 32;
+    HeapSlots slots = heapSlots(heap);
+    CHECK(slots.views == 1'048'576);
+    CHECK(slots.samplers == 4'096);
+
+    // Heaps with room for one descriptor less than each cap are not cut further.
+    heap.maxResourceHeapSize = uint64_t{ 1'048'575 } * 64 + 96'768;
+    heap.maxSamplerHeapSize = uint64_t{ 4'095 } * 32 + 512;
+    slots = heapSlots(heap);
+    CHECK(slots.views == 1'048'575);
+    CHECK(slots.samplers == 4'095);
+}
+
+#if !defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("a device whose heaps hold more reports 1,048,576 views and 4,096 samplers", "[vulkan]")
+{
+    DeviceImpl impl(DeviceDesc{});
+    impl.floor.properties.v13.maxBufferSize = 4ull << 30;
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap = impl.floor.properties.descriptorHeap;
+    heap.maxResourceHeapSize = 2ull << 30;
+    heap.imageDescriptorSize = 32;
+    heap.imageDescriptorAlignment = 32;
+    heap.maxSamplerHeapSize = 2ull << 30;
+    heap.samplerDescriptorSize = 16;
+    heap.samplerDescriptorAlignment = 16;
+    // With no reported attachment formats, reporting capabilities makes no native queries.
+    REQUIRE(reportCapabilities(impl).has_value());
+    const Capabilities& capabilities = impl.core.capabilities();
+    CHECK(capabilities.maxViews == 1'048'576);
+    CHECK(capabilities.maxSamplers == 4'096);
+    CHECK(capabilities.limits.maxViews == 1'048'576);
+    CHECK(capabilities.limits.maxSamplers == 4'096);
+}
+#endif
+
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("the global set's slots are the least of the update-after-bind limits, within the set's own sizes", "[vulkan]")
+{
+    PropertyChain properties;
+    VkPhysicalDeviceVulkan12Properties& v12 = properties.v12;
+    v12.maxPerStageDescriptorUpdateAfterBindSampledImages = UINT32_MAX;
+    v12.maxPerStageDescriptorUpdateAfterBindStorageImages = UINT32_MAX;
+    v12.maxDescriptorSetUpdateAfterBindSampledImages = UINT32_MAX;
+    v12.maxDescriptorSetUpdateAfterBindStorageImages = UINT32_MAX;
+    v12.maxPerStageDescriptorUpdateAfterBindSamplers = UINT32_MAX;
+    v12.maxDescriptorSetUpdateAfterBindSamplers = UINT32_MAX;
+    v12.maxPerStageUpdateAfterBindResources = UINT32_MAX;
+    v12.maxUpdateAfterBindDescriptorsInAllPools = UINT32_MAX;
+    properties.core.properties.limits.maxSamplerAllocationCount = 4'000;
+    CHECK(setSlots(properties).views == 1u << 20);
+    CHECK(setSlots(properties).samplers == 3'984); // 16 of the device's allocations are no slots
+
+    // A stage's resources count the 8 color attachments too, and a view slot is two of the rest.
+    v12.maxPerStageUpdateAfterBindResources = 1'000'008;
+    CHECK(setSlots(properties).views == 500'000);
+    // The pool holds the samplers as well.
+    v12.maxUpdateAfterBindDescriptorsInAllPools = 603'984;
+    CHECK(setSlots(properties).views == 300'000);
+}
+
+TEST_CASE("a sets build enables no forbidden extension and chains no forbidden structure", "[vulkan]")
+{
+    const auto named = [](const char* name) {
+        VkExtensionProperties properties = {};
+        std::ranges::copy(std::string_view(name), properties.extensionName);
+        return properties;
+    };
+    const std::array forbidden{ VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
+                                VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME,
+                                VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME,
+                                VK_KHR_MAINTENANCE_5_EXTENSION_NAME,
+                                VK_KHR_MAINTENANCE_6_EXTENSION_NAME };
+    // A device that advertises every extension the backend knows, the forbidden ones among them.
+    std::vector<VkExtensionProperties> advertised;
+    for (const char* name : forbidden)
+    {
+        advertised.push_back(named(name));
+    }
+    for (const char* name : { VK_EXT_MESH_SHADER_EXTENSION_NAME,
+                              VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                              VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                              VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
+                              VK_EXT_MEMORY_BUDGET_EXTENSION_NAME,
+                              VK_EXT_DEPTH_RANGE_UNRESTRICTED_EXTENSION_NAME,
+                              VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME,
+                              VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME })
+    {
+        advertised.push_back(named(name));
+    }
+    const ExtensionSet all = extensionSet(advertised);
+    const std::vector<const char*> enabled = enabledExtensions(all);
+    CHECK(enabled.size() == 3); // calibrated timestamps, the memory budget and the unrestricted depth range
+    for (const char* extension : enabled)
+    {
+        CAPTURE(extension);
+        CHECK(std::ranges::none_of(forbidden, [extension](const char* name) { return std::string_view(extension) == name; }));
+    }
+
+    const auto chained = [](const void* next) {
+        std::vector<VkStructureType> types;
+        for (auto* item = static_cast<const VkBaseInStructure*>(next); item != nullptr; item = item->pNext)
+        {
+            types.push_back(item->sType);
+        }
+        return types;
+    };
+    FeatureChain features;
+    features.link(all);
+    CHECK(
+        chained(features.core.pNext) == std::vector{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+                                                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES }
+    );
+    features.unlink();
+    PropertyChain properties;
+    properties.link(all);
+    CHECK(
+        chained(properties.core.pNext) == std::vector{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES,
+                                                       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES,
+                                                       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES }
+    );
+    properties.unlink();
+
+    // No row of the floor sets a feature of those, or one a `sets` build keeps off.
+    FeatureChain every;
+    for (const FloorFeature& feature : floorFeatures())
+    {
+        feature.set(every, VK_TRUE);
+    }
+    CHECK(every.v14.maintenance5 == VK_FALSE);
+    CHECK(every.v14.maintenance6 == VK_FALSE);
+    CHECK(every.descriptorHeap.descriptorHeap == VK_FALSE);
+    CHECK(every.untypedPointers.shaderUntypedPointers == VK_FALSE);
+    CHECK(every.addressCommands.deviceAddressCommands == VK_FALSE);
+    CHECK(every.meshShader.meshShader == VK_FALSE);
+    CHECK(every.meshShader.taskShader == VK_FALSE);
+    CHECK(every.core.features.depthBounds == VK_FALSE);
+    CHECK(every.v12.shaderBufferInt64Atomics == VK_FALSE);
+    CHECK(every.v12.shaderSharedInt64Atomics == VK_FALSE);
+}
+
+TEST_CASE("a sets build loads no command of the forbidden extensions or of Vulkan 1.4", "[vulkan]")
+{
+    std::vector<std::string_view> loaded;
+#define ROJORHI_TEST_NAME(name) loaded.emplace_back(#name);
+    ROJORHI_VULKAN_INSTANCE_FUNCTIONS(ROJORHI_TEST_NAME);
+    ROJORHI_VULKAN_DEVICE_FUNCTIONS(ROJORHI_TEST_NAME);
+    ROJORHI_VULKAN_BLOCK_FUNCTIONS(ROJORHI_TEST_NAME);
+    ROJORHI_VULKAN_SWAPCHAIN_FUNCTIONS(ROJORHI_TEST_NAME);
+    ROJORHI_VULKAN_PRESENT_WAIT2_FUNCTIONS(ROJORHI_TEST_NAME);
+    ROJORHI_VULKAN_PRESENT_FENCE_FUNCTIONS(ROJORHI_TEST_NAME);
+#undef ROJORHI_TEST_NAME
+    constexpr std::string_view kForbidden[]{ "vkCmdPushDataEXT",
+                                             "vkCmdBindResourceHeapEXT",
+                                             "vkCmdBindSamplerHeapEXT",
+                                             "vkWriteResourceDescriptorsEXT",
+                                             "vkWriteSamplerDescriptorsEXT",
+                                             "vkCmdCopyMemoryKHR",
+                                             "vkCmdCopyMemoryToImageKHR",
+                                             "vkCmdCopyImageToMemoryKHR",
+                                             "vkCmdFillMemoryKHR",
+                                             "vkCmdBindIndexBuffer3KHR",
+                                             "vkCmdDrawIndirect2KHR",
+                                             "vkCmdDrawIndirectCount2KHR",
+                                             "vkCmdDrawIndexedIndirect2KHR",
+                                             "vkCmdDrawIndexedIndirectCount2KHR",
+                                             "vkCmdDispatchIndirect2KHR",
+                                             "vkCmdDrawMeshTasksEXT",
+                                             "vkCmdBindIndexBuffer2",
+                                             "vkCmdBindDescriptorSets2",
+                                             "vkCmdPushConstants2",
+                                             "vkCmdPushDescriptorSet",
+                                             "vkMapMemory2",
+                                             "vkGetRenderingAreaGranularity",
+                                             "vkGetImageSubresourceLayout2",
+                                             "vkGetDeviceImageSubresourceLayout" };
+    for (const std::string_view name : kForbidden)
+    {
+        CAPTURE(name);
+        CHECK(std::ranges::find(loaded, name) == loaded.end());
+    }
+}
+#endif
+
 TEST_CASE("formatGuarantees matches every Yes cell of chapter 15's guaranteed-capabilities table", "[vulkan]")
 {
     const std::span<const FormatGuarantee> guarantees = formatGuarantees();
@@ -372,6 +879,53 @@ TEST_CASE("formatGuarantees matches every Yes cell of chapter 15's guaranteed-ca
         CHECK(found->depthAttachment == (expected.depth == test::Cell::Yes));
     }
 }
+
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("a sets build's floor requires nothing of BC or the 16-bit unorms", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    for (const Format format : { Format::R16Unorm,
+                                 Format::RG16Unorm,
+                                 Format::RGBA16Unorm,
+                                 Format::BC1Unorm,
+                                 Format::BC1Unorm_sRGB,
+                                 Format::BC3Unorm,
+                                 Format::BC3Unorm_sRGB,
+                                 Format::BC4Unorm,
+                                 Format::BC5Unorm,
+                                 Format::BC6HUfloat,
+                                 Format::BC6HFloat,
+                                 Format::BC7Unorm,
+                                 Format::BC7Unorm_sRGB })
+    {
+        query.formatFeatures[static_cast<size_t>(format)] = 0;
+    }
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+// Vulkan 1.3 requires neither depth attachment, nor sampling of D32FloatS8: the floor requires them by design.
+TEST_CASE("a sets build's floor requires D32Float and D32FloatS8 sampled and as depth attachments", "[vulkan]")
+{
+    const std::pair<Format, std::string_view> formats[] = {
+        { Format::D32Float, "D32Float (VK_FORMAT_D32_SFLOAT)" },
+        { Format::D32FloatS8, "D32FloatS8 (VK_FORMAT_D32_SFLOAT_S8_UINT)" },
+    };
+    const std::pair<VkFormatFeatureFlags2, std::string_view> cells[] = {
+        { VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT, "sampling" },
+        { VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT, "a depth attachment" },
+    };
+    for (const auto& [format, name] : formats)
+    {
+        for (const auto& [bit, cell] : cells)
+        {
+            CAPTURE(name, cell);
+            FloorQuery query = passingQuery();
+            query.formatFeatures[static_cast<size_t>(format)] &= ~bit;
+            CHECK(contains(refusal(query), std::format("{} lacks {}, a guaranteed cell of chapter 15", name, cell)));
+        }
+    }
+}
+#endif
 
 TEST_CASE("the Vulkan floor names each guaranteed format cell the device lacks", "[vulkan]")
 {
@@ -393,6 +947,12 @@ TEST_CASE("the Vulkan floor names each guaranteed format cell the device lacks",
     std::vector<size_t> perKind(std::size(kinds));
     for (const FormatGuarantee& row : formatGuarantees())
     {
+#if defined(ROJORHI_VULKAN_SETS)
+        if (row.name.starts_with("BC"))
+        {
+            continue; // Not guaranteed: the floor accepts a device that lacks the cell.
+        }
+#endif
         for (size_t k = 0; k < std::size(kinds); ++k)
         {
             if (!(row.*kinds[k].cell))
@@ -543,6 +1103,7 @@ TEST_CASE("every queue is in the graphics family, with its own index in the orde
     CHECK(none.error().category == ErrorCategory::Unsupported);
 }
 
+#if !defined(ROJORHI_VULKAN_SETS)
 TEST_CASE("the optional extensions are enabled where the device has them and never required", "[vulkan]")
 {
     const auto named = [](const char* name) {
@@ -581,3 +1142,78 @@ TEST_CASE("the optional extensions are enabled where the device has them and nev
     REQUIRE(khr.size() == 5);
     CHECK(std::string_view(khr[4]) == VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
 }
+#endif
+
+#if defined(ROJORHI_VULKAN_SETS)
+namespace {
+    void setUpdateAfterBindLimits(VkPhysicalDeviceVulkan12Properties& v12, uint32_t value)
+    {
+        v12.maxPerStageDescriptorUpdateAfterBindSampledImages = value;
+        v12.maxPerStageDescriptorUpdateAfterBindStorageImages = value;
+        v12.maxDescriptorSetUpdateAfterBindSampledImages = value;
+        v12.maxDescriptorSetUpdateAfterBindStorageImages = value;
+        v12.maxPerStageDescriptorUpdateAfterBindSamplers = value;
+        v12.maxDescriptorSetUpdateAfterBindSamplers = value;
+        v12.maxPerStageUpdateAfterBindResources = value;
+        v12.maxUpdateAfterBindDescriptorsInAllPools = value;
+    }
+} // namespace
+
+TEST_CASE("a sets device that reports descriptorIndexing gets 4096 samplers and 247952 views at Vulkan's minimums", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    setUpdateAfterBindLimits(query.properties.v12, 500'000);
+    query.properties.core.properties.limits.maxSamplerAllocationCount = UINT32_MAX;
+    CHECK(setSlots(query.properties).samplers == 4'096);
+    CHECK(setSlots(query.properties).views == 247'952);
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+TEST_CASE("the RTX 3080 Ti's limits give a sets build 3984 samplers and 1048576 views", "[vulkan]")
+{
+    // Driver 621.14.
+    PropertyChain properties;
+    setUpdateAfterBindLimits(properties.v12, 1u << 20);
+    properties.v12.maxPerStageUpdateAfterBindResources = UINT32_MAX;
+    properties.v12.maxUpdateAfterBindDescriptorsInAllPools = UINT32_MAX;
+    properties.core.properties.limits.maxSamplerAllocationCount = 4'000;
+    CHECK(setSlots(properties).samplers == 3'984);
+    CHECK(setSlots(properties).views == 1u << 20);
+}
+
+TEST_CASE("a refused set slot count names the limit that bounds it", "[vulkan]")
+{
+    struct Short
+    {
+        uint32_t VkPhysicalDeviceVulkan12Properties::* member;
+        uint32_t value;
+        std::string_view refusal;
+    };
+    const Short cases[] = {
+        { &VkPhysicalDeviceVulkan12Properties::maxPerStageUpdateAfterBindResources,
+          131'000,
+          "view slots (Limits::maxViews) is 65496, below its floor of 65536; maxPerStageUpdateAfterBindResources is 131000 and bounds it" },
+        { &VkPhysicalDeviceVulkan12Properties::maxDescriptorSetUpdateAfterBindStorageImages,
+          65'535,
+          "view slots (Limits::maxViews) is 65535, below its floor of 65536; maxDescriptorSetUpdateAfterBindStorageImages is 65535 and bounds it" },
+        { &VkPhysicalDeviceVulkan12Properties::maxUpdateAfterBindDescriptorsInAllPools,
+          132'000,
+          "view slots (Limits::maxViews) is 65502, below its floor of 65536; maxUpdateAfterBindDescriptorsInAllPools is 132000 and bounds it" },
+        { &VkPhysicalDeviceVulkan12Properties::maxPerStageDescriptorUpdateAfterBindSamplers,
+          500,
+          "sampler slots (Limits::maxSamplers) is 500, below its floor of 996; maxPerStageDescriptorUpdateAfterBindSamplers is 500 and bounds it" },
+    };
+    for (const auto& [member, value, expected] : cases)
+    {
+        INFO(expected);
+        FloorQuery query = passingQuery();
+        query.properties.v12.*member = value;
+        CHECK(contains(refusal(query), expected));
+    }
+
+    // The samplers' own allocations, which the 16 spare come out of.
+    FloorQuery query = passingQuery();
+    query.properties.core.properties.limits.maxSamplerAllocationCount = 1'000;
+    CHECK(contains(refusal(query), "sampler slots (Limits::maxSamplers) is 984, below its floor of 996; maxSamplerAllocationCount is 1000 and bounds it"));
+}
+#endif

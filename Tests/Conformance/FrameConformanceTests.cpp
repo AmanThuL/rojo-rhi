@@ -31,7 +31,7 @@ namespace {
     };
 
     // As `PullOracle.slang` declares it.
-    constexpr uint32_t kCopyGroup = 256;
+    constexpr uint32_t kCopyGroup = 128;
 
     void copyOn(CommandList list, Pipeline copy, Addr source, Addr destination, uint32_t count)
     {

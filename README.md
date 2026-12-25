@@ -133,8 +133,8 @@ DLSS upscale.
   `RojoRHI` module and pulls its own vertices.
 - **Not a mobile or web interface.** The backends are Metal 4 on Apple silicon Macs, and
   Direct3D 12 and Vulkan on Windows 11.
-- **Not a wide-compatibility layer.** Each backend has one hardware floor, checked when a device
-  is created; below it creation fails, and there is no reduced mode.
+- **Not a wide-compatibility layer.** On the platforms above, each backend has one hardware
+  floor, checked when a device is created; below it creation fails, and there is no reduced mode.
 
 ## Building
 
@@ -165,9 +165,9 @@ of your own.
   so they are opt-in: `xmake f --rojorhi_examples=y`, then `xmake run 01_HelloCompute` (see
   [`Examples/README.md`](Examples/README.md)).
 - **CMake consumers.** A consumer's CMake project can add RojoRHI from a release tree with
-  `add_subdirectory` or FetchContent. CMake builds the library alone for the Null, Metal 4 and
-  Direct3D 12 backends; [the CMake guide](docs/guides/cmake-consumer.md) gives both forms and the
-  options.
+  `add_subdirectory` or FetchContent. CMake builds the library, and the ImGui adapter where the
+  project names its ImGui target, for the Null, Metal 4, Direct3D 12 and Vulkan backends; [the CMake guide](docs/guides/cmake-consumer.md) gives both forms
+  and the options.
 
 ## API features
 
@@ -176,13 +176,15 @@ verification status is under [Platforms](#platforms).
 
 | Feature | Metal 4 | D3D12 | Notes |
 |---|---|---|---|
-| Mesh and task shaders | yes | yes | Core: every device at the minimum hardware has them. |
+| Mesh and task shaders | yes | yes | Reported by `Capabilities::meshTasks`. |
 | Indirect mesh draws | device: Apple9 or newer | yes | Optional, reported by `Capabilities::meshTasksIndirect`. |
-| Indirect draws with a GPU count | yes, encoded by a backend kernel | yes | Core. |
-| Draws per indirect call | 65,536 | 16,777,216 | A limit, `Limits::maxDrawIndirectCount`: the device's value, at least 65,535 everywhere. |
+| Indirect draws with a GPU count | yes, encoded by a backend kernel | yes | Reported by `Capabilities::indirectDrawCount`. |
+| Writes from vertex shaders | yes | yes | Reported by `Capabilities::vertexStageWrites`. |
+| Draws per indirect call | 65,536 | 16,777,216 | A limit, `Limits::maxDrawIndirectCount`: the device's value, at least 65,535 on Metal 4 and D3D12. |
 | Sparse tiles | device: every Apple7 Mac, Apple8 or newer | device: tiled resources tier 2 or higher; 3D textures need tier 3; no 1D | Optional, reported by `Capabilities::placementSparse`; 64 KiB tiles. |
 | Upscalers | MetalFX | FSR, when its runtime sits beside the executable | Optional: `Capabilities::upscalers` lists the kinds a device offers, and an unlisted kind fails creation rather than being replaced. |
-| Scope timings | yes | yes | Opt-in with `DeviceDesc::scopeTimings`: every scope, render pass and upscale is timed on the GPU. |
+| Wireframe fill | yes | yes | Reported by `Capabilities::wireframe`. |
+| Scope timings | yes | yes | Opt-in with `DeviceDesc::scopeTimings`: scopes, render passes and upscales are timed on the GPU, on the queues that can write timestamps and up to the backend's capacity. Reported by `Capabilities::scopeTimings`. |
 | Conservative rasterization | no | device: tier 1 or higher (tier 3 on the tested GPU) | Optional, reported by `Capabilities::conservativeRaster`; triangles only. |
 | GPU capture | with `MTL_CAPTURE_ENABLED=1` | with `DeviceDesc::enableCapture` and PIX installed | Reported by `Capabilities::capture`; `beginCapture` returns `Unsupported` otherwise. |
 
@@ -210,8 +212,12 @@ rasterization and GPU capture absent.
 ## Versioning
 
 This repository carries releases only: one commit per version, tagged `vX.Y.Z`; pin a tag, not a
-branch. Versions follow Semantic Versioning for the source interface, with no binary compatibility;
-build from source.
+branch. There is no binary compatibility; build from source. Code that uses the interface as the
+reference describes it keeps compiling until a new first number. Fill descriptors by member name,
+give a `switch` over a RojoRHI enumeration a `default`, and avoid `using namespace rojoRHI`, because
+any release may add a field, an enumerator or a name. RojoRHI does not follow Semantic Versioning in
+the third number: from 1.4.1 a release that raises only that number may add to the interface, and
+its changelog entry opens by saying what it adds and whether shader libraries must be rebuilt.
 
 ## Licence
 

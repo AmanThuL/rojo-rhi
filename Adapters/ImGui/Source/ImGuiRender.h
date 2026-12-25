@@ -16,18 +16,17 @@
 #include <string>
 
 namespace rojoRHI::imgui::detail {
-    // Platform windows present it with `ColorSpace::SRGB`, the one pair presentation lists for SRGB.
-    constexpr Format kPlatformFormat = Format::BGRA8Unorm;
-
     struct State
     {
         Device device;
         std::string label;
         Format colorFormat = Format::BGRA8Unorm;
+        // `Capabilities::sdrSwapchainFormat`: what platform windows present with `ColorSpace::SRGB`.
+        Format platformFormat = Format::BGRA8Unorm;
         SurfaceCallbacks surfaces;
         ShaderLibrary library;
         Pipeline hostPipeline;
-        Pipeline platformPipeline; // Equal to `hostPipeline` when the host format is the platform windows' format.
+        Pipeline platformPipeline; // Equal to `hostPipeline` when `colorFormat` is `platformFormat`.
         std::optional<SamplerIndex> sampler;
         Fence fence;
         uint64_t fenceValue = 0; // The last value a submission signals on `fence`.

@@ -520,6 +520,14 @@ namespace rojoRHI::test {
         runDeathCase(body, [&](const std::string& text) { return text.find(marker) != std::string::npos; });
     }
 
+    void expectAbortInOrder(std::string_view marker, std::string_view later, const std::function<void()>& body)
+    {
+        runDeathCase(body, [&](const std::string& text) {
+            const std::size_t at = text.find(marker);
+            return at != std::string::npos && text.find(later, at + marker.size()) != std::string::npos;
+        });
+    }
+
     void expectAbortWithout(std::string_view marker, std::string_view forbidden, const std::function<void()>& body)
     {
         runDeathCase(body, [&](const std::string& text) { return text.find(marker) != std::string::npos && text.find(forbidden) == std::string::npos; });

@@ -174,6 +174,15 @@ TEST_CASE("a frame-arena page is resident after any queue's submission, though a
         CHECK(impl.residency.contains(page));
         list.end();
         device.queue(QueueType::Graphics).submit(std::array{ list });
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the empty submission before the frame ends (VU-rojo-device-0006).
+            const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
+            const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+            device.queue(type).submit({}, {}, signal);
+            device.queue(QueueType::Graphics).submit({}, signal);
+            device.destroy(fence);
+        }
         device.endFrame();
     }
     destroyDevice(device);

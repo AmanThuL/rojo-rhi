@@ -22,6 +22,14 @@
 using namespace rojoRHI;
 using rojoRHI::test::UpscaleKit;
 
+namespace {
+    // Two upscales write the same output, so a barrier lies between them (VU-rojo-sync-0021).
+    void orderUpscales(CommandList list)
+    {
+        list.barrier(std::array<GlobalBarrier, 1>{ GlobalBarrier{ Stage::ComputeShader, Access::ShaderWrite, Stage::ComputeShader, Access::ShaderWrite } });
+    }
+} // namespace
+
 TEST_CASE("an upscaler is created from the default description with Auto", "[contract]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
@@ -242,6 +250,7 @@ TEST_CASE("two upscalers each upscale once in the same frame", "[contract]")
     UpscaleKit kit;
     const Upscaler other = test::requireCreated(kit.kit.device.createUpscaler(kit.desc), "second upscaler");
     kit.upscale();
+    orderUpscales(kit.kit.list);
     kit.kit.list.upscale(other, kit.params);
     kit.kit.finish();
 }
@@ -251,6 +260,7 @@ TEST_CASE("an upscaler upscales again in a later frame", "[contract]")
     UpscaleKit kit;
     kit.upscale();
     kit.nextFrame();
+    orderUpscales(kit.kit.list);
     kit.upscale();
     kit.kit.finish();
 }

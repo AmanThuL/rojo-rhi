@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
@@ -148,14 +149,34 @@ TEST_CASE("every pipeline creation is a cache hit or a miss", "[contract]")
     kit.destroyDevice();
 }
 
-TEST_CASE("creating a buffer counts a native creation and a native memory object", "[contract]")
+TEST_CASE("creating a heap counts a native memory object, and a buffer a native creation", "[contract]")
 {
     PassKit kit;
     const Counters before = kit.device.counters();
+    // A heap is a memory object of its own on every backend; a buffer may be suballocated from one that already exists.
+    const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 16, .label = "counter.heap" }), "heap");
+    const Counters heaped = kit.device.counters();
+    CHECK(heaped.gpuAllocations > before.gpuAllocations);
     (void)kit.buffer(BufferUsage::None, 256);
     const Counters after = kit.device.counters();
-    CHECK(after.nativeCreateCalls > before.nativeCreateCalls);
-    CHECK(after.gpuAllocations > before.gpuAllocations);
+    if (test::buffersAreBlockRanges())
+    {
+        // A buffer is a range of a block, or takes a memory object of its own or a new block, and counts a native
+        // creation only in the latter two.
+        CHECK((after.nativeCreateCalls > heaped.nativeCreateCalls) == (after.gpuAllocations > heaped.gpuAllocations));
+        (void)kit.buffer(BufferUsage::None, 256);
+        const Counters again = kit.device.counters();
+        CHECK((again.nativeCreateCalls > after.nativeCreateCalls) == (again.gpuAllocations > after.gpuAllocations));
+    }
+    else
+    {
+        CHECK(after.nativeCreateCalls > heaped.nativeCreateCalls);
+#if !defined(ROJORHI_TEST_BACKEND_VULKAN)
+        // A buffer is a memory object of its own on every backend but Vulkan, which suballocates it.
+        CHECK(after.gpuAllocations > heaped.gpuAllocations);
+#endif
+    }
+    kit.device.destroy(heap);
     submit(kit);
     kit.destroyDevice();
 }

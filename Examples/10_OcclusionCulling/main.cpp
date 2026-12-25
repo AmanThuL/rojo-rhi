@@ -57,7 +57,9 @@ int main(int argc, char** argv)
     Queue graphics = device.queue(QueueType::Graphics);
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "occlusion-culling" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "occlusion-culling" }), "createSwapchain");
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kOcclusionCullingLibrary, "occlusion-culling"), "loadShaderLibrary");
     Pipeline cull1 = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cullPhase1" }, .label = "cull1" }), "createPipeline");
@@ -141,7 +143,12 @@ int main(int argc, char** argv)
         // declarations in a fragment function.
         meshletShadingLibrary = check(device.loadShaderLibrary(embedded::kMeshletShadingLibrary, "meshlet-shading"), "loadShaderLibrary");
         meshletPath.emplace(
-            device, meshletLibrary, meshletShadingLibrary, occlusion::MeshletPath::SceneResources{ vertices, instances, materials, materialViews, sampler }, meshSet
+            device,
+            meshletLibrary,
+            meshletShadingLibrary,
+            occlusion::MeshletPath::SceneResources{ vertices, instances, materials, materialViews, sampler },
+            meshSet,
+            swapchainFormat
         );
         // A record launches x task groups with y = z = 1, so both the per-dimension and the total limit bound x.
         const uint32_t taskGroupLimit = std::min(caps.limits.maxMeshTaskGroups, caps.limits.maxMeshTaskGroupsTotal);
@@ -153,7 +160,9 @@ int main(int argc, char** argv)
     }
     else
     {
-        vertexPath.emplace(device, library, occlusion::VertexPath::SceneResources{ vertices, indices, meshes, instances, materials, materialViews, sampler });
+        vertexPath.emplace(
+            device, library, occlusion::VertexPath::SceneResources{ vertices, indices, meshes, instances, materials, materialViews, sampler }, swapchainFormat
+        );
     }
     const Stage visibleInstancesStage = useMeshlets ? Stage::TaskShader : Stage::VertexShader;
     const Stage pyramidReadStages = useMeshlets ? (Stage::ComputeShader | Stage::TaskShader) : Stage::ComputeShader;

@@ -101,9 +101,16 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
     CHECK(delta(created, written).descriptorWrites == 4);
     CHECK(delta(created, written).nativeCreateCalls == 2);
 
-    // Recording: a pass of two draws, two barrier calls, a barrier of no records and an upload of 100 bytes.
+    // Recording: a pass of two draws, three barrier calls, a barrier of no records and an upload of 100 bytes.
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "counter.list");
+    // The pass needs its target in ColorAttachment.
+    const std::array<TextureBarrier, 1> toAttachment{ TextureBarrier{ .texture = target,
+                                                                      .dstStage = Stage::ColorAttachment,
+                                                                      .dstAccess = Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
+                                                                      .oldLayout = Layout::Undefined,
+                                                                      .newLayout = Layout::ColorAttachment } };
+    list.barrier({}, {}, toAttachment);
     const std::array<ColorAttachment, 1> attachments{ ColorAttachment{ .texture = target } };
     list.beginRenderPass(RenderPassDesc{ .colors = attachments, .area = { 0, 0, 64, 64 }, .label = "counter.pass" });
     list.setPipeline(pipeline);
@@ -136,7 +143,7 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
         CHECK(d.frameDataUploads == 0);
     }
 
-    // Submission folds the list's counts into the device: 7 pass commands and 2 native barrier commands.
+    // Submission folds the list's counts into the device: 7 pass commands and 3 native barrier commands.
     const std::array<CommandList, 1> lists{ list };
     const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
     device.queue(QueueType::Graphics).submit(lists, {}, signal);
@@ -144,14 +151,14 @@ TEST_CASE("the scripted sequence changes every counter by its exact Null delta",
     const Counters submitted = device.counters();
     {
         const Counters d = delta(recorded, submitted);
-        CHECK(d.nativeRecordCalls == 9);
+        CHECK(d.nativeRecordCalls == 10);
         CHECK(d.encodersOpened == 1);
         CHECK(d.frameDataUploads == 1);
         CHECK(d.frameArenaBytes == 100);
         CHECK(d.globalBarriers == 1);
         CHECK(d.bufferBarriers == 1);
-        CHECK(d.textureBarriers == 2);
-        CHECK(d.nativeBarriers == 2);
+        CHECK(d.textureBarriers == 3);
+        CHECK(d.nativeBarriers == 3);
         CHECK(d.nativeSubmitCalls == 2);
         CHECK(d.nativeHostCalls == 1);
     }
@@ -310,6 +317,8 @@ namespace {
         kit.list.end();
         const std::array<CommandList, 1> lists{ kit.list };
         kit.device.queue(kit.type).submit(lists);
+        // Submissions of no lists, so the Compute and Copy entries end a valid frame and no compared count moves.
+        kit.joinQueues();
         kit.device.endFrame();
         const Counters counters = kit.device.counters();
         kit.destroyDevice();
@@ -362,7 +371,17 @@ namespace {
         cases.push_back({ "fillBuffer", QueueType::Graphics, false, 1, noSetup, [](test::PassKit& kit, Fixture& fx) {
                              kit.list.fillBuffer(fx.writable, 0, 256, 0xDEADBEEFu);
                          } });
-        cases.push_back({ "clearTexture", QueueType::Graphics, false, 1, noSetup, [](test::PassKit& kit, Fixture& fx) {
+        // The clear needs CopyDst. The source stage chains the discard from the barrier a kit that moves targets recorded.
+        const auto toCopyDst = [](test::PassKit& kit, Fixture& fx) {
+            const std::array<TextureBarrier, 1> barriers{ TextureBarrier{ .texture = fx.color,
+                                                                          .srcStage = Stage::ColorAttachment,
+                                                                          .dstStage = Stage::Copy,
+                                                                          .dstAccess = Access::CopyWrite,
+                                                                          .oldLayout = Layout::Undefined,
+                                                                          .newLayout = Layout::CopyDst } };
+            kit.list.barrier({}, {}, barriers);
+        };
+        cases.push_back({ "clearTexture", QueueType::Graphics, false, 1, toCopyDst, [](test::PassKit& kit, Fixture& fx) {
                              kit.list.clearTexture(fx.color, {}, { .color = { 1, 0, 0, 1 } });
                          } });
         cases.push_back(

@@ -1,7 +1,7 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 copies, fills and clears. All are recorded outside render passes; on Metal 4 copies and fills
@@ -101,7 +101,7 @@ Copies `size` bytes from `src` at `srcOffset` to `dst` at `dstOffset`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to buffer) | `CopyBufferRegion` | `vkCmdCopyMemoryKHR` |
+| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to buffer) | `CopyBufferRegion` | `vkCmdCopyMemoryKHR`; `vkCmdCopyBuffer2` on the Android floor |
 | Cost | native | native | native |
 
 ### `CommandList::copyBufferToTexture`
@@ -131,7 +131,7 @@ Copies texel data laid out by `layout` in `src` into `region` of `dst`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer or one for a 3D region; a 3D region of more than one depth slice whose `rowsPerImage` exceeds its height in texel blocks takes a second call for its last slice, or one call per depth slice when `rowsPerImage` spans more than 2048 texel rows, D3D12's limit on a 3D footprint. | `vkCmdCopyMemoryToImageKHR`, or `vkCmdCopyBufferToImage2` where the buffer's address is not a multiple of the format's texel block size, or of 4 for a depth format (`VUID-VkCopyDeviceMemoryImageInfoKHR-image-13029`, `VUID-VkCopyDeviceMemoryImageInfoKHR-image-13031`); where the device lacks `VK_EXT_depth_range_unrestricted`, Vulkan forbids depth data outside [0, 1] (`VUID-vkCmdCopyMemoryToImageKHR-None-13022`), which the backend cannot check, and the result of such a copy is undefined |
+| Call | `MTL4::ComputeCommandEncoder::copyFromBuffer` (buffer to texture), one call per layer, or one over the depth of a 3D texture | `CopyTextureRegion` from a placed footprint, one call per layer or one for a 3D region; a 3D region of more than one depth slice whose `rowsPerImage` exceeds its height in texel blocks takes a second call for its last slice, or one call per depth slice when `rowsPerImage` spans more than 2048 texel rows, D3D12's limit on a 3D footprint. | `vkCmdCopyMemoryToImageKHR`, or `vkCmdCopyBufferToImage2` where the buffer's address is not a multiple of the format's texel block size, or of 4 for a depth format (`VUID-VkCopyDeviceMemoryImageInfoKHR-image-13029`, `VUID-VkCopyDeviceMemoryImageInfoKHR-image-13031`); where the device lacks `VK_EXT_depth_range_unrestricted`, Vulkan forbids depth data outside [0, 1] (`VUID-vkCmdCopyMemoryToImageKHR-None-13022`), which the backend cannot check, and the result of such a copy is undefined. Android floor: always `vkCmdCopyBufferToImage2`, under the same depth-data rule (`VUID-VkCopyBufferToImageInfo2-pRegions-07931`) |
 | Cost | native | native | native: one command; a row past 2^31 − 1 bytes takes one per block row, and an image past `UINT32_MAX` rows one per image |
 
 ### `CommandList::copyTextureToBuffer`
@@ -214,7 +214,7 @@ needs `ShaderWrite`, and fills are invalid on `Copy` lists, which cannot dispatc
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::fillBuffer` when the four pattern bytes are equal, else the backend's fill kernel, one thread per word | the backend's compute kernel through a root unordered-access view at the window's GPU virtual address, `SetComputeRootUnorderedAccessView` and one dispatch per 2 GiB window; no descriptor | `vkCmdFillMemoryKHR` |
+| Call | `MTL4::ComputeCommandEncoder::fillBuffer` when the four pattern bytes are equal, else the backend's fill kernel, one thread per word | the backend's compute kernel through a root unordered-access view at the window's GPU virtual address, `SetComputeRootUnorderedAccessView` and one dispatch per 2 GiB window; no descriptor | `vkCmdFillMemoryKHR`; `vkCmdFillBuffer` on the Android floor |
 | Cost | cheap: a one-byte fill value, else one dispatch per 2^31 words on the open encoder | costly: two calls and a dispatch per 2 GiB window; the kernel's root signature and pipeline stay bound until the next dispatch rebinds the caller's | native |
 
 ### `ClearValue`

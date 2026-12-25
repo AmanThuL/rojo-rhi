@@ -66,16 +66,24 @@ namespace {
         return { bytes, bytes + text.size() };
     }
 
+    // The lines after the entry lines that a library of this build's form must have.
+#if defined(ROJORHI_VULKAN_SETS)
+    constexpr std::string_view kFactLines = "drawid vsMain\nvertexwrites\npointsize\n";
+#else
+    constexpr std::string_view kFactLines = "drawid vsMain\n";
+#endif
+
     // A vertex entry `vsMain` and a compute entry `csMain` of 8 x 1 x 1, each given `vertex` and `compute` as its SPIR-V.
-    std::vector<std::byte> blobOf(std::string_view vertex, std::string_view compute, std::string_view drawid = "drawid vsMain\n")
+    std::vector<std::byte> blobOf(std::string_view vertex, std::string_view compute, std::string_view facts = kFactLines)
     {
         return bytesOf(
             std::format(
-                "rojorhi.vulkan.shaderlibrary\nabi {}\nentry vsMain vertex 0 0 0 {}\nentry csMain compute 8 1 1 {}\n{}spirv {}\n{}{}",
+                "{}\nabi {}\nentry vsMain vertex 0 0 0 {}\nentry csMain compute 8 1 1 {}\n{}spirv {}\n{}{}",
+                vulkan::kLibraryMagic,
                 core::kShaderAbiVersion,
                 vertex.size(),
                 compute.size(),
-                drawid,
+                facts,
                 vertex.size() + compute.size(),
                 vertex,
                 compute
@@ -115,7 +123,7 @@ TEST_CASE("every packaged .vklib parses, each of its entries a module of its own
     const std::vector<std::byte> standard = test::standardLibrary();
     const Result<core::LibraryHeader> header = vulkan::parseShaderLibrary(standard);
     REQUIRE(header.has_value());
-    CHECK(header->entries.size() == 6);
+    CHECK(header->entries.size() == 7);
     size_t libraries = 0;
     for (const std::filesystem::directory_entry& file : std::filesystem::directory_iterator("Shaders"))
     {
@@ -123,7 +131,16 @@ TEST_CASE("every packaged .vklib parses, each of its entries a module of its own
         {
             continue;
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        // The sets containers are `<name>.sets.vklib`; the heap ones beside them are not this build's.
+        if (file.path().stem().extension() != ".sets")
+        {
+            continue;
+        }
+        const std::string name = file.path().stem().stem().string();
+#else
         const std::string name = file.path().stem().string();
+#endif
         INFO(name);
         const std::vector<std::byte> blob = test::shaderLibraryFile(name);
         const Result<core::LibraryHeader> parsed = vulkan::parseShaderLibrary(blob);
@@ -152,8 +169,47 @@ TEST_CASE("a D3D12 library, a Null library and a bare SPIR-V module are DriverFa
 
 TEST_CASE("a Vulkan library stamped with another ABI is ShaderAbiMismatch", "[vulkan]")
 {
-    checkRefused(bytesOf("rojorhi.vulkan.shaderlibrary\nabi 99\nentry broken\n"), ErrorCategory::ShaderAbiMismatch, "ABI version 99");
+    checkRefused(bytesOf(std::format("{}\nabi 99\nentry broken\n", vulkan::kLibraryMagic)), ErrorCategory::ShaderAbiMismatch, "ABI version 99");
 }
+
+#if defined(ROJORHI_VULKAN_SETS)
+TEST_CASE("a sets library without the vertexwrites line is DriverFailure", "[vulkan]")
+{
+    checkRefused(
+        blobOf(kVertexModule, kComputeModule, "drawid vsMain\n"),
+        ErrorCategory::DriverFailure,
+        "no `vertexwrites` line precedes it, which a library whose first line is `rojorhi.vulkan.sets.shaderlibrary` requires"
+    );
+}
+
+TEST_CASE("a sets library without the pointsize line is DriverFailure", "[vulkan]")
+{
+    checkRefused(
+        blobOf(kVertexModule, kComputeModule, "drawid vsMain\nvertexwrites\n"),
+        ErrorCategory::DriverFailure,
+        "no `pointsize` line precedes it, which a library whose first line is `rojorhi.vulkan.sets.shaderlibrary` requires"
+    );
+}
+
+TEST_CASE("a sets build refuses a library packaged for the heap binding, naming both bindings", "[vulkan]")
+{
+    checkRefused(
+        bytesOf("rojorhi.vulkan.shaderlibrary\nabi 3\n"),
+        ErrorCategory::DriverFailure,
+        "packaged for the Vulkan backend's heap binding, and this build has the sets binding"
+    );
+}
+#else
+TEST_CASE("a heap library with a pointsize line is DriverFailure", "[vulkan]")
+{
+    checkRefused(blobOf(kVertexModule, kComputeModule, "drawid vsMain\npointsize\n"), ErrorCategory::DriverFailure, "follows the `drawid` line");
+}
+
+TEST_CASE("a heap build refuses a library packaged for the sets binding", "[vulkan]")
+{
+    checkRefused(bytesOf("rojorhi.vulkan.sets.shaderlibrary\nabi 3\n"), ErrorCategory::DriverFailure, "not built for the Vulkan backend");
+}
+#endif
 
 TEST_CASE("an entry whose SPIR-V is not whole words, or does not start with SPIR-V's magic, is DriverFailure naming its line", "[vulkan]")
 {

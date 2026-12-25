@@ -3,48 +3,46 @@
 RojoRHI has a CMake build for a consumer that adds the library to its own CMake project from a
 release tree. A consumer links one target, the static library `RojoRHI`, through its alias
 `RojoRHI::RojoRHI`, built for one backend per build, as the xmake build does; the Metal 4 backend
-adds a second static library, `RojoRHIMetalCpp`, which `RojoRHI` links for the consumer. xmake remains the
-development build: the tests, the ImGui adapter, the examples and the shader packaging build only
-with xmake.
+adds a second static library, `RojoRHIMetalCpp`, which `RojoRHI` links for the consumer. A consumer
+with a Dear ImGui target can also link [the adapter](#the-imgui-adapter). xmake remains the
+development build: the tests and the examples build only with xmake.
 
-The CMake build compiles three backends. `metal4`, the Metal 4 backend, builds on macOS and is the
-default there. `d3d12`, the D3D12 backend, builds on Windows with MSVC. `null`, the GPU-free
-backend, implements the whole interface and the validation tracker, so a consumer can compile
-against the interface and run its own GPU-free checks without a GPU; it is the default off macOS,
-Windows included, as in xmake. A configure for a backend of another platform fails and says so.
+The CMake build compiles four backends. `metal4`, the Metal 4 backend, builds on macOS and is the
+default there. `d3d12` and `vulkan`, the D3D12 and Vulkan backends, build on Windows with MSVC, and
+`vulkan` also cross-builds for [Android](cmake-android.md), with a binding of its own. `null`, the
+GPU-free backend, implements the whole interface and the validation tracker, so a consumer can
+compile against it and run its own checks without a GPU; it is the default off macOS, Windows
+included, as in xmake. A configure for a backend of another platform fails and says so.
 
 ## Requirements
 
 - CMake 3.22.4 or later: the first release from which every later one gives AppleClang a C++23
   mode. The generators that have run are Ninja, on Linux, macOS and Windows; Unix Makefiles, on
-  Linux; Xcode, on macOS with the Metal 4 backend only; and Visual Studio 18 2026, on Windows with
-  the D3D12 backend only.
+  Linux; Xcode, on macOS with Metal 4 only; and Visual Studio 18 2026, on Windows with D3D12 only.
 - A C++23 compiler whose standard library has `std::expected` and `std::format`. The configure
   checks both by compiling a use of each under C++23, and fails, naming the compiler and what it
   lacks: Clang 18 with libstdc++ lacks `std::expected`, and GCC 12 with its libstdc++ lacks
-  `std::format`. Verified in Debug and Release on Ubuntu 24.04 with GCC 13 and with Clang 19, both
-  on libstdc++; on macOS with AppleClang 21.0; and on Windows with MSVC 19.52. clang-cl has not
-  run.
+  `std::format`. [The verification record](cmake-verification.md) names the compilers that have run.
 - With Clang, link-time optimization also needs `llvm-ar` and `llvm-ranlib` of the compiler's
   version, as Ubuntu's `llvm-19` package installs them; without them the configure warns and
   Release builds without link-time optimization.
-- No third-party dependency for the Null backend. The Metal 4 and D3D12 backends' are below.
+- No third-party dependency for the library on the Null backend. The other backends' are below.
 
 ### The Metal 4 backend
 
-- macOS with Xcode 26 or later, whose macOS SDK declares the Metal 4 interface, and its
-  AppleClang. A device is created only on macOS 26 or later on Apple silicon, GPU family Apple7
-  or newer; elsewhere `createDevice` returns `ErrorCategory::Unsupported`. A
-  `CMAKE_OSX_DEPLOYMENT_TARGET` below 26.0 configures with a warning, since an older macOS is not
-  verified.
-- The Metal toolchain, which compiles the backend's own kernels at build time. Xcode 26 installs
-  it as a separate component: `xcrun metal --version` finds it, and
-  `xcodebuild -downloadComponent MetalToolchain` installs it. Without it the configure fails and
-  names that command. The configure finds `metal` and `metallib` through `xcrun`, once, in the
-  Xcode that `DEVELOPER_DIR` or `xcode-select` selects at that moment and for the SDK
-  `CMAKE_OSX_SYSROOT` names, or `macosx` when it is unset; the build runs those tools with that
-  SDK, so the kernels and the C++ compile with one Xcode, and a toolchain that moves or updates
-  configures again.
+- macOS with Xcode 26 or later, whose macOS SDK declares the Metal 4 interface, and its AppleClang.
+  A device is created only on macOS 26 or later on Apple silicon, GPU family Apple7 or newer;
+  elsewhere `createDevice` returns `ErrorCategory::Unsupported`. A `CMAKE_OSX_DEPLOYMENT_TARGET`
+  below 26.0 configures with a warning, since an older macOS is not verified.
+- The Metal toolchain, which compiles the backend's own kernels at build time. Xcode 26 installs it
+  as a separate component: `xcrun metal --version` finds it, and `xcodebuild -downloadComponent
+  MetalToolchain` installs it. Without it the configure fails and names that command. The configure
+  finds `metal` and `metallib` through `xcrun`, once, in the Xcode that `DEVELOPER_DIR` or
+  `xcode-select` selects at that moment and for the SDK `CMAKE_OSX_SYSROOT` names, or `macosx` when
+  it is unset; the build runs those tools with that SDK, so the kernels and the C++ compile with one
+  Xcode, and a toolchain that moves or updates configures again. The kernels target macOS 26,
+  whatever macOS builds them and whatever `CMAKE_OSX_DEPLOYMENT_TARGET` names, and the build fails
+  on a kernel library whose header states another.
 - metal-cpp, Apple's C++ interface to Metal. By default the configure fetches it with
   FetchContent from `https://github.com/apple/metal-cpp.git` at the commit `xmake/setup.lua`
   pins, which needs `git` and the network, and fetches again when that pin changes;
@@ -116,6 +114,25 @@ redistribution reproduces its copyright notice, permission notice, disclaimers a
 library with the values and defaults of xmake's options (Options, below); the library reads no
 environment variable.
 
+### The Vulkan backend
+
+- Windows with MSVC, building for x64, with D3D12's rule for the compiler, or the NDK for
+  [Android](cmake-android.md), which is not a supported platform. A device needs Windows 11, or a
+  `sets` build on Android, and a GPU and driver that meet the hardware floor; elsewhere
+  `createDevice` returns `ErrorCategory::Unsupported`. The backend loads the system's loader, `vulkan-1.dll` or Android's
+  `libvulkan.so`, at run time, so the build links no Vulkan library and needs no Vulkan SDK. xmake
+  also compiles this backend for x86-64 Linux, where no device opens; the CMake build does not.
+- The Vulkan headers. Left empty, `ROJORHI_VULKAN_HEADERS_DIR` has the configure fetch the commit
+  `xmake/setup.lua` pins from `https://github.com/KhronosGroup/Vulkan-Headers.git` into
+  `_deps/rojorhi_vulkan_headers-<id>` of the build directory, which needs `git` and the network, and
+  check on every configure that the checkout is at that commit with no tracked file modified. A
+  directory named there, one that holds `include/vulkan/`, such as the `ThirdParty/vulkan-headers`
+  that `xmake setup` writes, is used as it is; a relative path is resolved as
+  `ROJORHI_METAL_CPP_DIR`'s is.
+- In a Debug build, the default of `ROJORHI_VULKAN_DEBUG`, `mode`, enables the Khronos validation
+  layer, which the Vulkan SDK installs. Without the layer `createDevice` returns `Unsupported`;
+  configure with `-DROJORHI_VULKAN_DEBUG=off`.
+
 ## Adding RojoRHI to a project
 
 Either form builds RojoRHI as part of the consumer's own build, with the consumer's compiler and
@@ -160,7 +177,8 @@ FetchContent form even when no default target needs it.
 `RojoRHI::RojoRHI` carries the public include directory, so the consumer includes `<rojoRHI/RHI.h>`,
 and the C++23 requirement, as `cxx_std_23`. Its private include directory and its warning flags stay
 on the library: they never reach the consumer's sources, and nothing turns the consumer's warnings
-into errors. The library is compiled position-independent, so a shared library or plugin can link
+into errors. Nor do the directories of the consumer's `include_directories()` reach the library's
+sources, so another SDK's headers cannot stand in for the ones its backend selects. The library is compiled position-independent, so a shared library or plugin can link
 it, unless the consumer sets `CMAKE_POSITION_INDEPENDENT_CODE` before adding RojoRHI, whose value it
 then takes. A consumer that compiles its own code with `-Wextra` on GCC, or on Clang 19 and later,
 gets the same warning on descriptors written the documented way, with designated initializers that
@@ -171,19 +189,46 @@ name only what differs; `-Wno-missing-field-initializers` on GCC and
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ROJORHI_BACKEND` | `metal4` on a macOS host, `null` elsewhere, as in xmake | The backend compiled into RojoRHI: `null` builds everywhere, `metal4` on macOS and `d3d12` on Windows with MSVC. |
+| `ROJORHI_BACKEND` | `metal4` on a macOS host, `null` elsewhere, as in xmake | The backend compiled into RojoRHI: `null` builds everywhere, `metal4` on macOS, `d3d12` and `vulkan` on Windows with MSVC, and `vulkan` on Android arm64-v8a or x86_64. |
 | `ROJORHI_METAL_CPP_DIR` | empty | A metal-cpp checkout for the `metal4` backend, relative to `CMAKE_SOURCE_DIR` when not absolute; empty fetches the commit `xmake/setup.lua` pins. |
 | `ROJORHI_D3D12_THIRDPARTY_DIR` | empty | The `d3d12` backend's third-party directory, laid out as `xmake setup` lays out `ThirdParty/`, relative to `CMAKE_SOURCE_DIR` when not absolute; empty fetches the pins of `xmake/setup.lua`. |
 | `ROJORHI_D3D12_ADAPTER` | `hardware` | The adapter a `d3d12` build creates its device on: `hardware`, the first high-performance hardware adapter that meets the floor, or `warp`, the software rasterizer, for a machine with no GPU. |
 | `ROJORHI_D3D12_DEBUG` | `mode` | The D3D12 debug features a `d3d12` build enables: `mode`, the debug layer and DRED in Debug builds and nothing in Release; `off`; `layer`, the debug layer and DRED; or `gbv`, the debug layer, GPU-based validation and DRED. |
+| `ROJORHI_VULKAN_HEADERS_DIR` | empty | A Vulkan-Headers checkout for the `vulkan` backend, relative to `CMAKE_SOURCE_DIR` when not absolute; empty fetches the commit `xmake/setup.lua` pins. |
+| `ROJORHI_VULKAN_DEBUG` | `mode` | The Vulkan debug features a `vulkan` build enables, compiled in as xmake's `rojorhi_vulkan_debug`: `mode`, the validation layer in Debug builds and nothing in Release; `off`; `layer`; or `sync`, the layer with synchronization validation. |
+| `ROJORHI_VULKAN_BINDING` | `sets` on Android, `heap` elsewhere | How a `vulkan` build binds, as xmake's `rojorhi_vulkan_binding`: `heap` or [`sets`](cmake-android.md#the-binding), a test configuration off Android. |
+| `ROJORHI_IMGUI_TARGET` | empty | The consumer's Dear ImGui target, which declares [the adapter](#the-imgui-adapter); empty declares none. |
+| `ROJORHI_IMGUI` | `OFF` | `ON` fails the configure when `ROJORHI_IMGUI_TARGET` names no target. |
+| `ROJORHI_SLANGC` | empty | The Slang compiler for the adapter's shader; a relative path is resolved against `CMAKE_SOURCE_DIR`, but one given on the command line untyped, CMake makes absolute against the current directory first, as for `ROJORHI_METAL_CPP_DIR`. |
+| `ROJORHI_FETCH_SLANG` | `ON` | Fetches the pinned Slang for the adapter when no compiler is named or set up. |
 | `ROJORHI_LTO` | `ON` | Compiles RojoRHI with link-time optimization in Release builds; `OFF` turns it off on RojoRHI in every build type, whatever `CMAKE_INTERPROCEDURAL_OPTIMIZATION` the consumer sets. |
 | `ROJORHI_WARNINGS_AS_ERRORS` | `OFF` | Fails the build of RojoRHI's own sources on a warning. |
 
 A consumer sets an option before `add_subdirectory` or `FetchContent_MakeAvailable`, as a cache
 entry, as above, or on the command line with `-DROJORHI_BACKEND=null`. The examples above set
 `null`; a renderer on macOS sets `metal4`, or leaves the option unset there, and one on Windows sets
-`d3d12`. `Templates/Starter/` is a project to copy out of a release tree that builds with xmake and
-with CMake, on `null`, `d3d12` and `metal4`.
+`d3d12` or `vulkan`. `Templates/Starter/` is a project to copy out of a release tree that builds with
+xmake and with CMake, on `null`, `d3d12`, `vulkan` and `metal4`.
+
+## The ImGui adapter
+
+`RojoRHIImGui`, alias `RojoRHI::RojoRHIImGui`, is the Dear ImGui renderer of `Adapters/ImGui/`,
+with the header `<rojoRHI/ImGuiAdapter.h>`. It compiles against the consumer's own ImGui target,
+which must exist before RojoRHI is added and whose name `ROJORHI_IMGUI_TARGET` gives:
+
+```cmake
+set(ROJORHI_IMGUI_TARGET DearImGui) # the consumer's own target, declared above with add_library
+add_subdirectory(RojoRHI EXCLUDE_FROM_ALL)
+target_link_libraries(MyRenderer PRIVATE RojoRHI::RojoRHIImGui)
+```
+
+With the name empty, or naming no target, there is no adapter and no error, unless `ROJORHI_IMGUI`
+is `ON`. The adapter needs Dear ImGui's docking branch at `IMGUI_VERSION_NUM` 19275 (1.92.8 WIP) or
+later, and fails to compile without it; RojoRHI is tested with the commit `imgui_pin` of
+`xmake/setup.lua`. It also needs Python 3.9 or later and a Slang compiler to package its shader into
+`ImGuiShaders.h` in the build directory, byte for byte the header xmake writes. The compiler is
+`ROJORHI_SLANGC`, else the one `xmake setup` placed in `ThirdParty/slang`, else, with
+`ROJORHI_FETCH_SLANG` on, the pinned one, downloaded into the build directory (DXC too on Windows).
 
 ## Build types
 
@@ -216,21 +261,19 @@ cannot read link-time-optimized objects configures with `-DROJORHI_LTO=OFF`.
 
 ## What the CMake build does not build
 
-- **The tests.** `RojoRHITests` builds with xmake only.
-- **The ImGui adapter**, `RojoRHIImGui`. It needs an ImGui target and the Slang shader rule, and
-  it has no CMake target yet.
-- **The examples and the shader libraries.** The xmake rules compile and package shaders;
-  `Tools/package_shaders.py` packages them for `null`, `vulkan`, `d3d12` and `metal4` (a macOS host with the Metal toolchain) without
-  xmake, given a Slang compiler: copy the Starter's `cmake/Slang.cmake`, which fetches and checks the `xmake/setup.lua` pin, or name your own.
+- **The tests and the examples**, which build with xmake only.
+- **A consumer's shader libraries.** `Tools/package_shaders.py` packages them without xmake, given a
+  Slang compiler. `CMake/Slang.cmake` resolves or fetches one, and `CMake/EmbedShader.cmake`
+  packages a shader and embeds it in a header, as `Templates/Starter/` shows.
 
 ## The consumer project
 
 `Tests/CMake/Consumer/` is a consumer written as a project outside the tree would be: it adds a
 RojoRHI tree with `add_subdirectory`, checks the `NDEBUG` agreement above, creates a device, reads
-one capability and destroys it. CI
-copies it out of the tree, builds it against the tree in Debug and Release, and in Release also with
-`-DROJORHI_CONSUMER_IPO=OFF`, which leaves link-time optimization off its target, and runs each. On
-Metal 4 it creates its device on the GPU, so it runs only on a Mac that meets the floor above:
+one capability and destroys it. CI copies it out of the tree, builds it against the tree in Debug and
+Release, and in Release also with `-DROJORHI_CONSUMER_IPO=OFF`, which leaves link-time optimization
+off its target, and runs each. With `-DROJORHI_CONSUMER_IMGUI_DIR=<imgui checkout>` it declares an
+ImGui target, links the adapter and runs its `init`. On Metal 4 it needs a Mac that meets the floor:
 
 ```
 cp -R Tests/CMake/Consumer /tmp/consumer
@@ -239,60 +282,17 @@ cmake --build /tmp/consumer-build
 ctest --test-dir /tmp/consumer-build --output-on-failure
 ```
 
-For Metal 4, the same commands with the backend named and the debug layer on:
-
-```
-cmake -S /tmp/consumer -B /tmp/consumer-metal4 -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DROJORHI_BACKEND=metal4 -DROJORHI_DIR=$PWD
-cmake --build /tmp/consumer-metal4
-MTL_DEBUG_LAYER=1 ctest --test-dir /tmp/consumer-metal4 --output-on-failure
-```
+For Metal 4, add `-DROJORHI_BACKEND=metal4` to the configure and set `MTL_DEBUG_LAYER=1` for `ctest`.
 
 For D3D12, the same commands from a Visual Studio developer prompt, with `xcopy /e /i` in place of
 `cp -R` and `-DROJORHI_BACKEND=d3d12`, fetch the third-party pieces, stage the runtime beside the
 consumer and check it there, and in Debug turn the debug layer on; `-DROJORHI_D3D12_ADAPTER=warp`
-runs it on WARP instead of the GPU.
+runs it on WARP instead of the GPU. With `-DROJORHI_BACKEND=vulkan` they fetch the Vulkan headers
+and create the device on the GPU, in Debug under the validation layer.
 
-The library alone configures and builds from the tree's root:
-
-```
-cmake -S . -B build/cmake -G Ninja -DCMAKE_BUILD_TYPE=Debug -DROJORHI_BACKEND=null
-cmake --build build/cmake
-```
+The library alone: `cmake -S . -B build/cmake -DROJORHI_BACKEND=null`, `cmake --build build/cmake`.
 
 ## What has been verified
 
-- **Null**: the platforms and compilers under Requirements, with Ninja on Linux, macOS and
-  Windows and Unix Makefiles on Linux, by the project's own CI on macOS and Windows, this
-  repository's CI on Ubuntu, and local runs.
-- **Metal 4**: the project's own CI on macOS, on an Apple M4 Pro with AppleClang 21.0, CMake 4.4
-  and Ninja, builds the library from a release tree in Debug and Release with warnings as
-  errors, once with metal-cpp fetched and once with `ROJORHI_METAL_CPP_DIR`, and builds the
-  consumer in Debug, Release and Release without link-time optimization, each run on the GPU under
-  `MTL_DEBUG_LAYER=1`. This repository's hosted macOS job compiles and links them without running
-  them, from the first release that carries this build. By hand on the same Mac, with macOS 27.2,
-  Xcode 27.2, CMake 4.4 and Ninja 1.13, each run on the GPU under `MTL_DEBUG_LAYER=1`:
-  - the consumer from a release tree with Ninja, in Debug and Release;
-  - the Xcode generator, in Debug and Release, with one kernel edited and rebuilt incrementally;
-  - a parent project that adds RojoRHI through `FetchContent`, with Ninja and with Xcode.
-
-  Under Xcode, a Release build logs a libtool warning that one object file has no symbols, which is
-  harmless. Switching configuration compiles the kernels again once. On that Mac, Xcode used
-  the SDK's macOS version as the deployment target. Every Metal 4 run used CMake 4.4. Cases still
-  to verify include the CMake 3.22.4 floor with Metal 4, a configure with a deployment target
-  below macOS 26 that shows its warning, the Unix Makefiles generator on macOS, a relative
-  `ROJORHI_METAL_CPP_DIR`, a `CMAKE_OSX_SYSROOT` other than the default, a Metal toolchain that
-  moves after the configure, and a consumer that calls metal-cpp itself.
-- **D3D12**: by hand on a Windows machine with an NVIDIA GeForce RTX 3080 Ti on driver 621.14,
-  MSVC 19.52 and the Windows SDK 10.0.28000, from a release tree. With
-  CMake 3.23.3 and Ninja 1.10: the library in Debug and Release with warnings as errors, once with
-  the third-party pieces fetched (byte for byte those `xmake setup` fetches) and once with
-  `ROJORHI_D3D12_THIRDPARTY_DIR`, with link-time optimization in every Release compile; and the
-  consumer, given a `ThirdParty/` that `xmake setup` filled, run on the GPU in Debug under the debug
-  layer, in Release and in Release without link-time optimization, and on WARP in Debug. With CMake
-  4.3 and the Visual Studio 18 2026 generator: the library and the consumer in Debug and Release,
-  the consumer run on the GPU in both. The project's own CI on Windows runs the Ninja set; this
-  repository's hosted Windows job compiles it with Visual Studio, from the first release with
-  this build. A second run there: `kFillKernel` byte for byte xmake's, and the consumer in Debug on
-  the GPU with `gbv` and a relative `:STRING` third-party path. Not yet run: another GPU or vendor,
-  clang-cl, `ROJORHI_D3D12_DEBUG` `off` or `layer`, and `FetchContent` with `d3d12`.
+[The verification record](cmake-verification.md) names, for each backend, the toolchains and
+machines the CMake build has run on and what has not run yet.

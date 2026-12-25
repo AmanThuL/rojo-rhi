@@ -59,11 +59,13 @@ int main()
     Queue graphics = device.queue(QueueType::Graphics);
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "gpu-driven-scene" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "gpu-driven-scene" }), "createSwapchain");
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kGpuDrivenSceneLibrary, "gpu-driven-scene"), "loadShaderLibrary");
     Pipeline cull = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cull" }, .label = "cull" }), "createPipeline");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline scenePipeline = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "sceneVertex" },

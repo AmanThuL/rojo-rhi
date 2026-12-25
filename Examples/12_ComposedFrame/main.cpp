@@ -177,6 +177,7 @@ int main(int argc, char** argv)
     Queue compute = device.queue(QueueType::Compute);
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
     // The surface reports no present modes: a mode it cannot provide makes createSwapchain fail, so --unpaced tries each in turn. Fifo is always available.
     const std::array<PresentMode, 3> unpacedModes{ PresentMode::Immediate, PresentMode::Mailbox, PresentMode::Fifo };
     Swapchain swapchain{};
@@ -185,7 +186,8 @@ int main(int argc, char** argv)
     PresentMode presentMode = PresentMode::Fifo;
     for (const PresentMode mode : unpaced ? std::span<const PresentMode>(unpacedModes) : std::span<const PresentMode>(unpacedModes).last(1))
     {
-        Result<Swapchain> created = device.createSwapchain({ .nativeSurface = window.surface(), .mode = mode, .label = "composed-frame" });
+        Result<Swapchain> created =
+            device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .mode = mode, .label = "composed-frame" });
         if (created)
         {
             swapchain = *std::move(created);
@@ -210,14 +212,14 @@ int main(int argc, char** argv)
     }
     std::printf("\n");
 
-    example::Overlay overlay(window, device, Format::BGRA8Unorm);
+    example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kOcclusionCullingLibrary, "occlusion-culling"), "loadShaderLibrary");
     ShaderLibrary composedLibrary = check(device.loadShaderLibrary(embedded::kComposedFrameLibrary, "composed-frame"), "loadShaderLibrary");
     Pipeline cull1 = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cullPhase1" }, .label = "cull1" }), "createPipeline");
     Pipeline cull2 = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cullPhase2" }, .label = "cull2" }), "createPipeline");
     Pipeline reduce = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "reducePyramid" }, .label = "pyramid" }), "createPipeline");
-    const std::array presentColors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array presentColors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline present = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { composedLibrary, "presentVertex" },

@@ -83,8 +83,10 @@ TEST_CASE("every acquire returns an image within its deadline, for each image co
     CAPTURE(imageCount, maxLatency, framesInFlight, submit);
     Device device = test::requireCreated(createDevice({ .framesInFlight = framesInFlight, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
-    Swapchain swapchain =
-        requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = imageCount, .maxLatency = maxLatency }));
+    Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(
+        SwapchainDesc{
+            .nativeSurface = test::surface(0), .format = device.capabilities().sdrSwapchainFormat, .imageCount = imageCount, .maxLatency = maxLatency }
+    ));
     presentFrames(device, swapchain, 3 * framesInFlight, submit);
     device.destroy(swapchain);
 }
@@ -94,7 +96,8 @@ TEST_CASE("a swapchain resized between frames goes on acquiring and presenting",
     test::requireGpu();
     Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
-    Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1) }));
+    Swapchain swapchain =
+        requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(1), .format = device.capabilities().sdrSwapchainFormat }));
     presentFrames(device, swapchain, 6, true);
     constexpr Extent2D kResized{ 128, 96 };
     const bool mayBeRefused = test::resizeExtentMayBeRefused(device, swapchain, kResized);
@@ -120,8 +123,11 @@ TEST_CASE("two swapchains acquire and present in the same frames", "[conformance
     Device device = test::requireCreated(createDevice({ .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const DeviceGuard guard{ device };
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain first = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2) }));
-    Swapchain second = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(3), .imageCount = 2, .maxLatency = 1 }));
+    Swapchain first =
+        requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(2), .format = device.capabilities().sdrSwapchainFormat }));
+    Swapchain second = requireCreatedSwapchain(device.createSwapchain(
+        SwapchainDesc{ .nativeSurface = test::surface(3), .format = device.capabilities().sdrSwapchainFormat, .imageCount = 2, .maxLatency = 1 }
+    ));
     for (uint32_t frame = 1; frame <= 6; ++frame)
     {
         CAPTURE(frame);
@@ -141,6 +147,9 @@ TEST_CASE("two swapchains acquire and present in the same frames", "[conformance
 TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents in every frame", "[conformance]")
 {
     test::requireGpu();
+    // Chapter 11 lists both for SRGB; a surface that cannot take one refuses it.
+    const Format format = GENERATE(Format::BGRA8Unorm, Format::RGBA8Unorm);
+    CAPTURE(format == Format::BGRA8Unorm ? "BGRA8Unorm" : "RGBA8Unorm");
     // Outside Release the validation tracker checks the frame's barriers, among them VU-rojo-present-0018 (the last barrier
     // before the present moves the image to Present), so a missing barrier fails the case; a Release build, which refuses
     // validation, runs it as a smoke case.
@@ -154,7 +163,12 @@ TEST_CASE("an image cleared by a pass and moved to Present by a barrier presents
     Queue graphics = device.queue(QueueType::Graphics);
     // The test surfaces start at 256 by 256, the extent a new swapchain takes (chapter 11).
     constexpr uint32_t kExtent = 256;
-    Swapchain swapchain = requireCreatedSwapchain(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(4) }));
+    const Result<Swapchain> created = device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(4), .format = format });
+    if (!created && format != device.capabilities().sdrSwapchainFormat && created.error().category == ErrorCategory::Unsupported)
+    {
+        SKIP("the surface does not take this SDR format: " << created.error().message);
+    }
+    Swapchain swapchain = requireCreatedSwapchain(created);
     for (uint32_t frame = 1; frame <= 6; ++frame)
     {
         CAPTURE(frame);

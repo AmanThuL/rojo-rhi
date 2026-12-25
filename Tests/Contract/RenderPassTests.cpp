@@ -4,11 +4,13 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Conformance.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <vector>
 
 using namespace rojoRHI;
 using test::PassKit;
@@ -36,7 +38,7 @@ TEST_CASE("a render pass over depth alone begins and ends", "[contract]")
 TEST_CASE("a render pass takes the maximum number of color attachments of distinct textures", "[contract]")
 {
     PassKit kit;
-    std::array<ColorAttachment, 8> colors;
+    std::vector<ColorAttachment> colors(kit.device.capabilities().limits.maxColorAttachments);
     for (ColorAttachment& color : colors)
     {
         color.texture = kit.target(Format::R8Unorm);
@@ -163,7 +165,8 @@ TEST_CASE("a pass binds a pipeline again and a mesh pipeline", "[contract]")
     PassKit kit;
     kit.beginSimplePass();
     kit.list.setPipeline(kit.graphics(kRgba8));
-    kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 1, PrimitiveClass::Line, false, true));
+    // The second pipeline is a mesh pipeline where the device has mesh shading, and a second vertex pipeline elsewhere.
+    kit.list.setPipeline(kit.graphics(kRgba8, Format::Undefined, 1, PrimitiveClass::Line, false, test::hasMeshShading(kit.device)));
     kit.list.endRenderPass();
     kit.finish();
 }
@@ -251,8 +254,6 @@ TEST_CASE("a list records a second pass after the first ends", "[contract]")
 {
     PassKit kit;
     const Texture target = kit.target();
-    // As beginSimplePass does, so the tracker sees the attachment in its layout on every backend.
-    test::transition(kit.list, target, Layout::Undefined, Layout::ColorAttachment);
     const std::array colors{ ColorAttachment{ .texture = target } };
     const std::array barriers{ TextureBarrier{ .texture = target,
                                                .srcStage = Stage::ColorAttachment,

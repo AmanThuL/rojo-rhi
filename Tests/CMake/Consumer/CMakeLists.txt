@@ -8,6 +8,17 @@ project(RojoRHIConsumer LANGUAGES CXX)
 
 set(ROJORHI_DIR "${CMAKE_CURRENT_LIST_DIR}/../../.." CACHE PATH "A RojoRHI release tree")
 set(ROJORHI_BACKEND null CACHE STRING "Backend for RojoRHI")
+# A Dear ImGui checkout makes the consumer one with an ImGui target of its own, which it names before it adds RojoRHI,
+# and which then links the adapter, RojoRHIImGui.
+set(ROJORHI_CONSUMER_IMGUI_DIR "" CACHE PATH "A Dear ImGui checkout; set, the consumer links RojoRHIImGui")
+if(ROJORHI_CONSUMER_IMGUI_DIR)
+    add_library(ConsumerImGui STATIC
+        "${ROJORHI_CONSUMER_IMGUI_DIR}/imgui.cpp" "${ROJORHI_CONSUMER_IMGUI_DIR}/imgui_draw.cpp"
+        "${ROJORHI_CONSUMER_IMGUI_DIR}/imgui_tables.cpp" "${ROJORHI_CONSUMER_IMGUI_DIR}/imgui_widgets.cpp")
+    target_include_directories(ConsumerImGui PUBLIC "${ROJORHI_CONSUMER_IMGUI_DIR}")
+    set(ROJORHI_IMGUI_TARGET ConsumerImGui)
+    set(ROJORHI_IMGUI ON)
+endif()
 add_subdirectory("${ROJORHI_DIR}" rojorhi EXCLUDE_FROM_ALL)
 
 add_executable(RojoRHIConsumer main.cpp)
@@ -15,6 +26,10 @@ target_link_libraries(RojoRHIConsumer PRIVATE RojoRHI::RojoRHI)
 # On d3d12 the runtime the executable loads, the Agility SDK and WARP, is staged beside it on each build; on any
 # other backend the call does nothing.
 rojorhi_d3d12_copy_runtime(RojoRHIConsumer)
+if(ROJORHI_CONSUMER_IMGUI_DIR)
+    target_link_libraries(RojoRHIConsumer PRIVATE RojoRHI::RojoRHIImGui)
+    target_compile_definitions(RojoRHIConsumer PRIVATE ROJORHI_CONSUMER_IMGUI)
+endif()
 
 # The library's Release objects are compiled for link-time optimization, so the consumer's Release
 # target links with it too; that is also what lets a call into the library inline here. OFF builds

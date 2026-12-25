@@ -102,14 +102,22 @@ TEST_CASE("a physical device whose query fails is refused, naming it, and anothe
     CHECK(refused.error().category == ErrorCategory::DriverFailure);
     CHECK(refused.error().message == "vkEnumerateDeviceExtensionProperties failed (A)");
 
-    // A device below Vulkan 1.4 reports its version alone, and the floor names the version.
+    // A device below the floor's version reports its version alone, and the floor names the version.
     PhysicalDeviceReport old;
     old.name = "B";
     old.type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#if defined(ROJORHI_VULKAN_SETS)
+    old.query.properties.core.properties.apiVersion = VK_API_VERSION_1_2;
+#else
     old.query.properties.core.properties.apiVersion = VK_API_VERSION_1_3;
+#endif
     const Result<void> below = floorOf(old);
     REQUIRE_FALSE(below.has_value());
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(below.error().message == "the Vulkan floor is not met on B: Vulkan 1.3 (the device reports 1.2.0)");
+#else
     CHECK(below.error().message == "the Vulkan floor is not met on B: Vulkan 1.4 (the device reports 1.3.0)");
+#endif
 
     const std::vector<DeviceCandidate> candidates = { { failed.name, failed.type, refused },
                                                       { old.name, old.type, below },

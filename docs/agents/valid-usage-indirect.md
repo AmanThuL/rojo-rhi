@@ -27,3 +27,6 @@ Generated from `docs/spec/`; do not edit by hand.
 | `VU-rojo-indirect-0021` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
 | `VU-rojo-indirect-0022` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
 | `VU-rojo-indirect-0023` | A viewport and a scissor have been set since `beginRenderPass`. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |
+| `VU-rojo-indirect-0024` | `count` is null where `Capabilities::indirectDrawCount` is false. |  | [`CommandList::drawIndirect`](../spec/08-gpu-driven.md#commandlistdrawindirect) |
+| `VU-rojo-indirect-0025` | `count` is null where `Capabilities::indirectDrawCount` is false. |  | [`CommandList::drawIndexedIndirect`](../spec/08-gpu-driven.md#commandlistdrawindexedindirect) |
+| `VU-rojo-indirect-0026` | `count` is null where `Capabilities::indirectDrawCount` is false. |  | [`CommandList::drawMeshTasksIndirect`](../spec/08-gpu-driven.md#commandlistdrawmeshtasksindirect) |

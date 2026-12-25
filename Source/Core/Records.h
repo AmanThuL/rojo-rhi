@@ -125,6 +125,15 @@ namespace rojoRHI::core {
         // The library's `drawid` line names the entry, or the library has no line and was packaged before 1.1, which
         // takes every vertex, task and mesh entry to read the draw identifier (chapter 05 part 4).
         bool readsDrawId = true;
+        // The library's `vertexwrites` line names the entry (chapter 05 part 4). A library with no line records no
+        // write, as one that writes none and one packaged before the line do.
+        bool vertexWrites = false;
+        // The threadgroup size the library records; zero for a vertex or fragment entry and, in a Null library, whose form
+        // states a size for a compute entry alone, for a task or mesh entry and for a compute entry packaged without one.
+        std::array<uint32_t, 3> groupSize = {};
+        // The library's `pointsize` line names the entry (chapter 05 part 4). A library with no line records none, and
+        // only the rule of Vulkan on the Android floor reads it.
+        bool writesPointSize = false;
     };
 
     struct ShaderLibraryRecord

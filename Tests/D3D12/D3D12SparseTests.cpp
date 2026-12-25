@@ -318,6 +318,10 @@ TEST_CASE("every queue type maps and unmaps a tile", "[d3d12]")
         queue.submit({}, {}, std::array{ FenceValue{ *order, value } });
         REQUIRE(kit.device.wait(FenceValue{ *order, value }, UINT64_MAX));
     }
+    kit.device.destroy(kit.texture);
+    kit.device.destroy(kit.buffer);
+    kit.device.destroy(kit.heap);
+    kit.device.destroy(*order);
     // Device destruction idles every queue, so a message the mappings raised on the GPU timeline is counted too.
     destroyDevice(kit.device);
     CHECK(g_warnings.load() == 0);

@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -300,7 +301,8 @@ namespace rojoRHI::core {
 
         bool validation() const;
 
-        // A backend writes scope timestamps, and claims storage for them, only when this is true.
+        // A backend writes scope timestamps, and claims storage for them, only when this is true: the description asked
+        // for scope timings and `Capabilities::scopeTimings` says the device can take them.
         bool timesScopes() const;
 
         // Set by `DeviceDesc::debugMarkers` or `enableCapture`. Without it a backend sends no debug group,
@@ -310,6 +312,12 @@ namespace rojoRHI::core {
         // Set by `DeviceDesc::pipelineCacheData`. Without it a backend records no pipeline for
         // `Device::pipelineCacheData`, which returns an empty blob; `DeviceDesc::pipelineCache` still serves hits.
         bool recordsPipelines() const;
+
+        // Set by a backend at device creation where the vertex entry of a `Point` pipeline must write a point size (Vulkan
+        // on the Android floor). No capability: nothing a program may ask, only what `createPipeline` refuses.
+        void requirePointSizeWrite();
+
+        bool requiresPointSizeWrite() const;
 
         // Filled only on a device created with validation, in a Debug build.
         Tracker& tracker();
@@ -323,6 +331,11 @@ namespace rojoRHI::core {
       private:
         // One visit per pool, so a handle type added to `m_pools` is never skipped.
         template<typename Visitor> void forEachPool(Visitor&& visit);
+
+        // Buffers, then view and sampler slots, then the other pools. A backend's buffer hook may return view slots, so
+        // buffers go while the slots are held. A view goes before its texture, the order every implementation handles: a
+        // caller destroys a texture only after its views (VU-rojo-texture-0028), and this keeps that order within one call too.
+        template<typename OnPool, typename OnSlots> void visitInRetireOrder(OnPool&& onPool, OnSlots&& onSlots);
 
         void drain();
 
@@ -370,6 +383,7 @@ namespace rojoRHI::core {
         bool m_timesScopes;
         bool m_marksScopes;
         bool m_recordsPipelines;
+        bool m_requiresPointSizeWrite = false;
         std::string m_label;
         ScopeLog m_scopes;
         FrameArena m_arena;
@@ -385,6 +399,18 @@ namespace rojoRHI::core {
     template<typename Visitor> void DeviceCore::forEachPool(Visitor&& visit)
     {
         std::apply([&](auto&... pools) { (visit(pools), ...); }, m_pools);
+    }
+
+    template<typename OnPool, typename OnSlots> void DeviceCore::visitInRetireOrder(OnPool&& onPool, OnSlots&& onSlots)
+    {
+        onPool(pool<Buffer>());
+        onSlots();
+        forEachPool([&](auto& other) {
+            if constexpr (!std::is_same_v<typename std::remove_reference_t<decltype(other)>::HandleType, Buffer>)
+            {
+                onPool(other);
+            }
+        });
     }
 
     // Each backend defines it; the shared checks reach a device's state only through it.

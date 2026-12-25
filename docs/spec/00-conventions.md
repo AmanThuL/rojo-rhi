@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -34,6 +34,14 @@ one on that GPU alone. Until the Metal 4 backend implements the API version a ch
 describes, its Metal 4 column is also a designed mapping, checked against the native API rather than
 against shipped code.
 
+Vulkan has a second floor, Android's, which [device](02-device.md#createdevice) and
+[formats and limits](15-formats-and-limits-part2.md#the-android-floor) state. The
+tests pass on an emulator, under the Khronos validation layer. At 1.4.0 they also passed on one
+phone chip, a Samsung Exynos 2400e (Xclipse 940 GPU), without the layer: the tests run as shell
+executables, which cannot load it on a retail image. A run without it is not acceptance, so Android
+is not a supported platform. A floor's requirement that a Vulkan cell states without naming Android
+is the desktop floor's.
+
 The Null backend implements every entry without a GPU for contract tests. It is a test backend,
 never a shipping one, and has no column.
 
@@ -45,14 +53,14 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.3.3
+**API version**: 1.4.0
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
 - `**Status**` is `Proposed` while a chapter is open for decision and `Accepted` once binding. A
   chapter that waits on a measurement names it after the value, as in
   `Proposed (until the indexing measurement reports)`.
-- `**API version**` is the Semantic Versioning 2.0 version of the interface the chapter describes,
+- `**API version**` is the version, `major.minor.patch`, of the interface the chapter describes,
   the same version `ROJORHI_VERSION_*` reports (see [fundamentals](01-fundamentals.md)). A chapter
   that changes an entry states the version that change ships in.
 - A chapter holding no entries (this one, the appendices, reserved chapters) adds
@@ -185,7 +193,7 @@ than `Cost` are free-form and name their subject in the first column (`Call`, `O
 | [08 GPU-driven rendering](08-gpu-driven.md) | `indirect` |
 | [09 Synchronization](09-synchronization.md), [part 2](09-synchronization-part2.md) | `sync` |
 | [10 Queues and frames](10-queues-and-frames.md) | `queue` |
-| [11 Presentation](11-presentation.md) | `present` |
+| [11 Presentation](11-presentation.md), [part 2](11-presentation-part2.md) | `present` |
 | [12 Upscaling](12-upscaling.md), [part 2](12-upscaling-part2.md) | `upscale` |
 | [13 Sparse resources](13-sparse.md) | `sparse` |
 | [14 Diagnostics](14-diagnostics.md), [part 2](14-diagnostics-part2.md) | `diag` |

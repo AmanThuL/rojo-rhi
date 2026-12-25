@@ -42,6 +42,13 @@ namespace rojoRHI::core {
     // before the payload, is the backend's to check.
     std::optional<std::string> applyDrawIdLine(std::string_view names, std::span<ShaderEntryRecord> entries);
 
+    // Chapter 05 part 4's `vertexwrites` line, read as `applyDrawIdLine` reads the other: sets `vertexWrites` for each
+    // vertex entry `names` holds, or returns why the line is malformed: a name of any other stage too.
+    std::optional<std::string> applyVertexWritesLine(std::string_view names, std::span<ShaderEntryRecord> entries);
+
+    // Chapter 05 part 4's `pointsize` line, read as `applyVertexWritesLine` reads the other: sets `writesPointSize`.
+    std::optional<std::string> applyPointSizeLine(std::string_view names, std::span<ShaderEntryRecord> entries);
+
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc);
 
     PipelineRecord prepareComputePipeline(DeviceCore& core, const ComputePipelineDesc& desc);
@@ -55,6 +62,8 @@ namespace rojoRHI::core {
         std::array<uint32_t, 3> size = {}; // The threadgroup size; zero for vertex and fragment entries.
         std::span<const std::byte> code;   // A view into the parsed blob: the entry's DXIL container or SPIR-V module.
         bool readsDrawId = true;           // As `ShaderEntryRecord::readsDrawId`, from the `drawid` line.
+        bool vertexWrites = false;         // As `ShaderEntryRecord::vertexWrites`, from the `vertexwrites` line.
+        bool writesPointSize = false;      // As `ShaderEntryRecord::writesPointSize`, from the `pointsize` line.
     };
 
     struct LibraryHeader
@@ -66,10 +75,16 @@ namespace rojoRHI::core {
     // What one backend's form of the library sets: the rest of the grammar is the same for each.
     struct LibraryFormat
     {
-        std::string_view magic;      // The first line, such as `rojorhi.d3d12.shaderlibrary`.
-        std::string_view backend;    // Names the backend in every error, such as `D3D12`.
-        std::string_view payload;    // The word of the line that ends the header, such as `dxil`.
-        bool requiresDrawId = false; // A library of this form without a `drawid` line is malformed.
+        std::string_view magic;         // The first line, such as `rojorhi.d3d12.shaderlibrary`.
+        std::string_view backend;       // Names the backend in every error, such as `D3D12`.
+        std::string_view payload;       // The word of the line that ends the header, such as `dxil`.
+        bool requiresDrawId = false;    // A library of this form without a `drawid` line is malformed.
+        bool takesVertexWrites = false; // The form may carry a `vertexwrites` line after its `drawid` line.
+        // A library of this form, which takes the line, is malformed without it.
+        bool requiresVertexWrites = false;
+        // A library of this form carries a `pointsize` line after its `drawid` line and is malformed without it; another
+        // form refuses the line.
+        bool requiresPointSize = false;
         // Why an entry's slice is not of the backend's form, or `std::nullopt`; called once for each entry, in order.
         std::optional<std::string> (*checkEntry)(const LibraryEntry& entry) = nullptr;
     };
@@ -78,7 +93,10 @@ namespace rojoRHI::core {
     // `drawid` line, then `<payload> <total>` and each entry's bytes in entry order. Another backend's blob or a malformed
     // header is `DriverFailure` naming the line; another ABI stamp is `ShaderAbiMismatch`, reported before any entry line
     // or `drawid` line is read. The `drawid` line, required where the form says so, stands once between the last entry
-    // line and the payload line and is read by `applyDrawIdLine`. The bytes after the payload line are never read as text;
-    // each entry's slice goes to `format.checkEntry`, whose reason the error carries with the entry's line.
+    // line and the payload line and is read by `applyDrawIdLine`; where the form takes one, a `vertexwrites` line, read by
+    // `applyVertexWritesLine`, may stand once between the two, and must where the form requires it; a form that requires
+    // the `pointsize` line, read by `applyPointSizeLine`, has it once between the two as well, before or after the other.
+    // The bytes after the payload line are never read as text; each entry's slice goes to `format.checkEntry`, whose reason
+    // the error carries with the entry's line.
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob, const LibraryFormat& format);
 } // namespace rojoRHI::core

@@ -13,7 +13,12 @@ namespace rojoRHI::test {
         std::string text = std::format("{}\nabi {}\n", magic, abi);
         for (const LibraryEntry& entry : entries)
         {
-            text += std::format("entry {} {}\n", entry.name, entry.stage);
+            text += std::format("entry {} {}", entry.name, entry.stage);
+            if (entry.stage == "compute")
+            {
+                text += std::format(" {} {} {}", entry.size[0], entry.size[1], entry.size[2]);
+            }
+            text += '\n';
         }
         const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
         return { bytes, bytes + text.size() };

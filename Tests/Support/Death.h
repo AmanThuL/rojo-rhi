@@ -27,6 +27,9 @@ namespace rojoRHI::test {
     // As `expectAbort`, and `forbidden` appears nowhere in the captured text.
     void expectAbortWithout(std::string_view marker, std::string_view forbidden, const std::function<void()>& body);
 
+    // As `expectAbort`, and `later` appears after `marker`.
+    void expectAbortInOrder(std::string_view marker, std::string_view later, const std::function<void()>& body);
+
     // Reports a fixture failure from inside a death-test child.
     [[noreturn]] void failDeathSetup(std::string_view message);
 
@@ -94,5 +97,7 @@ namespace rojoRHI::test {
 #define ROJORHI_EXPECT_DEATH(id, ...) ::rojoRHI::test::expectDeath(id, __VA_ARGS__)
 
 #define ROJORHI_EXPECT_ABORT(marker, ...) ::rojoRHI::test::expectAbort(marker, __VA_ARGS__)
+
+#define ROJORHI_EXPECT_ABORT_IN_ORDER(marker, later, ...) ::rojoRHI::test::expectAbortInOrder(marker, later, __VA_ARGS__)
 
 #define ROJORHI_EXPECT_ABORT_WITHOUT(marker, forbidden, ...) ::rojoRHI::test::expectAbortWithout(marker, forbidden, __VA_ARGS__)

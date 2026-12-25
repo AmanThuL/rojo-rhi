@@ -13,8 +13,8 @@
 #include <vector>
 
 namespace rojoRHI::test {
-    // Entries vsMain, fsMain, msMain, tsMain and csMain, read from the packaged `Shaders/Standard` file beside the test binary
-    // in the backend's library format (`Standard.nulllib` on Null).
+    // Entries vsMain, fsMain, tsMain, msMain, msLinesMain, csMain and vsPointsMain, read from the packaged `Shaders/Standard`
+    // file beside the test binary in the backend's library format (`Standard.nulllib` on Null).
     std::vector<std::byte> standardLibrary();
 
     std::vector<std::byte> libraryStampedWith(uint32_t abi);
@@ -45,6 +45,10 @@ namespace rojoRHI::test {
     // True where `Device::wait` blocks until its value or its timeout; false on Null, whose work completes at submission.
     bool hostWaitsBlock();
 
+    // True on a Vulkan `sets` build, where a memory block has the one native buffer and a buffer is a range of it, so
+    // creating one makes a native object only when it takes a new memory object.
+    bool buffersAreBlockRanges();
+
     // True where chapter 11 lets `Device::createSwapchain` refuse a color space the surface or display does not present
     // (D3D12 after `CheckColorSpaceSupport`, Vulkan from the surface's formats). False where every `ColorSpace` must be
     // created (Null, Metal 4).
@@ -64,10 +68,6 @@ namespace rojoRHI::test {
     // other than `CopyDst`, before the tracker judges the list at submission; empty when it lets the tracker judge it. A
     // death case that records such a clear skips with the reason.
     std::string_view misplacedClearEndsRecording();
-
-    // True when layouts lower to native ones the runtime checks, so a texture must leave `Undefined` through a barrier
-    // before a pass or a clear uses it, even on a device that does not validate.
-    bool layoutsAreNative();
 
     // Why the device never completes a submitted upscale, or empty when it completes one: a case that submits an upscale
     // skips with the reason.

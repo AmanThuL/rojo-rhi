@@ -1,7 +1,7 @@
 # 01. Fundamentals, part 2
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part continues [fundamentals](01-fundamentals.md) with the rectangle type, labels, the message
 callback and the version macros. Notation and cost classes follow [conventions](00-conventions.md).
@@ -108,13 +108,15 @@ ends. Free-threaded.
 #define ROJORHI_VERSION_MINOR 0
 #define ROJORHI_VERSION_PATCH 0
 ```
-The version of the interface the headers declare, following Semantic Versioning 2.0 for source
-compatibility; RojoRHI is built from source, so no binary compatibility is promised. Before `1.0.0`
-the interface shipped as `0.y.z`, and a breaking change bumped the minor version. `1.0.0` is
-released once the Metal 4 backend and the D3D12 backend both pass conformance on hardware and the
-driving consumer has moved to the interface; from then on a break needs a major version and a
-superseding decision record. Releases are tagged `vX.Y.Z`, so a consumer can pin a tag rather than
-a commit, and `CHANGELOG.md` records breaking changes per version.
+The version of the interface the headers declare. RojoRHI is built from source, so no binary
+compatibility is promised. Before `1.0.0` the interface shipped as `0.y.z`, and a breaking change
+bumped the minor version. `1.0.0` was released once the Metal 4 backend and the D3D12 backend both
+passed conformance on hardware and the driving consumer had moved to the interface; from then on a
+break needs a major version and a superseding decision record. Within a major version a release may
+add to the interface in its second number or, from 1.4.1, in its third, which is where this differs
+from Semantic Versioning 2.0. Releases are tagged `vX.Y.Z`, so a consumer can pin a tag rather than
+a commit. `CHANGELOG.md` records what each release changes, and from 1.4.1 an entry opens with what
+the release adds to the interface and whether the shader ABI version moved.
 
 The shader ABI is versioned separately by `ROJORHI_SHADER_ABI_VERSION`, specified in
 [shader ABI](05-shader-abi.md).

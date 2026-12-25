@@ -299,8 +299,9 @@ def run(root: Path, out: Path, skip_setup: bool) -> dict[str, dict[str, EntryRes
         print(f"{label}: configuring and building", flush=True)
         # The platform, architecture and build directory are given, so the executable is where this command looks,
         # whatever an earlier configure chose; one left by an earlier build is removed so a failed build can't reuse it.
+        # xmake keeps an option a command does not name, and a forced-validation build leaves cases out of its entries.
         configure = ["f", "-p", "windows", "-a", "x64", "-o", str(root / "build"), "-m", mode, "-y", "--rojorhi_backend=d3d12",
-                     "--rojorhi_d3d12_adapter=hardware", f"--rojorhi_d3d12_debug={debug}"]
+                     "--rojorhi_d3d12_adapter=hardware", f"--rojorhi_d3d12_debug={debug}", "--rojorhi_force_validation=n"]
         exe = root / "build" / "windows" / "x64" / mode / "rojorhi-test" / "RojoRHITests.exe"
         exe.unlink(missing_ok=True)
         built = xmake(root, configure, out / f"{mode}-configure.log") and xmake(root, ["build", "RojoRHITests"], out / f"{mode}-build.log")

@@ -183,10 +183,15 @@ TEST_CASE("a texture handed to Compute and back to Graphics follows the handoff 
 
 TEST_CASE("a swapchain image handed to Compute in General and back is presented", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .label = "test.swapchain" }), "swapchain");
+    Swapchain swapchain = test::requireCreated(
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }),
+        "swapchain"
+    );
     const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };
     const std::array<FenceValue, 1> handled{ FenceValue{ fence, 2 } };

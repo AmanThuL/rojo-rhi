@@ -62,8 +62,9 @@ version. Otherwise the issue is answered with the reason and closed.
    it is answered with the reason and closed. A hardware report with no failure is thanked, naming
    the release, and closed.
 2. The fix is made, tested and reviewed in the development repository.
-3. It ships in the next release: a patch version for a fix that changes no interface, a minor
-   version for an addition. The release's entry in [`CHANGELOG.md`](CHANGELOG.md) lists it.
+3. It ships in a later release. An addition to the interface may come in a release that raises the
+   second number or, from 1.4.1, only the third. The release's entry in
+   [`CHANGELOG.md`](CHANGELOG.md) lists it.
 4. The issue here is closed with the version that carries the fix.
 
 Replies here name only release versions.

@@ -72,7 +72,7 @@ namespace rojoRHI {
                 }
                 queue.progress.semaphore = *progress;
             }
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (impl.presentation.spareQueue != VK_NULL_HANDLE)
             {
                 Result<VkSemaphore> progress = createTimeline(impl, 0, std::format("{}.spare.progress", impl.core.label()));
@@ -175,7 +175,7 @@ namespace rojoRHI {
                     queue.progress.semaphore = VK_NULL_HANDLE;
                 }
             }
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (impl.presentation.spareProgress != VK_NULL_HANDLE)
             {
                 impl.vkd.vkDestroySemaphore(impl.device, impl.presentation.spareProgress, nullptr);
@@ -208,7 +208,7 @@ namespace rojoRHI {
             }
             natives[3] = impl.upload.native;
             locks[3] = &impl.upload.submitLock;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             natives[spareIndex] = impl.presentation.spareQueue;
             locks[spareIndex] = &impl.presentation.spareSubmitLock;
 #endif
@@ -240,7 +240,7 @@ namespace rojoRHI {
             return progress;
         }
 
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         thread_local const ComputeHandoffCheckpoint* ComputeHandoffCheckpoint::s_checkpoint = nullptr;
 
         ComputeHandoffCheckpoint::ComputeHandoffCheckpoint(void (*checkpoint)(void*) noexcept, void* context) noexcept
@@ -269,7 +269,7 @@ namespace rojoRHI {
         {
             std::array<std::unique_lock<std::mutex>, 2> locks;
             std::mutex* spareLock = nullptr;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (queue.type == QueueType::Compute && swapchainBarrierStages != 0)
             {
                 spareLock = queue.device->presentation.spareSubmitLock;
@@ -299,7 +299,7 @@ namespace rojoRHI {
         {
             DeviceImpl& device = *queue.device;
             const bool hasCallerWork = !wait.empty() || !signal.empty() || !buffers.empty() || signalProgress;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (queue.type == QueueType::Graphics && device.presentation.spareQueue != VK_NULL_HANDLE)
             {
                 submitGraphicsWithAcquires(queue, wait, signal, buffers, entry);
@@ -401,7 +401,7 @@ namespace rojoRHI {
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
             impl.lists.reset(impl, slot);
             impl.frames.releasePassed(impl);
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (const Result<void> retired = vulkan::retireSwapchains(impl, impl.core.frameNumber() - impl.core.framesInFlight()); !retired)
             {
                 ROJORHI_LOG_ERROR("{}", retired.error().message);
@@ -425,7 +425,7 @@ namespace rojoRHI {
         signal.value = impl.core.frameNumber();
         signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         QueueImpl& graphics = impl.queues[static_cast<size_t>(QueueType::Graphics)];
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         auto& presentation = impl.presentation;
         if (presentation.spareQueue != VK_NULL_HANDLE)
         {
@@ -442,7 +442,7 @@ namespace rojoRHI {
         // Without a spare, use the submit lock for any aliases of the graphics queue.
         const auto locks = vulkan::lockSubmitQueues(graphics, 0);
         vulkan::submitNative(graphics, {}, { &signal, 1 }, {}, false, "Device::endFrame");
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         impl.presentation.submittedFrame.store(signal.value, std::memory_order_release);
 #endif
     }

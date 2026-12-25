@@ -8,6 +8,10 @@
 -- rojorhi.metal4_kernels compiles each .metal file to <builddir>/rojorhi/Metal4Kernels/<name>.air, links the AIR files into
 -- Metal4Kernels.metallib there, and writes its bytes to <builddir>/rojorhi/Metal4KernelLibrary.h as
 -- `rojoRHI::metal4::kKernelLibrary`. Without a Metal toolchain the build fails: the backend cannot run without its kernels.
+-- The kernels target macOS 26, the backend's floor (xmake/metal_compiler.lua). Before the header is written, the library,
+-- linked by this build or kept from an earlier one, must state that target in its own header, or the build fails and
+-- removes it and the record, so the next build compiles every kernel again. The version the header states is that of the
+-- first AIR file, and one command compiles them all.
 --
 -- rojorhi.d3d12_kernels compiles each .hlsl file with the DXC the target value `rojorhi.dxc` names (an absolute path, since
 -- the project root differs between this component and a host that mounts it) as a cs_6_6 kernel with entry `main`, HLSL 2021
@@ -19,7 +23,14 @@
 -- In both rules the flags do not depend on the build mode, because Debug and Release share these outputs. A header is
 -- rewritten only when its content changes, so an unchanged kernel recompiles no C++. The work runs in before_build so the
 -- header exists before the target's C++ compiles. Each step is skipped while its output is newer than its inputs and this
--- file, and the toolchain is looked for only when a step has work to do.
+-- file.
+--
+-- rojorhi.metal4_kernels also asks for the Metal compiler on every build (xmake/metal_compiler.lua says what names it).
+-- Metal4Kernels.compiler beside the outputs records the one that built them, and the floor, and is written once the
+-- library and the header are complete: a missing or different record removes every AIR file there and the library, so
+-- another compiler or floor compiles every kernel again. Each output is built under Metal4Kernels/.partial/ and moved
+-- into place, so a step cut short leaves none under its own name. After a link the header's content is compared,
+-- whatever the times say.
 
 -- Script scope does not see this file's locals, so the helpers live inside the callback.
 rule("rojorhi.metal4_kernels")
@@ -44,21 +55,6 @@ rule("rojorhi.metal4_kernels")
         local header = path.join(config.builddir(), "rojorhi", "Metal4KernelLibrary.h")
         os.mkdir(outdir)
 
-        -- The toolchain is probed once, and only when a step has work to do.
-        local probed = false
-        local function require_toolchain()
-            if probed then
-                return
-            end
-            local found = try {function ()
-                os.iorunv("xcrun", {"metal", "--version"}); return true
-            end}
-            if not found then
-                os.raise("rojorhi.metal4_kernels: `xcrun metal --version` found no Metal toolchain, which the metal4 backend needs "
-                         .. "to compile its kernels; install it with `xcodebuild -downloadComponent MetalToolchain`")
-            end
-            probed = true
-        end
         local function stale(output, inputs)
             if not os.isfile(output) then
                 return true
@@ -72,30 +68,76 @@ rule("rojorhi.metal4_kernels")
             return false
         end
 
-        -- The list of kernel files is an input of the link, so adding or removing one relinks the library.
+        -- The list of kernel files is an input of the link, so adding or removing one relinks the library. A changed list
+        -- or a compile removes the library, since whole-second times can miss either.
         local list = path.join(outdir, "Metal4Kernels.list")
         local names = table.concat(sources, "\n") .. "\n"
         if not os.isfile(list) or io.readfile(list) ~= names then
+            os.rm(library)
             io.writefile(list, names)
+        end
+
+        -- The record goes first and comes back last, so a build stopped in between starts over.
+        local metal = import("metal_compiler", {rootdir = os.scriptdir()})
+        local compiler = metal()
+        local record = path.join(outdir, "Metal4Kernels.compiler")
+        local reset = not os.isfile(record) or io.readfile(record) ~= compiler
+        if reset then
+            os.rm(record)
+            os.rm(path.join(outdir, "*.air"))
+            os.rm(library)
+        end
+        -- `write` receives a path of the output's own name, which the metallib's bytes depend on.
+        local partial = path.join(outdir, ".partial")
+        os.mkdir(partial)
+        local function staged(output, write)
+            local staging = path.join(partial, path.filename(output))
+            os.rm(output)
+            os.rm(staging)
+            write(staging)
+            os.mv(staging, output)
         end
 
         local airs = {}
         for _, source in ipairs(sources) do
             local air = path.join(outdir, path.basename(source) .. ".air")
             if stale(air, {source, rulefile}) then
-                require_toolchain()
                 cprint("${color.build.object}metal %s", source)
-                os.vrunv("xcrun", {"-sdk", "macosx", "metal", "-std=metal4.0", "-c", source, "-o", air})
+                os.rm(library)
+                staged(air, function (staging)
+                    os.vrunv("xcrun", {"-sdk", "macosx", "metal", "-std=metal4.0", metal.minimum_flag(), "-c", source,
+                                       "-o", staging})
+                end)
             end
             table.insert(airs, air)
         end
-        if stale(library, table.join(airs, {list, rulefile})) then
-            require_toolchain()
-            cprint("${color.build.object}metallib %s", library)
-            os.vrunv("xcrun", table.join({"-sdk", "macosx", "metallib"}, airs, {"-o", library}))
+        -- A metallib starts with `MTLB`, names its target OS at byte 11, 0x81 for macOS, and holds the version of it
+        -- at bytes 12 to 15, major then minor, little-endian; the bytes are counted from 0. Without its record the
+        -- next build compiles every kernel, so a rejected library or AIR file does not stay.
+        local function require_floor()
+            local head = io.readfile(library, {encoding = "binary"}):sub(1, 16)
+            local found = "no metallib header"
+            if #head == 16 and head:sub(1, 4) == "MTLB" then
+                local system = head:byte(12) == 0x81 and "macOS" or format("OS 0x%02x", head:byte(12))
+                found = format("%s %d.%d", system, head:byte(13) + 256 * head:byte(14),
+                               head:byte(15) + 256 * head:byte(16))
+            end
+            if found ~= "macOS " .. metal.floor() then
+                os.rm(record)
+                os.rm(library)
+                os.raise("rojorhi.metal4_kernels: %s targets %s, not %s", library, found, "macOS " .. metal.floor())
+            end
         end
+        local linked = stale(library, table.join(airs, {list, rulefile}))
+        if linked then
+            cprint("${color.build.object}metallib %s", library)
+            staged(library, function (staging)
+                os.vrunv("xcrun", table.join({"-sdk", "macosx", "metallib"}, airs, {"-o", staging}))
+            end)
+        end
+        require_floor()
 
-        if stale(header, {library, rulefile}) then
+        if linked or stale(header, {library, rulefile}) then
             local bytes = io.readfile(library, {encoding = "binary"})
             local lines = {"// Generated by rojorhi.metal4_kernels from the Metal 4 backend's kernels; do not edit.",
                            "#pragma once", "", "namespace rojoRHI::metal4 {",
@@ -115,8 +157,11 @@ rule("rojorhi.metal4_kernels")
             -- Unchanged bytes leave the header and its time alone, which would otherwise recompile its includer; the
             -- comparison then repeats on each build until the library changes again, a read of a few kilobytes.
             if not os.isfile(header) or io.readfile(header) ~= content then
-                io.writefile(header, content)
+                staged(header, function (staging) io.writefile(staging, content) end)
             end
+        end
+        if reset then
+            io.writefile(record, compiler)
         end
     end)
 

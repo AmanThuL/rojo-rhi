@@ -40,7 +40,7 @@ namespace {
     constexpr uint64_t kCopyBytes = uint64_t{ kCopyElements } * 16;
 
     // As `PullOracle.slang` declares it.
-    constexpr uint32_t kCopyGroup = 256;
+    constexpr uint32_t kCopyGroup = 128;
 
     // What the consumers read: records, a count or positions.
     constexpr uint64_t kTail = 4096;
@@ -445,7 +445,7 @@ namespace {
         list.setPipeline(counted);
         list.setViewport(kOracleViewport);
         list.setScissor(kOracleRect);
-        list.drawIndirect(kit.device.address(records), 64);
+        list.drawIndirect(kit.device.address(records), test::withinIndirectLimit(kit.device, 64));
         list.endRenderPass();
         kit.run(std::array{ list });
         kit.nextFrame();
@@ -617,9 +617,10 @@ TEST_CASE("a compute shader's record writes are read by a counted draw", "[confo
 {
     test::requireGpu();
     // One record runs the writer kernel and a native indirect draw; 64 run the encoding kernel and an execute.
-    const uint32_t maxCount = GENERATE(1u, 64u);
-    CAPTURE(maxCount);
+    const uint32_t wanted = GENERATE(1u, 64u);
     test::GpuKit kit;
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+    CAPTURE(maxCount);
     const Oracles oracles(kit);
     const Pipeline pipeline = oracles.oracle();
     std::vector<DrawIndirectArgs> records;
@@ -627,7 +628,7 @@ TEST_CASE("a compute shader's record writes are read by a counted draw", "[confo
     {
         records.push_back(DrawIndirectArgs{ .drawId = 2 * i + 5, .vertexCount = 3, .instanceCount = 1, .firstVertex = 0, .firstInstance = 0 });
     }
-    const uint32_t count = maxCount == 1 ? 1 : 37;
+    const uint32_t count = test::withinIndirectLimit(kit.device, maxCount == 1 ? 1 : 37);
     const Buffer source = sourceOf(kit, bytesOf(std::span<const DrawIndirectArgs>(records)), count);
     // The records and the count start as zeroes, which draw nothing.
     const Buffer args = destinationOf(kit, BufferUsage::IndirectArgs);
@@ -642,11 +643,13 @@ TEST_CASE("a compute shader's record writes are read by a counted draw", "[confo
     list.setPipeline(pipeline);
     list.setViewport(kOracleViewport);
     list.setScissor(kOracleRect);
-    list.drawIndirect(kit.device.address(args, kTailOffset), maxCount, kit.device.address(args, kCountOffset));
+    list.drawIndirect(kit.device.address(args, kTailOffset), maxCount, test::countWhereSupported(kit.device, kit.device.address(args, kCountOffset)));
     list.endRenderPass();
     kit.run(std::array{ list });
     OracleImage expected;
-    for (uint32_t i = 0; i < std::min(count, maxCount); ++i)
+    // Without a GPU count every record draws.
+    const uint32_t drawn = kit.device.capabilities().indirectDrawCount ? std::min(count, maxCount) : maxCount;
+    for (uint32_t i = 0; i < drawn; ++i)
     {
         expected.set(records[i].drawId, { static_cast<float>(records[i].drawId + 1), 1.0f, 1.0f, 1.0f });
     }
@@ -1085,7 +1088,7 @@ TEST_CASE("a pass's closing batch orders the next list's dispatch on the queue, 
             consumer.setPipeline(counted);
             consumer.setViewport(kOracleViewport);
             consumer.setScissor(kOracleRect);
-            consumer.drawIndirect(kit.device.address(records), 64);
+            consumer.drawIndirect(kit.device.address(records), test::withinIndirectLimit(kit.device, 64));
             consumer.endRenderPass();
         }
         consumer.setPipeline(compare);
@@ -1213,8 +1216,9 @@ TEST_CASE("a closing batch into IndirectArgs orders the next list's counted draw
     {
         records.push_back(DrawIndirectArgs{ .drawId = 2 * i + 5, .vertexCount = 3, .instanceCount = 1, .firstVertex = 0, .firstInstance = 0 });
     }
-    constexpr uint32_t kCount = 37;
-    const Buffer source = sourceOf(kit, bytesOf(std::span<const DrawIndirectArgs>(records)), kCount);
+    const uint32_t count = test::withinIndirectLimit(kit.device, 37);
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, kMaxCount);
+    const Buffer source = sourceOf(kit, bytesOf(std::span<const DrawIndirectArgs>(records)), count);
     // The records and the count start as zeroes, which draw nothing.
     const Buffer args = destinationOf(kit, BufferUsage::IndirectArgs);
     const Texture target = oracles.target();
@@ -1239,7 +1243,7 @@ TEST_CASE("a closing batch into IndirectArgs orders the next list's counted draw
         consumer.setPipeline(pipeline);
         consumer.setViewport(kOracleViewport);
         consumer.setScissor(kOracleRect);
-        consumer.drawIndirect(kit.device.address(args, kTailOffset), kMaxCount, kit.device.address(args, kCountOffset));
+        consumer.drawIndirect(kit.device.address(args, kTailOffset), maxCount, test::countWhereSupported(kit.device, kit.device.address(args, kCountOffset)));
         consumer.endRenderPass();
     };
     if (consumerFirst)
@@ -1254,7 +1258,9 @@ TEST_CASE("a closing batch into IndirectArgs orders the next list's counted draw
     }
     submitInOrder(kit, producer, consumer, false);
     OracleImage expected;
-    for (uint32_t i = 0; i < kCount; ++i)
+    // Without a GPU count every record draws.
+    const uint32_t drawn = kit.device.capabilities().indirectDrawCount ? count : maxCount;
+    for (uint32_t i = 0; i < drawn; ++i)
     {
         expected.set(records[i].drawId, { static_cast<float>(records[i].drawId + 1), 1.0f, 1.0f, 1.0f });
     }

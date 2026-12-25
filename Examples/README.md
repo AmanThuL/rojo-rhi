@@ -93,8 +93,9 @@ An NVIDIA GeForce RTX 3080 Ti on driver 621.14, on the hardware adapter.
 ## Building
 
 The examples build on the `metal4` backend (macOS) and on the `d3d12` and `vulkan` backends
-(Windows) and fetch GLFW through xmake. They also build the ImGui adapter (`Adapters/ImGui`) with
-Dear ImGui and its GLFW backend from `ThirdParty/imgui`, which `xmake setup` fetches. After
+(Windows) and fetch GLFW through xmake; `02_Triangle` also builds for [Android](#android). They also
+build the ImGui adapter (`Adapters/ImGui`) with Dear ImGui and its GLFW backend from
+`ThirdParty/imgui`, which `xmake setup` fetches. After
 `xmake setup`:
 
 ```
@@ -116,3 +117,38 @@ exits.
 
 `12_ComposedFrame` chooses its upscaler the same way, from the device's list, and on a device that
 lists none it draws at the output size and says so in the overlay.
+
+## Android
+
+`02_Triangle` also builds as an Android app, a `NativeActivity` with no Java. The other examples are
+not ported, and Android is not a supported platform. On a macOS host, after `xmake setup --android`,
+with the Android SDK's build-tools and a platform, and a JDK:
+
+```
+xmake f -p android -a arm64-v8a --ndk="$PWD/ThirdParty/android-ndk" --ndk_sdkver=34 -m debug \
+    --rojorhi_backend=vulkan --rojorhi_examples=y -y
+xmake build 02_Triangle
+APP=build/android/arm64-v8a/debug/examples/02_Triangle
+python3 Tools/android_apk.py $APP/lib02_Triangle.so \
+    --add ThirdParty/android-layers/arm64-v8a/libVkLayer_khronos_validation.so
+adb install -r $APP/02_Triangle.apk
+adb shell am start -n org.rojorhi.example.triangle/android.app.NativeActivity
+adb logcat -s rojorhi
+```
+
+- `Tools/android_apk.py` makes a debuggable APK, signed with a key it makes beside it. A device
+  holding the app signed with another key refuses the install: uninstall it first. `--sdk` and
+  `--java-home` name an SDK and a JDK it does not find itself.
+- `--add` packages the Khronos validation layer. A Debug build asks for it and, without it, creates
+  no device.
+- Android takes the window away on every pause. `Common/Android/` reports that through
+  `Window::onSurfaceGoing`, where the example destroys its swapchain before the system has the
+  window back; its loop creates another on the next surface
+  ([chapter 11](../docs/spec/11-presentation-part2.md#pause-and-lost-surface)). A rotation that
+  changes the window's size reaches the loop as a resized desktop window does: it calls
+  `Swapchain::resize`.
+- On a rotated display the validation layer warns `WARNING-Swapchain-PreTransform` at each new
+  swapchain: the backend asks for the identity pre-transform and leaves the rotation to the
+  compositor.
+- Escape (`adb shell input keyevent 111`) ends `main`, as does removing the app from the recent
+  apps. Standard output and error go to logcat under the tag `rojorhi`.

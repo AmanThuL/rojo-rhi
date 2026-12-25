@@ -37,7 +37,7 @@ float2 pull(float2 position, float2 attractor)
 }
 
 [shader("compute")]
-[numthreads(256, 1, 1)]
+[numthreads(128, 1, 1)]
 void simulate(uint3 thread : SV_DispatchThreadID)
 {
     SimulateRoot root = rojoRHI::root<SimulateRoot>();
@@ -56,15 +56,15 @@ void simulate(uint3 thread : SV_DispatchThreadID)
     rojoRHI::store<Particle>(root.target, thread.x, particle);
 }
 
-static const float2 kCorners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
-
 [shader("vertex")]
 Varyings particleVertex(rojoRHI::VertexIds ids)
 {
     DrawRoot root = rojoRHI::root<DrawRoot>();
     // One instance per particle, six vertices for its quad; instanceIndex is zero-based on every backend.
     Particle particle = rojoRHI::load<Particle>(root.particles, rojoRHI::instanceIndex(ids));
-    float2 corner = kCorners[rojoRHI::vertexIndex(ids)];
+    // Local, not program scope: Metal shader validation reads a program-scope array as zero here.
+    const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+    float2 corner = corners[rojoRHI::vertexIndex(ids)];
 
     Varyings output;
     output.position = float4((particle.position.x + corner.x * root.size) / root.aspect, particle.position.y + corner.y * root.size, 0.0, 1.0);

@@ -1,7 +1,7 @@
 # 07. Command recording: draws, dispatches and scopes
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 pipeline binding, direct draws and dispatches, and debug scopes. A shader finds its data through
@@ -108,7 +108,7 @@ diagnoses that, and the result of such an index is undefined.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::RenderCommandEncoder::drawIndexedPrimitives`, index buffer by the GPU address and length read once at the buffer's creation, so the draw sends the buffer no message, with a base instance of 0 and the zero record as for `draw`; the shortest form that says so: no instance count for one instance and base vertex 0, no base vertex for base vertex 0 | `IASetIndexBuffer` with a view of the whole buffer by GPU virtual address, unless the list holds that view, then `DrawIndexedInstanced` with `firstIndex` as its start index | `vkCmdBindIndexBuffer3KHR`, which takes the index range by address, then `vkCmdDrawIndexed` |
+| Call | `MTL4::RenderCommandEncoder::drawIndexedPrimitives`, index buffer by the GPU address and length read once at the buffer's creation, so the draw sends the buffer no message, with a base instance of 0 and the zero record as for `draw`; the shortest form that says so: no instance count for one instance and base vertex 0, no base vertex for base vertex 0 | `IASetIndexBuffer` with a view of the whole buffer by GPU virtual address, unless the list holds that view, then `DrawIndexedInstanced` with `firstIndex` as its start index | `vkCmdBindIndexBuffer3KHR`, which takes the index range by address, then `vkCmdDrawIndexed`. Android floor: `vkCmdBindIndexBuffer` at the range's offset, running to the end of its block, then `vkCmdDrawIndexed` |
 | Cost | native | native | native |
 
 ### `CommandList::drawMeshTasks`
@@ -127,12 +127,13 @@ mesh threadgroups when it does not. Threadgroup sizes come from the entry points
 - `VU-rojo-cmd-0028` `x`, `y` and `z` are each at most `Limits::maxMeshTaskGroups`, and their
   product at most `Limits::maxMeshTaskGroupsTotal`
   ([limits](15-formats-and-limits-part2.md#limits)).
+- `VU-rojo-cmd-0077` The device reports `Capabilities::meshTasks` ([device](02-device.md)).
 
 #### Mapping
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::RenderCommandEncoder::drawMeshThreadgroups`, threadgroup sizes from the pipeline | `DispatchMesh` | `vkCmdDrawMeshTasksEXT` |
+| Call | `MTL4::RenderCommandEncoder::drawMeshThreadgroups`, threadgroup sizes from the pipeline | `DispatchMesh` | `vkCmdDrawMeshTasksEXT`; none on the Android floor, which reports `meshTasks` false |
 | Cost | native | native | native |
 
 ### `CommandList::dispatch`
@@ -168,15 +169,15 @@ void CommandList::beginScope(std::string_view label) noexcept;
 ```
 
 Opens a scope: on a device created with `DeviceDesc::debugMarkers` or `enableCapture`, a debug group
-in captures, and on a device created with `DeviceDesc::scopeTimings`, the first of a pair of GPU
-timestamps. Scopes nest, are valid
-inside and outside render passes, and every render pass forms its own scope; a scope with neither
-sends the driver nothing. The GPU time of each scope of a timing device is read through
-`Device::scopeTimings` ([diagnostics](14-diagnostics.md)), replacing per-pass timings. The Metal 4
-backend labels each encoder after its enclosing scope on a device with debug markers. On a
-tile-based GPU, scopes nested inside one render pass may report coarse times. Where a queue cannot
-write timestamps (some D3D12 copy queues, some Vulkan transfer families), a scope on a `Copy` list
-carries a debug marker on a device with debug markers, without timing.
+in captures, and on a device created with `DeviceDesc::scopeTimings` whose
+`Capabilities::scopeTimings` is `true` ([device](02-device.md#capabilities)), the first of a pair of
+GPU timestamps. Scopes nest, are valid inside and outside render passes, and every render pass forms
+its own scope; a scope with neither sends the driver nothing. The GPU time of each scope of a timing
+device is read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)), replacing per-pass
+timings. The Metal 4 backend labels each encoder after its enclosing scope on a device with debug
+markers. On a tile-based GPU, scopes nested inside one render pass may report coarse times. Where a
+queue cannot write timestamps (some D3D12 copy queues, some Vulkan transfer families), a scope on a
+`Copy` list carries a debug marker on a device with debug markers, without timing.
 
 #### Valid usage
 

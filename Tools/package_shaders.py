@@ -2,7 +2,7 @@
 """Package a consumer's Slang entry files into RojoRHI shader libraries, without xmake.
 
   python3 Tools/package_shaders.py --slangc PATH --module-dir DIR [-I DIR]... [--precise NAME]...
-      [--target {null,vulkan,d3d12,metal4}]... --out DIR ENTRY.slang...
+      [--target {null,vulkan,d3d12,metal4,vulkan-sets}]... --out DIR ENTRY.slang...
 
 The libraries are the ones the xmake rule `rojorhi.slang` (xmake/slang.lua) writes, byte for byte for the
 same inputs, by the same compiler commands and `Tools/shader_library.py` invocations, in the same order:
@@ -10,18 +10,27 @@ same inputs, by the same compiler commands and `Tools/shader_library.py` invocat
   <name>.nulllib, <name>.vklib    the Null and Vulkan libraries (the default targets)
   <name>.d3d12lib                 the D3D12 library, only for --target d3d12
   <name>.metal4lib                the Metal 4 library, only for --target metal4
+  <name>.sets.vklib               the Vulkan library of the `sets` build, only for --target vulkan-sets
 
 Besides them, --out holds what the rule keeps beside its libraries: <name>.metal and <name>.metal.json (the
 MSL and the reflection every library reads), <name>.spv, <name>.<entry>.spv for each entry of a file of
-several, and <name>.dxil, or <name>.<entry>.dxil for a file of several, for d3d12, and <name>.metallib,
-the compiled Metal library the .metal4lib carries, for metal4.
+several, and <name>.dxil, or <name>.<entry>.dxil for a file of several, for d3d12, <name>.metallib, the
+compiled Metal library the .metal4lib carries, for metal4, and <name>.sets.spv, with <name>.<entry>.sets.spv
+for each entry of a file of several, for vulkan-sets.
+
+--target vulkan-sets packages for a Vulkan backend built with `--rojorhi_vulkan_binding=sets`, which loads
+<name>.sets.vklib: each module is compiled for the sets lowering and checked by Tools/check_spirv_sets.py, as the
+rule does in that build. `sets` is the binding of an Android build and a test configuration elsewhere, in
+neither a supported capability, so the target is not among the default ones.
 
 --module-dir holds RojoRHI.slang, whose ABI version stamps each library, and is the first -I directory,
 before each -I in order. --precise NAME names an entry file, by its basename without the extension, whose
 compiles keep every multiply and add rounded (as `slang.precise_files` does). Every run rebuilds every
 output it writes and leaves the rest of --out, such as an earlier run's other targets, alone.
 Paths reach slangc and shader_library.py as given on the command line, and the working directory is the
-caller's, as xmake runs the rule's tools from the project root.
+caller's, as xmake runs the rule's tools from the project root. --slangc, the program to run, is run from that
+directory and never looked up on PATH: on Windows it is made absolute against it first; elsewhere it stays
+relative, a bare name gaining `./`.
 
 --target metal4 needs a macOS host with the Metal toolchain (`xcrun -f metal` finds it; `xcodebuild
 -downloadComponent MetalToolchain` installs it) and is refused on any other host, as the rule skips its
@@ -42,14 +51,17 @@ from typing import NamedTuple
 
 
 DEFAULT_TARGETS = ("null", "vulkan")
-TARGETS = ("null", "vulkan", "d3d12", "metal4")
+TARGETS = ("null", "vulkan", "d3d12", "metal4", "vulkan-sets")
 METAL_FLAGS = ["-sdk", "macosx", "metal", "-std=metal4.0", "-mmacosx-version-min=26.0"]
 METAL_PRECISE_FLAGS = ["-fno-fast-math", "-ffp-contract=off"]
 SPIRV_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-capability", "spvDescriptorHeapEXT"]
+SPIRV_SETS_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"]
 LIBRARY_TOOL = Path(__file__).resolve().with_name("shader_library.py")
 # The rule runs it on each .metal right after slangc: the .metal kept beside the libraries is the rewritten one,
 # and a writable [[buffer(N)]] parameter fails here as it fails there.
 READONLY_TOOL = Path(__file__).resolve().with_name("metal_readonly_buffers.py")
+# The rule runs it on each module of the sets lowering right after slangc; a module that fails is not packaged.
+SETS_TOOL = Path(__file__).resolve().with_name("check_spirv_sets.py")
 ATTRIBUTE = re.compile(r"\[\s*shader\s*\(\s*\"([A-Za-z0-9]+)\"\s*\)\s*\]")
 DECLARED_NAME = re.compile(r"\S\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
 PROBE_SOURCE = '[shader("compute")]\n[numthreads(1, 1, 1)]\nvoid probeMain() {}\n'
@@ -142,6 +154,12 @@ def spirv_argv(slangc: str, base: list[str], spv: str, entry: Entry | None = Non
     return [slangc, *base, "-D", "ROJORHI_TARGET_SPIRV", "-target", "spirv", *selected, *SPIRV_FLAGS, "-o", spv]
 
 
+def spirv_sets_argv(slangc: str, base: list[str], spv: str, entry: Entry | None = None) -> list[str]:
+    selected = ["-entry", entry.name, "-stage", entry.stage] if entry else []
+    head = [slangc, *base, "-D", "ROJORHI_TARGET_SPIRV_SETS", "-target", "spirv"]
+    return [*head, *selected, *SPIRV_SETS_FLAGS, "-o", spv]
+
+
 def dxil_argv(slangc: str, base: list[str], entry: Entry, dxil: str, precise: bool) -> list[str]:
     dxc_args = ["-Xdxc", "-Gis"] if precise else []
     return [slangc, *base, "-D", "ROJORHI_TARGET_HLSL", "-target", "dxil", "-profile", "sm_6_6",
@@ -209,8 +227,15 @@ def check_metal(run: Runner, host: str | None = None) -> None:
         )
 
 
-def file_outputs(name: str, entries: Sequence[Entry]) -> list[str]:
-    """Every name an entry file writes, as dxil_names and spirv_names of xmake/slang.lua give them."""
+def sets_modules(name: str, entries: Sequence[Entry]) -> list[str]:
+    """The sets lowering's modules of a file, as sets_names of xmake/slang.lua names them."""
+    per_entry = [f"{name}.{entry.name}.sets.spv" for entry in entries] if len(entries) > 1 else []
+    return [f"{name}.sets.spv", *per_entry]
+
+
+def file_outputs(name: str, entries: Sequence[Entry], sets: bool = False) -> list[str]:
+    """Every name an entry file writes, as dxil_names, spirv_names and, with `sets`, sets_names of xmake/slang.lua
+    give them."""
     outputs = [
         f"{name}.{extension}"
         for extension in ("metal", "metal.json", "spv", "vklib", "nulllib", "d3d12lib", "metallib", "metal4lib")
@@ -220,6 +245,8 @@ def file_outputs(name: str, entries: Sequence[Entry]) -> list[str]:
     else:
         outputs += [f"{name}.{entry.name}.spv" for entry in entries]
         outputs += [f"{name}.{entry.name}.dxil" for entry in entries]
+    if sets:
+        outputs += [*sets_modules(name, entries), f"{name}.sets.vklib"]
     return outputs
 
 
@@ -237,10 +264,12 @@ def run_outputs(name: str, entries: Sequence[Entry], targets: Sequence[str]) -> 
         outputs.append(f"{name}.d3d12lib")
     if "metal4" in targets:
         outputs += [f"{name}.metallib", f"{name}.metal4lib"]
+    if "vulkan-sets" in targets:
+        outputs += [*sets_modules(name, entries), f"{name}.sets.vklib"]
     return outputs
 
 
-def check_sources(sources: Sequence[str], precise: Sequence[str]) -> dict[str, list[Entry]]:
+def check_sources(sources: Sequence[str], precise: Sequence[str], sets: bool = False) -> dict[str, list[Entry]]:
     """The entries of each source, after the rule's refusals: shared basenames, no entry, unknown precise name."""
     owners: dict[str, str] = {}
     entries_of: dict[str, list[Entry]] = {}
@@ -266,7 +295,7 @@ def check_sources(sources: Sequence[str], precise: Sequence[str]) -> dict[str, l
             raise PackageError(f"--precise names '{name}', which is not one of the entry files")
     writers: dict[str, str] = {}
     for source in sources:
-        for output in file_outputs(Path(source).stem, entries_of[source]):
+        for output in file_outputs(Path(source).stem, entries_of[source], sets):
             key = output.lower()
             if key in writers:
                 raise PackageError(f"{writers[key]} and {source} both write {output}")
@@ -276,7 +305,8 @@ def check_sources(sources: Sequence[str], precise: Sequence[str]) -> dict[str, l
 
 def package_file(source: str, entries: list[Entry], *, slangc: str, module: str, out: Path, includes: list[str],
                  precise: bool, targets: Sequence[str], run: Runner, python: str = sys.executable,
-                 tool: str = str(LIBRARY_TOOL), readonly_tool: str = str(READONLY_TOOL)) -> None:  # fmt: skip
+                 tool: str = str(LIBRARY_TOOL), readonly_tool: str = str(READONLY_TOOL),
+                 sets_tool: str = str(SETS_TOOL)) -> None:  # fmt: skip
     """Compiles one entry file and packages its libraries, the rule's commands in the rule's order."""
     name = Path(source).stem
     base = [source, *includes, *(["-fp-mode", "precise"] if precise else [])]
@@ -308,9 +338,26 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
                 if len(entries) > 1:
                     slang("slangc", spirv_argv(slangc, base, module_file, entry))
                 pairs += ["--spirv-entry", f"{entry.name}={module_file}"]
+        sets_spv, sets_pairs = output(f"{name}.sets.spv"), []
+        if "vulkan-sets" in targets:
+
+            def sets_module(module_file: str, entry: Entry | None = None) -> None:
+                slang("slangc", spirv_sets_argv(slangc, base, module_file, entry))
+                slang("check_spirv_sets", [python, sets_tool, module_file])
+
+            sets_module(sets_spv)
+            for entry in entries:
+                module_file = sets_spv if len(entries) == 1 else output(f"{name}.{entry.name}.sets.spv")
+                if len(entries) > 1:
+                    sets_module(module_file, entry)
+                sets_pairs += ["--spirv-entry", f"{entry.name}={module_file}"]
         if "vulkan" in targets:
             library = output(f"{name}.vklib")
             slang("shader_library", library_argv(python, tool, "vulkan", module, reflection, spv, pairs, library))
+        if "vulkan-sets" in targets:
+            library = output(f"{name}.sets.vklib")
+            slang("shader_library",
+                  library_argv(python, tool, "vulkan-sets", module, reflection, sets_spv, sets_pairs, library))
         if "null" in targets:
             library = output(f"{name}.nulllib")
             slang("shader_library", library_argv(python, tool, "null", module, reflection, spv, pairs, library, msl))
@@ -336,8 +383,14 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
 def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: Sequence[str], targets: Sequence[str],
             out: Path, sources: Sequence[str], run: Runner = run_process) -> None:  # fmt: skip
     module = str(Path(module_dir) / "RojoRHI.slang")
-    if not os.path.dirname(slangc):
-        slangc = os.path.join(".", slangc)  # a bare name would be looked up on PATH, not run from here
+    if sys.platform == "win32":
+        # Under NoDefaultCurrentDirectoryInExePath, Windows searches for a name without a backslash, such as
+        # bin/slangc.exe, and leaves this directory out of the search.
+        slangc = str(Path(slangc).absolute())
+    elif not os.path.dirname(slangc):
+        # A bare name would be looked up on PATH. It stays relative: an absolute path needs search permission on
+        # every directory above this one, which the process may not have.
+        slangc = os.path.join(".", slangc)
     if not Path(slangc).is_file():
         raise PackageError(f"{slangc} is missing")
     if not Path(module).is_file():
@@ -346,7 +399,7 @@ def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: 
         if not Path(directory).is_dir():
             raise PackageError(f"-I '{directory}' is not an existing directory")
     sources = sorted(sources)
-    entries_of = check_sources(sources, precise)
+    entries_of = check_sources(sources, precise, "vulkan-sets" in targets)
     if "metal4" in targets:  # the rule's probe order: Metal first, so a refused host runs and writes nothing
         check_metal(run)
     if "d3d12" in targets:
@@ -365,8 +418,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-I", dest="include_dirs", action="append", default=[], metavar="DIR", help="include directory")
     parser.add_argument("--precise", action="append", default=[], metavar="NAME", help="entry file kept precise")
     parser.add_argument(
-        "--target", action="append", default=[], metavar="{null,vulkan,d3d12,metal4}",
-        help="library to write, once for each (default: null and vulkan)",
+        "--target", action="append", default=[], metavar="{null,vulkan,d3d12,metal4,vulkan-sets}",
+        help="library to write, once for each (default: null and vulkan); vulkan-sets is for the `sets` build, "
+        "Android's binding and a test configuration elsewhere",
     )  # fmt: skip
     parser.add_argument("--out", required=True, type=Path, help="directory to write to")
     parser.add_argument("entries", nargs="+", metavar="ENTRY.slang", help="entry files")

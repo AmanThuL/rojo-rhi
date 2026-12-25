@@ -175,7 +175,9 @@ TEST_CASE("each acquire of a swapchain image starts a chain from Undefined", "[c
 #else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .imageCount = 2, .label = "test.swapchain" });
+    Swapchain swapchain = requireCreatedSwapchain(
+        device, { .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .imageCount = 2, .label = "test.swapchain" }
+    );
     Queue queue = device.queue(QueueType::Graphics);
     // Each frame starts from Undefined, even if the backend returns an image that an earlier frame left in Present.
     for (int frame = 0; frame < 3; ++frame)
@@ -245,7 +247,9 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
 
 TEST_CASE("correct layouts pass the checks of every copy, clear and upscale entry", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture source = kit.texture();
     const Texture destination = kit.texture();
@@ -268,7 +272,9 @@ TEST_CASE("correct layouts pass the checks of every copy, clear and upscale entr
 
 TEST_CASE("General permits a copy to and from a texture on a Copy list", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Copy, true);
     const Texture texture = kit.texture();
     const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
@@ -282,7 +288,9 @@ TEST_CASE("General permits a copy to and from a texture on a Copy list", "[contr
 
 TEST_CASE("a Copy list's first barrier on a new texture starts from General", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Copy, true);
     const Texture texture = kit.texture();
     const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
@@ -301,7 +309,9 @@ TEST_CASE("a Copy list's first barrier on a new texture starts from General", "[
 
 TEST_CASE("a Copy list uses a mip of a new texture that Graphics never moved", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Copy, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 2);
     const Buffer buffer = kit.buffer(BufferUsage::None, 4096);
@@ -320,7 +330,9 @@ TEST_CASE("a Copy list uses a mip of a new texture that Graphics never moved", "
 
 TEST_CASE("a placed texture is discarded on Graphics before its first use on a Copy list", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Copy, true);
     const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 1u << 20, .label = "test.heap" }), "heap");
     const Texture texture = test::requireCreated(
@@ -348,7 +360,9 @@ TEST_CASE("a placed texture is discarded on Graphics before its first use on a C
 
 TEST_CASE("an upscale of inputs in ShaderRead and an output in ShaderWrite passes", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     test::requireUpscaleCompletion();
     UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), true);
     test::transition(kit.kit.list, kit.params.color, Layout::Undefined, Layout::ShaderRead);
@@ -362,7 +376,9 @@ TEST_CASE("an upscale of inputs in ShaderRead and an output in ShaderWrite passe
 
 TEST_CASE("a declared read passes in each layout a read through any view permits", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
     const std::array<ResourceAccess, 1> reads{ ResourceAccess{ .texture = texture, .stage = Stage::ComputeShader, .access = Access::ShaderRead } };
@@ -379,10 +395,13 @@ TEST_CASE("a declared read passes in each layout a read through any view permits
 
 TEST_CASE("an image acquired, drawn to in ColorAttachment and moved to Present is presented", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    Swapchain swapchain =
+        requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" });
     device.beginFrame();
     const Texture image = swapchain.acquire();
     REQUIRE(image != Texture{});
@@ -403,7 +422,8 @@ TEST_CASE("the validation tracker accepts an image acquired and presented withou
 #else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    Swapchain swapchain =
+        requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     for (int frame = 0; frame < 4; ++frame)
     {
@@ -427,7 +447,8 @@ TEST_CASE("the validation tracker accepts a rendered present after a present wit
 #else
     void* const nativeSurface = test::surface();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-    Swapchain swapchain = requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .label = "test.swapchain" });
+    Swapchain swapchain =
+        requireCreatedSwapchain(device, { .nativeSurface = nativeSurface, .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" });
     Queue queue = device.queue(QueueType::Graphics);
     device.beginFrame();
     const Texture first = swapchain.acquire();
@@ -456,7 +477,9 @@ TEST_CASE("the validation tracker accepts a rendered present after a present wit
 
 TEST_CASE("copies and clears name subresources by mip and layer, each in its own layout", "[contract]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Texture texture = kit.target(Format::RGBA8Unorm, 1, 2, 2);
     const Texture other = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled, 2, 2);

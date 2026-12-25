@@ -33,7 +33,12 @@ namespace rojoRHI::vulkan {
             return { buffer.buffer,
                      VkBufferUsageFlags2{ bufferCreateInfo(buffer.size).usage } | extraUsage,
                      impl.memory.properties().memoryTypes[buffer.memory.type].propertyFlags,
-                     buffer.size };
+                     buffer.size
+#if defined(ROJORHI_VULKAN_SETS)
+                     ,
+                     buffer.offset
+#endif
+            };
         }
     } // namespace
 
@@ -125,8 +130,14 @@ namespace rojoRHI::vulkan {
             }
             return found;
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        // A `sets` build's descriptors are in a set, not in buffers.
+        case OwnBufferRole::ResourceHeap:
+        case OwnBufferRole::SamplerHeap: return {};
+#else
         case OwnBufferRole::ResourceHeap: return { describeBuffer(impl, impl.heaps.resource, VK_BUFFER_USAGE_2_DESCRIPTOR_HEAP_BIT_EXT) };
         case OwnBufferRole::SamplerHeap: return { describeBuffer(impl, impl.heaps.sampler, VK_BUFFER_USAGE_2_DESCRIPTOR_HEAP_BIT_EXT) };
+#endif
         case OwnBufferRole::ZeroRecord: return { describeBuffer(impl, impl.zeroRecord) };
         }
         return {};

@@ -10,11 +10,17 @@
 #include "Core/Records.h"
 #include "SubmitTiming.h"
 #include "VulkanApi.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanBlocks.h"
+#endif
 #include "VulkanCommon.h"
 #include "VulkanPipelines.h"
 #include "VulkanPresentation.h"
 #include "VulkanRecording.h"
 #include "VulkanResources.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanSets.h"
+#endif
 
 #include <array>
 #include <atomic>
@@ -40,7 +46,7 @@ namespace rojoRHI::vulkan {
         Result<void> queried; // The query's failure, which refuses the device as an item below the floor does.
     };
 
-    // Reads the version first, through vkGetPhysicalDeviceProperties. Below Vulkan 1.4 the report holds those properties
+    // Reads the version first, through vkGetPhysicalDeviceProperties. Below the floor's version the report holds those properties
     // alone, so no structure the device does not define is chained and `checkFloor` names the version. Otherwise each
     // structure of an extension is linked only when the device lists the extension; the result is unlinked.
     PhysicalDeviceReport queryPhysicalDevice(const InstanceTable& table, VkPhysicalDevice physical);
@@ -292,7 +298,7 @@ namespace rojoRHI {
         VkDevice device = VK_NULL_HANDLE;
         vulkan::DeviceTable vkd;
         vulkan::SwapchainExtensions swapchainExtensions;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         vulkan::PresentationState presentation;
 #endif
         bool depthRangeUnrestricted = false;  // True when `VK_EXT_depth_range_unrestricted` was enabled on the device.
@@ -303,11 +309,22 @@ namespace rojoRHI {
         // A shared `VkQueue`'s lock is the one at its lowest index: the queue types, then the upload queue at 3.
         std::array<std::mutex, 5> submitLocks;
         vulkan::FrameState frames;
+#if defined(ROJORHI_VULKAN_SETS)
+        vulkan::BlockTable blocks;         // One entry for each live memory object that has a block buffer.
+        vulkan::NativeMemory objectMemory; // The memory calls under `blockMemory`'s.
+#endif
         vulkan::MemoryAllocator memory;
         std::array<uint32_t, 3> heapTypes = {}; // The memory types a heap of each `Memory` may take.
+#if defined(ROJORHI_VULKAN_SETS)
+        uint64_t bufferAlignment = 1; // The alignment of a buffer's memory, one for every buffer of the backend's usage.
+#endif
         vulkan::Stager stager;
         vulkan::NativeBuffer zeroRecord;
+#if defined(ROJORHI_VULKAN_SETS)
+        vulkan::GlobalSet globalSet;
+#else
         vulkan::DescriptorHeaps heaps;
+#endif
         vulkan::PipelineCache pipelineCache;
         vulkan::ListPools lists;
         vulkan::Timestamps timestamps;

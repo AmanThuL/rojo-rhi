@@ -116,6 +116,12 @@ namespace rojoRHI::core {
     // The replaced payload goes to the `sampler` retire hook once the open frame, or the next one, retires. False when a racing
     // release took the range after the check: nothing is placed and the caller keeps `native`.
     bool placeSampler(DeviceCore& core, IndexRange range, uint32_t index, void* native);
+
+#if defined(ROJORHI_VULKAN_SETS)
+    // As `placeSampler`, but the replaced payload, or null, is the caller's to release at once: the retire hook never
+    // sees it. Empty where `placeSampler` returns false.
+    std::optional<void*> placeSamplerNow(DeviceCore& core, IndexRange range, uint32_t index, void* native);
+#endif
 } // namespace rojoRHI::core
 
 namespace rojoRHI::core {

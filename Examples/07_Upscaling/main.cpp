@@ -112,8 +112,10 @@ int main()
     const float scale = std::max(0.5f, device.capabilities().upscalers[0].minInputScale);
 
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "upscaling" }), "createSwapchain");
-    example::Overlay overlay(window, device, Format::BGRA8Unorm);
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "upscaling" }), "createSwapchain");
+    example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kUpscalingLibrary, "upscaling"), "loadShaderLibrary");
     const std::array sceneColors{ ColorTarget{ .format = Format::RGBA16Float }, ColorTarget{ .format = Format::RG16Float } };
@@ -128,7 +130,7 @@ int main()
         ),
         "createPipeline"
     );
-    const std::array presentColors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array presentColors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline present = check(
         device.createPipeline(
             GraphicsPipelineDesc{

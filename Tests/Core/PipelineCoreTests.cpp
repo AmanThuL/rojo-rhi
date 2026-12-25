@@ -55,7 +55,7 @@ TEST_CASE("a shader library's record keeps its label and entries", "[core]")
     const core::ShaderLibraryRecord* record = core::coreOf(device).pool<ShaderLibrary>().lookup(library).record;
     REQUIRE(record != nullptr);
     CHECK(record->label == "core.library");
-    REQUIRE(record->entries.size() == 6);
+    REQUIRE(record->entries.size() == 7);
     CHECK(record->entries[0].name == "vsMain");
     CHECK(record->entries[0].stage == core::ShaderStage::Vertex);
     CHECK(record->entries[4].name == "msLinesMain");

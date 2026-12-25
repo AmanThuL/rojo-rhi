@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -61,6 +62,18 @@ namespace {
             {
                 texels[(size_t{ y } * kEdge + x) * 4 + channel] = halfOf(value[channel]);
             }
+        }
+
+        bool holds(uint32_t x, uint32_t y, const std::array<float, 4>& value) const
+        {
+            for (size_t channel = 0; channel < 4; ++channel)
+            {
+                if (texels[(size_t{ y } * kEdge + x) * 4 + channel] != halfOf(value[channel]))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
     };
 
@@ -167,6 +180,12 @@ namespace {
     {
         return Viewport{ .x = static_cast<float>(x), .y = static_cast<float>(y), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) };
     }
+
+    // As `PullOracle.slang` declares it.
+    struct PullRoot
+    {
+        Addr vertices;
+    };
 
     std::array<float, 4> oracleValue(uint32_t instance, uint32_t base)
     {
@@ -868,6 +887,7 @@ TEST_CASE("drawMeshTasks draws each task group with drawId 0", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
+    test::requireMeshShading(kit.device);
     const ShaderLibrary library = loadLibrary(kit.device, "MeshOracle");
     const Pipeline mesh = pipelineOf(
         kit.device,
@@ -963,4 +983,111 @@ TEST_CASE("conservative rasterization covers the pixels a triangle touches and n
     const std::string difference = differences(actual, expected);
     INFO(difference);
     CHECK(difference.empty());
+}
+
+TEST_CASE("wireframe fill draws a triangle's edges and leaves its interior clear", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    if (!kit.device.capabilities().wireframe)
+    {
+        SKIP("the device reports no wireframe");
+    }
+    // One large triangle in target pixels, y down, no edge along an axis or a diagonal, drawn solid into one target and as a
+    // wireframe into the other. No API promises which pixels a line covers, so only this is required: well inside, the solid
+    // draw covers and the wireframe one leaves the clear; near each edge the wireframe draw writes; well outside, both leave
+    // the clear.
+    constexpr std::array<std::array<float, 2>, 3> corners{ { { 40.0f, 28.0f }, { 228.0f, 92.0f }, { 84.0f, 220.0f } } };
+    std::array<std::array<float, 4>, 3> positions{};
+    for (size_t i = 0; i < corners.size(); ++i)
+    {
+        const float scale = 2.0f / static_cast<float>(kEdge);
+        positions[i] = { corners[i][0] * scale - 1.0f, 1.0f - corners[i][1] * scale, 0.0f, 1.0f };
+    }
+    const ShaderLibrary library = loadLibrary(kit.device, "PullOracle");
+    GraphicsPipelineDesc desc{ .vertex = { library, "pullVertexMain" }, .fragment = { library, "pullFragmentMain" } };
+    const Pipeline solid = pipelineOf(kit.device, desc);
+    desc.raster.fill = FillMode::Wireframe;
+    const Pipeline wireframe = pipelineOf(kit.device, desc);
+    const std::array<Pipeline, 2> pipelines{ solid, wireframe };
+    const std::array<Texture, 2> targets{ targetOf(kit.device), targetOf(kit.device) };
+    CommandList list = kit.list(QueueType::Graphics, "test.wireframe");
+    const Addr vertices = list.uploadFrameData(std::as_bytes(std::span(positions)));
+    for (size_t i = 0; i < targets.size(); ++i)
+    {
+        const std::array colors{ ColorAttachment{ .texture = targets[i], .load = LoadOp::Clear } };
+        test::transition(list, targets[i], Layout::Undefined, Layout::ColorAttachment);
+        list.beginRenderPass(passOf(colors));
+        list.setPipeline(pipelines[i]);
+        list.setViewport(kFull);
+        list.setScissor(kFullRect);
+        list.pushRoot(PullRoot{ .vertices = vertices });
+        list.draw(3);
+        list.endRenderPass();
+        test::transition(list, targets[i], Layout::ColorAttachment, Layout::CopySrc);
+    }
+    kit.run(std::array{ list });
+    const Image filled = readImage(kit, targets[0]);
+    const Image lines = readImage(kit, targets[1]);
+
+    // The signed distance of a point from the nearest of the three edge lines, positive inside the triangle.
+    const auto depthInside = [&](float x, float y) {
+        float least = static_cast<float>(kEdge);
+        for (size_t i = 0; i < corners.size(); ++i)
+        {
+            const std::array<float, 2>& from = corners[i];
+            const std::array<float, 2>& to = corners[(i + 1) % corners.size()];
+            const float dx = to[0] - from[0];
+            const float dy = to[1] - from[1];
+            least = std::min(least, (dx * (y - from[1]) - dy * (x - from[0])) / std::hypot(dx, dy));
+        }
+        return least;
+    };
+    constexpr float kWellClear = 4.0f;
+    constexpr std::array<float, 4> kClear{};
+    // The pixels nearer an edge than kWellClear keep what was read, so only the others are compared.
+    Image expectedFilled = filled;
+    Image expectedLines = lines;
+    for (uint32_t y = 0; y < kEdge; ++y)
+    {
+        for (uint32_t x = 0; x < kEdge; ++x)
+        {
+            const float depth = depthInside(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+            if (std::abs(depth) > kWellClear)
+            {
+                expectedFilled.set(x, y, depth > 0.0f ? kSolid : kClear);
+                expectedLines.set(x, y, kClear);
+            }
+        }
+    }
+    const std::string filledDifference = differences(filled, expectedFilled);
+    INFO(filledDifference);
+    CHECK(filledDifference.empty());
+    const std::string linesDifference = differences(lines, expectedLines);
+    INFO(linesDifference);
+    CHECK(linesDifference.empty());
+
+    // At points along each edge, away from its corners, a pixel whose centre is within two pixels of the point, in x and in
+    // y, is drawn: Vulkan's default lines may follow its Bresenham rules, whose fragment may deviate by one pixel from the
+    // reference fragment, whose centre may itself be up to one pixel off.
+    for (size_t edge = 0; edge < corners.size(); ++edge)
+    {
+        const std::array<float, 2>& from = corners[edge];
+        const std::array<float, 2>& to = corners[(edge + 1) % corners.size()];
+        for (const float along : { 0.2f, 0.35f, 0.5f, 0.65f, 0.8f })
+        {
+            const float x = from[0] + (to[0] - from[0]) * along;
+            const float y = from[1] + (to[1] - from[1]) * along;
+            bool drawn = false;
+            for (auto row = static_cast<uint32_t>(std::ceil(y - 2.5f)); row <= static_cast<uint32_t>(std::floor(y + 1.5f)); ++row)
+            {
+                for (auto column = static_cast<uint32_t>(std::ceil(x - 2.5f)); column <= static_cast<uint32_t>(std::floor(x + 1.5f)); ++column)
+                {
+                    drawn = drawn || lines.holds(column, row, kSolid);
+                }
+            }
+            CAPTURE(edge, along, x, y);
+            CHECK(drawn);
+        }
+    }
 }

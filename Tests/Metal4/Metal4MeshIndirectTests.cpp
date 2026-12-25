@@ -12,8 +12,10 @@
 #include "Metal4Pipelines.h"
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -157,6 +159,11 @@ namespace {
 
         void begin(CommandList list, Pipeline bound) const
         {
+            if (!targetMoved)
+            {
+                test::moveNewTexture(list, target, Layout::ColorAttachment);
+                targetMoved = true;
+            }
             const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
             list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = "test.pass" });
             list.setPipeline(bound);
@@ -185,6 +192,7 @@ namespace {
         Pipeline pipeline;
         Pipeline meshOnly;
         Texture target;
+        mutable bool targetMoved = false;
         // `kRecords` mesh records of one group each; record `i` has drawId `i`.
         Buffer records;
         Buffer count;
@@ -212,6 +220,7 @@ namespace {
 
 TEST_CASE("a lone mesh record with a null count is one native indirect draw that binds the record and opens no compute encoder", "[metal4]")
 {
+    test::requireMeshTasksIndirect();
     test::GpuKit kit(2, true);
     const Fixture fixture(kit.device);
     CommandList list = kit.list(QueueType::Graphics, "test.meshIndirect");
@@ -251,6 +260,7 @@ TEST_CASE("a lone mesh record with a null count is one native indirect draw that
 
 TEST_CASE("a mesh draw with a count runs the writer kernel and one native indirect draw", "[metal4]")
 {
+    test::requireMeshTasksIndirect();
     test::GpuKit kit(2, true, false, true);
     const Fixture fixture(kit.device);
     CommandList list = kit.list(QueueType::Graphics, "test.meshIndirect");
@@ -286,6 +296,7 @@ TEST_CASE("a mesh draw with a count runs the writer kernel and one native indire
 
 TEST_CASE("a counted mesh draw that splits a pass leaves the resumed encoder to bind the mesh stages again", "[metal4]")
 {
+    test::requireMeshTasksIndirect();
     test::GpuKit kit(2, true);
     const Fixture fixture(kit.device);
     CommandList list = kit.list(QueueType::Graphics, "test.meshIndirect");
@@ -319,6 +330,7 @@ TEST_CASE("a counted mesh draw that splits a pass leaves the resumed encoder to 
 
 TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers on each stage", "[metal4]")
 {
+    test::requireMeshTasksIndirect();
     test::GpuKit kit(2, true, false, true);
     const Fixture fixture(kit.device);
     const DeviceImpl& impl = DeviceImpl::of(kit.device);
@@ -372,6 +384,7 @@ TEST_CASE("a mesh batch encodes an ICB whose commands bind the reserved buffers 
 
 TEST_CASE("mesh ICBs are reused across frames like the others", "[metal4]")
 {
+    test::requireMeshTasksIndirect();
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const uint32_t slots = core::coreOf(device).framesInFlight();
     const Fixture fixture(device);

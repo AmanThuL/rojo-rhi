@@ -8,6 +8,7 @@
 #include "Core/Pipelines.h"
 #include "EmbeddedShaders.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
@@ -139,6 +140,7 @@ TEST_CASE("createPipeline creates a depth-only pipeline", "[contract]")
 
 TEST_CASE("createPipeline creates a mesh pipeline with and without a task stage", "[contract]")
 {
+    test::requireMeshShading();
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
     CHECK(device.createPipeline(GraphicsPipelineDesc{ .mesh = { library, "msMain" } }).has_value());
@@ -174,6 +176,23 @@ TEST_CASE("createPipeline creates a compute pipeline", "[contract]")
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const ShaderLibrary library = loadStandard(device);
     const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" });
+    REQUIRE(pipeline.has_value());
+    device.destroy(*pipeline);
+    destroyDevice(device);
+}
+
+TEST_CASE("createPipeline accepts a compute threadgroup exactly at the limits", "[contract]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    // `gridMain` declares 8 by 4 by 2, and the limits are lowered to that.
+    Limits& limits = core::coreOf(device).capabilities().limits;
+    limits.maxThreadsPerGroup = 64;
+    limits.maxGroupSize[0] = 8;
+    limits.maxGroupSize[1] = 4;
+    limits.maxGroupSize[2] = 2;
+    const std::vector<std::byte> blob = test::shaderLibraryFile("DispatchOracle");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.library"), "shader library");
+    const Result<Pipeline> pipeline = device.createPipeline(ComputePipelineDesc{ .compute = { library, "gridMain" } });
     REQUIRE(pipeline.has_value());
     device.destroy(*pipeline);
     destroyDevice(device);

@@ -10,6 +10,7 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
+#include "Support/Metal4/Metal4Split.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -121,6 +122,23 @@ namespace {
         );
     }
 
+    // A new texture is Undefined, so a pass's attachment moves out of it first; the move makes no native call.
+    Texture makeAttachment(Device device, CommandList list, Format format, TextureUsage usage = TextureUsage::RenderTarget, uint32_t samples = 1)
+    {
+        const Texture texture = makeTexture(device, format, usage, samples);
+        test::moveNewTexture(list, texture, usage == TextureUsage::DepthStencil ? Layout::DepthStencilWrite : Layout::ColorAttachment);
+        return texture;
+    }
+
+    // Orders a pass after the earlier passes' writes to the attachments it shares with them.
+    void orderPasses(CommandList list)
+    {
+        constexpr Stage kStages = Stage::ColorAttachment | Stage::DepthStencil;
+        constexpr Access kWrites = Access::ColorAttachmentWrite | Access::DepthStencilWrite;
+        constexpr Access kReads = Access::ColorAttachmentRead | Access::DepthStencilRead;
+        list.barrier(std::array{ GlobalBarrier{ .srcStage = kStages, .srcAccess = kWrites, .dstStage = kStages, .dstAccess = kReads | kWrites } });
+    }
+
     RenderPassDesc passOf(std::span<const ColorAttachment> colors, const DepthAttachment& depth = {}, std::string_view label = {})
     {
         return RenderPassDesc{ .colors = colors, .depth = depth, .area = { 0, 0, 16, 16 }, .label = label };
@@ -152,6 +170,7 @@ TEST_CASE("beginRenderPass closes the compute encoder, pushes the pass's debug g
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const uint64_t label = test::encoderLabel(list);
     list.copyBuffer(a, 0, b, 0, 256);
     REQUIRE(encodersOf(list).kind() == metal4::EncoderKind::Compute);
@@ -182,6 +201,7 @@ TEST_CASE("a pass with no command opens its render encoder at endRenderPass", "[
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors));
@@ -216,23 +236,23 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
     const MTL::RenderPassColorAttachmentDescriptor* color = nullptr;
     SECTION("color attachments")
     {
-        const std::array stored{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm), .load = LoadOp::Clear } };
+        const std::array stored{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm), .load = LoadOp::Clear } };
         list.beginRenderPass(passOf(stored));
         const uint64_t ended = endPassCalls(list);
         CHECK(ended == base);
         color = colorOf(list, 0);
         CHECK(color->storeAction() == MTL::StoreActionStore);
-        const std::array discarded{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm), .store = StoreOp::DontCare } };
+        const std::array discarded{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm), .store = StoreOp::DontCare } };
         list.beginRenderPass(passOf(discarded));
         const uint64_t ended2 = endPassCalls(list);
         CHECK(ended2 == base + 1);
         CHECK(color->storeAction() == MTL::StoreActionUnknown);
         for (const StoreOp store : { StoreOp::Store, StoreOp::DontCare })
         {
-            const std::array resolved{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
+            const std::array resolved{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
                                                         .load = LoadOp::Clear,
                                                         .store = store,
-                                                        .resolve = makeTexture(device, Format::RGBA8Unorm) } };
+                                                        .resolve = makeAttachment(device, list, Format::RGBA8Unorm) } };
             list.beginRenderPass(passOf(resolved));
             const uint64_t ended3 = endPassCalls(list);
             CHECK(ended3 == base + 1);
@@ -243,7 +263,7 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
         std::array<ColorAttachment, 8> eight{};
         for (size_t i = 0; i < eight.size(); ++i)
         {
-            eight[i] = ColorAttachment{ .texture = makeTexture(device, Format::R8Unorm), .store = i % 4 == 1 ? StoreOp::DontCare : StoreOp::Store };
+            eight[i] = ColorAttachment{ .texture = makeAttachment(device, list, Format::R8Unorm), .store = i % 4 == 1 ? StoreOp::DontCare : StoreOp::Store };
         }
         list.beginRenderPass(passOf(eight));
         const uint64_t ended4 = endPassCalls(list);
@@ -252,13 +272,13 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
     SECTION("depth and stencil attachments")
     {
         list.beginRenderPass(
-            passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil), .load = LoadOp::Clear })
+            passOf({}, DepthAttachment{ .texture = makeAttachment(device, list, Format::D32Float, TextureUsage::DepthStencil), .load = LoadOp::Clear })
         );
         const uint64_t ended5 = endPassCalls(list);
         CHECK(ended5 == base);
         CHECK(depthOf(list)->storeAction() == MTL::StoreActionStore);
         list.beginRenderPass(
-            passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32Float, TextureUsage::DepthStencil), .store = StoreOp::DontCare })
+            passOf({}, DepthAttachment{ .texture = makeAttachment(device, list, Format::D32Float, TextureUsage::DepthStencil), .store = StoreOp::DontCare })
         );
         const uint64_t ended6 = endPassCalls(list);
         CHECK(ended6 == base + 1);
@@ -266,14 +286,14 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
         CHECK_FALSE(holdsTexture(stencilOf(list)));
         // The stencil operations default to DontCare, so a depth-stencil pass that stores depth sets the stencil's alone.
         list.beginRenderPass(
-            passOf({}, DepthAttachment{ .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil), .load = LoadOp::Clear })
+            passOf({}, DepthAttachment{ .texture = makeAttachment(device, list, Format::D32FloatS8, TextureUsage::DepthStencil), .load = LoadOp::Clear })
         );
         const uint64_t ended7 = endPassCalls(list);
         CHECK(ended7 == base + 1);
         // Depth discarded and stencil stored.
         list.beginRenderPass(passOf(
             {},
-            DepthAttachment{ .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil),
+            DepthAttachment{ .texture = makeAttachment(device, list, Format::D32FloatS8, TextureUsage::DepthStencil),
                              .load = LoadOp::Clear,
                              .store = StoreOp::DontCare,
                              .stencilLoad = LoadOp::Clear,
@@ -285,8 +305,9 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
         CHECK(stencilOf(list)->storeAction() == MTL::StoreActionStore);
         list.beginRenderPass(passOf(
             {},
-            DepthAttachment{
-                .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil), .store = StoreOp::DontCare, .stencilStore = StoreOp::DontCare }
+            DepthAttachment{ .texture = makeAttachment(device, list, Format::D32FloatS8, TextureUsage::DepthStencil),
+                             .store = StoreOp::DontCare,
+                             .stencilStore = StoreOp::DontCare }
         ));
         const uint64_t ended9 = endPassCalls(list);
         CHECK(ended9 == base + 2);
@@ -301,6 +322,7 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target } };
     list.beginScope("test.outer");
@@ -309,7 +331,7 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
     list.beginScope("test.a");
     const std::string actualLabel = renderLabel(list);
     CHECK(actualLabel == std::string(label != 0 ? "test.pass" : ""));
-    metal4::splitPass(CommandListImpl::of(list));
+    test::splitPassOrdered(list);
     list.beginScope("test.b");
     const std::string nestedLabel = renderLabel(list);
     CHECK(nestedLabel == std::string(label != 0 ? "test.a" : ""));
@@ -317,6 +339,7 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
     list.endScope();
     list.endRenderPass();
     // An unnamed pass takes the default label.
+    orderPasses(list);
     list.beginRenderPass(passOf(colors));
     list.beginScope({});
     const std::string unnamedLabel = renderLabel(list);
@@ -334,6 +357,7 @@ TEST_CASE("a scope inside a pass opens the render encoder and its debug group go
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
@@ -356,7 +380,8 @@ TEST_CASE("a scope inside a pass opens the render encoder and its debug group go
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
     CHECK(drawOf(list).passGroups == 0);
     CHECK(stateOf(list).scopeLabels.size() == 1);
-    // endRenderPass finds the encoder open: the pass's end timestamp, endEncoding and its group.
+    // endRenderPass finds the encoder open: the pass's end timestamp and the pop of its group on the command buffer. The
+    // encoder stays open, and `end` ends it.
     list.endRenderPass();
     const core::RecordCounts& counts4 = countsOf(list);
     CHECK(counts4.nativeRecordCalls == 9 + label + 2);
@@ -371,6 +396,7 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     const uint64_t label = test::encoderLabel(list);
     const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .store = StoreOp::DontCare } };
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
@@ -383,7 +409,7 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
     CHECK(color->loadAction() == MTL::LoadActionClear);
     CHECK(color->storeAction() == MTL::StoreActionUnknown);
     // Both groups pop from the encoder, the attachment stores and the encoder ends.
-    metal4::splitPass(CommandListImpl::of(list));
+    test::splitPassOrdered(list);
     const core::RecordCounts& counts2 = countsOf(list);
     CHECK(counts2.nativeRecordCalls == 9 + label + 2 + 1 + 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::None);
@@ -393,23 +419,24 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
     metal4::splitPass(CommandListImpl::of(list));
     const core::RecordCounts& counts3 = countsOf(list);
     CHECK(counts3.nativeRecordCalls == 13 + label);
-    // The scope boundary resumes the pass: the factory and the label, both groups again, then the end timestamp and the
-    // pop. The split wrote no timestamp.
+    // The scope boundary resumes the pass: the factory and the label, the barrier that orders the load after the split's
+    // store, both groups again, then the end timestamp and the pop. The split wrote no timestamp.
     list.endScope();
     const core::RecordCounts& counts4 = countsOf(list);
-    CHECK(counts4.nativeRecordCalls == 13 + label + 1 + label + 2 + 2);
+    CHECK(counts4.nativeRecordCalls == 13 + label + 1 + label + 1 + 2 + 2);
     CHECK(counts4.encodersOpened == 2);
     CHECK(color->loadAction() == MTL::LoadActionLoad);
     const std::string actualLabel = renderLabel(list);
     CHECK(actualLabel == std::string(label != 0 ? "test.b" : ""));
     list.endScope();
-    // The outer scope's end timestamp and pop; the caller's DontCare at the end, the pass's end timestamp, endEncoding and
-    // its group.
+    // The outer scope's end timestamp and pop; then the caller's DontCare, the pass's end timestamp and the pop of its
+    // group. The encoder stays open, and the next beginRenderPass ends it.
     list.endRenderPass();
     const core::RecordCounts& counts5 = countsOf(list);
-    CHECK(counts5.nativeRecordCalls == 18 + 2 * label + 2 + 1 + 1 + 1);
+    CHECK(counts5.nativeRecordCalls == 19 + 2 * label + 2 + 1 + 1 + 1);
     CHECK_FALSE(drawOf(list).resuming);
     // The next pass loads as its caller asks.
+    orderPasses(list);
     list.beginRenderPass(passOf(colors));
     list.endRenderPass();
     CHECK(color->loadAction() == MTL::LoadActionClear);
@@ -423,6 +450,7 @@ TEST_CASE("a barrier pending before the pass is emitted by the render encoder fo
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
     list.barrier(
         std::array{ GlobalBarrier{ .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::All, .dstAccess = Access::CopyWrite } }
     );
@@ -463,19 +491,19 @@ TEST_CASE("a second pass reuses the list's descriptor and clears attachments the
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     CHECK(drawOf(list).descriptor == nullptr);
-    const std::array three{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
+    const std::array three{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
                                              .store = StoreOp::DontCare,
-                                             .resolve = makeTexture(device, Format::RGBA8Unorm) },
-                            ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) },
-                            ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) } };
-    list.beginRenderPass(passOf(three, DepthAttachment{ .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil, 4) }));
+                                             .resolve = makeAttachment(device, list, Format::RGBA8Unorm) },
+                            ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) },
+                            ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) } };
+    list.beginRenderPass(passOf(three, DepthAttachment{ .texture = makeAttachment(device, list, Format::D32FloatS8, TextureUsage::DepthStencil, 4) }));
     list.endRenderPass();
     const MTL4::RenderPassDescriptor* descriptor = drawOf(list).descriptor;
     REQUIRE(descriptor != nullptr);
     CHECK(drawOf(list).descriptorColors == 3);
     CHECK(holdsTexture(colorOf(list, 2)));
     CHECK(holdsTexture(stencilOf(list)));
-    const std::array one{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm) } };
+    const std::array one{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm) } };
     list.beginRenderPass(passOf(one));
     list.endRenderPass();
     CHECK(drawOf(list).descriptor == descriptor);
@@ -568,11 +596,7 @@ TEST_CASE("a split keeps the attachment's cleared and drawn contents across the 
     list.setScissor(Rect2D{ 0, 0, 8, 16 });
     list.beginScope("test.scope");
     list.draw(3);
-    metal4::splitPass(CommandListImpl::of(list));
-    // A counted draw splits the pass and then merges the barrier that orders the ended encoder's stores before the resumed
-    // encoder's loads (`runKernel`); Metal 4 tracks no hazard between render encoders, so a split alone leaves the load racing
-    // the store. The case splits without a counted draw, so it merges that barrier as the counted draw does.
-    CommandListImpl::of(list).encoders.barriers().merge(MTL::StageFragment, MTL::StageFragment, MTL4::VisibilityOptionDevice);
+    test::splitPassOrdered(list);
     list.setScissor(Rect2D{ 0, 8, 16, 8 });
     list.draw(3);
     list.endScope();
@@ -662,6 +686,15 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
         CAPTURE(recording);
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        if (recording == 0)
+        {
+            for (const Texture color : { first, second, multiA, multiB, resolved })
+            {
+                test::moveNewTexture(list, color, Layout::ColorAttachment);
+            }
+            test::moveNewTexture(list, depth, Layout::DepthStencilWrite);
+            test::moveNewTexture(list, depthStencil, Layout::DepthStencilWrite);
+        }
         // Each pass opens its encoder at endRenderPass, from the values it configured.
         list.beginRenderPass(passOf(red, cleared));
         list.endRenderPass();
@@ -673,6 +706,7 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
         CHECK(depthOf(list)->clearDepth() == 0.5);
         CHECK(drawOf(list).colorHeld[0].texture == firstNative);
         // Only the load action differs from what the descriptor holds, and the pass has no depth attachment.
+        orderPasses(list);
         list.beginRenderPass(passOf(loaded));
         list.endRenderPass();
         CHECK(textureOf(colorOf(list, 0)) == firstNative);
@@ -689,9 +723,11 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
         CHECK(colorOf(list, 0)->clearColor().green == 1.0);
         CHECK(colorOf(list, 0)->storeAction() == MTL::StoreActionUnknown);
         // A depth-stencil texture takes both attachments, and a negative zero after a zero is a clear depth of its own.
+        orderPasses(list);
         list.beginRenderPass(passOf(red, zeroed));
         list.endRenderPass();
         CHECK_FALSE(std::signbit(depthOf(list)->clearDepth()));
+        orderPasses(list);
         list.beginRenderPass(passOf(red, stenciled));
         list.endRenderPass();
         CHECK(textureOf(depthOf(list)) == depthStencilNative);
@@ -703,6 +739,7 @@ TEST_CASE("the descriptor takes each pass's attachment values though it is set o
         list.beginRenderPass(passOf(two));
         list.endRenderPass();
         CHECK(holdsTexture(colorOf(list, 1)));
+        orderPasses(list);
         list.beginRenderPass(passOf(resolving));
         list.endRenderPass();
         CHECK(holdsTexture(colorOf(list, 0)));
@@ -747,10 +784,13 @@ TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pas
     const std::array floats{ ColorAttachment{ .texture = floatTarget, .load = LoadOp::Clear, .clear = kSame, .clearUint = { 9, 9, 9, 9 } } };
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
+    test::moveNewTexture(list, floatTarget, Layout::ColorAttachment);
     list.beginRenderPass(passOf(bound));
     list.endRenderPass();
     CHECK(colorOf(list, 0)->clearColor().red == 16'777'216.0);
     CHECK(colorOf(list, 0)->clearColor().alpha == 3.0);
+    orderPasses(list);
     list.beginRenderPass(passOf(seven));
     list.endRenderPass();
     CHECK(colorOf(list, 0)->clearColor().red == 7.0);
@@ -759,6 +799,7 @@ TEST_CASE("an unsigned-integer target's clear is clearUint's, set again by a pas
     list.endRenderPass();
     CHECK(colorOf(list, 0)->clearColor().red == 0.5);
     // Back on the unsigned target, the held state reads its format again.
+    orderPasses(list);
     list.beginRenderPass(passOf(seven));
     list.endRenderPass();
     CHECK(colorOf(list, 0)->clearColor().red == 7.0);
@@ -775,11 +816,11 @@ TEST_CASE("end empties the list's descriptor so it keeps no texture alive in the
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
-    const std::array colors{ ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
+    const std::array colors{ ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4),
                                               .store = StoreOp::DontCare,
-                                              .resolve = makeTexture(device, Format::RGBA8Unorm) },
-                             ColorAttachment{ .texture = makeTexture(device, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) } };
-    list.beginRenderPass(passOf(colors, DepthAttachment{ .texture = makeTexture(device, Format::D32FloatS8, TextureUsage::DepthStencil, 4) }));
+                                              .resolve = makeAttachment(device, list, Format::RGBA8Unorm) },
+                             ColorAttachment{ .texture = makeAttachment(device, list, Format::RGBA8Unorm, TextureUsage::RenderTarget, 4) } };
+    list.beginRenderPass(passOf(colors, DepthAttachment{ .texture = makeAttachment(device, list, Format::D32FloatS8, TextureUsage::DepthStencil, 4) }));
     list.endRenderPass();
     REQUIRE(holdsTexture(colorOf(list, 1)));
     REQUIRE(holdsResolve(colorOf(list, 0)));

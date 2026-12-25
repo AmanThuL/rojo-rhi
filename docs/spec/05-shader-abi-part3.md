@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part defines the vertex-stage input struct and the built-ins that give the draw's vertex,
 instance and draw identifiers one definition on every target. The model, the layout rules and the
@@ -23,6 +23,8 @@ base vertex, and `rojoRHI::instanceIndex` is zero-based. No base value travels t
 constant, which `ExecuteIndirect` could not supply per draw; a shader that needs a base adds it
 from its root or its record.
 Per-draw data in an indirect draw comes through `rojoRHI::drawId`.
+The point size a vertex entry point writes is not wrapped; [pipelines](06-pipelines.md#primitiveclass)
+says what a point's size is with the write and without it.
 
 ### `rojoRHI::VertexIds`
 
@@ -142,5 +144,5 @@ Slang emit it.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or a graphics root-signature set; after an indirect draw it holds 0, which the runtime leaves there after `ExecuteIndirect` whatever the count | the backend sets the records' base address and stride as push data, and the shader loads offset 0 of record `DrawIndex`; a direct draw sets a zero record, and `DrawIndex` is 0; a mesh entry under a task stage may not read `DrawIndex` |
+| Lowering | every stage: the backend binds the record's address at `buffer(3)` for the draw, inside the indirect command buffer when a kernel encodes the batch, and the shader loads offset 0; a direct draw binds the device's zero record, four zero bytes a list's argument table holds from its creation, only when the table holds another record, which an indirect draw of this or an earlier recording of the list leaves there | root constant read from record offset 0 by the `ExecuteIndirect` command signature, or written as 0 by a direct draw when the list does not hold 0 there, which it does not after acquisition or a graphics root-signature set; after an indirect draw it holds 0, which the runtime leaves there after `ExecuteIndirect` whatever the count | the backend sets the records' base address and stride as push data (push constants on the Android floor), and the shader loads offset 0 of record `DrawIndex`; a direct draw sets a zero record, and `DrawIndex` is 0; a mesh entry under a task stage may not read `DrawIndex` |
 | Cost | cheap: one load | native: unverified | cheap: one load |

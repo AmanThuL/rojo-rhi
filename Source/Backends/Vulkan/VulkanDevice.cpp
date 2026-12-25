@@ -44,7 +44,7 @@ namespace rojoRHI {
             return reinterpret_cast<uint64_t>(handle);
         }
 
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         void enableSurfaceExtensions(vulkan::SurfaceExtensions& enabled, std::span<const VkExtensionProperties> available, std::vector<const char*>& names)
         {
             const auto enable = [&](const char* name) {
@@ -57,7 +57,7 @@ namespace rojoRHI {
             };
             // VkInstanceCreateInfo requires the dependencies of each enabled extension.
             enabled.surface = enable(VK_KHR_SURFACE_EXTENSION_NAME);
-            enabled.win32Surface = enabled.surface && enable(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+            enabled.platformSurface = enabled.surface && enable(ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION);
             enabled.surfaceCapabilities2 = enabled.surface && enable(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
             enabled.surfaceMaintenance1 = enabled.surfaceCapabilities2 && enable(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
             enabled.swapchainColorspace = enabled.surface && enable(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
@@ -91,7 +91,7 @@ namespace rojoRHI {
             const vulkan::SurfaceExtensions& surface = impl.surfaceExtensions;
             const vulkan::SwapchainExtensions& advertised = impl.floor.extensions.presentation;
             vulkan::SwapchainExtensions& extensions = impl.swapchainExtensions;
-            // Vulkan 1.4 supplies the core properties2 dependency of swapchain maintenance1.
+            // The floor's Vulkan, 1.3 or 1.4, supplies the core properties2 dependency of swapchain maintenance1.
             extensions.swapchain = surface.surface && advertised.swapchain;
             extensions.presentId2 = extensions.swapchain && surface.surfaceCapabilities2 && advertised.presentId2;
             extensions.presentWait2 = extensions.presentId2 && advertised.presentWait2;
@@ -119,7 +119,7 @@ namespace rojoRHI {
         }
 #endif
 
-        // The loader must offer Vulkan 1.4, and VK_EXT_debug_utils in a Debug build; the validation layer must be
+        // The loader must offer Vulkan 1.4 (1.3 on a `sets` build), and VK_EXT_debug_utils in a Debug build; the validation layer must be
         // installed when the build selects it.
         Result<void> createInstance(DeviceImpl& impl, const vulkan::DebugSelection& debug)
         {
@@ -128,6 +128,17 @@ namespace rojoRHI {
             {
                 return std::unexpected(vulkan::failure(result, "vkEnumerateInstanceVersion"));
             }
+#if defined(ROJORHI_VULKAN_SETS)
+            if (version < VK_API_VERSION_1_3)
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::Unsupported,
+                           std::format(
+                               "the Vulkan loader offers {}.{}, and the floor needs Vulkan 1.3", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version)
+                           ) }
+                );
+            }
+#else
             if (version < VK_API_VERSION_1_4)
             {
                 return std::unexpected(
@@ -137,6 +148,7 @@ namespace rojoRHI {
                            ) }
                 );
             }
+#endif
 
             const Result<std::vector<VkExtensionProperties>> available =
                 vulkan::enumerate<VkExtensionProperties>("vkEnumerateInstanceExtensionProperties", [&](uint32_t* count, VkExtensionProperties* data) {
@@ -174,7 +186,8 @@ namespace rojoRHI {
                     return std::unexpected(
                         Error{ ErrorCategory::Unsupported,
                                std::format(
-                                   "{} is not installed, and this build selects it: install the Vulkan SDK, or configure --rojorhi_vulkan_debug=off",
+                                   "{} is not installed, and this build selects it: install the Vulkan SDK, or build with its debug features off "
+                                   "(xmake --rojorhi_vulkan_debug=off, CMake -DROJORHI_VULKAN_DEBUG=off)",
                                    vulkan::kValidationLayer
                                ) }
                     );
@@ -197,7 +210,7 @@ namespace rojoRHI {
             {
                 extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             enableSurfaceExtensions(impl.surfaceExtensions, *available, extensions);
 #endif
 
@@ -214,7 +227,11 @@ namespace rojoRHI {
             application.pApplicationName = label.c_str();
             application.pEngineName = "RojoRHI";
             application.engineVersion = VK_MAKE_API_VERSION(0, ROJORHI_VERSION_MAJOR, ROJORHI_VERSION_MINOR, ROJORHI_VERSION_PATCH);
+#if defined(ROJORHI_VULKAN_SETS)
+            application.apiVersion = VK_API_VERSION_1_3;
+#else
             application.apiVersion = VK_API_VERSION_1_4;
+#endif
 
             VkInstanceCreateInfo info{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
             info.pNext = debugUtils ? &messenger : nullptr;
@@ -331,11 +348,11 @@ namespace rojoRHI {
             enabled.link(linked);
             std::vector<const char*> extensions = vulkan::enabledExtensions(impl.floor.extensions);
             bool presentationEnabled = false;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             PresentationFeatures presentation;
             enableSwapchainExtensions(impl, enabled.core, presentation, extensions);
             presentationEnabled =
-                impl.surfaceExtensions.win32Surface && impl.swapchainExtensions.presentWait2 && impl.swapchainExtensions.swapchainMaintenance1;
+                impl.surfaceExtensions.platformSurface && impl.swapchainExtensions.presentWait2 && impl.swapchainExtensions.swapchainMaintenance1;
 #endif
 
             // The floor selects the adapter without requiring presentation. The enabled features decide its final indices.
@@ -378,7 +395,7 @@ namespace rojoRHI {
 
             vulkan::setName(impl.vki, impl.device, VK_OBJECT_TYPE_DEVICE, handleBits(impl.device), impl.core.label());
             VkQueue spareQueue = VK_NULL_HANDLE;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             if (const auto& spare = impl.queueChoice.spare)
             {
                 // The device queue count includes this slot (VUID-vkGetDeviceQueue-queueIndex-00385).
@@ -423,7 +440,12 @@ namespace rojoRHI {
             }
             VkPhysicalDeviceMemoryProperties memory = {};
             impl.vki.vkGetPhysicalDeviceMemoryProperties(impl.physical, &memory);
+#if defined(ROJORHI_VULKAN_SETS)
+            // Each live memory object may take a slot of the block table, so the suballocator's refusal covers a full one.
+            const uint32_t maxAllocations = std::min(impl.floor.properties.core.properties.limits.maxMemoryAllocationCount, vulkan::BlockTable::kCapacity);
+#else
             const uint32_t maxAllocations = impl.floor.properties.core.properties.limits.maxMemoryAllocationCount;
+#endif
             impl.memory.create(memory, vulkan::nativeMemory(impl), vulkan::smallBarForced(), maxAllocations);
             if (Result<void> heaps = vulkan::readHeapTypes(impl); !heaps)
             {
@@ -433,12 +455,20 @@ namespace rojoRHI {
             {
                 return stager;
             }
+#if defined(ROJORHI_VULKAN_SETS)
+            if (Result<void> set = vulkan::createGlobalSet(impl, impl.globalSet); !set)
+            {
+                return set;
+            }
+#else
             if (Result<void> heaps = vulkan::createDescriptorHeaps(impl); !heaps)
             {
                 return heaps;
             }
+#endif
             // The descriptor heaps open mapped, device-addressable buffer blocks at startup. Their memory policy lets
-            // the zero record reuse that space and only selects coherent memory.
+            // the zero record reuse that space and only selects coherent memory. A `sets` build has no heaps, and the
+            // record takes memory of the same kind.
             constexpr size_t zeroRecordBytes = 16;
             Result<vulkan::NativeBuffer> record =
                 vulkan::createNativeBuffer(impl, zeroRecordBytes, vulkan::MemoryUse::DescriptorHeap, "rojorhi.zero-record", nullptr, 0);
@@ -446,7 +476,9 @@ namespace rojoRHI {
             {
                 return std::unexpected(std::move(record.error()));
             }
+#if !defined(ROJORHI_VULKAN_SETS)
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+#endif
             std::memset(record->memory.host, 0, zeroRecordBytes);
             impl.zeroRecord = *record;
             return {};
@@ -478,7 +510,7 @@ namespace rojoRHI {
                 impl->stager.destroy(*impl);
             }
             impl->core.beginDestroy();
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             vulkan::releaseSwapchains(*impl, deviceLost);
 #endif
             // Every record has retired: each fence's semaphore into the kept list, each buffer's and heap's range back to
@@ -491,7 +523,11 @@ namespace rojoRHI {
                 {
                     vulkan::destroyNativeBuffer(*impl, impl->zeroRecord);
                 }
+#if defined(ROJORHI_VULKAN_SETS)
+                vulkan::destroyGlobalSet(*impl, impl->globalSet);
+#else
                 vulkan::destroyDescriptorHeaps(*impl);
+#endif
                 impl->pipelineCache.destroy(*impl);
                 impl->memory.destroyAll();
                 impl->frames.destroyAll(*impl);
@@ -566,7 +602,7 @@ namespace rojoRHI {
 
         SwapchainCore& coreOf([[maybe_unused]] Swapchain swapchain)
         {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
             return SwapchainImpl::of(swapchain).core;
 #else
             vulkan::notImplemented("core::coreOf(Swapchain)");
@@ -589,8 +625,14 @@ namespace rojoRHI {
             hooks.context = impl.get();
             hooks.buffer = vulkan::retireBuffer;
             hooks.texture = vulkan::retireTexture;
+#if defined(ROJORHI_VULKAN_SETS)
+            // A slot holds a `VkImageView` or a `VkSampler`, destroyed when the core retires it.
+            hooks.view = vulkan::retireView;
+            hooks.sampler = vulkan::retireSampler;
+#else
             // Descriptor slots hold bytes only, so retiring them makes no native call.
             hooks.countDescriptorSlotReleases = false;
+#endif
             hooks.heap = vulkan::retireHeap;
             hooks.fence = vulkan::retireFence;
             hooks.shaderLibrary = vulkan::retireShaderLibrary;
@@ -608,7 +650,14 @@ namespace rojoRHI {
             // `vkCreateBuffer` and `vkCreateImage` alone, and the heap pool, whose one native call is that allocation,
             // counts nothing.
             core::DeviceCounts& counts = impl->core.counts();
+#if defined(ROJORHI_VULKAN_SETS)
+            // A buffer is a range of its memory's buffer, so creating one makes no native object; its memory is counted.
+            impl->core.pool<Buffer>().countInto(nullptr);
+            // The floor takes no maintenance 5, without which a point pipeline's vertex entry writes its point size.
+            impl->core.requirePointSizeWrite();
+#else
             impl->core.pool<Buffer>().countInto(&counts.nativeCreateCalls);
+#endif
             impl->core.pool<Texture>().countInto(&counts.nativeCreateCalls);
             impl->core.pool<Heap>().countInto(nullptr);
             // A library makes one `VkShaderModule` per entry, each counted where it is made.

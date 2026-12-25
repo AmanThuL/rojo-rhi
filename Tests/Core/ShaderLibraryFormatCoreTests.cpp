@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
@@ -41,6 +42,24 @@ namespace {
     constexpr core::LibraryFormat kRequired{
         .magic = "rojorhi.test.shaderlibrary", .backend = "Test", .payload = "code", .requiresDrawId = true, .checkEntry = checkTest
     };
+    constexpr core::LibraryFormat kWrites{
+        .magic = "rojorhi.test.shaderlibrary", .backend = "Test", .payload = "code", .requiresDrawId = true, .takesVertexWrites = true, .checkEntry = checkTest
+    };
+    constexpr core::LibraryFormat kRequiresWrites{ .magic = "rojorhi.test.shaderlibrary",
+                                                   .backend = "Test",
+                                                   .payload = "code",
+                                                   .requiresDrawId = true,
+                                                   .takesVertexWrites = true,
+                                                   .requiresVertexWrites = true,
+                                                   .checkEntry = checkTest };
+
+    constexpr core::LibraryFormat kSizes{ .magic = "rojorhi.test.shaderlibrary",
+                                          .backend = "Test",
+                                          .payload = "code",
+                                          .requiresDrawId = true,
+                                          .takesVertexWrites = true,
+                                          .requiresPointSize = true,
+                                          .checkEntry = checkTest };
 
     // Two entries of 4 bytes each: `okv1` for a vertex entry and `okc1` for a compute one, then `tail`, then the payload.
     std::vector<std::byte> blobOf(std::string_view tail, std::string_view payload = "okv1okc1")
@@ -105,6 +124,97 @@ TEST_CASE("a form that requires the drawid line refuses a library without one, a
     const Result<core::LibraryHeader> header = core::parseShaderLibrary(blobOf(""), kOptional);
     REQUIRE(header.has_value());
     CHECK(header->entries[0].readsDrawId);
+}
+
+TEST_CASE("a form that takes the vertexwrites line reads it after the drawid line, and another form refuses it", "[core]")
+{
+    const std::vector<std::byte> blob = blobOf("drawid\nvertexwrites vsMain\n");
+    const Result<core::LibraryHeader> header = core::parseShaderLibrary(blob, kWrites);
+    REQUIRE(header.has_value());
+    CHECK(header->entries[0].vertexWrites);
+    CHECK_FALSE(header->entries[1].vertexWrites);
+    CHECK(header->entries[1].code.data() == blob.data() + blob.size() - 4);
+    const Result<core::LibraryHeader> none = core::parseShaderLibrary(blobOf("drawid\n"), kWrites);
+    REQUIRE(none.has_value());
+    CHECK_FALSE(none->entries[0].vertexWrites);
+    // The line with no name names no entry.
+    const Result<core::LibraryHeader> empty = core::parseShaderLibrary(blobOf("drawid\nvertexwrites\n"), kWrites);
+    REQUIRE(empty.has_value());
+    CHECK_FALSE(empty->entries[0].vertexWrites);
+    checkRefused(blob, kRequired, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+}
+
+TEST_CASE("a form that requires the vertexwrites line refuses a library without one, and takes it without a name", "[core]")
+{
+    checkRefused(
+        blobOf("drawid\n"),
+        kRequiresWrites,
+        ErrorCategory::DriverFailure,
+        "line 6: is the `code` line, but no `vertexwrites` line precedes it, which a library whose first line is `rojorhi.test.shaderlibrary` requires"
+    );
+    const Result<core::LibraryHeader> bare = core::parseShaderLibrary(blobOf("drawid\nvertexwrites\n"), kRequiresWrites);
+    REQUIRE(bare.has_value());
+    CHECK_FALSE(bare->entries[0].vertexWrites);
+    CHECK_FALSE(bare->entries[1].vertexWrites);
+}
+
+TEST_CASE("a malformed vertexwrites line is refused, naming its line", "[core]")
+{
+    // The entry lines are lines 3 and 4.
+    const std::array<std::pair<std::string_view, std::string_view>, 6> cases{ {
+        { "vertexwrites vsMain\n", "line 5: is a `vertexwrites` line, but no `drawid` line precedes it" },
+        { "drawid\nvertexwrites vsMain\nvertexwrites vsMain\n", "line 7: is a second `vertexwrites` line, after line 6" },
+        { "drawid\nvertexwrites csMain\n", "line 6: the `vertexwrites` line names the compute entry \"csMain\", which is no vertex entry" },
+        { "drawid\nvertexwrites otherMain\n", "line 6: the `vertexwrites` line names \"otherMain\", which is no entry of the library" },
+        { "drawid\nvertexwrites vsMain \n", "line 6: the `vertexwrites` line has an empty name" },
+        { "drawid\nvertexwrites vsMain\ndrawid\n", "line 7: is a second `drawid` line, after line 5" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(blobOf(tail), kWrites, ErrorCategory::DriverFailure, message);
+    }
+}
+
+TEST_CASE("a form that requires the pointsize line reads it on either side of the vertexwrites line, and another form refuses it", "[core]")
+{
+    for (const std::string_view tail : { "drawid\npointsize vsMain\n", "drawid\nvertexwrites\npointsize vsMain\n", "drawid\npointsize vsMain\nvertexwrites\n" })
+    {
+        INFO(tail);
+        const Result<core::LibraryHeader> header = core::parseShaderLibrary(blobOf(tail), kSizes);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[0].writesPointSize);
+        CHECK_FALSE(header->entries[1].writesPointSize);
+        CHECK_FALSE(header->entries[0].vertexWrites);
+    }
+    // Neither line clears what the other set; the line with no name names no entry.
+    const Result<core::LibraryHeader> writes = core::parseShaderLibrary(blobOf("drawid\nvertexwrites vsMain\npointsize\n"), kSizes);
+    REQUIRE(writes.has_value());
+    CHECK(writes->entries[0].vertexWrites);
+    CHECK_FALSE(writes->entries[0].writesPointSize);
+    checkRefused(
+        blobOf("drawid\n"),
+        kSizes,
+        ErrorCategory::DriverFailure,
+        "line 6: is the `code` line, but no `pointsize` line precedes it, which a library whose first line is `rojorhi.test.shaderlibrary` requires"
+    );
+    checkRefused(blobOf("drawid\npointsize vsMain\n"), kWrites, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+}
+
+TEST_CASE("a malformed pointsize line is refused, naming its line", "[core]")
+{
+    const std::array<std::pair<std::string_view, std::string_view>, 5> cases{ {
+        { "pointsize vsMain\n", "line 5: is a `pointsize` line, but no `drawid` line precedes it" },
+        { "drawid\npointsize vsMain\npointsize vsMain\n", "line 7: is a second `pointsize` line, after line 6" },
+        { "drawid\npointsize csMain\n", "line 6: the `pointsize` line names the compute entry \"csMain\", which is no vertex entry" },
+        { "drawid\npointsize otherMain\n", "line 6: the `pointsize` line names \"otherMain\", which is no entry of the library" },
+        { "drawid\npointsize vsMain \n", "line 6: the `pointsize` line has an empty name" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(blobOf(tail), kSizes, ErrorCategory::DriverFailure, message);
+    }
 }
 
 TEST_CASE("the shared library reader reports another ABI stamp as ShaderAbiMismatch before the entry lines", "[core]")

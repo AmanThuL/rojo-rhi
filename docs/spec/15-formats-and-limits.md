@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -193,8 +193,9 @@ An unsigned-integer format differs from a float-class format in five ways:
 **Packed float formats.** `RG11B10Float` holds three unsigned floats in 32 bits, with 11 bits for
 red, 11 for green and 10 for blue, and `RGB9E5Float` holds three 9-bit mantissas that share one
 5-bit exponent. Neither has a sign bit or an alpha channel, so neither holds a negative value.
-`RG11B10Float` is a color attachment and blends on every device. `RGB9E5Float` is a color
-attachment and a storage write only where a device reports it. Metal 4 does. On D3D12 the support
+`RG11B10Float` is a color attachment and blends on every device of a desktop floor, and on Android
+where a device reports it. `RGB9E5Float` is a color attachment and a storage write only where a
+device reports it. Metal 4 does. On D3D12 the support
 is optional and a driver reports all of it or none, so a renderer that must run on every device
 treats it as a sampled format, filled by upload or copy. Its three mantissas share the exponent,
 so a color target of it writes `R`, `G` and `B` together (`VU-rojo-format-0006`): D3D12 accepts no
@@ -211,8 +212,9 @@ float-class formats that are sampled and filtered and nothing else
 are not part of this version. Every BC format sits behind the one support BC1 needs:
 `supportsBCTextureCompression` on Metal 4, which every Apple silicon Mac reports (*unverified* on
 Apple7 hardware by this project) and `createDevice` ([device](02-device.md)) requires, the D3D12
-floor, and the `textureCompressionBC` feature on Vulkan. Upload and copy row pitches count rows of
-blocks, `(width + 3) / 4` blocks of 8 or 16 bytes per row; see
+floor, and the `textureCompressionBC` feature on Vulkan, which the desktop floor requires; on
+Android `Device::formatCapabilities` reports each BC format. Upload and copy row pitches count rows
+of blocks, `(width + 3) / 4` blocks of 8 or 16 bytes per row; see
 [command recording](07-command-recording.md). A copy region in a block-compressed texture starts on
 a 4-texel boundary and spans whole blocks unless it reaches the edge of its mip level, as
 `VU-rojo-cmd-0040` of [`TextureRegion`](07-command-recording-part3.md#textureregion) requires.

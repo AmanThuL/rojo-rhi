@@ -36,6 +36,47 @@ namespace rojoRHI {
             return copy;
         }
 
+#if defined(ROJORHI_VULKAN_SETS)
+        // Both copies name the block's buffer, so their offsets are from its base: the range's offset, a multiple of 16,
+        // plus `BufferTextureLayout::offset`, a multiple of 512, keeps every texel-block and four-byte rule.
+        void recordBufferToTextureRegion(
+            CommandListImpl& list,
+            DeviceImpl& impl,
+            const vulkan::NativeTexture& texture,
+            const vulkan::NativeBuffer& buffer,
+            const VkDeviceMemoryImageCopyKHR& copyRegion
+        )
+        {
+            const VkBufferImageCopy2 region = bufferImageRegion(buffer.address - buffer.offset, copyRegion);
+            VkCopyBufferToImageInfo2 info{ VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2 };
+            info.srcBuffer = buffer.buffer;
+            info.dstImage = texture.image;
+            info.dstImageLayout = copyRegion.imageLayout;
+            info.regionCount = 1;
+            info.pRegions = &region;
+            impl.vkd.vkCmdCopyBufferToImage2(list.native.commands, &info);
+            core::noteNativeCall(list.core);
+        }
+
+        void recordTextureToBufferRegion(
+            CommandListImpl& list,
+            DeviceImpl& impl,
+            const vulkan::NativeTexture& texture,
+            const vulkan::NativeBuffer& buffer,
+            const VkDeviceMemoryImageCopyKHR& copyRegion
+        )
+        {
+            const VkBufferImageCopy2 region = bufferImageRegion(buffer.address - buffer.offset, copyRegion);
+            VkCopyImageToBufferInfo2 info{ VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2 };
+            info.srcImage = texture.image;
+            info.srcImageLayout = copyRegion.imageLayout;
+            info.dstBuffer = buffer.buffer;
+            info.regionCount = 1;
+            info.pRegions = &region;
+            impl.vkd.vkCmdCopyImageToBuffer2(list.native.commands, &info);
+            core::noteNativeCall(list.core);
+        }
+#else
         void recordBufferToTextureRegion(
             CommandListImpl& list,
             DeviceImpl& impl,
@@ -98,6 +139,7 @@ namespace rojoRHI {
             }
             core::noteNativeCall(list.core);
         }
+#endif
     } // namespace
 
     void CommandList::copyBufferToTexture(Buffer src, const BufferTextureLayout& layout, Texture dst, const TextureRegion& region) noexcept
@@ -168,7 +210,12 @@ namespace rojoRHI {
                     core::bumpArenaPage(*list.core.device, list.core, group.bytes, 16, vulkan::createArenaPage, list.core.device);
                 const vulkan::NativeBuffer* scratchBuffer = vulkan::bufferPayload(*list.core.device, scratch.page);
 
+#if defined(ROJORHI_VULKAN_SETS)
+                // The page is a range of its block's buffer, which both copies name.
+                const VkBufferImageCopy2 readRegion = vulkan::tightBufferImageCopy(scratchBuffer->offset + scratch.offset, source->aspect, group.src);
+#else
                 const VkBufferImageCopy2 readRegion = vulkan::tightBufferImageCopy(scratch.offset, source->aspect, group.src);
+#endif
                 VkCopyImageToBufferInfo2 readInfo{ VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2 };
                 readInfo.srcImage = source->image;
                 readInfo.srcImageLayout = srcLayout;
@@ -190,7 +237,11 @@ namespace rojoRHI {
                 core::noteNativeCall(list.core);
                 ++list.core.counts.nativeBarriers;
 
+#if defined(ROJORHI_VULKAN_SETS)
+                const VkBufferImageCopy2 writeRegion = vulkan::tightBufferImageCopy(scratchBuffer->offset + scratch.offset, target->aspect, group.dst);
+#else
                 const VkBufferImageCopy2 writeRegion = vulkan::tightBufferImageCopy(scratch.offset, target->aspect, group.dst);
+#endif
                 VkCopyBufferToImageInfo2 writeInfo{ VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2 };
                 writeInfo.srcBuffer = scratchBuffer->buffer;
                 writeInfo.dstImage = target->image;

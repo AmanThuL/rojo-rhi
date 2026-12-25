@@ -1,10 +1,16 @@
 # 06. Pipelines: creation and dynamic state
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part of the pipelines chapter ([pipelines](06-pipelines.md)) defines compute pipelines,
 pipeline creation, the pipeline cache and the dynamic state set on the command list.
+
+- **Stutter control.** `createPipeline` is free-threaded and synchronous; RojoRHI creates no
+  threads, so a consumer parallelizes creation on its own job system. A `PipelineCache` blob saved
+  by the consumer and passed back at device creation skips recompilation. Counters report pipelines
+  created, cache hits and misses, and compile time ([diagnostics](14-diagnostics.md)); the budget
+  for hidden pipeline variants is zero on every backend.
 
 ### `ComputePipelineDesc`
 
@@ -18,6 +24,9 @@ it is not part of the descriptor or of `dispatch`.
 #### Valid usage
 
 - `VU-rojo-pipeline-0013` `compute` is present.
+- `VU-rojo-pipeline-0030` The threadgroup of `compute` is at most `Limits::maxGroupSize` on each
+  axis and `Limits::maxThreadsPerGroup` in total ([limits](15-formats-and-limits-part2.md#limits)),
+  where its library records a size ([shader ABI](05-shader-abi-part4.md#packaged-shader-libraries)).
 
 #### Mapping
 
@@ -48,7 +57,7 @@ Destroyed through `Device::destroy`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::Compiler::newRenderPipelineState` or `MTL4::Compiler::newComputePipelineState`, plus `MTL::Device::newDepthStencilState` | `CreatePipelineState`, through `LoadPipeline` and `StorePipeline` on the pipeline library | `vkCreateGraphicsPipelines` or `vkCreateComputePipelines` with the pipeline cache, `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout; `Unsupported` for a task stage whose mesh entry reads the draw index ([`rojoRHI::drawId`](05-shader-abi-part3.md#rojorhidrawid)) |
+| Call | `MTL4::Compiler::newRenderPipelineState` or `MTL4::Compiler::newComputePipelineState`, plus `MTL::Device::newDepthStencilState` | `CreatePipelineState`, through `LoadPipeline` and `StorePipeline` on the pipeline library | `vkCreateGraphicsPipelines` or `vkCreateComputePipelines` with the pipeline cache, `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout (on the Android floor the one pipeline layout and no heap flag); `Unsupported` for a task stage whose mesh entry reads the draw index ([`rojoRHI::drawId`](05-shader-abi-part3.md#rojorhidrawid)) |
 | Compiles on | out of process; the call waits | the calling thread | driver-defined |
 | Cost | native | native | native |
 
@@ -85,10 +94,9 @@ Result<std::vector<std::byte>> Device::pipelineCacheData() noexcept;
 ```
 
 Returns the current pipeline cache as a blob to save and pass back through
-`DeviceDesc::pipelineCache` at a later `createDevice`. The blob covers every pipeline created on
-the device so far. The call is free-threaded and may run concurrently with `createPipeline`;
-pipelines created concurrently may be missing from the blob. Failing to serialize returns an
-error.
+`DeviceDesc::pipelineCache` at a later `createDevice`. The blob covers every pipeline created on the
+device so far. The call is free-threaded and may run concurrently with `createPipeline`; pipelines
+created concurrently may be missing from the blob. Failing to serialize returns an error.
 
 `DeviceDesc::pipelineCacheData` ([device](02-device.md), since 1.1.0) says whether the device
 records its pipelines for this call. It is set by default. A device created with it cleared has
@@ -112,7 +120,7 @@ recording has a cost on each backend, which `DeviceDesc`'s mapping states.
 ## Dynamic state
 
 Dynamic state is the state a command list sets inside a render pass rather than baking it into a
-pipeline; the set is what Metal 4, D3D12 and Vulkan 1.4 all set on the command list. Depth-stencil
+pipeline; the set is what Metal 4, D3D12 and Vulkan all set on the command list. Depth-stencil
 and blend state are deliberately absent: they stay in the pipeline because D3D12 bakes them into
 the pipeline state object.
 
@@ -130,8 +138,7 @@ Dynamic state lives for one render pass ([command recording](07-command-recordin
 
 D3D12 command-list state persists across render passes, so its backend writes the starting stencil
 reference and blend constants at `beginRenderPass` where the list holds other values, and records
-the zero depth bias; Metal 4 starts each render encoder fresh and Vulkan 1.4 sets them as dynamic
-state.
+the zero depth bias; Metal 4 starts each render encoder fresh and Vulkan sets them as dynamic state.
 
 ### `CommandList::setViewport`
 
@@ -153,7 +160,8 @@ the viewport is not defined on that backend, and neither backend clamps it. D3D1
 `_MAX`. Vulkan keeps each edge in the device's `viewportBoundsRange` and `width` and `height`
 within its `maxViewportDimensions`, which cover the largest attachment and twice that on each side
 (`VkPhysicalDeviceLimits`, 1.4.368). So a viewport with its edges in [−32,768, 32,767] and neither
-side longer than `Limits::maxTextureDimension2D` is inside both. Metal 4's bounds are *unverified*.
+side longer than `Limits::maxTextureDimension2D` is inside D3D12's bounds and the desktop Vulkan
+floor's; on Android the range may be only [−8,192, 8,191]. Metal 4's bounds are *unverified*.
 
 #### Valid usage
 

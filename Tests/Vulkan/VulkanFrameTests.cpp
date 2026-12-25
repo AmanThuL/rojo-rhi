@@ -83,7 +83,7 @@ TEST_CASE("Vulkan Compute and Copy signal queue progress for fence-only submissi
     destroyDevice(device);
 }
 
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
 TEST_CASE("Vulkan graphics submits on a device that never presents signal no queue progress", "[vulkan]")
 {
     constexpr uint32_t framesInFlight = 2;
@@ -168,27 +168,27 @@ TEST_CASE("VkQueue aliases share a submit lock and the spare has one even when d
     impl.queues[0].native = reinterpret_cast<VkQueue>(uintptr_t{ 0x10 });
     impl.queues[1].native = reinterpret_cast<VkQueue>(uintptr_t{ 0x20 });
     impl.queues[2].native = reinterpret_cast<VkQueue>(uintptr_t{ 0x30 });
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     impl.presentation.spareQueue = reinterpret_cast<VkQueue>(uintptr_t{ 0x40 });
 #endif
     vulkan::assignSubmitLocks(impl);
     CHECK(impl.queues[0].submitLock == nullptr);
     CHECK(impl.queues[1].submitLock == nullptr);
     CHECK(impl.queues[2].submitLock == nullptr);
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     CHECK(impl.presentation.spareSubmitLock == &impl.submitLocks[4]);
 #endif
 
     // Compute, Copy and the spare share the Compute lock.
     impl.queues[2].native = impl.queues[1].native;
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     impl.presentation.spareQueue = impl.queues[1].native;
 #endif
     vulkan::assignSubmitLocks(impl);
     CHECK(impl.queues[0].submitLock == nullptr);
     CHECK(impl.queues[1].submitLock == &impl.submitLocks[1]);
     CHECK(impl.queues[2].submitLock == &impl.submitLocks[1]);
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
     CHECK(impl.presentation.spareSubmitLock == &impl.submitLocks[1]);
     impl.presentation.spareQueue = VK_NULL_HANDLE;
 #endif

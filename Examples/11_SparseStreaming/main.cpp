@@ -191,11 +191,13 @@ int main(int argc, char** argv)
 
     Queue graphics = device.queue(QueueType::Graphics);
     const Extent2D initial = window.extent();
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "sparse-streaming" }), "createSwapchain");
-    example::Overlay overlay(window, device, Format::BGRA8Unorm);
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "sparse-streaming" }), "createSwapchain");
+    example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kSparseStreamingLibrary, "sparse-streaming"), "loadShaderLibrary");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline ground = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "groundVertex" }, .fragment = { library, "groundFragment" }, .colors = colors, .label = "ground" }

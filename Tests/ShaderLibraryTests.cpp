@@ -328,7 +328,8 @@ namespace {
                 { "tsMain", "task", { 1, 1, 1 } },
                 { "msMain", "mesh", { 1, 1, 1 } },
                 { "msLinesMain", "mesh", { 1, 1, 1 } },
-                { "csMain", "compute", { 1, 1, 1 } } } },
+                { "csMain", "compute", { 1, 1, 1 } },
+                { "vsPointsMain", "vertex", { 0, 0, 0 } } } },
             { "SharedImport", { { "sharedMain", "compute", { 1, 1, 1 } } } },
             // Every overload of readSample and multisampleSize at every element width.
             { "AbiMultisample",
@@ -371,7 +372,8 @@ namespace {
     struct NullEntry
     {
         std::string name;
-        std::string stage; // The stage word, as `core::stageName` spells it.
+        std::string stage;                 // The stage word, as `core::stageName` spells it.
+        std::array<uint64_t, 3> size = {}; // A compute line's threadgroup size; zero for a line that states none.
 
         friend bool operator==(const NullEntry&, const NullEntry&) = default;
     };
@@ -379,7 +381,7 @@ namespace {
     // Catch2 prints a failed comparison of Null entries through this.
     std::ostream& operator<<(std::ostream& stream, const NullEntry& entry)
     {
-        return stream << std::format("{} {}", entry.name, entry.stage);
+        return stream << std::format("{} {} {} {} {}", entry.name, entry.stage, entry.size[0], entry.size[1], entry.size[2]);
     }
 
     // Reads the LF-ended lines of a conformance shader's Null library, failing the case on a missing file, a missing final
@@ -411,12 +413,22 @@ namespace {
         {
             if (lines[i].starts_with("drawid"))
             {
-                REQUIRE(i + 1 == lines.size());
+                // Only a vertexwrites line and then a pointsize line may follow it.
+                std::size_t next = i + 1;
+                next += next < lines.size() && lines[next].starts_with("vertexwrites ") ? 1u : 0u;
+                next += next < lines.size() && lines[next].starts_with("pointsize ") ? 1u : 0u;
+                REQUIRE(next == lines.size());
                 break;
             }
             const std::vector<std::string_view> tokens = splitSpaces(lines[i]);
-            REQUIRE(tokens.size() == 3);
-            entries.push_back({ std::string(tokens[1]), std::string(tokens[2]) });
+            REQUIRE(tokens.size() >= 3);
+            NullEntry entry{ std::string(tokens[1]), std::string(tokens[2]) };
+            REQUIRE(tokens.size() == (entry.stage == "compute" ? 6 : 3));
+            for (std::size_t axis = 0; axis + 3 < tokens.size(); ++axis)
+            {
+                entry.size[axis] = std::stoull(std::string(tokens[axis + 3]));
+            }
+            entries.push_back(entry);
         }
         return entries;
     }
@@ -551,11 +563,25 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);
-        const std::vector<std::string> lines = readNullLines(name);
+        std::vector<std::string> lines = readNullLines(name);
         REQUIRE(lines.size() >= 3);
         CHECK(lines[0] == "rojorhi.null.shaderlibrary");
         CHECK(lines[1] == std::format("abi {}", core::kShaderAbiVersion));
-        // The rule writes the drawid line last, naming only vertex, task and mesh entries.
+        // The rule writes the vertexwrites line and then the pointsize line last, each where it names a vertex entry, and
+        // neither names any other.
+        std::vector<std::string> vertexEntries;
+        for (const std::string_view word : { "pointsize ", "vertexwrites " })
+        {
+            if (lines.back().starts_with(word))
+            {
+                for (const std::string_view entry : splitSpaces(std::string_view(lines.back()).substr(word.size())))
+                {
+                    vertexEntries.emplace_back(entry);
+                }
+                lines.pop_back();
+            }
+        }
+        // The drawid line comes before them, naming only vertex, task and mesh entries.
         REQUIRE(lines.size() >= 4);
         INFO(lines.back());
         REQUIRE(splitSpaces(lines.back()).front() == "drawid");
@@ -565,7 +591,9 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         {
             INFO(lines[i]);
             const std::vector<std::string_view> tokens = splitSpaces(lines[i]);
-            REQUIRE(tokens.size() == 3);
+            REQUIRE(tokens.size() >= 3);
+            REQUIRE(tokens.size() == (tokens[2] == "compute" ? 6 : 3));
+            CHECK(std::ranges::none_of(tokens, [](std::string_view token) { return token == "0"; }));
             CHECK(tokens[0] == "entry");
             CHECK(validName(tokens[1]));
             CHECK(names.insert(std::string(tokens[1])).second);
@@ -580,6 +608,11 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         {
             CHECK(readers.contains(named[i]));
         }
+        for (const std::string& entry : vertexEntries)
+        {
+            INFO(entry);
+            CHECK(std::ranges::find(lines, std::format("entry {} vertex", entry)) != lines.end());
+        }
     }
 }
 
@@ -591,7 +624,8 @@ TEST_CASE("the Null shader libraries list the entries the Metal and D3D12 librar
         std::vector<NullEntry> entries;
         for (const LibraryEntry& entry : expected.entries)
         {
-            entries.push_back({ entry.name, entry.stage });
+            // Only a compute line states a size.
+            entries.push_back({ entry.name, entry.stage, entry.stage == "compute" ? entry.size : std::array<uint64_t, 3>{} });
         }
         CHECK(readNullEntries(expected.shader) == entries);
     }
@@ -602,6 +636,7 @@ TEST_CASE("the Null shader libraries list the entries the Metal and D3D12 librar
     {
         INFO(entry.name);
         CHECK(entry.stage == "compute");
+        CHECK(entry.size == std::array<uint64_t, 3>{ 1, 1, 1 });
     }
 }
 
@@ -611,6 +646,8 @@ TEST_CASE("the embedded Standard library is the configured backend's library", "
     constexpr std::string_view magic = "rojorhi.metal4.shaderlibrary\n";
 #elif defined(ROJORHI_TEST_BACKEND_D3D12)
     constexpr std::string_view magic = "rojorhi.d3d12.shaderlibrary\n";
+#elif defined(ROJORHI_TEST_BACKEND_VULKAN) && defined(ROJORHI_VULKAN_SETS)
+    constexpr std::string_view magic = "rojorhi.vulkan.sets.shaderlibrary\n";
 #elif defined(ROJORHI_TEST_BACKEND_VULKAN)
     constexpr std::string_view magic = "rojorhi.vulkan.shaderlibrary\n";
 #elif defined(ROJORHI_TEST_BACKEND_NULL)

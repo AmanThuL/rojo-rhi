@@ -47,6 +47,7 @@ module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
   abi <N>
   entry <name> <stage> <x> <y> <z> <bytes>     one line per entry point, in reflection order
   drawid [<name> ...]                          the entries that read the draw index, in entry order
+  vertexwrites <name> ...                      only where one does: the vertex entries that write, in entry order
   spirv <total>
   <total raw bytes: each entry's SPIR-V module in entry order, then end of file>
 
@@ -57,15 +58,42 @@ or compute entry that uses one fails, since `rojoRHI::drawId` may not be called 
 module (--spirv) gives the entries' sizes, as for the other libraries, and may hold no entry the
 reflection lacks.
 
+A vertex entry is on the `vertexwrites` line when its module's static call tree writes, or performs
+an atomic on, memory that outlives the invocation, or uses a storage image in any way. That is
+RojoRHI's rule for a device without vertexPipelineStoresAndAtomics, stricter than Vulkan's over
+storage images: Vulkan asks for `NonWritable` on the storage variables of a vertex stage instead
+(VUID-RuntimeSpirv-NonWritable-06341). A write through a pointer of no known storage class counts as
+one. The trace does not see a write that no store, memory copy, atomic or image write makes, as an
+extended instruction's pointer result does not. With no vertex entry to name, the line is left out.
+
+--format vulkan-sets writes the same container from the modules of the sets lowering, for a backend built
+with the sets binding, under the magic line rojorhi.vulkan.sets.shaderlibrary. Its `vertexwrites` line is
+always written, without a name where no vertex entry writes, and that backend requires it. A `pointsize
+[<name> ...]` line follows it, always written and required too: the vertex entries that store a point
+size, in entry order. No other Vulkan library carries that line.
+
+A vertex entry is on the `pointsize` line when its module's static call tree stores to the BuiltIn
+PointSize output, a variable or a struct member so decorated: by a store or a memory copy to it, to an
+access chain into it or to a whole struct that holds it. A declaration alone does not count, and a
+stored value is not looked at (Slang stores an output struct's unassigned member, undefined). A pointer
+to the output that an instruction the trace does not follow takes, as a function argument or an extended
+instruction's operand, may or may not be stored through: the entry is then named, with a warning. That
+answer lets a valid program run, where leaving the name out would stop it in RojoRHI's check, and a
+build error would break a shader that builds today; the validation layer still reports a missing write.
+
 The Null library (--format null) is text only:
 
   rojorhi.null.shaderlibrary
   abi <N>
   entry <name> <stage>                         one line per entry point, in reflection order
+  entry <name> compute <x> <y> <z>             a compute entry's line, with its threadgroup size
   drawid [<name> ...]                          the entries that read the draw index, in entry order
+  vertexwrites <name> ...                      as in the Vulkan library
+  pointsize <name> ...                         only where one does: the vertex entries that store a point size
 
-It has no sizes and no payload; the parser of Source/Backends/Null/NullShaderLibrary.cpp reads it. Its
-`drawid` line is the Vulkan library's, from the same inputs (--spirv and --spirv-entry, checked alike),
+It has no payload, and no size for a task or mesh entry; the parser of
+Source/Backends/Null/NullShaderLibrary.cpp reads it. A compute entry's size is the SPIR-V module's, as
+in the other libraries. Its `drawid` line is the Vulkan library's, from the same inputs (--spirv and --spirv-entry, checked alike),
 since the Null backend compiles no code of its own and SPIR-V compiles on every host.
 With the MSL of the reflection's compile (--msl), whose packaging runs on every host, it also warns of
 each member of a mesh entry's vertex output that a fragment stage cannot read on Metal 4 under the
@@ -94,6 +122,7 @@ METALLIB_MAGIC = b"MTLB"
 D3D12_MAGIC_LINE = "rojorhi.d3d12.shaderlibrary"
 NULL_MAGIC_LINE = "rojorhi.null.shaderlibrary"
 VULKAN_MAGIC_LINE = "rojorhi.vulkan.shaderlibrary"
+VULKAN_SETS_MAGIC_LINE = "rojorhi.vulkan.sets.shaderlibrary"
 DXIL_MAGIC = b"DXBC"
 DXIL_DIGEST = slice(4, 20)
 DXIL_SIZE_FIELD = 24
@@ -115,13 +144,47 @@ SPIRV_MAGIC = 0x07230203
 SPIRV_HEADER_WORDS = 5
 OP_ENTRY_POINT = 15
 OP_EXECUTION_MODE = 16
+OP_TYPE_IMAGE = 25
+OP_TYPE_POINTER = 32
+OP_EXT_INST = 12
+OP_CONSTANT = 43
+OP_CONSTANT_NULL = 46
+OP_LOAD = 61
+OP_STORE = 62
+OP_COPY_MEMORY = 63
+OP_COPY_MEMORY_SIZED = 64
+OP_ACCESS_CHAIN = 65
+OP_IN_BOUNDS_ACCESS_CHAIN = 66
+OP_ARRAY_LENGTH = 68
+OP_COPY_OBJECT = 83
 OP_FUNCTION = 54
 OP_FUNCTION_END = 56
 OP_FUNCTION_CALL = 57
+OP_VARIABLE = 59
+OP_IMAGE_TEXEL_POINTER = 60
+OP_IMAGE_WRITE = 99
+OP_TYPE_UNTYPED_POINTER = 4417
+OP_UNTYPED_VARIABLE = 4418
+OP_UNTYPED_IMAGE_TEXEL_POINTER = 5126
+# A function that holds one of these writes: an image write, and the pointers to a texel, which exist only for atomics.
+IMAGE_WRITERS = {OP_IMAGE_TEXEL_POINTER, OP_IMAGE_WRITE, OP_UNTYPED_IMAGE_TEXEL_POINTER}
+STORAGE_IMAGE = 2  # OpTypeImage's Sampled operand for a storage image
+# The storage classes an invocation keeps to itself: Input, Output, Workgroup, Private and Function. A write through a
+# pointer of any other class reaches memory that outlives it.
+INVOCATION_CLASSES = {1, 3, 4, 6, 7}
+# The operand that is the written pointer, counted from the first word after the opcode: OpStore, OpCopyMemory(Sized),
+# OpAtomicStore and OpAtomicFlagClear have no result, and every other atomic, OpAtomicLoad included, has a result type
+# and a result ahead of its pointer.
+WRITTEN_POINTER = {
+    **{opcode: 0 for opcode in (62, 63, 64, 228, 319)},
+    **{opcode: 2 for opcode in (227, *range(229, 243), 318, 5614, 5615, 6035)},
+}  # fmt: skip
 OP_DECORATE = 71
 OP_MEMBER_DECORATE = 72
 DECORATION_BUILT_IN = 11
 BUILT_IN_DRAW_INDEX = 4426
+BUILT_IN_POINT_SIZE = 1
+OUTPUT_CLASS = 3
 MODE_LOCAL_SIZE = 17
 MODE_LOCAL_SIZE_ID = 38
 
@@ -327,20 +390,149 @@ def draw_index_readers(spirv: bytes) -> set[str]:
                 calls[function].add(operands[2])
             uses[function].update(pointer_operands(opcode, operands))
     draw -= groups
+    reading = {function for function, used in uses.items() if used & draw}
+    return reached(entries, calls, reading)
 
-    def reads(root: int) -> bool:
+
+def reached(entries: list[tuple[int, str]], calls: dict[int, set[int]], marked: set[int]) -> set[str]:
+    """The names of the entries whose static call tree holds a function of `marked`."""
+
+    def holds(root: int) -> bool:
         seen, stack = set(), [root]
         while stack:
             current = stack.pop()
-            if current in seen or current not in uses:
+            if current in seen or current not in calls:
                 continue
             seen.add(current)
-            if uses[current] & draw:
+            if current in marked:
                 return True
             stack.extend(calls[current])
         return False
 
-    return {name for function_id, name in entries if draw and reads(function_id)}
+    return {name for function_id, name in entries if marked and holds(function_id)}
+
+
+def memory_writers(spirv: bytes) -> set[str]:
+    """The entry points whose static call tree writes, or performs an atomic on, memory that outlives the invocation,
+    or uses a storage image: RojoRHI's rule for a vertex entry without vertexStageWrites, not Vulkan's."""
+    pointers: dict[int, int] = {}  # pointer type: storage class
+    images: set[int] = set()  # storage image types
+    values: dict[int, int] = {}  # pointer value: storage class
+    entries: list[tuple[int, str]] = []
+    calls: dict[int, set[int]] = {}
+    written: dict[int, set[int]] = {}
+    marked: set[int] = set()
+    function: int | None = None
+    for at, opcode, operands in instructions(read_words(spirv)):
+        if opcode == OP_TYPE_POINTER and len(operands) >= 2:
+            pointers[operands[0]] = operands[1]
+        elif opcode == OP_TYPE_UNTYPED_POINTER and len(operands) >= 2:
+            pointers[operands[0]] = operands[1]
+        elif opcode == OP_TYPE_IMAGE and len(operands) >= 7:
+            if operands[6] == STORAGE_IMAGE:
+                images.add(operands[0])
+        elif opcode == OP_ENTRY_POINT and len(operands) >= 3:
+            entries.append((operands[1], decode_name(operands[2:], at)))
+        elif opcode == OP_FUNCTION and len(operands) >= 2:
+            function = operands[1]
+            calls[function], written[function] = set(), set()
+        elif opcode == OP_FUNCTION_END:
+            function = None
+        elif function is None:
+            if opcode in (OP_VARIABLE, OP_UNTYPED_VARIABLE) and len(operands) >= 2 and operands[0] in pointers:
+                values[operands[1]] = pointers[operands[0]]
+        else:
+            # An instruction whose first word is a type has a result of that type; no other ID equals a type's.
+            if len(operands) >= 2 and operands[0] in pointers:
+                values[operands[1]] = pointers[operands[0]]
+            if opcode == OP_FUNCTION_CALL and len(operands) >= 3:
+                calls[function].add(operands[2])
+            if opcode in IMAGE_WRITERS or (operands and operands[0] in images):
+                marked.add(function)
+            index = WRITTEN_POINTER.get(opcode)
+            if index is not None and index < len(operands):
+                written[function].add(operands[index])
+    # A block may use a pointer that a later block in the file defines, so the classes are read once all are known.
+    # A pointer of no known class is taken to be written.
+    marked |= {function for function, targets in written.items()
+               if any(values.get(target) not in INVOCATION_CLASSES for target in targets)}  # fmt: skip
+    return reached(entries, calls, marked)
+
+
+def point_size_writers(spirv: bytes) -> tuple[set[str], set[str]]:
+    """The entry points whose static call tree stores to the BuiltIn PointSize output, and those, apart from them,
+    whose call tree hands a pointer to it to an instruction the trace does not follow. The output is a variable so
+    decorated, or a member so decorated of the block that is a variable's whole type: SPIR-V nests no built-in."""
+    decorated: set[int] = set()  # variables and decoration groups
+    members: set[tuple[int, int]] = set()  # (struct, member)
+    pointees: dict[int, int] = {}  # Output pointer type: pointee type
+    outputs: dict[int, int] = {}  # Output variable: pointee type
+    constants: dict[int, int] = {}
+    chains: dict[int, tuple[int, list[int]]] = {}  # pointer value: its base and the indices into it
+    entries: list[tuple[int, str]] = []
+    calls: dict[int, set[int]] = {}
+    stored: dict[int, set[int]] = {}  # function: pointers it stores through
+    passed: dict[int, set[int]] = {}  # function: pointers it hands elsewhere
+    function: int | None = None
+    for at, opcode, operands in instructions(read_words(spirv)):
+        if opcode == OP_DECORATE and operands[1:3] == [DECORATION_BUILT_IN, BUILT_IN_POINT_SIZE]:
+            decorated.add(operands[0])
+        elif opcode == OP_MEMBER_DECORATE and operands[2:4] == [DECORATION_BUILT_IN, BUILT_IN_POINT_SIZE]:
+            members.add((operands[0], operands[1]))
+        elif opcode == OP_GROUP_DECORATE and operands and operands[0] in decorated:
+            decorated.update(operands[1:])
+        elif opcode == OP_GROUP_MEMBER_DECORATE and operands and operands[0] in decorated:
+            members.update(zip(operands[1::2], operands[2::2]))
+        elif opcode == OP_TYPE_POINTER and len(operands) >= 3:
+            if operands[1] == OUTPUT_CLASS:
+                pointees[operands[0]] = operands[2]
+        elif opcode == OP_CONSTANT and len(operands) >= 3:
+            constants[operands[1]] = operands[2]
+        elif opcode == OP_CONSTANT_NULL and len(operands) >= 2:
+            constants[operands[1]] = 0
+        elif opcode == OP_ENTRY_POINT and len(operands) >= 3:
+            entries.append((operands[1], decode_name(operands[2:], at)))
+        elif opcode == OP_FUNCTION and len(operands) >= 2:
+            function = operands[1]
+            calls[function], stored[function], passed[function] = set(), set(), set()
+        elif opcode == OP_FUNCTION_END:
+            function = None
+        elif function is None:
+            if opcode == OP_VARIABLE and len(operands) >= 3 and operands[0] in pointees:
+                outputs[operands[1]] = pointees[operands[0]]
+        elif opcode in (OP_STORE, OP_COPY_MEMORY, OP_COPY_MEMORY_SIZED) and operands:
+            stored[function].add(operands[0])
+        elif opcode in (OP_ACCESS_CHAIN, OP_IN_BOUNDS_ACCESS_CHAIN, OP_COPY_OBJECT) and len(operands) >= 3:
+            # An OpCopyObject is a chain of no index.
+            chains[operands[1]] = (operands[2], operands[3:])
+        elif opcode == OP_EXT_INST:
+            passed[function].update(operands[4:])
+        elif opcode not in (OP_LOAD, OP_ARRAY_LENGTH):
+            if opcode == OP_FUNCTION_CALL and len(operands) >= 3:
+                calls[function].add(operands[2])
+            passed[function].update(pointer_operands(opcode, operands))
+
+    def reaches(pointer: int) -> bool:
+        """Whether what `pointer` points at is the point size output, or the block that holds it."""
+        indices: list[int] = []
+        visited: set[int] = set()
+        while pointer in chains:
+            if pointer in visited:  # a cycle, which only a malformed module holds, reaches nothing
+                return False
+            visited.add(pointer)
+            pointer, further = chains[pointer]
+            indices = further + indices
+        if pointer in decorated:
+            return True
+        block = outputs.get(pointer)
+        if not indices:
+            return any(struct == block for struct, _ in members)
+        return (block, constants.get(indices[0])) in members
+
+    storing = {function for function, targets in stored.items() if any(map(reaches, targets))}
+    untraced = {function for function, targets in passed.items() if any(map(reaches, targets))}
+    names = reached(entries, calls, storing)
+    return names, reached(entries, calls, untraced) - names
 
 
 def library_entries(
@@ -384,10 +576,33 @@ def package(abi: int, entries: list[Entry], metallib: bytes) -> bytes:
     return ("\n".join(lines) + "\n").encode("ascii") + metallib
 
 
-def package_null(abi: int, entries: list[Reflected] | list[Entry], readers: list[str]) -> bytes:
+def vertex_writes_lines(writers: list[str]) -> list[str]:
+    """The `vertexwrites` line, or none where no vertex entry writes, so such a library's bytes are those it had
+    before the line."""
+    return [" ".join(["vertexwrites", *writers])] if writers else []
+
+
+def point_size_lines(sizers: list[str]) -> list[str]:
+    """The Null library's `pointsize` line, or none where no vertex entry stores a point size."""
+    return [" ".join(["pointsize", *sizers])] if sizers else []
+
+
+def package_null(
+    abi: int,
+    entries: list[Entry],
+    readers: list[str],
+    writers: list[str] | None = None,
+    sizers: list[str] | None = None,
+) -> bytes:
     lines = [NULL_MAGIC_LINE, f"abi {abi}"]
-    lines += [f"entry {e.name} {e.stage}" for e in entries]
+    # A compute entry's line alone states its size, which the check of the device's limits reads.
+    lines += [
+        f"entry {e.name} {e.stage}" + (f" {e.size[0]} {e.size[1]} {e.size[2]}" if e.stage == "compute" else "")
+        for e in entries
+    ]
     lines.append(" ".join(["drawid"] + readers))
+    lines += vertex_writes_lines(writers or [])
+    lines += point_size_lines(sizers or [])
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -414,14 +629,23 @@ def package_vulkan(
     spirv: bytes,
     modules: dict[str, bytes],
     traced: dict[str, set[str]] | None = None,
+    magic: str = VULKAN_MAGIC_LINE,
+    source: Path | str = "SPIR-V",
 ) -> bytes:
-    """The Vulkan library; `traced` is spirv_draw_readers'."""
+    """The Vulkan library under `magic`; `traced` is spirv_draw_readers', and a warning names `source`."""
     readers = spirv_draw_readers(entries, spirv, modules, traced)
-    lines = [VULKAN_MAGIC_LINE, f"abi {abi}"]
+    lines = [magic, f"abi {abi}"]
     lines += [
         f"entry {e.name} {e.stage} {e.size[0]} {e.size[1]} {e.size[2]} {len(modules[e.name])}" for e in entries
     ]
     lines.append(" ".join(["drawid"] + readers))
+    writers = spirv_vertex_writers(entries, modules)
+    # A sets library always carries both lines, which its reader requires.
+    if magic == VULKAN_SETS_MAGIC_LINE:
+        lines.append(" ".join(["vertexwrites", *writers]))
+        lines.append(" ".join(["pointsize", *spirv_point_size_writers(entries, modules, source)]))
+    else:
+        lines += vertex_writes_lines(writers)
     lines.append(f"spirv {sum(len(modules[e.name]) for e in entries)}")
     return ("\n".join(lines) + "\n").encode("ascii") + b"".join(modules[e.name] for e in entries)
 
@@ -462,6 +686,30 @@ def spirv_draw_readers(
                 )
             readers.append(entry.name)
     return readers
+
+
+def spirv_vertex_writers(entries: list[Entry], modules: dict[str, bytes]) -> list[str]:
+    """The `vertexwrites` line's names, in entry order: each vertex entry whose module, compiled alone and already
+    checked by spirv_draw_readers, writes memory or uses a storage image."""
+    return [e.name for e in entries if e.stage == "vertex" and e.name in memory_writers(modules[e.name])]
+
+
+def spirv_point_size_writers(entries: list[Entry], modules: dict[str, bytes], source: Path | str) -> list[str]:
+    """The `pointsize` line's names, in entry order: each vertex entry whose module, compiled alone and already
+    checked by spirv_draw_readers, stores a point size, or may through a pointer the trace does not follow, which it
+    warns of, naming `source`."""
+    names: list[str] = []
+    for entry in entries:
+        if entry.stage != "vertex":
+            continue
+        storing, untraced = point_size_writers(modules[entry.name])
+        if entry.name in untraced:
+            print(f"shader_library: warning: {source}: the module of entry '{entry.name}' hands a pointer to its point "
+                  "size to an instruction the trace does not follow, so whether it stores one cannot be told and it is "
+                  "taken to", file=sys.stderr)  # fmt: skip
+        if entry.name in storing | untraced:
+            names.append(entry.name)
+    return names
 
 
 def check_dxil(name: str, data: bytes) -> None:
@@ -761,7 +1009,9 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
         raise LibraryError(f"{spirv}: {error}") from error
 
 
-def build_vulkan(module: Path, reflection: Path, spirv: Path, modules: dict[str, Path]) -> bytes:
+def build_vulkan(
+    module: Path, reflection: Path, spirv: Path, modules: dict[str, Path], magic: str = VULKAN_MAGIC_LINE
+) -> bytes:
     try:
         abi = abi_version(read_input(module, False))
     except LibraryError as error:
@@ -772,7 +1022,7 @@ def build_vulkan(module: Path, reflection: Path, spirv: Path, modules: dict[str,
         raise LibraryError(f"{reflection}: {error}") from error
     entries, data, contents, traced = spirv_inputs(reflected, spirv, modules)
     try:
-        return package_vulkan(abi, entries, data, contents, traced)
+        return package_vulkan(abi, entries, data, contents, traced, magic, spirv)
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
@@ -827,7 +1077,9 @@ def build_null(
             print(f"shader_library: warning: {msl}: {warning}", file=sys.stderr)
     entries, data, contents, traced = spirv_inputs(reflected, spirv, modules)
     try:
-        return package_null(abi, entries, spirv_draw_readers(entries, data, contents, traced))
+        readers = spirv_draw_readers(entries, data, contents, traced)
+        writers = spirv_vertex_writers(entries, contents)
+        return package_null(abi, entries, readers, writers, spirv_point_size_writers(entries, contents, spirv))
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
@@ -855,7 +1107,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--module", required=True, type=Path, help="Slang module holding the ABI version")
     parser.add_argument("--reflection", required=True, type=Path, help="-reflection-json of the MSL compile")
     parser.add_argument("--spirv", type=Path, help="SPIR-V compile of the same shader")
-    parser.add_argument("--format", choices=("metal4", "d3d12", "vulkan", "null"), default="metal4", help="library to write")
+    parser.add_argument("--format", choices=("metal4", "d3d12", "vulkan", "vulkan-sets", "null"), default="metal4", help="library to write")
     parser.add_argument("--msl", type=Path, help="MSL of the reflection's compile (metal4; null, for its mesh outputs)")
     parser.add_argument("--metallib", type=Path, help="metallib of the same shader (metal4)")
     parser.add_argument(
@@ -864,11 +1116,11 @@ def main(argv: list[str] | None = None) -> int:
     )  # fmt: skip
     parser.add_argument(
         "--spirv-entry", action="append", default=[], type=entry_file_argument, metavar="NAME=PATH",
-        help="SPIR-V module of the entry NAME compiled alone, once for each entry (vulkan, null)",
+        help="SPIR-V module of the entry NAME compiled alone, once for each entry (vulkan, vulkan-sets, null)",
     )  # fmt: skip
     parser.add_argument("--out", required=True, type=Path, help="library to write")
     args = parser.parse_args(argv)
-    if args.format not in ("vulkan", "null") and args.spirv_entry:
+    if args.format not in ("vulkan", "vulkan-sets", "null") and args.spirv_entry:
         parser.error(f"--format {args.format} takes no --spirv-entry")
     if args.spirv is None:
         parser.error(f"--format {args.format} takes --spirv")
@@ -880,8 +1132,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--format {args.format} takes no --msl")
     if args.format == "d3d12" and (args.metallib is not None or not args.dxil):
         parser.error("--format d3d12 takes --dxil NAME=PATH and no --metallib")
-    if args.format == "vulkan" and (args.metallib is not None or args.dxil or not args.spirv_entry):
-        parser.error("--format vulkan takes --spirv-entry NAME=PATH and no --metallib or --dxil")
+    if args.format in ("vulkan", "vulkan-sets") and (args.metallib is not None or args.dxil or not args.spirv_entry):
+        parser.error(f"--format {args.format} takes --spirv-entry NAME=PATH and no --metallib or --dxil")
     try:
         modules = dict(args.spirv_entry)
         if len(modules) != len(args.spirv_entry):
@@ -890,6 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
             data = build_null(args.module, args.reflection, args.spirv, modules, args.msl)
         elif args.format == "vulkan":
             data = build_vulkan(args.module, args.reflection, args.spirv, modules)
+        elif args.format == "vulkan-sets":
+            data = build_vulkan(args.module, args.reflection, args.spirv, modules, VULKAN_SETS_MAGIC_LINE)
         elif args.format == "d3d12":
             dxil = dict(args.dxil)
             if len(dxil) != len(args.dxil):

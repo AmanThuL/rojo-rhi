@@ -36,10 +36,27 @@ namespace rojoRHI::vulkan {
             return alignment == 0 ? value : (value + alignment - 1) / alignment * alignment;
         }
 
-        uint32_t clampToUint32(uint64_t value)
+        // The most slots of the descriptor heaps, and of the set of a `sets` build. A driver may allow heaps of gigabytes
+        // and refuse to allocate one, or report UINT32_MAX for a set's limit. The set's samplers are sized first, and are
+        // few enough to leave the views nearly all of a pool's total.
+        constexpr uint32_t kMaxViewSlots = 1'048'576;
+        constexpr uint32_t kMaxSamplerSlots = 4'096;
+
+        uint32_t atMost(uint64_t value, uint32_t cap)
         {
-            return static_cast<uint32_t>(std::min<uint64_t>(value, std::numeric_limits<uint32_t>::max()));
+            return static_cast<uint32_t>(std::min<uint64_t>(value, cap));
         }
+
+        // A `sets` build's floor is Android's: what Vulkan 1.3 requires, where that is below the desktop
+        // floor's. The features marked ROJORHI_VULKAN_BEYOND_ANDROID are reported there instead of required, and the
+        // format cells marked ROJORHI_VULKAN_DESKTOP_CELL are not guaranteed there.
+#if defined(ROJORHI_VULKAN_SETS)
+#define ROJORHI_VULKAN_BOUND(desktop, android) android
+#define ROJORHI_VULKAN_DESKTOP_CELL false
+#else
+#define ROJORHI_VULKAN_BOUND(desktop, android) desktop
+#define ROJORHI_VULKAN_DESKTOP_CELL true
+#endif
 
         // A row reads one native field, as its own type, unless it is written out.
 #define ROJORHI_VULKAN_LIMIT(name, bound, atMost, field)                                                                                                       \
@@ -49,7 +66,28 @@ namespace rojoRHI::vulkan {
             [](FloorQuery& query, uint64_t value) { query.field = static_cast<std::remove_cvref_t<decltype(query.field)>>(value); }                            \
     }
 
+#if defined(ROJORHI_VULKAN_SETS)
+        // The two rows whose count is the least of several limits.
+        constexpr std::string_view kViewSlotsRow = "the global set's view slots (Limits::maxViews)";
+        constexpr std::string_view kSamplerSlotsRow = "the global set's sampler slots (Limits::maxSamplers)";
+#endif
+
         const FloorLimit kLimits[] = {
+#if defined(ROJORHI_VULKAN_SETS)
+            // Each setter moves the one limit its test lowers; the others bound the count too (`setSlots`).
+            FloorLimit{
+                kViewSlotsRow,
+                65'536,
+                false,
+                [](const FloorQuery& query) -> uint64_t { return setSlots(query.properties).views; },
+                [](FloorQuery& query, uint64_t value) { query.properties.v12.maxDescriptorSetUpdateAfterBindSampledImages = static_cast<uint32_t>(value); } },
+            FloorLimit{
+                kSamplerSlotsRow,
+                996,
+                false,
+                [](const FloorQuery& query) -> uint64_t { return setSlots(query.properties).samplers; },
+                [](FloorQuery& query, uint64_t value) { query.properties.v12.maxDescriptorSetUpdateAfterBindSamplers = static_cast<uint32_t>(value); } },
+#else
             FloorLimit{ "the resource heap's view slots (Limits::maxViews)",
                         996'926,
                         false,
@@ -68,13 +106,18 @@ namespace rojoRHI::vulkan {
                             heap.maxSamplerHeapSize =
                                 heap.minSamplerHeapReservedRange + value * roundUp(heap.samplerDescriptorSize, heap.samplerDescriptorAlignment);
                         } },
+#endif
             ROJORHI_VULKAN_LIMIT(
                 "minUniformBufferOffsetAlignment (Limits::rootAlignment)", 256, true, properties.core.properties.limits.minUniformBufferOffsetAlignment
             ),
             ROJORHI_VULKAN_LIMIT("maxBufferSize (Limits::maxAddrOffset)", uint64_t{ 1 } << 29, false, properties.v13.maxBufferSize),
+#if defined(ROJORHI_VULKAN_SETS)
+            // A buffer lies within one memory object, so this bounds `Limits::maxBufferSize` too.
+            ROJORHI_VULKAN_LIMIT("maxMemoryAllocationSize (Limits::maxAddrOffset)", uint64_t{ 1 } << 29, false, properties.v11.maxMemoryAllocationSize),
+#endif
             // The texture setters change only their own image limits because lowering a shared framebuffer limit can fail an earlier row.
             FloorLimit{ "maxImageDimension1D and maxFramebufferWidth (Limits::maxTextureDimension1D)",
-                        16'384,
+                        ROJORHI_VULKAN_BOUND(16'384, 4'096),
                         false,
                         [](const FloorQuery& query) -> uint64_t {
                             const VkPhysicalDeviceLimits& limits = query.properties.core.properties.limits;
@@ -85,7 +128,7 @@ namespace rojoRHI::vulkan {
                             limits.maxImageDimension1D = static_cast<uint32_t>(value);
                         } },
             FloorLimit{ "maxImageDimension2D, maxFramebufferWidth and maxFramebufferHeight (Limits::maxTextureDimension2D)",
-                        16'384,
+                        ROJORHI_VULKAN_BOUND(16'384, 4'096),
                         false,
                         [](const FloorQuery& query) -> uint64_t {
                             const VkPhysicalDeviceLimits& limits = query.properties.core.properties.limits;
@@ -96,7 +139,7 @@ namespace rojoRHI::vulkan {
                             limits.maxImageDimension2D = static_cast<uint32_t>(value);
                         } },
             FloorLimit{ "maxImageDimension3D, maxFramebufferWidth and maxFramebufferHeight (Limits::maxTextureDimension3D)",
-                        2'048,
+                        ROJORHI_VULKAN_BOUND(2'048, 256),
                         false,
                         [](const FloorQuery& query) -> uint64_t {
                             const VkPhysicalDeviceLimits& limits = query.properties.core.properties.limits;
@@ -107,7 +150,7 @@ namespace rojoRHI::vulkan {
                             limits.maxImageDimension3D = static_cast<uint32_t>(value);
                         } },
             FloorLimit{ "maxImageDimensionCube, maxFramebufferWidth and maxFramebufferHeight (Limits::maxTextureDimensionCube)",
-                        16'384,
+                        ROJORHI_VULKAN_BOUND(16'384, 4'096),
                         false,
                         [](const FloorQuery& query) -> uint64_t {
                             const VkPhysicalDeviceLimits& limits = query.properties.core.properties.limits;
@@ -117,9 +160,16 @@ namespace rojoRHI::vulkan {
                             VkPhysicalDeviceLimits& limits = query.properties.core.properties.limits;
                             limits.maxImageDimensionCube = static_cast<uint32_t>(value);
                         } },
-            ROJORHI_VULKAN_LIMIT("maxImageArrayLayers (Limits::maxTextureLayers)", 2'048, false, properties.core.properties.limits.maxImageArrayLayers),
-            ROJORHI_VULKAN_LIMIT("maxColorAttachments (Limits::maxColorAttachments)", 8, false, properties.core.properties.limits.maxColorAttachments),
+            ROJORHI_VULKAN_LIMIT(
+                "maxImageArrayLayers (Limits::maxTextureLayers)", ROJORHI_VULKAN_BOUND(2'048, 256), false, properties.core.properties.limits.maxImageArrayLayers
+            ),
+            ROJORHI_VULKAN_LIMIT(
+                "maxColorAttachments (Limits::maxColorAttachments)", ROJORHI_VULKAN_BOUND(8, 4), false, properties.core.properties.limits.maxColorAttachments
+            ),
             ROJORHI_VULKAN_LIMIT("maxSamplerAnisotropy (Limits::maxSamplerAnisotropy)", 16, false, properties.core.properties.limits.maxSamplerAnisotropy),
+// A `sets` build checks neither: no sampler of the backend sets a `mipLodBias`, and a native draw count below
+// UINT32_MAX only lowers `Limits::maxDrawIndirectCount`.
+#if !defined(ROJORHI_VULKAN_SETS)
             ROJORHI_VULKAN_LIMIT("maxSamplerLodBias (a sampler's mipLodBias)", 15, false, properties.core.properties.limits.maxSamplerLodBias),
             ROJORHI_VULKAN_LIMIT(
                 "maxDrawIndirectCount (a GPU count up to UINT32_MAX)",
@@ -127,6 +177,7 @@ namespace rojoRHI::vulkan {
                 false,
                 properties.core.properties.limits.maxDrawIndirectCount
             ),
+#endif
             FloorLimit{ "maxComputeWorkGroupCount (Limits::maxDispatchGroups)",
                         65'535,
                         false,
@@ -141,18 +192,31 @@ namespace rojoRHI::vulkan {
                             }
                         } },
             ROJORHI_VULKAN_LIMIT(
-                "maxComputeWorkGroupInvocations (Limits::maxThreadsPerGroup)", 1'024, false, properties.core.properties.limits.maxComputeWorkGroupInvocations
+                "maxComputeWorkGroupInvocations (Limits::maxThreadsPerGroup)",
+                ROJORHI_VULKAN_BOUND(1'024, 128),
+                false,
+                properties.core.properties.limits.maxComputeWorkGroupInvocations
             ),
             ROJORHI_VULKAN_LIMIT(
-                "maxComputeWorkGroupSize[0] (Limits::maxGroupSize)", 1'024, false, properties.core.properties.limits.maxComputeWorkGroupSize[0]
+                "maxComputeWorkGroupSize[0] (Limits::maxGroupSize)",
+                ROJORHI_VULKAN_BOUND(1'024, 128),
+                false,
+                properties.core.properties.limits.maxComputeWorkGroupSize[0]
             ),
             ROJORHI_VULKAN_LIMIT(
-                "maxComputeWorkGroupSize[1] (Limits::maxGroupSize)", 1'024, false, properties.core.properties.limits.maxComputeWorkGroupSize[1]
+                "maxComputeWorkGroupSize[1] (Limits::maxGroupSize)",
+                ROJORHI_VULKAN_BOUND(1'024, 128),
+                false,
+                properties.core.properties.limits.maxComputeWorkGroupSize[1]
             ),
             ROJORHI_VULKAN_LIMIT("maxComputeWorkGroupSize[2] (Limits::maxGroupSize)", 64, false, properties.core.properties.limits.maxComputeWorkGroupSize[2]),
             ROJORHI_VULKAN_LIMIT(
-                "maxComputeSharedMemorySize (Limits::maxGroupSharedMemory)", 32'768, false, properties.core.properties.limits.maxComputeSharedMemorySize
+                "maxComputeSharedMemorySize (Limits::maxGroupSharedMemory)",
+                ROJORHI_VULKAN_BOUND(32'768, 16'384),
+                false,
+                properties.core.properties.limits.maxComputeSharedMemorySize
             ),
+#if !defined(ROJORHI_VULKAN_SETS)
             FloorLimit{ "maxMeshWorkGroupCount and maxTaskWorkGroupCount (Limits::maxMeshTaskGroups)",
                         65'535,
                         false,
@@ -185,6 +249,7 @@ namespace rojoRHI::vulkan {
                             query.properties.meshShader.maxMeshWorkGroupTotalCount = static_cast<uint32_t>(value);
                             query.properties.meshShader.maxTaskWorkGroupTotalCount = static_cast<uint32_t>(value);
                         } },
+#endif
         };
 #undef ROJORHI_VULKAN_LIMIT
 
@@ -195,11 +260,20 @@ namespace rojoRHI::vulkan {
             [](FeatureChain& chain, VkBool32 value) { chain.member.field = value; }                                                                            \
     }
 #define ROJORHI_VULKAN_CORE_FEATURE(field, need) ROJORHI_VULKAN_FEATURE(core.features, VkPhysicalDeviceFeatures, field, need)
+// What the Android floor leaves optional: the desktop floor requires it, and a `sets` build enables it where present.
+#if defined(ROJORHI_VULKAN_SETS)
+#define ROJORHI_VULKAN_BEYOND_ANDROID Optional
+#else
+#define ROJORHI_VULKAN_BEYOND_ANDROID Enabled
+#endif
 
         // The floor itself, then what the reference's Vulkan column relies on, then
-        // unifiedImageLayouts, enabled where present. A feature that Vulkan 1.4 with the floor's extensions does not
-        // already require names what relies on it.
+        // unifiedImageLayouts, enabled where present. A `sets` build has neither the heap form's extensions nor mesh shading,
+        // ray queries or a Vulkan 1.4 structure, adds what its one descriptor set uses and takes where present what the Android
+        // floor leaves optional. A feature that Vulkan 1.4 with the floor's extensions does not already require names what
+        // relies on it.
         constexpr FloorFeature kFeatures[] = {
+#if !defined(ROJORHI_VULKAN_SETS)
             ROJORHI_VULKAN_FEATURE(descriptorHeap, VkPhysicalDeviceDescriptorHeapFeaturesEXT, descriptorHeap, Enabled),
             ROJORHI_VULKAN_FEATURE(untypedPointers, VkPhysicalDeviceShaderUntypedPointersFeaturesKHR, shaderUntypedPointers, Enabled),
             ROJORHI_VULKAN_FEATURE(addressCommands, VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR, deviceAddressCommands, Enabled),
@@ -207,14 +281,15 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(meshShader, VkPhysicalDeviceMeshShaderFeaturesEXT, taskShader, Enabled),
             ROJORHI_VULKAN_FEATURE(accelerationStructure, VkPhysicalDeviceAccelerationStructureFeaturesKHR, accelerationStructure, Checked),
             ROJORHI_VULKAN_FEATURE(rayQuery, VkPhysicalDeviceRayQueryFeaturesKHR, rayQuery, Checked),
+#endif
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, bufferDeviceAddress, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(fullDrawIndexUint32, Enabled),
             // Chapter 08's indirect draws of more than one record.
-            ROJORHI_VULKAN_CORE_FEATURE(multiDrawIndirect, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(multiDrawIndirect, ROJORHI_VULKAN_BEYOND_ANDROID),
             ROJORHI_VULKAN_CORE_FEATURE(drawIndirectFirstInstance, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(samplerAnisotropy, Enabled),
             // The BC formats of chapter 15's guaranteed table.
-            ROJORHI_VULKAN_CORE_FEATURE(textureCompressionBC, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(textureCompressionBC, ROJORHI_VULKAN_BEYOND_ANDROID),
             ROJORHI_VULKAN_CORE_FEATURE(shaderStorageImageExtendedFormats, Enabled),
             // A storage view is read without a declared format.
             ROJORHI_VULKAN_CORE_FEATURE(shaderStorageImageReadWithoutFormat, Enabled),
@@ -224,20 +299,20 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_CORE_FEATURE(independentBlend, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(fragmentStoresAndAtomics, Enabled),
             // Chapter 05's store and atomicAdd through an Addr, which a vertex entry may call: its writes through the root are legal.
-            ROJORHI_VULKAN_CORE_FEATURE(vertexPipelineStoresAndAtomics, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(vertexPipelineStoresAndAtomics, ROJORHI_VULKAN_BEYOND_ANDROID),
             // Chapter 05's Addr, which SPIR-V converts to a 64-bit buffer device address.
             ROJORHI_VULKAN_CORE_FEATURE(shaderInt64, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(shaderInt16, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(depthClamp, Enabled),
             ROJORHI_VULKAN_CORE_FEATURE(depthBiasClamp, Enabled),
             // Chapter 06's FillMode::Wireframe: VK_POLYGON_MODE_LINE needs it (VUID-VkPipelineRasterizationStateCreateInfo-polygonMode-01507).
-            ROJORHI_VULKAN_CORE_FEATURE(fillModeNonSolid, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(fillModeNonSolid, ROJORHI_VULKAN_BEYOND_ANDROID),
             ROJORHI_VULKAN_CORE_FEATURE(shaderImageGatherExtended, Enabled),
             // Chapter 05 part 3's DrawIndex, and the base vertex and base instance of chapter 08's draws.
             ROJORHI_VULKAN_FEATURE(v11, VkPhysicalDeviceVulkan11Features, shaderDrawParameters, Enabled),
             ROJORHI_VULKAN_FEATURE(v11, VkPhysicalDeviceVulkan11Features, storageBuffer16BitAccess, Enabled),
             // Chapter 08's counted draws.
-            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, drawIndirectCount, Enabled),
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, drawIndirectCount, ROJORHI_VULKAN_BEYOND_ANDROID),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, timelineSemaphore, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, scalarBlockLayout, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, vulkanMemoryModel, Enabled),
@@ -247,6 +322,17 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, hostQueryReset, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, shaderSampledImageArrayNonUniformIndexing, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, runtimeDescriptorArray, Enabled),
+#if defined(ROJORHI_VULKAN_SETS)
+            // The set's slots are written while bound and while other slots are in use, and most are never written.
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, descriptorBindingSampledImageUpdateAfterBind, Enabled),
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, descriptorBindingStorageImageUpdateAfterBind, Enabled),
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, descriptorBindingUpdateUnusedWhilePending, Enabled),
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, descriptorBindingPartiallyBound, Enabled),
+            // A shader indexes the arrays with a `ViewIndex` that may differ between its invocations.
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, shaderStorageImageArrayNonUniformIndexing, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(shaderSampledImageArrayDynamicIndexing, Enabled),
+            ROJORHI_VULKAN_CORE_FEATURE(shaderStorageImageArrayDynamicIndexing, Enabled),
+#endif
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, separateDepthStencilLayouts, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, uniformBufferStandardLayout, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, subgroupBroadcastDynamicId, Enabled),
@@ -257,13 +343,17 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, subgroupSizeControl, Enabled),
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, computeFullSubgroups, Enabled),
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, pipelineCreationCacheControl, Enabled),
+#if !defined(ROJORHI_VULKAN_SETS)
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, maintenance5, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, maintenance6, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, indexTypeUint8, Enabled),
             ROJORHI_VULKAN_FEATURE(unifiedImageLayouts, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR, unifiedImageLayouts, Optional),
+#endif
         };
+#undef ROJORHI_VULKAN_BEYOND_ANDROID
 #undef ROJORHI_VULKAN_CORE_FEATURE
 #undef ROJORHI_VULKAN_FEATURE
+#undef ROJORHI_VULKAN_BOUND
 
 #define ROJORHI_VULKAN_FORMAT(format, native, sampled, filter, storageRead, storageWrite, color, blend, depth)                                                 \
     FormatGuarantee                                                                                                                                            \
@@ -272,7 +362,8 @@ namespace rojoRHI::vulkan {
     }
 
         // Chapter 15's guaranteed table, a "yes" cell as true: sampled, linear filter, storage read, storage write, color
-        // attachment, blend and depth attachment.
+        // attachment, blend and depth attachment. On the Android floor D32Float's depth attachment and D32FloatS8's
+        // sampling and depth attachment stay by design: Vulkan 1.3 does not require those of either format by name.
         constexpr FormatGuarantee kFormats[] = {
             ROJORHI_VULKAN_FORMAT(BGRA8Unorm, VK_FORMAT_B8G8R8A8_UNORM, true, true, false, false, true, true, false),
             ROJORHI_VULKAN_FORMAT(RGBA8Unorm, VK_FORMAT_R8G8B8A8_UNORM, true, true, true, true, true, true, false),
@@ -280,8 +371,12 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FORMAT(RGBA16Float, VK_FORMAT_R16G16B16A16_SFLOAT, true, true, true, true, true, true, false),
             ROJORHI_VULKAN_FORMAT(RG16Float, VK_FORMAT_R16G16_SFLOAT, true, true, false, true, true, true, false),
             ROJORHI_VULKAN_FORMAT(R8Unorm, VK_FORMAT_R8_UNORM, true, true, true, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(BC1Unorm, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC1Unorm_sRGB, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, true, true, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(
+                BC1Unorm, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC1Unorm_sRGB, VK_FORMAT_BC1_RGBA_SRGB_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
             ROJORHI_VULKAN_FORMAT(D32Float, VK_FORMAT_D32_SFLOAT, true, false, false, false, false, false, true),
             ROJORHI_VULKAN_FORMAT(R16Float, VK_FORMAT_R16_SFLOAT, true, true, true, true, true, true, false),
             ROJORHI_VULKAN_FORMAT(R32Float, VK_FORMAT_R32_SFLOAT, true, false, true, true, false, false, false),
@@ -296,26 +391,99 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FORMAT(RGBA16Uint, VK_FORMAT_R16G16B16A16_UINT, true, false, true, true, true, false, false),
             ROJORHI_VULKAN_FORMAT(RGBA32Uint, VK_FORMAT_R32G32B32A32_UINT, true, false, true, true, true, false, false),
             ROJORHI_VULKAN_FORMAT(RG8Unorm, VK_FORMAT_R8G8_UNORM, true, true, false, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(R16Unorm, VK_FORMAT_R16_UNORM, true, true, false, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(RG16Unorm, VK_FORMAT_R16G16_UNORM, true, true, false, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(RGBA16Unorm, VK_FORMAT_R16G16B16A16_UNORM, true, true, false, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(RG32Float, VK_FORMAT_R32G32_SFLOAT, true, false, false, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(RGBA32Float, VK_FORMAT_R32G32B32A32_SFLOAT, true, false, true, true, true, true, false),
-            ROJORHI_VULKAN_FORMAT(RG11B10Float, VK_FORMAT_B10G11R11_UFLOAT_PACK32, true, true, false, true, true, true, false),
+            ROJORHI_VULKAN_FORMAT(
+                R16Unorm,
+                VK_FORMAT_R16_UNORM,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                RG16Unorm,
+                VK_FORMAT_R16G16_UNORM,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                RGBA16Unorm,
+                VK_FORMAT_R16G16B16A16_UNORM,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                ROJORHI_VULKAN_DESKTOP_CELL,
+                false
+            ),
+            ROJORHI_VULKAN_FORMAT(RG32Float, VK_FORMAT_R32G32_SFLOAT, true, false, false, true, true, ROJORHI_VULKAN_DESKTOP_CELL, false),
+            ROJORHI_VULKAN_FORMAT(RGBA32Float, VK_FORMAT_R32G32B32A32_SFLOAT, true, false, true, true, true, ROJORHI_VULKAN_DESKTOP_CELL, false),
+            ROJORHI_VULKAN_FORMAT(
+                RG11B10Float, VK_FORMAT_B10G11R11_UFLOAT_PACK32, true, true, false, true, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false
+            ),
             ROJORHI_VULKAN_FORMAT(RGB9E5Float, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(D16Unorm, VK_FORMAT_D16_UNORM, true, true, false, false, false, false, true),
-            ROJORHI_VULKAN_FORMAT(BC3Unorm, VK_FORMAT_BC3_UNORM_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC3Unorm_sRGB, VK_FORMAT_BC3_SRGB_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC4Unorm, VK_FORMAT_BC4_UNORM_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC5Unorm, VK_FORMAT_BC5_UNORM_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC6HUfloat, VK_FORMAT_BC6H_UFLOAT_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC6HFloat, VK_FORMAT_BC6H_SFLOAT_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC7Unorm, VK_FORMAT_BC7_UNORM_BLOCK, true, true, false, false, false, false, false),
-            ROJORHI_VULKAN_FORMAT(BC7Unorm_sRGB, VK_FORMAT_BC7_SRGB_BLOCK, true, true, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(D16Unorm, VK_FORMAT_D16_UNORM, true, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, true),
+            ROJORHI_VULKAN_FORMAT(
+                BC3Unorm, VK_FORMAT_BC3_UNORM_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC3Unorm_sRGB, VK_FORMAT_BC3_SRGB_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC4Unorm, VK_FORMAT_BC4_UNORM_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC5Unorm, VK_FORMAT_BC5_UNORM_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC6HUfloat, VK_FORMAT_BC6H_UFLOAT_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC6HFloat, VK_FORMAT_BC6H_SFLOAT_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC7Unorm, VK_FORMAT_BC7_UNORM_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
+            ROJORHI_VULKAN_FORMAT(
+                BC7Unorm_sRGB, VK_FORMAT_BC7_SRGB_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
+            ),
         };
 #undef ROJORHI_VULKAN_FORMAT
+#undef ROJORHI_VULKAN_DESKTOP_CELL
 
         static_assert(std::size(kFormats) == core::kFormatCount - 1, "every Format but Undefined has a row");
+
+#if defined(ROJORHI_VULKAN_SETS)
+        // Vulkan 1.3 does not require the BC formats, so their cells are guaranteed on the desktop floors alone.
+        bool isBc(const FormatGuarantee& row)
+        {
+            return row.name.starts_with("BC");
+        }
+
+        // Lowers each limit of the floor's table to its bound: what a program may rely on at the least. A count or a size
+        // is only lowered. An alignment, whose bound is a ceiling, is only raised: a program that keeps the coarser one is
+        // right on the real device too. A row's setter moves one field, enough for the row to read the bound.
+        void lowerLimitsToAndroidFloor(FloorQuery& query)
+        {
+            for (const FloorLimit& limit : kLimits)
+            {
+                const uint64_t have = limit.get(query);
+                // A limit already short of its bound is left alone, so that `checkFloor` names the field that is short.
+                if (limit.atMost ? have < limit.bound : have > limit.bound)
+                {
+                    limit.set(query, limit.bound);
+                }
+            }
+        }
+#endif
 
         // The first guaranteed cell the device's features lack, or nothing.
         std::string_view missingCell(const FormatGuarantee& row, const FormatCapabilities& have)
@@ -371,6 +539,14 @@ namespace rojoRHI::vulkan {
 
     std::vector<const char*> enabledExtensions(const ExtensionSet& present)
     {
+#if defined(ROJORHI_VULKAN_SETS)
+        // The floor names no extension. Calibrated timestamps are enabled where present: only `setSubmitTiming` needs them.
+        std::vector<const char*> names;
+        if (present.calibratedTimestamps || present.calibratedTimestampsExt)
+        {
+            names.push_back(present.calibratedTimestamps ? VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME : VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        }
+#else
         std::vector<const char*> names = { VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
                                            VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME,
                                            VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME,
@@ -381,6 +557,7 @@ namespace rojoRHI::vulkan {
         {
             names.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
         }
+#endif
         if (present.memoryBudget)
         {
             names.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
@@ -398,6 +575,9 @@ namespace rojoRHI::vulkan {
         append(tail, v11, true);
         append(tail, v12, true);
         append(tail, v13, true);
+#if defined(ROJORHI_VULKAN_SETS)
+        static_cast<void>(extensions); // No structure of Vulkan 1.4 or of an extension.
+#else
         append(tail, v14, true);
         append(tail, descriptorHeap, extensions.descriptorHeap);
         append(tail, untypedPointers, extensions.untypedPointers);
@@ -406,6 +586,7 @@ namespace rojoRHI::vulkan {
         append(tail, accelerationStructure, extensions.accelerationStructure);
         append(tail, rayQuery, extensions.rayQuery);
         append(tail, unifiedImageLayouts, extensions.unifiedImageLayouts);
+#endif
         *tail = nullptr;
     }
 
@@ -434,9 +615,13 @@ namespace rojoRHI::vulkan {
         append(tail, v11, true);
         append(tail, v12, true);
         append(tail, v13, true);
+#if defined(ROJORHI_VULKAN_SETS)
+        static_cast<void>(extensions);
+#else
         append(tail, v14, true);
         append(tail, descriptorHeap, extensions.descriptorHeap);
         append(tail, meshShader, extensions.meshShader);
+#endif
         *tail = nullptr;
     }
 
@@ -505,16 +690,95 @@ namespace rojoRHI::vulkan {
             return count;
         };
         HeapSlots slots;
-        slots.views = clampToUint32(fit(
-            heap.maxResourceHeapSize, heap.minResourceHeapReservedRange, viewStride, std::max(heap.imageDescriptorAlignment, heap.bufferDescriptorAlignment)
-        ));
-        slots.samplers = clampToUint32(fit(heap.maxSamplerHeapSize, heap.minSamplerHeapReservedRange, samplerStride, heap.samplerDescriptorAlignment));
+        const VkDeviceSize viewAlignment = std::max(heap.imageDescriptorAlignment, heap.bufferDescriptorAlignment);
+        slots.views = atMost(fit(heap.maxResourceHeapSize, heap.minResourceHeapReservedRange, viewStride, viewAlignment), kMaxViewSlots);
+        slots.samplers =
+            atMost(fit(heap.maxSamplerHeapSize, heap.minSamplerHeapReservedRange, samplerStride, heap.samplerDescriptorAlignment), kMaxSamplerSlots);
         return slots;
     }
+
+#if defined(ROJORHI_VULKAN_SETS)
+    namespace {
+        // A slot count, and the limit that gives it with the value the device reports for that limit.
+        struct SlotBound
+        {
+            uint32_t count;
+            std::string_view limit;
+            uint32_t value;
+        };
+
+        struct SetSlotBounds
+        {
+            SlotBound views;
+            SlotBound samplers;
+        };
+
+        // Each count is the least of its bounds, and of those that give it the first listed is named.
+        SetSlotBounds setSlotBounds(const PropertyChain& properties)
+        {
+            const VkPhysicalDeviceVulkan12Properties& v12 = properties.v12;
+            // Each slot holds its own sampler object. `createSampler` and `writeSampler` run one at a time, and each makes its
+            // sampler before it takes or overwrites a slot and destroys the one left over before it returns, so live samplers
+            // are at most the slots and one more: a few of the device's sampler allocations are no slots.
+            constexpr uint32_t kSpare = 16;
+            const uint32_t allocations = properties.core.properties.limits.maxSamplerAllocationCount;
+            // A view slot is a descriptor in each image array, and a stage's resources count the color attachments too.
+            const auto half = [](uint32_t total, uint32_t taken) { return total > taken ? (total - taken) / 2 : 0; };
+#define ROJORHI_VULKAN_WHOLE(field) SlotBound{ v12.field, #field, v12.field }
+#define ROJORHI_VULKAN_HALF(field, taken)                                                                                                                      \
+    SlotBound                                                                                                                                                  \
+    {                                                                                                                                                          \
+        half(v12.field, taken), #field, v12.field                                                                                                              \
+    }
+            const SlotBound samplers = std::ranges::min(
+                { SlotBound{ kMaxSamplerSlots, "the set's own size", kMaxSamplerSlots },
+                  SlotBound{ allocations > kSpare ? allocations - kSpare : 0, "maxSamplerAllocationCount", allocations },
+                  ROJORHI_VULKAN_WHOLE(maxPerStageDescriptorUpdateAfterBindSamplers),
+                  ROJORHI_VULKAN_WHOLE(maxDescriptorSetUpdateAfterBindSamplers) },
+                {},
+                &SlotBound::count
+            );
+            const SlotBound views = std::ranges::min(
+                { SlotBound{ kMaxViewSlots, "the set's own size", kMaxViewSlots },
+                  ROJORHI_VULKAN_WHOLE(maxPerStageDescriptorUpdateAfterBindSampledImages),
+                  ROJORHI_VULKAN_WHOLE(maxPerStageDescriptorUpdateAfterBindStorageImages),
+                  ROJORHI_VULKAN_WHOLE(maxDescriptorSetUpdateAfterBindSampledImages),
+                  ROJORHI_VULKAN_WHOLE(maxDescriptorSetUpdateAfterBindStorageImages),
+                  ROJORHI_VULKAN_HALF(maxPerStageUpdateAfterBindResources, kMaxColorAttachments),
+                  ROJORHI_VULKAN_HALF(maxUpdateAfterBindDescriptorsInAllPools, samplers.count) },
+                {},
+                &SlotBound::count
+            );
+#undef ROJORHI_VULKAN_HALF
+#undef ROJORHI_VULKAN_WHOLE
+            return { views, samplers };
+        }
+    } // namespace
+
+    HeapSlots setSlots(const PropertyChain& properties)
+    {
+        const SetSlotBounds bounds = setSlotBounds(properties);
+        return { bounds.views.count, bounds.samplers.count };
+    }
+#endif
 
     Result<void> checkFloor(std::string_view deviceName, const FloorQuery& query)
     {
         const VkPhysicalDeviceProperties& properties = query.properties.core.properties;
+#if defined(ROJORHI_VULKAN_SETS)
+        if (properties.apiVersion < VK_API_VERSION_1_3)
+        {
+            return belowFloor(
+                deviceName,
+                std::format(
+                    "Vulkan 1.3 (the device reports {}.{}.{})",
+                    VK_API_VERSION_MAJOR(properties.apiVersion),
+                    VK_API_VERSION_MINOR(properties.apiVersion),
+                    VK_API_VERSION_PATCH(properties.apiVersion)
+                )
+            );
+        }
+#else
         if (properties.apiVersion < VK_API_VERSION_1_4)
         {
             return belowFloor(
@@ -545,6 +809,7 @@ namespace rojoRHI::vulkan {
                 return belowFloor(deviceName, std::format("the device extension {}", name));
             }
         }
+#endif
 
         for (const FloorFeature& feature : kFeatures)
         {
@@ -559,6 +824,17 @@ namespace rojoRHI::vulkan {
             const uint64_t value = limit.get(query);
             if (limit.atMost ? value > limit.bound : value < limit.bound)
             {
+#if defined(ROJORHI_VULKAN_SETS)
+                if (limit.name == kViewSlotsRow || limit.name == kSamplerSlotsRow)
+                {
+                    const SetSlotBounds bounds = setSlotBounds(query.properties);
+                    const SlotBound& least = limit.name == kViewSlotsRow ? bounds.views : bounds.samplers;
+                    return belowFloor(
+                        deviceName,
+                        std::format("{} is {}, below its floor of {}; {} is {} and bounds it", limit.name, value, limit.bound, least.limit, least.value)
+                    );
+                }
+#endif
                 return belowFloor(
                     deviceName, std::format("{} is {}, {} {}", limit.name, value, limit.atMost ? "above its ceiling of" : "below its floor of", limit.bound)
                 );
@@ -575,6 +851,29 @@ namespace rojoRHI::vulkan {
         }
         return {};
     }
+
+#if defined(ROJORHI_VULKAN_SETS)
+    void maskToAndroidFloor(FloorQuery& query)
+    {
+        for (const FloorFeature& feature : kFeatures)
+        {
+            if (feature.need == FeatureNeed::Optional)
+            {
+                feature.set(query.features, VK_FALSE);
+            }
+        }
+        // The floor names no extension. The presentation ones stay: a device without them has no swapchain to test.
+        query.extensions = ExtensionSet{ .presentation = query.extensions.presentation };
+        for (const FormatGuarantee& row : kFormats)
+        {
+            if (isBc(row))
+            {
+                query.formatFeatures[static_cast<size_t>(row.format)] = 0;
+            }
+        }
+        lowerLimitsToAndroidFloor(query);
+    }
+#endif
 
     Result<size_t> chooseDevice(std::span<const DeviceCandidate> candidates)
     {

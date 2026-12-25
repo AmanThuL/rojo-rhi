@@ -42,16 +42,22 @@ namespace rojoRHI::test {
 
         const std::optional<vulkan::ForceSharedQueues> g_sharedQueues = sharedQueuesFromEnvironment();
 
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
+        // A surface of the case's own on a window that no swapchain holds: Android's windows take one at a time.
         struct NativeTestSurface
         {
             NativeTestSurface(const DeviceImpl& impl, void* window) : impl(impl)
             {
+#if defined(_WIN32)
                 const auto hwnd = static_cast<HWND>(window);
                 const auto instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
                 REQUIRE(instance != nullptr);
                 const VkWin32SurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, nullptr, 0, instance, hwnd };
                 REQUIRE(impl.vki.vkCreateWin32SurfaceKHR(impl.instance, &info, nullptr, &surface) == VK_SUCCESS);
+#else
+                const VkAndroidSurfaceCreateInfoKHR info{ VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR, nullptr, 0, static_cast<ANativeWindow*>(window) };
+                REQUIRE(impl.vki.vkCreateAndroidSurfaceKHR(impl.instance, &info, nullptr, &surface) == VK_SUCCESS);
+#endif
             }
 
             ~NativeTestSurface()
@@ -92,10 +98,22 @@ namespace rojoRHI::test {
             return { begin, begin + text.size() };
         }
 
+        // A `sets` build loads the containers of the sets modules.
+#if defined(ROJORHI_VULKAN_SETS)
+        constexpr std::string_view kLibraryExtension = ".sets.vklib";
+#else
+        constexpr std::string_view kLibraryExtension = ".vklib";
+#endif
+
+        std::filesystem::path libraryPath(std::string_view name)
+        {
+            return std::filesystem::path("Shaders") / (std::string(name) + std::string(kLibraryExtension));
+        }
+
         // Read on first use and kept for the process.
         const std::vector<std::byte>& standardBytes()
         {
-            static const std::vector<std::byte> bytes = readLibrary("Shaders/Standard.vklib");
+            static const std::vector<std::byte> bytes = readLibrary(libraryPath("Standard"));
             return bytes;
         }
     } // namespace
@@ -139,7 +157,7 @@ namespace rojoRHI::test {
     // Fails the running case through Catch2, so it is called from a test thread.
     std::vector<std::byte> shaderLibraryFile(std::string_view name)
     {
-        return readLibrary(std::filesystem::path("Shaders") / (std::string(name) + ".vklib"));
+        return readLibrary(libraryPath(name));
     }
 
     // No Vulkan library of an earlier release exists: 1.0.x had no Vulkan backend.
@@ -148,7 +166,7 @@ namespace rojoRHI::test {
         return {};
     }
 
-#if !defined(_WIN32)
+#if !defined(ROJORHI_VULKAN_PRESENTS)
     void* surface(uint32_t)
     {
         FAIL("the Vulkan test support has no surface on this platform");
@@ -178,13 +196,29 @@ namespace rojoRHI::test {
         return true;
     }
 
+    bool buffersAreBlockRanges()
+    {
+#if defined(ROJORHI_VULKAN_SETS)
+        return true;
+#else
+        return false;
+#endif
+    }
+
     bool colorSpaceMayBeRefused(
         [[maybe_unused]] Device device, [[maybe_unused]] void* window, [[maybe_unused]] Format format, [[maybe_unused]] ColorSpace colorSpace
     )
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
+#if defined(__ANDROID__)
+        // Chapter 11: Vulkan on Android refuses every color space but SRGB, whatever the surface lists.
+        if (colorSpace != ColorSpace::SRGB)
+        {
+            return true;
+        }
+#endif
         const DeviceImpl& impl = DeviceImpl::of(device);
-        if (impl.presentation.spareQueue == VK_NULL_HANDLE || impl.vki.vkCreateWin32SurfaceKHR == nullptr)
+        if (impl.presentation.spareQueue == VK_NULL_HANDLE || !impl.surfaceExtensions.platformSurface)
         {
             return true;
         }
@@ -209,9 +243,9 @@ namespace rojoRHI::test {
 
     bool presentModeMayBeRefused([[maybe_unused]] Device device, [[maybe_unused]] void* window, [[maybe_unused]] PresentMode mode)
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         const DeviceImpl& impl = DeviceImpl::of(device);
-        if (impl.presentation.spareQueue == VK_NULL_HANDLE || impl.vki.vkCreateWin32SurfaceKHR == nullptr)
+        if (impl.presentation.spareQueue == VK_NULL_HANDLE || !impl.surfaceExtensions.platformSurface)
         {
             return true;
         }
@@ -233,9 +267,9 @@ namespace rojoRHI::test {
 
     bool imageCountMayBeRefused([[maybe_unused]] Device device, [[maybe_unused]] void* window, [[maybe_unused]] uint32_t imageCount)
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         const DeviceImpl& impl = DeviceImpl::of(device);
-        if (impl.presentation.spareQueue == VK_NULL_HANDLE || impl.vki.vkCreateWin32SurfaceKHR == nullptr)
+        if (impl.presentation.spareQueue == VK_NULL_HANDLE || !impl.surfaceExtensions.platformSurface)
         {
             return false;
         }
@@ -256,7 +290,7 @@ namespace rojoRHI::test {
 
     bool resizeExtentMayBeRefused([[maybe_unused]] Device device, [[maybe_unused]] Swapchain swapchain, [[maybe_unused]] Extent2D extent)
     {
-#if defined(_WIN32)
+#if defined(ROJORHI_VULKAN_PRESENTS)
         const DeviceImpl& impl = DeviceImpl::of(device);
         const VkSurfacePresentModeKHR mode{ VK_STRUCTURE_TYPE_SURFACE_PRESENT_MODE_KHR, nullptr, VK_PRESENT_MODE_FIFO_KHR };
         const VkPhysicalDeviceSurfaceInfo2KHR surface{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR, &mode, SwapchainImpl::of(swapchain).surface };
@@ -277,12 +311,6 @@ namespace rojoRHI::test {
     std::string_view misplacedClearEndsRecording()
     {
         return {};
-    }
-
-    // Vulkan lowers layouts natively and the Khronos validation layer checks them.
-    bool layoutsAreNative()
-    {
-        return true;
     }
 
     std::string_view upscalesNeverComplete()

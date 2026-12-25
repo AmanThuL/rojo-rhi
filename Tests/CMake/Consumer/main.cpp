@@ -1,9 +1,13 @@
 #include <rojoRHI/RHI.h>
+#ifdef ROJORHI_CONSUMER_IMGUI
+#include <rojoRHI/ImGuiAdapter.h>
+#endif
 
 #include <cstdio>
 
 // A consumer of the CMake build: it creates a device on the configured backend, reads one capability and destroys the
-// device, so the library compiles, links and runs from the consumer's own project.
+// device, so the library compiles, links and runs from the consumer's own project. With an ImGui target of its own it
+// also initializes and shuts down the adapter, which loads the shader library the build embedded.
 int main()
 {
     // The consumer and the library must agree on NDEBUG. A Debug build of the library contains the validation tracker
@@ -31,6 +35,17 @@ int main()
         return 1;
     }
     const uint32_t maxViews = device->capabilities().maxViews;
+#ifdef ROJORHI_CONSUMER_IMGUI
+    ImGui::CreateContext();
+    const rojoRHI::Result<void> adapter = rojoRHI::imgui::init({ .device = *device });
+    if (!adapter)
+    {
+        std::fprintf(stderr, "rojoRHI::imgui::init failed: %s\n", adapter.error().message.c_str());
+        return 1;
+    }
+    rojoRHI::imgui::shutdown();
+    ImGui::DestroyContext();
+#endif
     rojoRHI::destroyDevice(*device);
     std::printf("RojoRHI %d.%d.%d: maxViews %u\n", ROJORHI_VERSION_MAJOR, ROJORHI_VERSION_MINOR, ROJORHI_VERSION_PATCH, maxViews);
     return maxViews == 0 ? 1 : 0;

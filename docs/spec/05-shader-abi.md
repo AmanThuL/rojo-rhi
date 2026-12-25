@@ -1,23 +1,23 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
 accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
-[4](05-shader-abi-part4.md) (packaged libraries, precise floating point) and
-[5](05-shader-abi-part5.md) (the atomics). Notation, cost classes and valid-usage identifiers follow
-[conventions](00-conventions.md). The D3D12 lowerings are verified on WARP and
-on one GPU.
+[4](05-shader-abi-part4.md) (packaged libraries, precise floating point, the bindings of Vulkan on
+the Android floor) and [5](05-shader-abi-part5.md) (the atomics). Notation, cost classes and
+valid-usage identifiers follow [conventions](00-conventions.md). The D3D12 lowerings are verified on
+WARP and on one GPU.
 
 ## Model
 
 A shader reaches all data through three paths: one root block per draw or dispatch, bound by
 address; `Addr` values inside it (see [memory and buffers](03-memory-and-buffers.md)); and 32-bit
 heap indices, `ViewIndex` and `SamplerIndex`, stored as `uint` fields (see
-[textures and heaps](04-textures-and-heaps.md)). There are no binding slots, no descriptor sets,
-no pipeline layouts and no per-pipeline binding declarations; every backend uses one fixed global
+[textures and heaps](04-textures-and-heaps.md)). A shader declares no binding slot, descriptor set
+or pipeline layout, and no pipeline declares its bindings; every backend uses one fixed global
 layout. There is no vertex-input state either: vertices are pulled by the shader through
 `rojoRHI::load`, while index buffers stay a per-draw argument (see
 [command recording](07-command-recording.md)) to keep hardware index fetch and the post-transform
@@ -74,6 +74,15 @@ float4 psMain(VsOut input) : SV_Target
 }
 ```
 
+A fragment entry that writes any attachment but the first returns its colour targets as members of
+a struct, either declared in order from `SV_Target0` with none skipped, or each carrying its
+attachment's index twice, as `[[vk::location(n)]]` and `SV_Target<n>`. With the pinned Slang the
+SPIR-V target numbers a struct's members in the order they are declared and ignores the number in
+`SV_Target<n>`, and the Metal target sends a plain return value marked `SV_Target<n>` to attachment
+0 whatever `n` is. A shader that breaks this rule compiles for every target and writes another
+attachment than its source names, with no message; D3D12 follows the number. A plain return value
+marked `SV_Target`, as above, writes attachment 0 on every backend.
+
 A bindless shader's reads are invisible to the CPU, so no tier can diagnose how a shader calls the
 `rojoRHI` functions, and their entries carry no valid-usage rules. Each states its requirements as
 normative prose instead; meeting them is the shader author's obligation, and a violation gives
@@ -93,14 +102,16 @@ before any Vulkan library was packaged, so the version did not move.
 | Sampler ID table | `buffer(2)` | `SamplerDescriptorHeap` | the sampler heap |
 | Draw record | `buffer(3)` | root constant `b1` | push data: record `Addr` and stride |
 
-The Vulkan push data is `{root Addr, record Addr, recordStride}`: `root` at offset 0, `record` at
-offset 8 and `recordStride` (a `uint`) at offset 16, 20 bytes under the scalar layout the rule
-compiles with, set with `vkCmdPushDataEXT`. The rule compiles SPIR-V with
-`-capability spvDescriptorHeapEXT`, each descriptor type at its own stride, and a pipeline is
-created with `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout, so Vulkan has no
-descriptor set and no binding number. A `ViewIndex` indexes the resource heap by the image
-descriptor's size and a `SamplerIndex` the sampler heap by the sampler descriptor's size; no buffer
-has a descriptor.
+The Vulkan column is the desktop floor's. Vulkan on the Android floor binds the same four uses
+through push constants and one descriptor set
+([part 4](05-shader-abi-part4.md#vulkan-on-the-android-floor)). On the desktop floor the Vulkan push
+data is `{root Addr, record Addr, recordStride}`: `root` at offset 0, `record` at offset 8 and
+`recordStride` (a `uint`) at offset 16, 20 bytes under the scalar layout the rule compiles with, set
+with `vkCmdPushDataEXT`. The rule compiles SPIR-V with `-capability spvDescriptorHeapEXT`, each
+descriptor type at its own stride, and a pipeline is created with
+`VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout, so there is no descriptor set
+and no binding number. A `ViewIndex` indexes the resource heap by the image descriptor's size and a
+`SamplerIndex` the sampler heap by the sampler descriptor's size; no buffer has a descriptor.
 
 ## Layout rules
 
@@ -193,7 +204,7 @@ without re-uploading it.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ArgumentTable::setAddress(root, 0)` on the table bound to every stage, written before the next draw that is not an execute of an indirect command buffer, or the next dispatch, unless this recording has already written it | stores the GPU virtual address looked up from the `Addr`'s heap index plus its offset; the next draw binds it with `SetGraphicsRootShaderResourceView` and the next dispatch with `SetComputeRootShaderResourceView` on `t0` of the one global root signature | `vkCmdPushDataEXT` of the address, or a push-constant `Addr` |
+| Call | `MTL4::ArgumentTable::setAddress(root, 0)` on the table bound to every stage, written before the next draw that is not an execute of an indirect command buffer, or the next dispatch, unless this recording has already written it | stores the GPU virtual address looked up from the `Addr`'s heap index plus its offset; the next draw binds it with `SetGraphicsRootShaderResourceView` and the next dispatch with `SetComputeRootShaderResourceView` on `t0` of the one global root signature | `vkCmdPushDataEXT` of the address; on the Android floor `vkCmdPushConstants` |
 | Cost | native: one table write | cheap: index→GPU VA lookup | native |
 | Constraint | none | 256-byte alignment of the root address; 65536-byte cap | none: the root is read through the pushed address |
 
@@ -223,7 +234,7 @@ build-time [layout check](#layout-checking) rejects a root type that breaks the 
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | frame-arena copy, then `setRoot`'s write of it to the table | frame-arena copy, then the root SRV write | frame-arena copy, then `vkCmdPushDataEXT` of its address |
+| Call | frame-arena copy, then `setRoot`'s write of it to the table | frame-arena copy, then the root SRV write | frame-arena copy, then `vkCmdPushDataEXT` of its address (`vkCmdPushConstants` on the Android floor) |
 | Cost | cheap: one suballocation and copy; Metal 4 has no inline root bytes | cheap: one suballocation and copy; root constants are not used, since the call returns an address | cheap: one suballocation and copy; inline push data is not used, for the same reason |
 
 ### `rojoRHI::root`

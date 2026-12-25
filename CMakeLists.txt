@@ -1,11 +1,13 @@
 # The CMake build of RojoRHI, for a consumer that adds the library to its own CMake project from a
 # release tree, with add_subdirectory or FetchContent (docs/guides/cmake-consumer.md). It declares
-# the library target alone, RojoRHI, with the alias RojoRHI::RojoRHI. xmake stays the development
-# build: the tests, the ImGui adapter, the examples and the shader rules build only there.
+# the library target, RojoRHI, with the alias RojoRHI::RojoRHI, and, when the consumer names its
+# ImGui target, the adapter RojoRHIImGui (CMake/ImGuiAdapter.cmake). xmake stays the development
+# build: the tests, the examples and the shader rules build only there.
 #
 # It mirrors the RojoRHI target of xmake/targets.lua: one backend per build, chosen by an option,
 # C++23, the public include directory Include/ and the private one Source/, link-time
-# optimization in Release, and the same warnings. The Null, Metal 4 and D3D12 backends build here.
+# optimization in Release, and the same warnings. The Null, Metal 4, D3D12 and Vulkan backends build here,
+# Vulkan on Windows and, cross-built with the NDK, on Android, where only a sets build opens a device.
 # From 3.22.4 on, every CMake release maps AppleClang to C++23; 3.22.0 to 3.22.3 do not, and 3.21
 # does only from 3.21.7.
 cmake_minimum_required(VERSION 3.22.4)
@@ -39,8 +41,8 @@ else()
     set(rojorhi_default_backend null)
 endif()
 set(ROJORHI_BACKEND "${rojorhi_default_backend}" CACHE STRING
-    "Backend for RojoRHI: null (the GPU-free test backend), metal4 (macOS) or d3d12 (Windows)")
-set_property(CACHE ROJORHI_BACKEND PROPERTY STRINGS null metal4 d3d12)
+    "Backend for RojoRHI: null (the GPU-free test backend), metal4 (macOS), d3d12 (Windows) or vulkan (Windows, or Android arm64-v8a or x86_64)")
+set_property(CACHE ROJORHI_BACKEND PROPERTY STRINGS null metal4 d3d12 vulkan)
 
 option(ROJORHI_LTO "Compile RojoRHI with link-time optimization in Release builds" ON)
 option(ROJORHI_WARNINGS_AS_ERRORS "Fail the build of RojoRHI's own sources on a warning" OFF)
@@ -56,6 +58,29 @@ set(ROJORHI_D3D12_DEBUG mode CACHE STRING
 set_property(CACHE ROJORHI_D3D12_DEBUG PROPERTY STRINGS mode off layer gbv)
 set(ROJORHI_D3D12_THIRDPARTY_DIR "" CACHE PATH
     "The d3d12 backend's third-party directory, laid out as xmake setup lays out ThirdParty/; empty fetches the pins of xmake/setup.lua")
+# The vulkan backend's debug features, compiled in as a define with the values and default of xmake's
+# rojorhi_vulkan_debug.
+set(ROJORHI_VULKAN_DEBUG mode CACHE STRING
+    "Vulkan debug features of a vulkan build: mode (the validation layer in Debug, nothing in Release), off, layer or sync")
+set_property(CACHE ROJORHI_VULKAN_DEBUG PROPERTY STRINGS mode off layer sync)
+set(ROJORHI_VULKAN_HEADERS_DIR "" CACHE PATH
+    "A Vulkan-Headers checkout for the vulkan backend; empty fetches the commit xmake/setup.lua pins")
+# How a vulkan build binds, with the values and default of xmake's rojorhi_vulkan_binding: sets on Android, where a
+# device opens only in a sets build, and heap elsewhere.
+if(CMAKE_SYSTEM_NAME STREQUAL "Android")
+    set(rojorhi_default_vulkan_binding sets)
+else()
+    set(rojorhi_default_vulkan_binding heap)
+endif()
+set(ROJORHI_VULKAN_BINDING "${rojorhi_default_vulkan_binding}" CACHE STRING
+    "How a vulkan build binds: heap (descriptor heaps; the default except on Android) or sets (one descriptor set; the default on Android, and a test configuration, not a capability, elsewhere)")
+set_property(CACHE ROJORHI_VULKAN_BINDING PROPERTY STRINGS heap sets)
+# The ImGui adapter, and the Slang compiler that packages its shader (CMake/ImGuiAdapter.cmake).
+set(ROJORHI_IMGUI_TARGET "" CACHE STRING
+    "The consumer's Dear ImGui target, declared before RojoRHI is added; empty declares no RojoRHIImGui")
+option(ROJORHI_IMGUI "Require RojoRHIImGui: fail the configure when ROJORHI_IMGUI_TARGET names no target" OFF)
+set(ROJORHI_SLANGC "" CACHE FILEPATH "The Slang compiler that packages the ImGui adapter's shader; empty to resolve one")
+option(ROJORHI_FETCH_SLANG "Fetch the pinned Slang for the ImGui adapter when no compiler is named or set up" ON)
 
 if(ROJORHI_BACKEND STREQUAL "metal4")
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -106,9 +131,51 @@ elseif(ROJORHI_BACKEND STREQUAL "d3d12")
         message(FATAL_ERROR "ROJORHI_D3D12_DEBUG=${ROJORHI_D3D12_DEBUG} is not a debug setting; the values are "
                             "mode, off, layer and gbv")
     endif()
+elseif(ROJORHI_BACKEND STREQUAL "vulkan")
+    # Windows and Android arm64-v8a or x86_64. The platform is CMAKE_SYSTEM_NAME's to say: ANDROID is
+    # a variable a consumer can define on any platform.
+    if(WIN32)
+        # As for d3d12: MSVC or clang-cl, which is unverified, and the x64 of the backend's floor.
+        if(NOT MSVC)
+            message(FATAL_ERROR "ROJORHI_BACKEND=vulkan builds with MSVC; this compiler is "
+                                "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+        endif()
+        if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8
+           OR (CMAKE_CXX_COMPILER_ARCHITECTURE_ID
+               AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"))
+            message(FATAL_ERROR "ROJORHI_BACKEND=vulkan builds for x64 only; this compiler targets "
+                                "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+        endif()
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Android"
+           AND CMAKE_ANDROID_ARCH_ABI MATCHES "^(arm64-v8a|x86_64)$")
+        # Clang, the NDK's or another the consumer chooses, which is unverified.
+        if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            message(FATAL_ERROR "ROJORHI_BACKEND=vulkan builds for Android with Clang, as the NDK "
+                                "ships; this compiler is ${CMAKE_CXX_COMPILER_ID} "
+                                "${CMAKE_CXX_COMPILER_VERSION}")
+        endif()
+        # The ABI is what was asked for; a compiler target named apart from it can still be 32-bit.
+        if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+            message(FATAL_ERROR "ROJORHI_BACKEND=vulkan builds for 64-bit Android only; the ABI is "
+                                "${CMAKE_ANDROID_ARCH_ABI}, but this compiler's pointers are "
+                                "${CMAKE_SIZEOF_VOID_P} bytes")
+        endif()
+    else()
+        string(STRIP "${CMAKE_SYSTEM_NAME} ${CMAKE_ANDROID_ARCH_ABI}" rojorhi_platform)
+        message(FATAL_ERROR "ROJORHI_BACKEND=vulkan builds with CMake on Windows and on Android "
+                            "arm64-v8a or x86_64; this platform is ${rojorhi_platform}, so use null")
+    endif()
+    if(NOT ROJORHI_VULKAN_DEBUG MATCHES "^(mode|off|layer|sync)$")
+        message(FATAL_ERROR "ROJORHI_VULKAN_DEBUG=${ROJORHI_VULKAN_DEBUG} is not a debug setting; the values are "
+                            "mode, off, layer and sync")
+    endif()
+    if(NOT ROJORHI_VULKAN_BINDING MATCHES "^(heap|sets)$")
+        message(FATAL_ERROR "ROJORHI_VULKAN_BINDING=${ROJORHI_VULKAN_BINDING} is not a binding; the values are "
+                            "heap and sets")
+    endif()
 elseif(NOT ROJORHI_BACKEND STREQUAL "null")
     message(FATAL_ERROR "ROJORHI_BACKEND=${ROJORHI_BACKEND} is not a backend; the values are "
-                        "null, metal4 and d3d12")
+                        "null, metal4, d3d12 and vulkan")
 endif()
 
 # The public header returns std::expected and the library formats its messages with std::format,
@@ -154,6 +221,12 @@ elseif(ROJORHI_BACKEND STREQUAL "metal4")
     file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/*.cpp")
 elseif(ROJORHI_BACKEND STREQUAL "d3d12")
     file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/D3D12/*.cpp")
+elseif(ROJORHI_BACKEND STREQUAL "vulkan")
+    file(GLOB rojorhi_backend_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Vulkan/*.cpp")
+    # Two files are the sets binding's and do not compile without its define; a heap build leaves them out, as xmake.
+    if(NOT ROJORHI_VULKAN_BINDING STREQUAL "sets")
+        list(FILTER rojorhi_backend_sources EXCLUDE REGEX "/Source/Backends/Vulkan/Vulkan(Blocks|Sets)[.]cpp$")
+    endif()
 endif()
 
 # The Metal 4 backend's two inputs from outside its sources. metal-cpp, the C++ interface to Metal,
@@ -231,13 +304,21 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     # Each kernel to AIR, the AIR files linked into one metallib, and its bytes written to
     # rojorhi/Metal4KernelLibrary.h as rojoRHI::metal4::kKernelLibrary. The flags are xmake's and
     # do not depend on the build type, so every configuration shares these outputs.
+    #
+    # The kernels target the backend's floor, macOS 26, as xmake's do; without a minimum the
+    # AIR targets the build host's macOS. CMAKE_OSX_DEPLOYMENT_TARGET does not reach them: a library for
+    # macOS 26 loads on every later macOS, so a consumer's higher target needs nothing else, and a lower
+    # one cannot lower the backend's floor. The header step fails on a library that targets another.
+    set(rojorhi_metal_floor 26.0)
     file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/Kernels/*.metal")
     list(SORT rojorhi_kernels)
     if(NOT rojorhi_kernels)
         message(FATAL_ERROR "Source/Backends/Metal4/Kernels holds no .metal kernel files")
     endif()
     set(rojorhi_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/rojorhi")
-    set(rojorhi_kernel_dir "${rojorhi_generated_dir}/Metal4Kernels")
+    # The directory names the floor, so a kept build folder compiles again when it changes, even one configured
+    # afresh, where no record of the old compile command is left.
+    set(rojorhi_kernel_dir "${rojorhi_generated_dir}/Metal4Kernels/macos-${rojorhi_metal_floor}")
     set(rojorhi_kernel_airs "")
     foreach(kernel IN LISTS rojorhi_kernels)
         get_filename_component(name "${kernel}" NAME_WE)
@@ -245,7 +326,8 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
         add_custom_command(OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${rojorhi_kernel_dir}"
             COMMAND "${CMAKE_COMMAND}" -E env "SDKROOT=${rojorhi_metal_sdk_path}"
-                    "${rojorhi_metal}" -std=metal4.0 -c "${kernel}" -o "${air}"
+                    "${rojorhi_metal}" -std=metal4.0 "-mmacosx-version-min=${rojorhi_metal_floor}"
+                    -c "${kernel}" -o "${air}"
             DEPENDS "${kernel}"
             COMMENT "metal ${name}.metal"
             VERBATIM)
@@ -260,10 +342,13 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
         VERBATIM)
     set(rojorhi_kernel_header "${rojorhi_generated_dir}/Metal4KernelLibrary.h")
     set(rojorhi_kernel_script "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelHeader.cmake")
+    set(rojorhi_kernel_check "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelTarget.cmake")
     add_custom_command(OUTPUT "${rojorhi_kernel_header}"
+        COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DFLOOR=${rojorhi_metal_floor}"
+                -P "${rojorhi_kernel_check}"
         COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DHEADER=${rojorhi_kernel_header}"
                 -P "${rojorhi_kernel_script}"
-        DEPENDS "${rojorhi_kernel_library}" "${rojorhi_kernel_script}"
+        DEPENDS "${rojorhi_kernel_library}" "${rojorhi_kernel_check}" "${rojorhi_kernel_script}"
         COMMENT "Embedding Metal4Kernels.metallib in Metal4KernelLibrary.h"
         VERBATIM)
     list(APPEND rojorhi_backend_sources "${rojorhi_kernel_header}")
@@ -351,6 +436,38 @@ if(ROJORHI_BACKEND STREQUAL "d3d12")
     list(APPEND rojorhi_backend_sources "${rojorhi_kernel_header}")
 endif()
 
+# The Vulkan backend's one input from outside its sources, the Vulkan headers. They come from ROJORHI_VULKAN_HEADERS_DIR
+# when it names a checkout, and are otherwise the commit xmake/setup.lua pins, fetched at configure and checked, which is
+# read from there so the two builds never compile against different headers. It compiles no shader and links no Vulkan
+# library: the backend loads the system's loader, vulkan-1.dll on Windows and libvulkan.so on Android, at run time.
+if(ROJORHI_BACKEND STREQUAL "vulkan")
+    # A relative ROJORHI_VULKAN_HEADERS_DIR is resolved against the top-level source directory, the consumer's own
+    # project, as ROJORHI_METAL_CPP_DIR is.
+    if(ROJORHI_VULKAN_HEADERS_DIR)
+        get_filename_component(rojorhi_vulkan_headers "${ROJORHI_VULKAN_HEADERS_DIR}" ABSOLUTE
+                               BASE_DIR "${CMAKE_SOURCE_DIR}")
+    else()
+        include("${PROJECT_SOURCE_DIR}/CMake/VulkanHeaders.cmake")
+        # A change to the pin alone configures again, which fetches the new commit into a directory of its own.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/xmake/setup.lua")
+        rojorhi_vulkan_fetch("${CMAKE_BINARY_DIR}/_deps/rojorhi_vulkan_headers"
+                             "${PROJECT_SOURCE_DIR}/xmake/setup.lua"
+                             https://github.com/KhronosGroup/Vulkan-Headers.git rojorhi_vulkan_headers)
+    endif()
+    set(rojorhi_vulkan_header_files include/vulkan/vulkan.h)
+    if(WIN32)
+        list(APPEND rojorhi_vulkan_header_files include/vulkan/vulkan_win32.h)
+    elseif(ANDROID)
+        list(APPEND rojorhi_vulkan_header_files include/vulkan/vulkan_android.h)
+    endif()
+    foreach(file IN LISTS rojorhi_vulkan_header_files)
+        if(NOT EXISTS "${rojorhi_vulkan_headers}/${file}")
+            message(FATAL_ERROR "${rojorhi_vulkan_headers} holds no ${file}; ROJORHI_VULKAN_HEADERS_DIR names a "
+                                "Vulkan-Headers checkout, or is left empty to fetch the pinned one")
+        endif()
+    endforeach()
+endif()
+
 # The settings every target of the library takes: C++23 without extensions, position-independent
 # code, and xmake's allextra with clang's unreachable-code warnings, which find what MSVC's C4702
 # does. The warnings are private: they apply to RojoRHI's sources, never to a consumer's.
@@ -393,6 +510,10 @@ endfunction()
 
 add_library(RojoRHI STATIC ${rojorhi_sources} ${rojorhi_backend_sources})
 add_library(RojoRHI::RojoRHI ALIAS RojoRHI)
+# A target starts with the directories its parent project named with include_directories(), which the compiler would
+# search before the headers this build selects, an older Vulkan or Agility SDK shadowing the pinned one. The library
+# needs none of them, so it takes none, here and on RojoRHIMetalCpp.
+set_property(TARGET RojoRHI PROPERTY INCLUDE_DIRECTORIES "")
 target_include_directories(RojoRHI
     PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/Include>"
     PRIVATE "${PROJECT_SOURCE_DIR}/Source")
@@ -405,6 +526,7 @@ set(rojorhi_targets RojoRHI)
 # binary that links RojoRHI. metal-cpp's headers are system headers, so their warnings stay theirs.
 if(ROJORHI_BACKEND STREQUAL "metal4")
     add_library(RojoRHIMetalCpp STATIC "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/MetalCpp/MetalCppImpl.cpp")
+    set_property(TARGET RojoRHIMetalCpp PROPERTY INCLUDE_DIRECTORIES "")
     target_include_directories(RojoRHIMetalCpp SYSTEM PRIVATE "${rojorhi_metal_cpp_dir}")
     rojorhi_target_settings(RojoRHIMetalCpp)
     target_link_libraries(RojoRHIMetalCpp
@@ -431,6 +553,31 @@ if(ROJORHI_BACKEND STREQUAL "d3d12")
     target_link_libraries(RojoRHI PUBLIC d3d12 dxgi dxguid user32 shell32 ole32)
     set_property(GLOBAL PROPERTY ROJORHI_D3D12_THIRDPARTY "${rojorhi_d3d12_thirdparty}")
     set_property(GLOBAL PROPERTY ROJORHI_D3D12_RUNTIME_SCRIPT "${PROJECT_SOURCE_DIR}/CMake/D3D12Runtime.cmake")
+endif()
+
+# The Vulkan backend's defines, the debug features and the sets binding above and on Windows the two that trim
+# windows.h, are private, as xmake's are. The Vulkan headers are system headers, so their warnings stay theirs. On
+# Windows user32 reaches every binary that links RojoRHI, and a Release build turns off C4702 and C4722 on the
+# library, as xmake does: link-time code generation sees through the aborts of the entries this backend does not
+# implement. On Android the Vulkan sources alone compile without -Wmissing-field-initializers, as in xmake: their
+# aggregates set sType and value-initialize the rest.
+if(ROJORHI_BACKEND STREQUAL "vulkan")
+    string(TOUPPER "${ROJORHI_VULKAN_DEBUG}" rojorhi_vulkan_debug_define)
+    if(WIN32)
+        target_compile_definitions(RojoRHI PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    endif()
+    target_compile_definitions(RojoRHI PRIVATE ROJORHI_VULKAN_DEBUG_${rojorhi_vulkan_debug_define})
+    if(ROJORHI_VULKAN_BINDING STREQUAL "sets")
+        target_compile_definitions(RojoRHI PRIVATE ROJORHI_VULKAN_SETS)
+    endif()
+    target_include_directories(RojoRHI SYSTEM PRIVATE "${rojorhi_vulkan_headers}/include")
+    if(WIN32)
+        target_compile_options(RojoRHI PRIVATE "$<$<CONFIG:Release>:/wd4702;/wd4722>")
+        target_link_libraries(RojoRHI PUBLIC user32)
+    else()
+        set_source_files_properties(${rojorhi_backend_sources} PROPERTIES
+            COMPILE_OPTIONS -Wno-missing-field-initializers)
+    endif()
 endif()
 
 # rojorhi_d3d12_copy_runtime(<target>) stages the D3D12 runtime an executable loads from its own directory there, as
@@ -464,6 +611,8 @@ function(rojorhi_d3d12_copy_runtime target)
         VERBATIM)
     add_dependencies(${target} ${target}_rojorhi_d3d12_runtime)
 endfunction()
+
+include("${PROJECT_SOURCE_DIR}/CMake/ImGuiAdapter.cmake")
 
 # Release builds use link-time optimization, so a call into the library inlines into its caller.
 # A consumer's Release targets set the same property for the call to inline into their

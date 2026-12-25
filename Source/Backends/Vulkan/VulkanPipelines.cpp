@@ -16,6 +16,9 @@
 #include "VulkanDevice.h"
 #include "VulkanRecording.h"
 
+#if defined(ROJORHI_VULKAN_SETS)
+#include <algorithm>
+#endif
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -181,6 +184,26 @@ namespace rojoRHI {
             }
         };
 
+#if defined(ROJORHI_VULKAN_SETS)
+        // As below, through the create info's own flags: maintenance 5's structure is not to be had.
+        template<typename Create> VkResult createNativePipeline(const DeviceImpl& impl, VkPipelineCreateFlags& flags, Feedback& feedback, Create create)
+        {
+            const bool probeImportedCache = feedback.cacheUsed != VK_NULL_HANDLE && !impl.core.recordsPipelines();
+            if (probeImportedCache)
+            {
+                flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+            }
+            VkResult result = create(feedback.cacheUsed);
+            if (probeImportedCache && result == VK_PIPELINE_COMPILE_REQUIRED)
+            {
+                flags &= ~VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+                feedback.cacheUsed = VK_NULL_HANDLE;
+                feedback.pipeline = {};
+                result = create(VK_NULL_HANDLE);
+            }
+            return result;
+        }
+#else
         template<typename Create>
         VkResult createNativePipeline(const DeviceImpl& impl, VkPipelineCreateFlags2CreateInfo& flags, Feedback& feedback, Create create)
         {
@@ -201,6 +224,7 @@ namespace rojoRHI {
             }
             return result;
         }
+#endif
 
         // The pool counts the creation and the core times it; a refused one leaves nothing behind.
         Result<Pipeline> publish(DeviceImpl& impl, core::PipelineRecord&& record, const vulkan::PipelinePayload& native)
@@ -259,6 +283,16 @@ namespace rojoRHI {
         std::vector<uint32_t> words;
         for (const core::LibraryEntry& entry : header->entries)
         {
+#if defined(ROJORHI_VULKAN_SETS)
+            // A task or mesh module needs the mesh shading feature, so none is made; with `meshTasks` false the core
+            // refuses a mesh pipeline before any looks for one.
+            if (entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh)
+            {
+                payload->modules.push_back(VK_NULL_HANDLE);
+                record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId });
+                continue;
+            }
+#endif
             words.resize(entry.code.size() / 4);
             std::memcpy(words.data(), entry.code.data(), entry.code.size());
             VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
@@ -275,7 +309,7 @@ namespace rojoRHI {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
             vulkan::setName(impl.vki, impl.device, VK_OBJECT_TYPE_SHADER_MODULE, handleBits(module), std::format("{}.{}", record.label, entry.name));
             payload->modules.push_back(module);
-            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId });
+            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize });
         }
         record.native = payload.get();
         const ShaderLibrary library = impl.core.pool<ShaderLibrary>().allocate(std::move(record));
@@ -294,7 +328,7 @@ namespace rojoRHI {
     }
 
     // With `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no layout: the shader reads its root through push data and
-    // its views through the heaps.
+    // its views through the heaps. A `sets` build: the global set's pipeline layout, and push constants.
     Result<Pipeline> Device::createPipeline(const ComputePipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
@@ -304,12 +338,21 @@ namespace rojoRHI {
         {
             return std::unexpected(std::move(found.error()));
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        Feedback feedback(nullptr, impl.pipelineCache.handle());
+        VkComputePipelineCreateInfo info{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+        info.pNext = &feedback.info;
+        info.stage = stage.info;
+        info.layout = impl.globalSet.pipelineLayout;
+        VkPipelineCreateFlags& flags = info.flags;
+#else
         VkPipelineCreateFlags2CreateInfo flags{ VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO };
         flags.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
         Feedback feedback(&flags, impl.pipelineCache.handle());
         VkComputePipelineCreateInfo info{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
         info.pNext = &feedback.info;
         info.stage = stage.info;
+#endif
         VkPipeline native = VK_NULL_HANDLE;
         {
             const core::ScopedNanoseconds timer(impl.core.counts().pipelineCompileNanoseconds);
@@ -331,7 +374,8 @@ namespace rojoRHI {
 
     // Chapter 06: no vertex input, the dynamic state of its dynamic-state table, `VkPipelineRenderingCreateInfo` for the
     // attachments, the descriptor-heap flag and no layout. A mesh pipeline has no input assembly and no dynamic topology,
-    // which its mesh entry declares (VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07065).
+    // which its mesh entry declares (VUID-VkGraphicsPipelineCreateInfo-pDynamicStates-07065). A `sets` build takes the
+    // global set's pipeline layout.
     Result<Pipeline> Device::createPipeline(const GraphicsPipelineDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
@@ -431,10 +475,14 @@ namespace rojoRHI {
         dynamic.dynamicStateCount = mesh ? 5 : 6;
         dynamic.pDynamicStates = dynamics.data();
 
+#if !defined(ROJORHI_VULKAN_SETS)
         VkPipelineCreateFlags2CreateInfo flags{ VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO };
         flags.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
+#endif
         VkPipelineRenderingCreateInfo rendering{ VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+#if !defined(ROJORHI_VULKAN_SETS)
         rendering.pNext = &flags;
+#endif
         rendering.colorAttachmentCount = static_cast<uint32_t>(desc.colors.size());
         rendering.pColorAttachmentFormats = colorFormats.data();
         if (desc.depthFormat != Format::Undefined)
@@ -459,6 +507,10 @@ namespace rojoRHI {
         info.pDepthStencilState = &depthStencil;
         info.pColorBlendState = &blend;
         info.pDynamicState = &dynamic;
+#if defined(ROJORHI_VULKAN_SETS)
+        info.layout = impl.globalSet.pipelineLayout;
+        VkPipelineCreateFlags& flags = info.flags;
+#endif
         VkPipeline native = VK_NULL_HANDLE;
         {
             const core::ScopedNanoseconds timer(impl.core.counts().pipelineCompileNanoseconds);
@@ -594,13 +646,29 @@ namespace rojoRHI::vulkan {
             return std::nullopt;
         }
 
-        constexpr core::LibraryFormat kLibraryFormat{
-            .magic = kLibraryMagic, .backend = "Vulkan", .payload = "spirv", .requiresDrawId = true, .checkEntry = checkSpirv
-        };
+        constexpr core::LibraryFormat kLibraryFormat{ .magic = kLibraryMagic,
+                                                      .backend = "Vulkan",
+                                                      .payload = "spirv",
+                                                      .requiresDrawId = true,
+                                                      .takesVertexWrites = true,
+                                                      .requiresVertexWrites = kLibraryRequiresVertexWrites,
+                                                      .requiresPointSize = kLibraryRequiresPointSize,
+                                                      .checkEntry = checkSpirv };
     } // namespace
 
     Result<core::LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob)
     {
+#if defined(ROJORHI_VULKAN_SETS)
+        // The heap form's library is refused by name rather than as another backend's.
+        const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
+        if (text.substr(0, text.find('\n')) == kHeapLibraryMagic)
+        {
+            return std::unexpected(
+                Error{ ErrorCategory::DriverFailure,
+                       "the shader library was packaged for the Vulkan backend's heap binding, and this build has the sets binding" }
+            );
+        }
+#endif
         return core::parseShaderLibrary(blob, kLibraryFormat);
     }
 
@@ -617,10 +685,19 @@ namespace rojoRHI::vulkan {
             impl.vkd.vkDestroyShaderModule(impl.device, module, nullptr);
         }
         // The core counts the library's release once; each module past the first is one more native call.
+#if defined(ROJORHI_VULKAN_SETS)
+        // A task or mesh entry has no module.
+        const auto made = static_cast<size_t>(std::ranges::count_if(payload->modules, [](VkShaderModule module) { return module != VK_NULL_HANDLE; }));
+        if (made > 1)
+        {
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, made - 1);
+        }
+#else
         if (payload->modules.size() > 1)
         {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, payload->modules.size() - 1);
         }
+#endif
         delete payload;
         record.native = nullptr;
     }

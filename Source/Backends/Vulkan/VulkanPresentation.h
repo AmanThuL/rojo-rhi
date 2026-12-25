@@ -1,12 +1,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanPresentation.h
-/// @brief Declares Win32 Vulkan swapchain generations and their synchronization and retirement state.
+/// @brief Declares Vulkan swapchain generations and their synchronization and retirement state.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
-#if defined(_WIN32)
-
+// The public header comes before VulkanApi.h, whose windows.h defines macros.
 #include "Core/Swapchains.h"
+#include "VulkanApi.h"
+
+#if defined(ROJORHI_VULKAN_PRESENTS)
+
 #include "VulkanResources.h"
 
 #include <atomic>
@@ -103,8 +106,8 @@ namespace rojoRHI {
             // Lock order is graphicsQueueLock then acquireMutex, or spareSubmitLock then acquireMutex.
             // The graphics and spare queue locks are never held together.
             std::mutex graphicsQueueLock;
-            // Creation and destruction reserve their HWNDs. A live entry reserves the HWND during resize.
-            // This mutex is released before any WSI call.
+            // Creation and destruction reserve their windows. A live entry reserves its window during resize.
+            // This mutex is released before any WSI call, except where Android's frame-slot reuse frees a swapchain.
             std::mutex mutex;
             std::vector<std::unique_ptr<SwapchainImpl>> swapchains;
             std::vector<const void*> windowsInSetup;
@@ -128,7 +131,9 @@ namespace rojoRHI {
             AcquireSubmit spareAcquires;
         };
 
-        bool isWindowSurface(const void* surface);
+#if defined(_WIN32)
+        bool isWindowSurface(const void* surface); // Android has no check that is safe on an arbitrary pointer.
+#endif
         // The graphics queue is already serialized. Drains pending acquires and waits for any spare handoffs
         // that graphics has yet to wait for. Signals graphics progress only if this batch consumed acquires.
         void submitGraphicsWithAcquires(

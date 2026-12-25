@@ -43,8 +43,12 @@ TEST_CASE("VU-rojo-present-0014 the first barrier on an acquired image starts fr
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0014", [] {
         Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-        Swapchain swapchain =
-            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
+        Swapchain swapchain = test::requireCreated(
+            device.createSwapchain(
+                SwapchainDesc{ .nativeSurface = test::surface(), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+            ),
+            "swapchain"
+        );
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
@@ -200,8 +204,12 @@ TEST_CASE("VU-rojo-present-0018 an image is presented in a layout other than Pre
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-present-0018", [] {
         Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-        Swapchain swapchain =
-            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
+        Swapchain swapchain = test::requireCreated(
+            device.createSwapchain(
+                SwapchainDesc{ .nativeSurface = test::surface(), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+            ),
+            "swapchain"
+        );
         device.beginFrame();
         const Texture image = swapchain.acquire();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");

@@ -97,6 +97,9 @@ TEST_CASE("Vulkan native inventory includes every frame slot's arena pages and p
 
     std::vector<VkBuffer> pages;
     std::vector<VkCommandBuffer> commands;
+#if defined(ROJORHI_VULKAN_SETS)
+    std::vector<VkDeviceSize> offsets;
+#endif
     for (int frame = 0; frame < 2; ++frame)
     {
         device.beginFrame();
@@ -104,12 +107,20 @@ TEST_CASE("Vulkan native inventory includes every frame slot's arena pages and p
         const std::array<std::byte, 16> bytes{};
         (void)list.uploadFrameData(bytes);
         pages.push_back(vulkan::bufferPayload(impl.core, core::coreOf(list).page.buffer)->buffer);
+#if defined(ROJORHI_VULKAN_SETS)
+        offsets.push_back(vulkan::bufferPayload(impl.core, core::coreOf(list).page.buffer)->offset);
+#endif
         commands.push_back(CommandListImpl::of(list).native.commands);
         list.end();
         device.queue(QueueType::Graphics).submit(std::array{ list });
         device.endFrame();
     }
+#if defined(ROJORHI_VULKAN_SETS)
+    // Pages are ranges of their memory's one buffer, so a page is its buffer and its offset.
+    REQUIRE((pages.front() != pages.back() || offsets.front() != offsets.back()));
+#else
     REQUIRE(pages.front() != pages.back());
+#endif
     REQUIRE(commands.front() != commands.back());
     const auto foundPages = vulkan::nativeOwnBuffers(device, OwnBufferRole::ArenaPage);
     REQUIRE(foundPages.size() == pages.size());
@@ -118,6 +129,12 @@ TEST_CASE("Vulkan native inventory includes every frame slot's arena pages and p
         CHECK(page != VK_NULL_HANDLE);
         CHECK(std::ranges::find(foundPages, page, &vulkan::NativeBufferInfo::buffer) != foundPages.end());
     }
+#if defined(ROJORHI_VULKAN_SETS)
+    for (const VkDeviceSize offset : offsets)
+    {
+        CHECK(std::ranges::find(foundPages, offset, &vulkan::NativeBufferInfo::offset) != foundPages.end());
+    }
+#endif
     const auto foundLists = vulkan::nativeCommandLists(device);
     REQUIRE(foundLists.size() == commands.size());
     for (const VkCommandBuffer buffer : commands)
@@ -133,8 +150,16 @@ TEST_CASE("Vulkan native inventory returns the device's descriptor heaps, zero r
     Device device = makeDevice();
     const DeviceImpl& impl = DeviceImpl::of(device);
     using vulkan::OwnBufferRole;
+#if defined(ROJORHI_VULKAN_SETS)
+    // A `sets` build has no descriptor heap.
+    CHECK(vulkan::nativeOwnBuffers(device, OwnBufferRole::ResourceHeap).empty());
+    CHECK(vulkan::nativeOwnBuffers(device, OwnBufferRole::SamplerHeap).empty());
+    const std::array roles{ OwnBufferRole::ZeroRecord };
+    const std::array expected{ impl.zeroRecord.buffer };
+#else
     const std::array roles{ OwnBufferRole::ResourceHeap, OwnBufferRole::SamplerHeap, OwnBufferRole::ZeroRecord };
     const std::array expected{ impl.heaps.resource.buffer, impl.heaps.sampler.buffer, impl.zeroRecord.buffer };
+#endif
     for (size_t i = 0; i < roles.size(); ++i)
     {
         const auto found = vulkan::nativeOwnBuffers(device, roles[i]);
@@ -159,6 +184,11 @@ TEST_CASE("Vulkan native timestamp inventory returns scope and retained submissi
     {
         destroyDevice(device);
         SKIP("the graphics queue family has no timestamp bits");
+    }
+    if (!device.capabilities().scopeTimings)
+    {
+        destroyDevice(device);
+        SKIP("the device reports no scope timings, and setSubmitTiming needs calibrated timestamps");
     }
 
     Queue queue = device.queue(QueueType::Graphics);

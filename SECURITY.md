@@ -13,5 +13,7 @@ that shows the problem.
 
 ## Supported versions
 
-Fixes are released on the latest minor version. A vulnerability fix ships as a patch release of that
-minor version, and the advisory names the first version that carries the fix.
+Fixes are released on the latest minor version. A vulnerability fix ships as a release of that
+minor version that raises only the third number, and the advisory names the first version that
+carries the fix. That release may also add to the interface or need shader libraries rebuilt; its
+changelog entry opens by saying so.

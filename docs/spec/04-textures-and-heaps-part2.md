@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This part specifies samplers and caller-owned index ranges; textures, views and the view heap are
 in [part 1](04-textures-and-heaps.md). On Metal 4 a slot is an entry of the backend's ID table, as
@@ -29,8 +29,9 @@ undefined behaviour beyond that.
 RHI-assigned slots are simple, safe by construction and hide backend differences such as D3D12's
 separate read and write descriptors and Metal's ID tables, but give no layout control, no
 deterministic indices and no in-place replacement. Caller-owned ranges match D3D12 Shader Model 6.6
-heaps and `VK_EXT_descriptor_heap` exactly, but move allocation and safe reuse onto the caller. The
-hybrid costs nothing when ranges are unused.
+heaps and `VK_EXT_descriptor_heap` exactly, and on the Android floor the arrays of Vulkan's one
+descriptor set, but move allocation and safe reuse onto the caller. The hybrid costs nothing when
+ranges are unused.
 
 ### `SamplerDesc`
 ```cpp
@@ -119,8 +120,8 @@ or released slot; these shader-side requirements are stated with
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Fetch | sampler `MTL::ResourceID` loaded from the hidden sampler ID table | `SamplerDescriptorHeap[index]` | sampler descriptor heap index |
-| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | the sampler heap's size less its reserved range, over the sampler descriptor's size: 4,080 on the one GPU measured |
+| Fetch | sampler `MTL::ResourceID` loaded from the hidden sampler ID table | `SamplerDescriptorHeap[index]` | sampler descriptor heap index; on the Android floor, an element of the set's sampler array |
+| Limit | 996 samplers reachable per stage on Apple7 and Apple8, 500,000 on Apple9 and later | 2,048 in the shader-visible sampler heap | the sampler heap's size less its reserved range, over the sampler descriptor's aligned size, at most 4,096: 4,080 on the one GPU measured; on the Android floor, the set's array length, at most 4,096 |
 | Cost | cheap: one extra 8-byte load | native | native |
 
 ### `Device::createSampler`
@@ -135,8 +136,8 @@ releases the slot through the deferred path. A full sampler heap is an error res
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newSamplerState(descriptor)`, its `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle in the shader-visible sampler heap | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created |
-| Cost | cheap: one sampler object and one 8-byte table write | native | native |
+| Call | `MTL::Device::newSamplerState(descriptor)`, its `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle in the shader-visible sampler heap | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created. Android floor: `vkCreateSampler`, one for each slot, then `vkUpdateDescriptorSets` |
+| Cost | cheap: one sampler object and one 8-byte table write | native | native on the desktop floor; cheap on the Android floor: the slot lock, one device mutex, a native create and a set update |
 
 ### `IndexRange`
 ```cpp
@@ -155,7 +156,7 @@ index or sampler index a shader fetches, so a range is indexable by offset in sh
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Storage | contiguous entries of the hidden ID table | contiguous descriptors of the shader-visible heap | contiguous slots of the resource or sampler heap |
+| Storage | contiguous entries of the hidden ID table | contiguous descriptors of the shader-visible heap | contiguous slots of the resource or sampler heap; on the Android floor, contiguous elements of the set's arrays |
 | Cost | cheap: backend-maintained ID table | native | native |
 
 ### `Device::reserveViews`
@@ -170,7 +171,7 @@ slots is an error result. The call is free-threaded.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | contiguous ID-table entries, no native call | contiguous run of the shader-visible `CBV_SRV_UAV` heap, no native call | contiguous run of the resource heap, no native call |
+| Call | contiguous ID-table entries, no native call | contiguous run of the shader-visible `CBV_SRV_UAV` heap, no native call | contiguous run of the resource heap (of the set's image arrays on the Android floor), no native call |
 | Cost | cheap: backend-maintained ID table | native | native |
 
 ### `Device::writeView`
@@ -195,8 +196,8 @@ invisible to the CPU, and RojoRHI takes no per-slot lock.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL`; no `VkImageView` is created |
-| Cost | cheap: one view object and one 8-byte table write | native | native |
+| Call | `MTL::Texture::newTextureView` or the texture itself, `MTL::Texture::gpuResourceID()` written into the ID table | `CreateShaderResourceView` or `CreateUnorderedAccessView` at the slot's handle | `vkWriteResourceDescriptorsEXT` into the resource heap, from a `VkImageViewCreateInfo` as `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` or `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, with the layout `VK_IMAGE_LAYOUT_GENERAL`; no `VkImageView` is created. Android floor: `vkCreateImageView`, then `vkUpdateDescriptorSets`; the replaced view is destroyed once its frame retires |
+| Cost | cheap: one view object and one 8-byte table write | native | native on the desktop floor; cheap on the Android floor: the slot lock, one device mutex, a native create and a set update |
 
 ### `Device::reserveSamplers`
 ```cpp
@@ -210,7 +211,7 @@ of `count` free slots is an error result. The call is free-threaded.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | contiguous sampler ID-table entries, no native call | contiguous run of the shader-visible sampler heap, no native call | contiguous run of the sampler heap, no native call |
+| Call | contiguous sampler ID-table entries, no native call | contiguous run of the shader-visible sampler heap, no native call | contiguous run of the sampler heap (of the set's sampler array on the Android floor), no native call |
 | Cost | cheap: backend-maintained ID table | native | native |
 
 ### `Device::writeSampler`
@@ -230,8 +231,8 @@ diagnoses.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newSamplerState`, `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created |
-| Cost | cheap: one sampler object and one 8-byte table write | native | native |
+| Call | `MTL::Device::newSamplerState`, `MTL::SamplerState::gpuResourceID()` written into the sampler ID table | `ID3D12Device::CreateSampler` at the slot's handle | `vkWriteSamplerDescriptorsEXT` into the sampler heap, from a `VkSamplerCreateInfo`; no `VkSampler` is created. Android floor: `vkCreateSampler`, `vkUpdateDescriptorSets`, then `vkDestroySampler` of the replaced sampler, at the call |
+| Cost | cheap: one sampler object and one 8-byte table write | native | native on the desktop floor; cheap on the Android floor: the slot lock, one device mutex, a native create and a set update |
 
 ### `Device::release`
 ```cpp
@@ -251,5 +252,5 @@ either: the fetch is a bindless shader read, and the concurrent write is a data 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | entries return to the ID-table allocator after retirement; view and sampler objects released | descriptors return to the heap allocator after retirement, no native call | slots return to the heap allocator after retirement, no native call |
+| Call | entries return to the ID-table allocator after retirement; view and sampler objects released | descriptors return to the heap allocator after retirement, no native call | slots return to the heap allocator after retirement, no native call; on the Android floor, that retirement also calls `vkDestroyImageView` and `vkDestroySampler` |
 | Cost | cheap: backend-maintained ID table | native | native |

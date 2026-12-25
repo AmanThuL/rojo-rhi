@@ -78,6 +78,11 @@ namespace {
             device.queue(type).submit(std::array{ list }, {}, signal);
             REQUIRE(device.wait({ fence, 1 }, UINT64_MAX));
             const Counters after = device.counters();
+            if (type != QueueType::Graphics)
+            {
+                // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+                device.queue(QueueType::Graphics).submit({}, signal);
+            }
             device.endFrame();
             return Counters{ .nativeRecordCalls = after.nativeRecordCalls - before.nativeRecordCalls,
                              .nativeSubmitCalls = after.nativeSubmitCalls - before.nativeSubmitCalls,

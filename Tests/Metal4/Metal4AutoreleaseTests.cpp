@@ -6,6 +6,7 @@
 
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -57,6 +58,7 @@ namespace {
         device.beginFrame();
         CommandList list;
         CHECK_FALSE(autoreleasesInto([&] { list = device.acquireCommandList(QueueType::Graphics, label); }));
+        test::moveNewTexture(list, target, Layout::ColorAttachment);
         CHECK_FALSE(autoreleasesInto([&] { list.beginScope(label); }));
         CHECK_FALSE(autoreleasesInto([&] { list.copyBuffer(a, 0, b, 0, 256); }));
         CHECK_FALSE(autoreleasesInto([&] { list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = label }); }));
@@ -108,7 +110,7 @@ TEST_CASE("ending a command list leaves nothing in the caller's pool", "[metal4]
             // A new mapping puts a first use in front of the copy, which the list orders with a compute encoder.
             device.queue(QueueType::Graphics).mapTiles(std::array{ TileMapping{ .buffer = sparse, .bufferSize = 65536, .heap = heap } });
             CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
-            list.barrier(std::array{ GlobalBarrier{ Stage::Copy, Access::None, Stage::Copy, Access::CopyWrite } });
+            list.barrier(std::array{ GlobalBarrier{ Stage::Copy, Access::CopyWrite, Stage::Copy, Access::CopyWrite } });
             list.copyBuffer(source, 0, sparse, 0, 256);
             leaks += autoreleasesInto([&] { list.end(); }) ? 1 : 0;
             const std::array<CommandList, 1> lists{ list };

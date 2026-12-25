@@ -1,5 +1,269 @@
 # Changelog
 
+## 1.4.0 (2026-12-25)
+
+- `ROJORHI_VERSION_*` is 1.4.0. RojoRHI builds for Android and passes on the emulator. Its tests
+  also passed on one phone chip, a Samsung Exynos 2400e (Xclipse 940 GPU, driver 25.3.3), without
+  the validation layer, so that run is not acceptance: eight cases that need the layer did not run
+  there, three of them the ones that watch a real present loop. Three more, which make a native wait
+  that no RojoRHI program may make, did not run there either. Android `x86_64` is compiled only.
+  Android is not a supported platform.
+- The public headers gain no entries and lose none. `Capabilities` gains six fields, described
+  below. `ROJORHI_SHADER_ABI_VERSION` stays 3, as in 1.3.3: no binding or built-in value changed, so
+  no consumer packages a shader library again for the ABI. The pins of Slang (v2026.14.1), DXC
+  (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- The Starter has a Gradle project, `Templates/Starter/Android/`, that builds its CMake project into
+  an Android app for `arm64-v8a` and `x86_64`, on `vulkan` or `null`, behind the CMake option
+  `STARTER_ANDROID_APP`, off by default. Android is not a supported platform.
+- Known issue, stated in the reference and very likely not new in this release: with the pinned
+  Slang, a fragment shader's `SV_Target<n>` number is ignored for Vulkan, where a struct's members
+  are numbered in the order they are declared, and for a plain return value on Metal 4, which goes
+  to attachment 0. A shader that writes only attachment 1, skips one or declares them out of order
+  writes the wrong attachment there, with no message. Return the targets in a struct, in order from
+  `SV_Target0`, or give each member `[[vk::location(n)]]` as well. Chapter 05 now says so.
+- Known issue, stated in the reference and not new in this release: on Metal 4 a debug scope outside
+  a render pass, or an upscale, can report too little GPU time, sometimes almost none. Metal may
+  write its begin time after its work has started. Seen on an Apple M3 Max. Render passes are timed
+  another way and are not affected. Chapter 14 now says so; no entry's behaviour changes.
+- Known issue, stated in the reference and not new in this release: on Metal 4, a device that
+  records its pipelines (`DeviceDesc::pipelineCacheData`, the default) keeps them out of the
+  system's shader cache. Unless they are served by a saved `DeviceDesc::pipelineCache`, every start
+  compiles them again and leaves a folder of about 0.5 MB in the user's cache directory. A program
+  that does not save the data should set the field to `false`. Chapter 02 now says so; no entry's
+  behaviour changes.
+- A compute entry's threadgroup is at most `Limits::maxGroupSize` on each axis and
+  `Limits::maxThreadsPerGroup` in total (`VU-rojo-pipeline-0030`). Every backend checks it in Debug
+  builds at `Device::createPipeline`, so a program that happened to run may now stop there: it was
+  never valid. `maxGroupSharedMemory` stays the program's to keep. Example 06 now runs 128 threads a
+  group, not 256: Vulkan on the Android floor guarantees only 128.
+- A `.nulllib` states each compute entry's threadgroup size, `entry <name> compute <x> <y> <z>`. A
+  library packaged before keeps loading, and its compute entries are not judged until it is rebuilt.
+  An earlier RojoRHI refuses the new files. The shader ABI version is unchanged. The xmake rule
+  rebuilds its libraries once when a packaging script's content changes, whatever the file times say.
+- `Capabilities` gains `meshTasks`, `wireframe` and `scopeTimings`. A pipeline with a mesh or task
+  entry and `CommandList::drawMeshTasks` are valid only where `meshTasks` is true
+  (`VU-rojo-pipeline-0027`, `VU-rojo-cmd-0077`); where it is false, `meshTasksIndirect` is false and
+  both mesh task limits are 0. `FillMode::Wireframe` is valid only where `wireframe` is true
+  (`VU-rojo-pipeline-0028`). `scopeTimings` gates no entry: a device that cannot time scopes is
+  created all the same and `Device::scopeTimings` returns nothing. Every desktop floor
+  has all three, so no desktop program changes; only Vulkan on the Android floor may report one
+  false.
+- `Capabilities` gains `vertexStageWrites` and `indirectDrawCount`. Where `vertexStageWrites` is
+  false, a graphics pipeline's vertex entry writes through no `Addr`, performs no `atomicAdd` and
+  uses no `Storage` view (`VU-rojo-pipeline-0029`); where `indirectDrawCount` is false, the `count`
+  of each indirect draw is null (`VU-rojo-indirect-0024`, `0025`, `0026`). Every desktop floor and
+  Null reports both true and their limits are unchanged, so no program changes. Only Vulkan on the
+  Android floor may report either false, or a `Limits::maxDrawIndirectCount` of 1, on a device
+  without `multiDrawIndirect`. A `.vklib` or `.nulllib` with a vertex entry that writes, or that only
+  reads or queries a `Storage` view, carries a new `vertexwrites` line, which an earlier RojoRHI
+  refuses: rebuild such libraries with the RojoRHI that loads them. A library keeps its bytes only
+  where the line names no vertex entry. The shader ABI version is unchanged.
+- On Vulkan on the Android floor, a graphics pipeline with a vertex stage and
+  `PrimitiveClass::Point` needs a vertex entry that writes a point size (`SV_PointSize`)
+  (`VU-rojo-pipeline-0031`), since the floor lacks maintenance 5. No desktop program changes. A
+  `.nulllib` with a vertex entry that stores a point size carries a new `pointsize` line, which an
+  earlier RojoRHI refuses: rebuild such libraries with the RojoRHI that loads them. A desktop
+  `.vklib` keeps its bytes, and the shader ABI version is unchanged.
+- The Vulkan backend can bind through one descriptor set and push constants in place of descriptor
+  heaps, as Vulkan on the Android floor does
+  ([chapter 05](docs/spec/05-shader-abi-part4.md#vulkan-on-the-android-floor)). The build option
+  `rojorhi_vulkan_binding` chooses `heap`, the default except on Android, or `sets`, the default
+  there. Android needs `sets`; on a desktop system it is a test configuration. Each takes its own
+  shader libraries, `.vklib` or `.sets.vklib`, and refuses the other's. The interface and the
+  desktop default's libraries are unchanged. Under `sets` the view index of `texture2DMS` and
+  `texture2DMSArray` is dynamically uniform: `rojoRHI::nonUniform` may not mark it, and the shader
+  rule fails the build where it can trace a mark that reaches one.
+- The xmake build compiles Metal shaders and kernels again after an Xcode update. A kept build
+  folder held the metallibs of the old compiler. Each file is rebuilt once when the Metal compiler's
+  version or the macOS SDK's changes. A CMake build folder is not covered.
+- The Metal 4 backend's embedded kernels target macOS 26, the backend's floor, whatever macOS builds
+  them; they took the building machine's macOS. The xmake and CMake builds fail on a kernel library
+  that targets another. xmake's `rojorhi.metal` rule compiles for macOS 26 too, and
+  `MACOSX_DEPLOYMENT_TARGET` no longer changes either. A kept xmake or CMake build folder compiles
+  them again, under CMake's Xcode generator on the second build after the update.
+- A `ColorSpace::SRGB` swapchain may state `RGBA8Unorm` as well as `BGRA8Unorm`, which stays the
+  default of `SwapchainDesc::format`. A surface that cannot take the stated format makes
+  `Device::createSwapchain` return `Unsupported` naming it.
+- `Capabilities::sdrSwapchainFormat` is the format to state for `ColorSpace::SRGB` on the device's
+  platform. It gates nothing. It is `BGRA8Unorm` on Metal 4, D3D12, Null and Vulkan on Windows, and
+  `RGBA8Unorm` on Vulkan on Android; a portable program states it, since a surface may take only one
+  of the two formats. The examples do.
+- The ImGui adapter's platform windows present in `Capabilities::sdrSwapchainFormat`, where they
+  presented in `BGRA8Unorm` on every backend and stopped the program on Vulkan on Android. Nothing
+  changes on Metal 4, D3D12 or Vulkan on Windows. `InitDesc::colorFormat` keeps its default.
+- The CMake build has a target for the ImGui adapter, `RojoRHIImGui` (alias
+  `RojoRHI::RojoRHIImGui`), declared where `ROJORHI_IMGUI_TARGET` names the project's own Dear ImGui
+  target. The [CMake guide](docs/guides/cmake-consumer.md#the-imgui-adapter) gives the options.
+  The Starter's Slang fetch moved from its `cmake/Slang.cmake` to the library's `CMake/Slang.cmake`,
+  beside `CMake/EmbedShader.cmake`, which packages and embeds a shader; its `STARTER_SLANGC` and
+  `STARTER_FETCH_SLANG` options are unchanged. The adapter and the Starter's CMake build need Python
+  3.9 or later, and the Starter's needs a RojoRHI from its own revision.
+- The ImGui adapter needs the docking branch of Dear ImGui at `IMGUI_VERSION_NUM` 19275 (1.92.8
+  WIP) or later. With an older one, or one without docking, `<rojoRHI/ImGuiAdapter.h>` now fails to
+  compile with a message that says so.
+- Example `02_Triangle` runs as an Android app, a `NativeActivity`, and `Tools/android_apk.py`
+  packages an example's shared library into a signed debug APK
+  ([how](Examples/README.md#android)). The example now destroys its swapchain when the system takes
+  the window, and its triangle fits a portrait window. On Android the static libraries `RojoRHI`
+  and `RojoRHIImGui` are now built position independent, so a shared library can link them.
+- A Vulkan device opens on Android, under a second floor beside the desktop one: Vulkan 1.3 and no
+  device extension. A limit's floor there, and a format's guaranteed capability, is what Vulkan 1.3
+  requires where that is below the desktop floor, with three exceptions: at least 65,536 views, 996
+  samplers, and `D32Float` and `D32FloatS8` as depth attachments, the latter's depth aspect sampled.
+  No BC format and no 16-bit unorm is guaranteed, `Limits::maxDrawIndirectCount` is 1 on a device
+  without `multiDrawIndirect`, and `Limits::maxBufferSize` stays within the device's largest memory
+  allocation; a larger memory object is `OutOfMemory`. It has run on an emulator
+  and on one phone, there without the validation layer, and Android is not a supported platform. The
+  desktop floors are unchanged. [Chapter
+  15](docs/spec/15-formats-and-limits-part2.md#the-android-floor) states the Android floor's limits.
+- The Vulkan backend presents on Android, to an `ANativeWindow*` ([chapter 11, part
+  2](docs/spec/11-presentation-part2.md)). Creating a swapchain needs present waits, which most
+  phones do not report: `Device::createSwapchain` returns `Unsupported` there, naming what is
+  missing. `ColorSpace::SRGB` alone is offered, the swapchain asks for the identity pre-transform,
+  and a suboptimal result does not create it again. It has run on the Android emulator and, without
+  the validation layer, on one phone. On every platform, an `SRGB` format the surface does not list
+  is refused with an error that names `Capabilities::sdrSwapchainFormat`.
+- Known issue: on Metal 4, under Metal shader validation (`MTL_SHADER_VALIDATION=1`), graphics
+  pipelines read a program-scope constant array indexed at run time as zero. `03_BindlessTextures`,
+  `06_AsyncCompute` and `07_Upscaling` held such arrays and drew nothing under it; their vertex
+  functions declare them locally. The [getting-started guide](docs/guides/getting-started.md) says
+  how to work round this, and what else shader validation changes.
+- `Tools/package_shaders.py` runs a relative `--slangc` from the working directory. On Windows, in a
+  shell that sets `NoDefaultCurrentDirectoryInExePath`, a path written with forward slashes, such as
+  `bin/slangc.exe`, failed with `WinError 2`. The xmake and CMake builds were not affected.
+- The CMake build builds the Vulkan backend on Windows, x64 with MSVC, and the Starter's CMake build
+  takes `vulkan` there too. The [CMake guide](docs/guides/cmake-consumer.md#the-vulkan-backend)
+  gives its `ROJORHI_VULKAN_HEADERS_DIR` and `ROJORHI_VULKAN_DEBUG` options.
+- The CMake build compiles the Vulkan backend for Android, `arm64-v8a` and `x86_64`, with the NDK's
+  toolchain file, as it already did the Null backend. Its `ROJORHI_VULKAN_BINDING` takes `heap` or
+  `sets`, as xmake's option does, `sets` by default on Android, and packages the adapter's and the
+  Starter's shaders for the binding; a project's own shader libraries for a `sets` build are
+  `.sets.vklib`. The [Android guide](docs/guides/cmake-android.md) gives the configure command.
+- The xmake build cross-builds for Android, `arm64-v8a` and `x86_64`, on `null` or `vulkan`.
+  `xmake setup --android` fetches the pinned NDK, the Khronos validation layer for Android and the
+  Vulkan headers; the [getting-started guide](docs/guides/getting-started.md) gives the configure
+  command.
+- The reference's `PrimitiveClass` section (chapter 06) now says what a point's size is on each
+  backend, which changes no behaviour. The one rule in that section, `VU-rojo-pipeline-0031`, is for
+  Vulkan on the Android floor alone and is described above.
+- The reference also says that texture atomics are outside it (chapter 05), when a scope's time
+  includes a wait, and what the pipeline cache counters count where a driver reports no feedback
+  (chapter 14). No behaviour changed.
+- On Vulkan, `maxViews` is at most 1,048,576 and `maxSamplers` at most 4,096. On a GPU whose driver
+  allows very large descriptor heaps, such as the AMD Radeon GPU this was seen on, device creation
+  failed with an out-of-memory error.
+- Known issue, not new in this release, in wave operations, which the reference does not cover: on
+  Metal 4, in a shader file with several compute entry points, only the first gets the wave lane
+  count and lane index (`WaveGetLaneCount`, `WaveGetLaneIndex`); the others read undefined values,
+  and the compiler says nothing. This was found in the compiler's output, not in a run on a GPU.
+  Put each compute entry that reads them in a file of its own. A fix is planned for 1.4.2.
+- **Known issue: mesh draws on AMD under D3D12.** On the one AMD Radeon GPU we tested (driver
+  26.10.1, Windows, RojoRHI 1.3.3), indirect mesh draws under D3D12 could hang the device or draw
+  wrong pixels, and a direct mesh draw after an indirect one could read the wrong `drawId`. The
+  cause is not known. The same tests pass on an NVIDIA GeForce RTX 3080 Ti and on WARP. On that AMD
+  GPU, the mesh tests passed under Vulkan with the descriptor heap limits that 1.4.0 introduces.
+  D3D12 and Vulkan both remain unverified on AMD.
+- **How 1.4.0 was measured.** No full round against native code was run for this release. Each
+  backend's Release build at the release's tree was compared with that backend's reference binary,
+  the one its last full round timed, row by row, in ns an operation, against a margin of a fifth of
+  the row's budget, wider on the slower side for three rows that carry a move accepted for 1.3.0
+  (below). A row reads inside its margin, outside it, or not shown, where the reference timed
+  against itself did not agree within the margin. A row that was outside or not shown was read again
+  by itself at thirty turns, and every reading of such a row is given here. Fixed costs of a list
+  are not compared.
+- Metal 4, on an Apple M4 Pro: 16 of the 17 judged rows read inside their margins, each in one
+  reading, and one read faster (next item). The references were rebuilt with the installed compiler
+  (Xcode 27.3; the rounds used 27.2), and each rebuild was first compared with its round's own
+  binary: 17 of 20 rows inside, none confirmed outside, and the render pass's three rows not settled
+  (below). The Mac mini was not shown quiet of its system indexer.
+- **Metal 4's submit, at 100 submits of one command list each, read faster than its margin, twice:**
+  −6.35 ns at ten turns and −5.36 ns at thirty, against a margin of 3.02 ns. Native code, with no
+  RojoRHI in it, read −5.05 and −5.00 ns in the same binary, so RojoRHI's cost above native code
+  moved by −1.30 and −0.36 ns, inside the margin. The code this row times is unchanged since the
+  reference, and the cause is not known. **No faster submit is claimed.** The move was accepted, as
+  a confirmed faster reading may be where native code moved as far, the timed code is unchanged and
+  the conformance cases pass, so it does not hold this release.
+- **Metal 4's render pass was not compared.** The Mac mini's processor changes its clock while that
+  workload runs, between about 1.8 and 4.1 GHz, and macOS has no setting that holds it. In native
+  code the workload at 1,000 operations a list read a median of 2,233 ns an operation in the
+  processes at 3.7 GHz or more and 5,729 ns in those at 2.3 GHz or less, with instruction counts
+  within 0.3%. The rows' margins are 32.34, 30.84 and 30.09 ns, so the machine cannot time them, and
+  they were set aside for this release.
+  - Read before the cause was known, rebuilt reference against the round's binary: at 100 operations
+    −348.44 and −89.58 ns, neither shown; at 1,000, −96.73 ns outside, then −69.19 not shown; at
+    10,000, −32.65 ns outside, then −760.68 not shown. The clock was neither held nor recorded, and
+    these carry no weight.
+  - The Release code the workload times is unchanged since the reference, apart from comments, by a
+    comparison of the source; machine code was not compared. The Metal 4 library changed elsewhere:
+    the capabilities a device reports, the order in which retired objects are released, shader
+    library loading and pipeline creation, and the swapchain's format check.
+  - Whole-process instructions, the release's build beside the rebuilt reference, in billions: at
+    100 operations 2.9828 and 2.9846 (−0.06%), at 1,000, 27.5872 and 27.5928 (−0.02%), at 10,000,
+    274.2847 and 274.7801 (−0.18%); medians of 5, 3 and 2 processes. They judge nothing: they would
+    show added work and cannot see a change in waiting.
+  - The tests still bound the workload's native calls for each operation and its allocations for
+    each pass. They cannot see time.
+- D3D12, on an NVIDIA GeForce RTX 3080 Ti: all 19 judged rows read inside, 17 of them in the first
+  reading. A dispatch with a barrier at 100 operations was not shown at ten turns (−3.75 ns, margin
+  3.92) and read −2.50 ns, inside, at thirty. The counted indirect draw at 1,000 operations read
+  +1.05 ns, outside its margin of 1.00, with native code at +1.16, and then +0.19 ns, inside, at
+  thirty turns.
+- Vulkan, on the same GPU: all 19 judged rows read inside by their last reading, 16 of them in the
+  first, and two of them only by an accepted move (next item). A draw with a root block at 100
+  operations read −4.75 ns, outside on the faster side (margin 3.00), then −0.62, inside. A 256-byte
+  buffer copy at 100 operations read −4.88 ns, outside on the faster side (margin 1.53) with native
+  code at −2.25, then +0.25, inside. **The counted indirect draw at 100 operations took four
+  readings** against a margin of 1.13 ns: −3.00 and −1.00, neither shown; +1.38, outside on the
+  slower side; then +1.00, inside. It passes on the last, by 0.13 ns, and its native code read
+  between −3.88 and +11.12 ns across the four. Every reading that was shown, here and in three runs
+  of the same library code before the candidate (+1.25, +0.63 and +0.50 ns), is on the slower side,
+  so this row may be about 1 ns an operation slower than the reference. Its budget is 5.64 ns.
+- **Three rows carry a slower move that was accepted for 1.3.0, which widens their margin on the
+  slower side by that move, and two are inside only because of it.** Vulkan's render pass read
+  +17.38 ns at 100 operations (margin 7.63, accepted move 10.62, so inside up to +18.25) and +7.39
+  ns at 1,000 (margin 7.01, accepted move 10.30), with native code at +2.38 and −2.24. At 100
+  operations the same library code read +6.75, +19.13 (outside) and +11.50 ns in three runs before
+  the candidate. The four readings are between 0.6% and 1.8% of the row's time, and the move
+  accepted for 1.3.0 was 1.0%: they spread too widely to show a new move, and too widely to show the
+  row within what was accepted. D3D12's pipeline switch with a draw at 1,000 operations, with an
+  accepted move of 3.98 ns, read +1.17 ns, inside its margin of 2.00 without it.
+- **The Windows machine's compiler moved after the references were built,** from toolset 19.52.37029
+  to 19.52.37032 on 2026-12-15 (UTC). Those references were not rebuilt for this release, so on
+  D3D12 and Vulkan the compiler's effect and the library's are not separated: a slower change in the
+  library could hide behind a faster compiler, and the reverse.
+- **Two findings about the instrument, not the library,** from runs before the candidate. D3D12's
+  counted indirect draw at 1,000 operations read +0.78 ns inside, +2.66 ns outside and −2.84 ns not
+  shown in three runs of the same machine code; about a fifth of its times fall more than 10% below
+  a session's median, and the cause is not known. The same workload at 100 operations read 1.50 ns
+  apart in two sessions of one binary, against a margin of 1.485 ns, though each session's own check
+  agreed within the margin: that check is made inside one session and does not bound what two
+  sessions differ by.
+- T1, the conformance cases run unchanged on hardware, on each backend, at the commit that set the
+  version, which the release's tree differs from by documents alone. Each backend also passes its
+  contract and conformance entries in Debug with validation forced on
+  (`rojorhi_force_validation`), which leaves out the cases that test a device without validation:
+  - **Metal 4**, on an Apple M4 Pro under macOS 27.3.1 and `MTL_DEBUG_LAYER=1`: 226 of 238
+    conformance cases pass, 12 skip, 0 fail in Debug and in each of four Release runs (declaration
+    order and three random orders); contract 774 pass and 4 skip in Debug, 644 and 134 in Release,
+    one expected failure in each; no failed case in any entry. With validation forced on: contract
+    772 pass, 4 skip and one expected failure; conformance 226 and 12. It was built, tested and
+    measured with the Metal toolchain of Xcode 27.3 (27C47), Metal compiler 32023.928.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti with driver 621.14 under Windows 11, in Debug under
+    GPU-based validation and in Release: 227 of 238 conformance cases pass, 11 skip, 0 fail in each.
+    With validation forced on, under the debug layer: contract 683 pass and 14 skip; conformance 227
+    and 11.
+  - **Vulkan**, on the same GPU under Windows 11, with the `heap` binding: 238 conformance cases in
+    each of five runs (Debug under the Khronos validation layer three times, Release, and Debug
+    under synchronization validation), 208 pass, 30 skip, 0 fail; shared queues, 204 pass and 34
+    skip; contract 574 pass and 43 skip in Debug, 455 and 162 in Release. With validation forced on:
+    contract 572 and 43; conformance 208 and 30. No failed case in any entry and no validation
+    message in any run. Its device-free cases, built under x86-64 Linux, pass (75 cases, 0 failed).
+- The Android emulator, which is not hardware and counts for no tier: Android 17 (API 37, arm64) on
+  an Apple M3 Max, `vulkan` in Debug under the Khronos validation layer (1.4.363), at the same tree.
+  With all features 181 of 238 conformance cases pass and 57 skip; with
+  `rojorhi_vulkan_features=floor`, 170 pass and 68 skip. No entry has a failed case, and no test
+  draws a validation message.
+
 ## 1.3.3 (2026-12-13)
 
 - `ROJORHI_VERSION_*` is 1.3.3. The public headers gain no entries and lose none, and

@@ -10,6 +10,7 @@
 #include "Metal4Pipelines.h"
 #include "Metal4Recording.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -51,6 +52,11 @@ namespace {
         const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(lists, {}, signal);
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+            device.queue(QueueType::Graphics).submit({}, signal);
+        }
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
     }
@@ -85,6 +91,7 @@ TEST_CASE("the render encoder has every stage the lowering assumes", "[metal4]")
     const Texture target = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::CopyDst);
     list.barrier(
         std::array{ GlobalBarrier{ .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::All, .dstAccess = Access::CopyWrite } }
     );
@@ -111,6 +118,7 @@ TEST_CASE("a clear of many subresources emits a pending barrier's render part on
     const Texture target = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 }, 2, 2);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::CopyDst);
     list.barrier(
         std::array{ GlobalBarrier{ .srcStage = Stage::Copy, .srcAccess = Access::CopyWrite, .dstStage = Stage::All, .dstAccess = Access::CopyWrite } }
     );
@@ -137,6 +145,10 @@ TEST_CASE("a render-target clear opens one render encoder per subresource and cl
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
+    for (const Texture texture : { array, volume, cube })
+    {
+        test::moveNewTexture(list, texture, Layout::CopyDst);
+    }
     list.copyBuffer(a, 0, b, 0, 256);
     const core::RecordCounts& counts = countsOf(list);
     REQUIRE(counts.nativeRecordCalls == 2 + 2 + label + 1);
@@ -175,6 +187,8 @@ TEST_CASE("a Storage-only clear dispatches one kernel per mip on the compute enc
     device.beginFrame();
     CommandList list = device.acquireCommandList(type, "test.list");
     const uint64_t label = test::encoderLabel(list);
+    test::moveNewTexture(list, array, Layout::CopyDst);
+    test::moveNewTexture(list, volume, Layout::CopyDst);
     list.clearTexture(array, {}, ClearValue{ .color = { 0.25f, 0.5f, 0.75f, 1.0f } });
     // The encoder opens (3), waits on no carry fence (no counted draw has run on the device), and the texture is bound
     // once (1); the first mip sets the pipeline, the kernel table, the parameters, dispatches and sets the list's table
@@ -205,6 +219,10 @@ TEST_CASE("a Storage-only clear of an unsigned-integer format takes the unsigned
     const Texture floats = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::Storage, { 16, 16, 1 }, 1);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    for (const Texture texture : { plain, cube, floats })
+    {
+        test::moveNewTexture(list, texture, Layout::CopyDst);
+    }
     list.clearTexture(plain, {}, ClearValue{ .colorUint = { 0xFFFF'FFFFu, 0, 0, 0 } });
     CHECK(encodersOf(list).kernelPipeline() == kernels.clearUint[static_cast<size_t>(metal4::ClearKernel::Tex2D)]);
     list.clearTexture(cube, {}, ClearValue{ .colorUint = { 1, 2, 3, 65'535 } });
@@ -225,6 +243,7 @@ TEST_CASE("a clear's render encoder emits the render part of a pending barrier a
     const Texture target = makeTexture(device, TextureType::Tex2D, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 });
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    test::moveNewTexture(list, target, Layout::CopyDst);
     // No encoder is open, so the batch is pending whole.
     list.barrier(std::array{ copyToCopy() });
     const metal4::BarrierState& barriers = encodersOf(list).barriers();
@@ -260,6 +279,10 @@ TEST_CASE("a D32FloatS8 clear runs under the validation layer with depth and ste
     const Texture multisample = makeTexture(device, TextureType::Tex2DArray, Format::RGBA8Unorm, TextureUsage::RenderTarget, { 8, 8, 1 }, 1, 2, 4);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    for (const Texture texture : { depthStencil, depth, multisample })
+    {
+        test::moveNewTexture(list, texture, Layout::CopyDst);
+    }
     list.clearTexture(depthStencil, {}, ClearValue{ .depth = 0.5f, .stencil = 7 });
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.encodersOpened == 4);

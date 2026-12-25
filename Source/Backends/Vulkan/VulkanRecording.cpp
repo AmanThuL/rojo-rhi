@@ -11,6 +11,9 @@
 #include "Core/Recording.h"
 #include "Core/Records.h"
 #include "Core/Upscalers.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanBlocks.h"
+#endif
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 #include "VulkanResources.h"
@@ -64,6 +67,14 @@ namespace rojoRHI {
                 // Copies are `COPY`; `vkCmdFillMemoryKHR`, as `vkCmdFillBuffer`, is `CLEAR`.
                 native |= has(stages, Stage::Copy) ? VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT : 0;
                 native |= has(stages, Stage::Resolve) ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT : 0;
+#if defined(ROJORHI_VULKAN_SETS)
+                // No mesh shading, so no barrier may name its stages.
+                constexpr VkPipelineStageFlags2 meshStages = VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT;
+                if ((native & meshStages) != 0)
+                {
+                    native = (native & ~meshStages) | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+                }
+#endif
                 return native;
             }
 
@@ -239,6 +250,11 @@ namespace rojoRHI {
     {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::copyBuffer(list.core, src, srcOffset, dst, dstOffset, size);
+#if defined(ROJORHI_VULKAN_SETS)
+        const vulkan::NativeBuffer& source = *vulkan::bufferPayload(*list.core.device, src);
+        const vulkan::NativeBuffer& target = *vulkan::bufferPayload(*list.core.device, dst);
+        vulkan::copyRange(vulkan::deviceOf(list), list.native.commands, source, srcOffset, target, dstOffset, size);
+#else
         VkDeviceMemoryCopyKHR region{ VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR };
         region.srcRange = { vulkan::addressIn(list.core, src, srcOffset), size };
         region.srcFlags = vulkan::kBufferRangeFlags;
@@ -248,6 +264,7 @@ namespace rojoRHI {
         copy.regionCount = 1;
         copy.pRegions = &region;
         vulkan::deviceOf(list).vkd.vkCmdCopyMemoryKHR(list.native.commands, &copy);
+#endif
         core::noteNativeCall(list.core);
     }
 
@@ -256,8 +273,14 @@ namespace rojoRHI {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::fillBuffer(list.core, dst, offset, size);
         // The pattern's bytes land in little-endian order, as chapter 07 asks, and a fill needs no kernel.
+#if defined(ROJORHI_VULKAN_SETS)
+        // Chapter 07's offset and size are multiples of 4, as is every range's offset (VUID-vkCmdFillBuffer-dstOffset-00025).
+        const vulkan::NativeBuffer& target = *vulkan::bufferPayload(*list.core.device, dst);
+        vulkan::deviceOf(list).vkd.vkCmdFillBuffer(list.native.commands, target.buffer, target.offset + offset, size, pattern);
+#else
         const VkDeviceAddressRangeKHR range{ vulkan::addressIn(list.core, dst, offset), size };
         vulkan::deviceOf(list).vkd.vkCmdFillMemoryKHR(list.native.commands, &range, vulkan::kBufferRangeFlags, pattern);
+#endif
         core::noteNativeCall(list.core);
     }
 
@@ -299,6 +322,9 @@ namespace rojoRHI {
                                         .offset = buffer.offset,
                                         .size = buffer.size }
             );
+#if defined(ROJORHI_VULKAN_SETS)
+            vulkan::toBlockRange(native.buffers.back(), *vulkan::bufferPayload(*list.core.device, buffer.buffer));
+#endif
         }
         for (const TextureBarrier& texture : textures)
         {

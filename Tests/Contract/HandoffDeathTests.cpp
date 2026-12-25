@@ -108,8 +108,12 @@ TEST_CASE("VU-rojo-sync-0025 Compute's first barrier on a swapchain image handed
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-sync-0025", [] {
         Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .pipelineCacheData = false }), "device");
-        Swapchain swapchain =
-            test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = test::surface(), .label = "test.swapchain" }), "swapchain");
+        Swapchain swapchain = test::requireCreated(
+            device.createSwapchain(
+                SwapchainDesc{ .nativeSurface = test::surface(), .format = device.capabilities().sdrSwapchainFormat, .label = "test.swapchain" }
+            ),
+            "swapchain"
+        );
         const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
         const std::array<FenceValue, 1> drawn{ FenceValue{ fence, 1 } };
         device.beginFrame();

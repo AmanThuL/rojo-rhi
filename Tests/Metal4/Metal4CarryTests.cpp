@@ -60,6 +60,11 @@ namespace {
         const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
         device.queue(type).submit(std::array{ list }, {}, signal);
+        if (type != QueueType::Graphics)
+        {
+            // The graphics queue waits for the other queue's work before the frame ends (VU-rojo-device-0006).
+            device.queue(QueueType::Graphics).submit({}, signal);
+        }
         CHECK(device.wait({ fence, 1 }, UINT64_MAX));
         device.endFrame();
     }
@@ -236,7 +241,8 @@ TEST_CASE("a closing batch whose sources may lie before the closing encoder take
     CommandList list = kit.list;
     const uint64_t label = test::encoderLabel(list);
     const Buffer ordered = kit.buffer(BufferUsage::ShaderWrite);
-    // No batch precedes the pass, so its encoder's opening covered nothing and an earlier list's fragment work is unordered.
+    // No barrier is pending at the pass (the kit's move of the target names no source, which Metal 4 drops), so its encoder's
+    // opening covered nothing and an earlier list's fragment work is unordered.
     emptyPass(list, kit.target());
     CHECK(barriersOf(list).openSource == 0);
     SECTION("into a compute stage")

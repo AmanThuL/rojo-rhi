@@ -1,12 +1,12 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
-backend, and the capability bit that gates the entry or one of its options through a valid-usage
-rule ([device](02-device.md#capabilities)), or none; the project's build fails a missing, extra or
+backend, and the capability bits that gate the entry or one of its options through valid-usage
+rules ([device](02-device.md#capabilities)), or none; the project's build fails a missing, extra or
 disagreeing row. It defines nothing: each row links to the entry that owns it, and that entry's
 `Cost` row and note are the authority. The classes are the four of
 [conventions](00-conventions.md#mapping-tables-and-cost-classes), `native`, `cheap`, `costly` and
@@ -19,7 +19,12 @@ the GPU, allocation, pipeline and native-call budgets and missed the CPU budget 
 configurations, and the D3D12 overhead work stays open until a measurement meets the budget. It
 timed ten workloads, not every entry, so each D3D12 class remains its entry's Cost note. The Vulkan
 column maps the Vulkan backend, whose state [conventions](00-conventions.md#scope-and-backends)
-gives.
+gives, and states the class on the desktop floor. On the Android floor seven entries are `cheap`
+there instead: `Device::createView`, `Device::createSampler`, `Device::writeView` and
+`Device::writeSampler` take the slot lock and one device mutex, make a native object and update the
+descriptor set, and `CommandList::drawIndirect`, `CommandList::drawIndexedIndirect` and
+`CommandList::dispatchIndirect` look up the buffer behind each address. No measurement has timed
+them.
 
 Read the table for its `costly` and `impossible` cells: they are the places where the design pays
 for one interface over three APIs, by emulating, tracking or giving an entry up on a backend. Every
@@ -109,11 +114,11 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Device::loadShaderLibrary`](06-pipelines.md#deviceloadshaderlibrary) | 06 | native | cheap | native | none |
 | [`BlendState`](06-pipelines.md#blendstate) | 06 | native | native | native | none |
 | [`ColorTarget`](06-pipelines.md#colortarget) | 06 | native | native | native | none |
-| [`RasterState`](06-pipelines.md#rasterstate) | 06 | cheap | native | native | `conservativeRaster` |
+| [`RasterState`](06-pipelines.md#rasterstate) | 06 | cheap | native | native | `conservativeRaster`, `wireframe` |
 | [`CompareOp`](06-pipelines.md#compareop) | 06 | native | native | native | none |
 | [`DepthStencilState`](06-pipelines.md#depthstencilstate) | 06 | cheap | native | native | none |
 | [`PrimitiveClass`](06-pipelines.md#primitiveclass) | 06 | native | native | native | none |
-| [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | none |
+| [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites` |
 | [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | none |
 | [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | native | native | native | none |
 | [`PipelineCache`](06-pipelines-part2.md#pipelinecache) | 06 | cheap | cheap | native | none |
@@ -138,7 +143,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`CommandList::draw`](07-command-recording-part2.md#commandlistdraw) | 07 | native | native | native | none |
 | [`IndexType`](07-command-recording-part2.md#indextype) | 07 | native | native | native | none |
 | [`CommandList::drawIndexed`](07-command-recording-part2.md#commandlistdrawindexed) | 07 | native | native | native | none |
-| [`CommandList::drawMeshTasks`](07-command-recording-part2.md#commandlistdrawmeshtasks) | 07 | native | native | native | none |
+| [`CommandList::drawMeshTasks`](07-command-recording-part2.md#commandlistdrawmeshtasks) | 07 | native | native | native | `meshTasks` |
 | [`CommandList::dispatch`](07-command-recording-part2.md#commandlistdispatch) | 07 | native | native | native | none |
 | [`CommandList::beginScope`](07-command-recording-part2.md#commandlistbeginscope) | 07 | cheap | cheap | cheap | none |
 | [`CommandList::endScope`](07-command-recording-part2.md#commandlistendscope) | 07 | cheap | cheap | cheap | none |
@@ -155,9 +160,9 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`DrawIndexedIndirectArgs`](08-gpu-driven.md#drawindexedindirectargs) | 08 | cheap | native | cheap | none |
 | [`DrawMeshTasksIndirectArgs`](08-gpu-driven.md#drawmeshtasksindirectargs) | 08 | cheap | native | cheap | none |
 | [`DispatchIndirectArgs`](08-gpu-driven.md#dispatchindirectargs) | 08 | native | native | native | none |
-| [`CommandList::drawIndirect`](08-gpu-driven.md#commandlistdrawindirect) | 08 | costly | cheap | native | none |
-| [`CommandList::drawIndexedIndirect`](08-gpu-driven.md#commandlistdrawindexedindirect) | 08 | costly | cheap | native | none |
-| [`CommandList::drawMeshTasksIndirect`](08-gpu-driven.md#commandlistdrawmeshtasksindirect) | 08 | costly | cheap | native | `meshTasksIndirect` |
+| [`CommandList::drawIndirect`](08-gpu-driven.md#commandlistdrawindirect) | 08 | costly | cheap | native | `indirectDrawCount` |
+| [`CommandList::drawIndexedIndirect`](08-gpu-driven.md#commandlistdrawindexedindirect) | 08 | costly | cheap | native | `indirectDrawCount` |
+| [`CommandList::drawMeshTasksIndirect`](08-gpu-driven.md#commandlistdrawmeshtasksindirect) | 08 | costly | cheap | native | `meshTasksIndirect`, `indirectDrawCount` |
 | [`CommandList::dispatchIndirect`](08-gpu-driven.md#commandlistdispatchindirect) | 08 | native | cheap | native | none |
 | [`Stage`](09-synchronization.md#stage) | 09 | native | cheap | native | none |
 | [`Access`](09-synchronization.md#access) | 09 | native | native | native | none |

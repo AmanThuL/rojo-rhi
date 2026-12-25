@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -86,9 +86,9 @@ reported by [`Device::capabilities`](02-device.md#devicecapabilities): on Metal 
 `MTL::Device::supportsPlacementSparse()`, guaranteed on Apple8 and every Apple7 Mac but not on
 every Apple7 GPU.
 
-On Vulkan every buffer is created with the index, indirect, storage, transfer and device-address
-usages, whatever its `BufferUsage`, because an address command checks the usage of the buffer behind
-its range; the
+On Vulkan every `VkBuffer` is created with the index, indirect, storage, transfer and device-address
+usages, whatever the `BufferUsage`, because a command checks the usage of the buffer behind its
+range, and on the Android floor one `VkBuffer` covers a memory block and every buffer in it; the
 flags keep their meaning for the valid-usage checks and the tracker.
 #### Valid usage
 - `VU-rojo-buffer-0003` `ShaderWrite` and `Sparse` are set only on a `Memory::Gpu` buffer.
@@ -143,9 +143,9 @@ refusal are error results.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Allocation | `MTL::Device::newBuffer(length, options)`; placed: `MTL::Heap::newBuffer(length, options, offset)` | `ID3D12Device10::CreateCommittedResource3`; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateBuffer`, then `vkBindBufferMemory2` into a suballocated block or a dedicated `vkAllocateMemory`; `VK_SHARING_MODE_EXCLUSIVE`, since every queue is in one family ([queues and frames](10-queues-and-frames.md)) |
+| Allocation | `MTL::Device::newBuffer(length, options)`; placed: `MTL::Heap::newBuffer(length, options, offset)` | `ID3D12Device10::CreateCommittedResource3`; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateBuffer`, then `vkBindBufferMemory2` into a suballocated block or a dedicated `vkAllocateMemory`; `VK_SHARING_MODE_EXCLUSIVE`, since every queue is in one family ([queues and frames](10-queues-and-frames.md)). On the Android floor a buffer has no `VkBuffer` of its own: it is a range of the one over its memory block, its dedicated memory or its heap |
 | Descriptors | none: shaders use `MTL::Buffer::gpuAddress()` | one raw SRV (`CreateShaderResourceView`, `DXGI_FORMAT_R32_TYPELESS`, `D3D12_BUFFER_SRV_FLAG_RAW`) and, for `ShaderWrite`, one raw UAV (`CreateUnorderedAccessView`, `D3D12_BUFFER_UAV_FLAG_RAW`) in the global heap; none for `Readback` | none: shaders use `vkGetBufferDeviceAddress` |
-| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer`, or `memcpy` into `MTL::Buffer::contents()` | staged `CopyBufferRegion`, or `memcpy` into the mapped pointer | staged `vkCmdCopyMemoryKHR`, or `memcpy` into the mapped pointer |
+| Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer`, or `memcpy` into `MTL::Buffer::contents()` | staged `CopyBufferRegion`, or `memcpy` into the mapped pointer | staged `vkCmdCopyMemoryKHR` (`vkCmdCopyBuffer2` on the Android floor), or `memcpy` into the mapped pointer |
 | Cost | native | cheap: one or two descriptor writes and heap slots per buffer | native |
 
 ### `Addr`
@@ -208,7 +208,7 @@ no native call on any backend and returns the same value every time for the buff
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Buffer::gpuAddress()`, read once at creation, plus `offset` | the buffer's raw-view heap index paired with `offset` | `vkGetBufferDeviceAddress`, cached at creation, plus `offset` |
+| Call | `MTL::Buffer::gpuAddress()`, read once at creation, plus `offset` | the buffer's raw-view heap index paired with `offset` | `vkGetBufferDeviceAddress`, cached at creation, plus `offset`; on the Android floor the address is the block buffer's plus the range's offset |
 | Cost | native | cheap: composes an index and an offset | native |
 
 ### `Device::cpuPointer`
@@ -268,6 +268,6 @@ so one into memory reused by a newer buffer names that buffer.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Arena | per-frame-slot `MTL::StorageModeShared` pages; the page's `MTL::Buffer::gpuAddress()`, read once at its creation, plus offset | per-frame-slot buffers in the `Upload` heap type; page raw-view index and offset | per-frame-slot host-visible buffers; device address plus offset |
-| Growth | a new page from `MTL::Device::newBuffer`, added to the residency set | a new committed buffer and raw SRV | a new buffer and allocation |
+| Arena | per-frame-slot `MTL::StorageModeShared` pages; the page's `MTL::Buffer::gpuAddress()`, read once at its creation, plus offset | per-frame-slot buffers in the `Upload` heap type; page raw-view index and offset | per-frame-slot host-visible buffers, on the Android floor ranges of a memory block's `VkBuffer`; device address plus offset |
+| Growth | a new page from `MTL::Device::newBuffer`, added to the residency set | a new committed buffer and raw SRV | a new buffer and allocation; on the Android floor a new range, with a `VkBuffer` and an allocation only for a new memory object |
 | Cost | cheap: one bump allocation and one copy, with no call or message unless the list claims a page | cheap: one bump allocation and one copy | cheap: one bump allocation and one copy |

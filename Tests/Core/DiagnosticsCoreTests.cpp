@@ -41,6 +41,16 @@ namespace {
         device.queue(type).submit(lists);
     }
 
+    // The graphics queue waits for what `queue` has submitted, as VU-rojo-device-0006 requires before the frame ends.
+    void joinGraphics(Device device, QueueType queue)
+    {
+        const Fence done = test::requireCreated(device.createFence(0, "core.join"), "join fence");
+        const std::array<FenceValue, 1> submitted{ FenceValue{ done, 1 } };
+        device.queue(queue).submit({}, {}, submitted);
+        device.queue(QueueType::Graphics).submit({}, submitted);
+        device.destroy(done);
+    }
+
     struct ScopeTimesCall
     {
         uint32_t slot = 0;
@@ -112,7 +122,9 @@ namespace {
 
 TEST_CASE("a declaration on a validating device waits in the list's core until the next draw", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
     kit.readyToDraw();
@@ -140,7 +152,9 @@ TEST_CASE("a device without validation keeps no declaration", "[core]")
 
 TEST_CASE("a declaration no longer waits once the list is acquired again", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("validation exists only in a Debug build");
+#else
     Device device = test::requireCreated(createDevice(DeviceDesc{ .validation = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
     const Buffer buffer =
         test::requireCreated(device.createBuffer(BufferDesc{ .size = 256, .usage = BufferUsage::ShaderWrite, .label = "core.buffer" }), "buffer");
@@ -263,6 +277,8 @@ TEST_CASE("a scope recorded on a list of each queue type is reported with that q
         const std::array<CommandList, 1> lists{ list };
         device.queue(type).submit(lists);
     }
+    joinGraphics(device, QueueType::Copy);
+    joinGraphics(device, QueueType::Compute);
     device.endFrame();
     device.beginFrame();
     device.endFrame();
@@ -272,6 +288,24 @@ TEST_CASE("a scope recorded on a list of each queue type is reported with that q
     CHECK(timings[0].queue == QueueType::Graphics);
     CHECK(timings[1].queue == QueueType::Compute);
     CHECK(timings[2].queue == QueueType::Copy);
+    device.endFrame();
+    destroyDevice(device);
+}
+
+TEST_CASE("a device that cannot time scopes reports none although its description asked for them", "[core]")
+{
+    Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    core::coreOf(device).capabilities().scopeTimings = false;
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "core.list");
+    list.beginScope("untimed");
+    list.endScope();
+    submit(device, list);
+    device.endFrame();
+    device.beginFrame();
+    device.endFrame();
+    device.beginFrame();
+    CHECK(device.scopeTimings().empty());
     device.endFrame();
     destroyDevice(device);
 }
@@ -309,6 +343,7 @@ TEST_CASE("the scope-time hook sees each queue's records with the report entries
     timedScope(graphics, "graphics.inner", 2);
     graphics.endScope();
     submit(device, graphics);
+    joinGraphics(device, QueueType::Compute);
     device.endFrame();
     retireFirstFrame(device);
 

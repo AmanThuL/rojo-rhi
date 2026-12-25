@@ -356,7 +356,9 @@ namespace rojoRHI::vulkan {
         {
             return StagerWaitOutcome{ std::unexpected(std::move(staging.error())), true };
         }
+#if !defined(ROJORHI_VULKAN_SETS)
         core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+#endif
         std::memcpy(staging->memory.host, bytes.data(), bytes.size());
 
         if (Result<void> opened = beginLocked(impl); !opened)
@@ -364,6 +366,9 @@ namespace rojoRHI::vulkan {
             destroyNativeBuffer(impl, *staging);
             return StagerWaitOutcome{ std::move(opened), true };
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        copyRange(impl, m_commands, *staging, 0, target, 0, bytes.size());
+#else
         VkDeviceMemoryCopyKHR region{ VK_STRUCTURE_TYPE_DEVICE_MEMORY_COPY_KHR };
         region.srcRange = { staging->address, bytes.size() };
         region.srcFlags = kBufferRangeFlags;
@@ -373,6 +378,7 @@ namespace rojoRHI::vulkan {
         copy.regionCount = 1;
         copy.pRegions = &region;
         impl.vkd.vkCmdCopyMemoryKHR(m_commands, &copy);
+#endif
 
         StagerWaitOutcome done = submitAndWaitLocked(impl, kBufferEntry);
         if (done.safeToFree)
@@ -438,9 +444,15 @@ namespace rojoRHI::vulkan {
         {
             return StagerWaitOutcome{ std::unexpected(std::move(staging.error())), true };
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        // The copy takes an offset into the block's buffer, so it is the offset that is aligned.
+        const VkDeviceAddress blockBase = staging->address - staging->offset;
+        const VkDeviceAddress stagingAddress = blockBase + alignUp(staging->offset, kSubresourceAlignment);
+#else
         core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
 
         const VkDeviceAddress stagingAddress = alignUp(staging->address, kSubresourceAlignment);
+#endif
         std::byte* const stagingHost = staging->memory.host + (stagingAddress - staging->address);
         std::vector<VkDeviceMemoryImageCopyKHR> regions;
         for (size_t chunkIndex = 0; chunkIndex < chunks.size(); ++chunkIndex)
@@ -466,7 +478,13 @@ namespace rojoRHI::vulkan {
                 }
                 VkDeviceMemoryImageCopyKHR region{ VK_STRUCTURE_TYPE_DEVICE_MEMORY_IMAGE_COPY_KHR };
                 region.addressRange = { stagingAddress + piece.bufferOffset, piece.bytes };
+#if defined(ROJORHI_VULKAN_SETS)
+                ROJORHI_INTERNAL_ASSERT(
+                    isImageCopyAddressAligned(region.addressRange.address - blockBase, desc.format), "a staged image copy offset is misaligned"
+                );
+#else
                 ROJORHI_INTERNAL_ASSERT(isImageCopyAddressAligned(region.addressRange.address, desc.format), "a staged image copy address is misaligned");
+#endif
                 region.addressFlags = kBufferRangeFlags;
                 region.addressRowLength = 0;
                 region.addressImageHeight = 0;
@@ -499,11 +517,15 @@ namespace rojoRHI::vulkan {
                     copyDstLayout
                 );
             }
+#if defined(ROJORHI_VULKAN_SETS)
+            copyStagedImage(impl, m_commands, *staging, target.image, copyDstLayout, regions);
+#else
             VkCopyDeviceMemoryImageInfoKHR copy{ VK_STRUCTURE_TYPE_COPY_DEVICE_MEMORY_IMAGE_INFO_KHR };
             copy.image = target.image;
             copy.regionCount = static_cast<uint32_t>(regions.size());
             copy.pRegions = regions.data();
             impl.vkd.vkCmdCopyMemoryToImageKHR(m_commands, &copy);
+#endif
 
             StagerWaitOutcome done = submitAndWaitLocked(impl, kTextureEntry);
             if (!done.result)
@@ -581,10 +603,13 @@ namespace rojoRHI::vulkan {
         }
         for (const StagerResource& resource : m_retained.take())
         {
+#if !defined(ROJORHI_VULKAN_SETS)
+            // In a `sets` build a retained buffer is a range of its memory's buffer, which goes with that memory.
             if (resource.buffer != VK_NULL_HANDLE)
             {
                 impl.vkd.vkDestroyBuffer(impl.device, resource.buffer, nullptr);
             }
+#endif
             if (resource.image != VK_NULL_HANDLE)
             {
                 impl.vkd.vkDestroyImage(impl.device, resource.image, nullptr);

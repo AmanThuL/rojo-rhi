@@ -152,37 +152,69 @@ TEST_CASE("every listed upscaler has a scale range inside (0, 1] and a kind of i
     destroyDevice(device);
 }
 
+// A sets build of the Vulkan backend runs on the Android floor, which is lower where this differs.
 TEST_CASE("every limit is at least the floor of the reference", "[contract]")
 {
     Device device = makeDevice();
     const Capabilities& caps = device.capabilities();
     const Limits& limits = caps.limits;
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(caps.maxViews >= 65'536);
+    CHECK(caps.maxSamplers >= 996);
+    CHECK(limits.maxViews >= 65'536);
+#else
     CHECK(caps.maxViews >= 996'926);
     CHECK(caps.maxSamplers >= 996);
     CHECK(limits.maxViews >= 996'926);
+#endif
     CHECK(limits.maxSamplers >= 996);
     CHECK(limits.maxRootBlockSize >= 65'536);
     CHECK(limits.rootAlignment >= 256);
     CHECK(limits.frameDataAlignment >= 256);
     CHECK(limits.maxAddrOffset >= 536'870'911ull);
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(limits.maxTextureDimension1D >= 4'096);
+    CHECK(limits.maxTextureDimension2D >= 4'096);
+    CHECK(limits.maxTextureDimension3D >= 256);
+    CHECK(limits.maxTextureDimensionCube >= 4'096);
+    CHECK(limits.maxTextureLayers >= 256);
+    CHECK(limits.maxColorAttachments >= 4);
+#else
     CHECK(limits.maxTextureDimension1D >= 16'384);
     CHECK(limits.maxTextureDimension2D >= 16'384);
     CHECK(limits.maxTextureDimension3D >= 2'048);
     CHECK(limits.maxTextureDimensionCube >= 16'384);
     CHECK(limits.maxTextureLayers >= 2'048);
     CHECK(limits.maxColorAttachments >= 8);
+#endif
     CHECK(limits.maxColorBytesPerSample >= 64);
     CHECK(limits.maxSamplerAnisotropy >= 16);
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(limits.maxDrawIndirectCount >= 1);
+#else
     CHECK(limits.maxDrawIndirectCount >= 65'535);
+#endif
     CHECK(limits.maxStorageClearsPerFrame >= 1'024);
     CHECK(limits.maxDispatchGroups >= 65'535);
+#if defined(ROJORHI_VULKAN_SETS)
+    CHECK(limits.maxThreadsPerGroup >= 128);
+    CHECK(limits.maxGroupSize[0] >= 128);
+    CHECK(limits.maxGroupSize[1] >= 128);
+    CHECK(limits.maxGroupSize[2] >= 64);
+    CHECK(limits.maxGroupSharedMemory >= 16'384);
+#else
     CHECK(limits.maxThreadsPerGroup >= 1'024);
     CHECK(limits.maxGroupSize[0] >= 1'024);
     CHECK(limits.maxGroupSize[1] >= 1'024);
     CHECK(limits.maxGroupSize[2] >= 64);
     CHECK(limits.maxGroupSharedMemory >= 32'768);
-    CHECK(limits.maxMeshTaskGroups >= 65'535);
-    CHECK(limits.maxMeshTaskGroupsTotal >= 4'194'304);
+#endif
+    // A device without mesh shading reports 0 for both mesh limits, never for one alone.
+    if (limits.maxMeshTaskGroups != 0 || limits.maxMeshTaskGroupsTotal != 0)
+    {
+        CHECK(limits.maxMeshTaskGroups >= 65'535);
+        CHECK(limits.maxMeshTaskGroupsTotal >= 4'194'304);
+    }
     destroyDevice(device);
 }
 

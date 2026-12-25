@@ -175,7 +175,9 @@ TEST_CASE("reads alike to one the state remembers are kept once", "[core]")
 
 TEST_CASE("the tracker follows a buffer from creation to destruction, and never a frame-arena page", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Buffer buffer = kit.buffer(BufferUsage::ShaderWrite);
@@ -235,7 +237,9 @@ TEST_CASE("a placed texture records its heap range for the tracker", "[core]")
 
 TEST_CASE("alias marks and heap segments stay bounded while transient buffers churn over a texture's memory", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     constexpr uint64_t kSlot = 256;
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();

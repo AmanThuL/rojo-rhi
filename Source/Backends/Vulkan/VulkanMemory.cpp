@@ -359,6 +359,9 @@ namespace rojoRHI::vulkan {
                 .dedicatedImage = request.dedicatedImage,
                 .deviceAddress = deviceAddress,
                 .label = request.label,
+#if defined(ROJORHI_VULKAN_SETS)
+                .singleBufferSize = request.singleBufferSize,
+#endif
             };
             Result<NativeAllocation> allocated = allocateNative(types, native, type);
             if (!allocated)
@@ -396,6 +399,9 @@ namespace rojoRHI::vulkan {
                         .deviceAddress = deviceAddress,
                         .map = hostVisible(m_properties, type),
                         .label = request.label,
+#if defined(ROJORHI_VULKAN_SETS)
+                        .singleBufferSize = request.singleBufferSize,
+#endif
                     };
                     Result<NativeAllocation> allocated = allocateOne(native);
                     if (!allocated)

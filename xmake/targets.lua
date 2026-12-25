@@ -41,7 +41,7 @@ local imgui_target = rojorhi_imgui_target
 -- and a configure that names it fails.
 local has_vulkan = os.isdir(path.join(component_dir, "Source/Backends/Vulkan"))
 -- Vulkan aggregates set sType first and value-initialize the remaining fields before filling them in.
-local vulkan_fileconfig = is_plat("linux") and {cxxflags = "-Wno-missing-field-initializers"} or {}
+local vulkan_fileconfig = is_plat("linux", "android") and {cxxflags = "-Wno-missing-field-initializers"} or {}
 
 -- The backend compiled into RojoRHI; one backend per build.
 -- The default is metal4 on a macOS host and null elsewhere. Option scope runs before the platform is
@@ -55,7 +55,7 @@ option("rojorhi_backend")
     set_showmenu(true)
     if has_vulkan then
         set_values("null", "metal4", "d3d12", "vulkan")
-        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only), vulkan (builds on Windows and x86-64 Linux; no device opens on Linux) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only), vulkan (builds on Windows, x86-64 Linux and Android arm64-v8a or x86_64; no device opens on Linux, and on Android only a sets build opens one) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
     else
         set_values("null", "metal4", "d3d12")
         set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
@@ -85,7 +85,36 @@ if has_vulkan then
         set_showmenu(true)
         set_description("Vulkan debug features of a vulkan build: mode (the Khronos validation layer in Debug builds, nothing in Release; the default), off, layer (the validation layer) or sync (the validation layer with synchronization validation)")
     option_end()
+
+    option("rojorhi_vulkan_binding")
+        -- The default is sets on Android and heap elsewhere. It is set only once the platform is known: xmake first runs
+        -- an option's scope without one, and would keep a default set then. A value a configure or a host names wins.
+        if is_plat("android") then
+            set_default("sets")
+        elseif get_config("plat") then
+            set_default("heap")
+        end
+        set_values("heap", "sets")
+        set_showmenu(true)
+        set_description("How a vulkan build binds: heap (descriptor heaps and address commands; the default except on Android) or sets (one descriptor set, one VkBuffer per memory object and buffer-plus-offset commands; the default on Android, and a test configuration, not a capability, elsewhere)")
+    option_end()
+
+    option("rojorhi_vulkan_features")
+        set_default("all")
+        set_values("all", "floor")
+        set_showmenu(true)
+        set_description("For tests: what a vulkan build's devices take of the optional features and extensions: all (what the device reports; the default) or floor (none but presentation's, and each limit at the floor's lowest, as on the smallest Android device; needs rojorhi_vulkan_binding=sets)")
+    option_end()
 end
+
+-- A test option: every device of a Debug build validates, whatever its DeviceDesc asks for, so a test program that
+-- breaks a rule of the reference fails. The test entries then leave out the cases that
+-- Tests/forced_validation_exclusions.txt lists. A Release build has no validation tracker, so it refuses the option.
+option("rojorhi_force_validation")
+    set_default(false)
+    set_showmenu(true)
+    set_description("For tests, in debug mode only: every RojoRHI device validates, whatever its DeviceDesc asks for (off by default)")
+option_end()
 
 -- Release builds use link-time optimization, so a call into the library inlines into its caller:
 -- ThinLTO with clang, /GL with /LTCG on MSVC. A host compiles its own Release targets
@@ -111,7 +140,7 @@ end
 -- batches. Valid calls require upscalers or sparse resources, which Vulkan cannot create. Device::endCapture also has
 -- an abort path, and no valid call can reach it because beginCapture returns Unsupported. On Linux, the swapchain
 -- lookup core::coreOf(Swapchain), Swapchain::resize, Swapchain::acquire, Queue::present and Device::destroy(Swapchain)
--- have abort stubs. Linux device creation returns Unsupported, so valid programs cannot reach those stubs.
+-- have abort stubs. No swapchain can be created there, so valid programs cannot reach those stubs.
 -- Release link-time code generation sees through the aborts, so in an executable that calls the library it finds the
 -- code after each such call unreachable (C4702) and a destructor that calls one never returning (C4722), which /WX
 -- makes errors. Link-time code generation compiles each object with its own target's flags, so RojoRHI, RojoRHIImGui,
@@ -124,18 +153,48 @@ local function unreachable_after_stubs()
     end
 end
 
--- The debug features a vulkan build selects, as a private define of the calling target: the library acts on it, and
--- the Vulkan cases check the device against it.
+-- The NDK's clang warns under -Wextra about a designated initializer that leaves fields to their defaults, which the
+-- library, the ImGui adapter and the tests do on purpose. An Android build turns that one warning off.
+local function quiet_designated_initializers()
+    if is_plat("android") then
+        add_cxxflags("-Wno-missing-designated-field-initializers")
+    end
+end
+
+-- An Android program is a shared library the system loads, so the static libraries linked into it are position
+-- independent. xmake gives that to a shared target's direct dependencies only.
+local function android_position_independent()
+    if is_plat("android") then
+        add_cxflags("-fPIC")
+    end
+end
+
+-- The debug features, the binding and the features a vulkan build selects, as private defines of the calling target: the library acts
+-- on them, and the Vulkan cases check the device against them. The heap binding adds no define. The debug
+-- branches set the value rojorhi.validation on the target when the build enables the Khronos validation layer itself,
+-- which an Android build's entries.json reports.
 local function vulkan_selection()
-    add_options("rojorhi_vulkan_debug")
+    add_options("rojorhi_vulkan_debug", "rojorhi_vulkan_binding", "rojorhi_vulkan_features")
+    if is_config("rojorhi_vulkan_binding", "sets") then
+        add_defines("ROJORHI_VULKAN_SETS")
+    end
+    if is_config("rojorhi_vulkan_features", "floor") then
+        add_defines("ROJORHI_VULKAN_FEATURES_FLOOR")
+    end
+    local validation = true
     if is_config("rojorhi_vulkan_debug", "off") then
         add_defines("ROJORHI_VULKAN_DEBUG_OFF")
+        validation = false
     elseif is_config("rojorhi_vulkan_debug", "layer") then
         add_defines("ROJORHI_VULKAN_DEBUG_LAYER")
     elseif is_config("rojorhi_vulkan_debug", "sync") then
         add_defines("ROJORHI_VULKAN_DEBUG_SYNC")
     else
         add_defines("ROJORHI_VULKAN_DEBUG_MODE")
+        validation = is_mode("debug")
+    end
+    if validation then
+        set_values("rojorhi.validation", true)
     end
 end
 
@@ -253,8 +312,13 @@ target("RojoRHI")
         set_values("rojorhi.has_vulkan", "y")
     end
     warn_unreachable()
+    quiet_designated_initializers()
+    android_position_independent()
     unreachable_after_stubs()
-    add_options("rojorhi_backend")
+    add_options("rojorhi_backend", "rojorhi_force_validation")
+    if has_config("rojorhi_force_validation") then
+        add_defines("ROJORHI_FORCE_VALIDATION")
+    end
     release_lto()
     add_files(path.join(component, "Source/Base/**.cpp"))
     add_files(path.join(component, "Source/Core/**.cpp"))
@@ -292,6 +356,10 @@ target("RojoRHI")
         add_syslinks("d3d12", "dxgi", "dxguid", "user32", "shell32", "ole32", {public = true})
     elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
         add_files(path.join(component, "Source/Backends/Vulkan/*.cpp"), vulkan_fileconfig)
+        if not is_config("rojorhi_vulkan_binding", "sets") then
+            remove_files(path.join(component, "Source/Backends/Vulkan/VulkanBlocks.cpp"),
+                         path.join(component, "Source/Backends/Vulkan/VulkanSets.cpp"))
+        end
         -- A system include, so compiler warnings exclude the pinned Vulkan headers `xmake setup` fetches.
         -- The backend loads Vulkan at run time.
         add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
@@ -309,13 +377,22 @@ target("RojoRHI")
     add_includedirs(path.join(component, "Include"), {public = true})
     add_includedirs(path.join(component, "Source"))
     on_config(function (target)
+        assert(not has_config("rojorhi_force_validation") or is_mode("debug"),
+               format("rojorhi_force_validation=y configures in debug mode only, not %s: only a debug build has the validation "
+                      .. "tracker; pass -m debug or --rojorhi_force_validation=n", tostring(get_config("mode"))))
         local backend = get_config("rojorhi_backend")
         if backend == "metal4" then
             assert(target:is_plat("macosx"), format("rojorhi_backend=metal4 builds on macOS only; this platform is %s, so use null", target:plat()))
         elseif backend == "d3d12" then
             assert(target:is_plat("windows"), format("rojorhi_backend=d3d12 builds on Windows only; this platform is %s, so use null", target:plat()))
         elseif backend == "vulkan" and target:values("rojorhi.has_vulkan") then
-            assert(target:is_plat("windows") or (target:is_plat("linux") and target:is_arch("x86_64")), format("rojorhi_backend=vulkan builds on Windows and x86-64 Linux; this is %s %s, so use null", target:plat(), target:arch()))
+            assert(target:is_plat("windows") or (target:is_plat("linux") and target:is_arch("x86_64"))
+                   or (target:is_plat("android") and target:is_arch("arm64-v8a", "x86_64")),
+                   format("rojorhi_backend=vulkan builds on Windows, x86-64 Linux and Android arm64-v8a or x86_64 "
+                          .. "(no device opens on Linux, and on Android only a sets build opens one); this is %s %s, so use null",
+                          target:plat(), target:arch()))
+            assert(get_config("rojorhi_vulkan_features") ~= "floor" or get_config("rojorhi_vulkan_binding") == "sets",
+                   "rojorhi_vulkan_features=floor needs rojorhi_vulkan_binding=sets: the heap binding's floor requires what floor clears")
         else
             local values = target:values("rojorhi.has_vulkan") and "null, metal4, d3d12 and vulkan" or "null, metal4 and d3d12"
             assert(backend == "null", format("rojorhi_backend=%s is not a backend; the values are %s", tostring(backend), values))
@@ -353,6 +430,8 @@ if imgui_target then
     target("RojoRHIImGui")
         set_kind("static")
         warn_unreachable()
+        quiet_designated_initializers()
+        android_position_independent()
         unreachable_after_stubs()
         release_lto()
         set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/rojorhi-imgui")
@@ -371,6 +450,7 @@ end
 target("RojoRHITests")
     set_kind("binary")
     warn_unreachable()
+    quiet_designated_initializers()
     set_default(false)
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/rojorhi-test")
     add_files(path.join(component, "Tests/*.cpp"))
@@ -412,8 +492,13 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Conformance", path.filename(file)))
         end
     end
-    -- Libraries an earlier release packaged, which the cases read where the source tree keeps them.
-    add_defines(format('ROJORHI_TEST_FIXTURES="%s"', path.unix(path.join(component_dir, "Tests/Fixtures"))))
+    -- Libraries an earlier release packaged, which the cases read where the source tree keeps them. An Android device
+    -- has no source tree: the runner pushes Tests/Fixtures beside the binary and runs from there.
+    if is_plat("android") then
+        add_defines('ROJORHI_TEST_FIXTURES="Fixtures"')
+    else
+        add_defines(format('ROJORHI_TEST_FIXTURES="%s"', path.unix(path.join(component_dir, "Tests/Fixtures"))))
+    end
     -- The shader library cases name the configured backend's container, which EmbeddedShaders.h holds.
     if is_config("rojorhi_backend", "metal4") then
         add_defines("ROJORHI_TEST_BACKEND_METAL4")
@@ -458,9 +543,17 @@ target("RojoRHITests")
     -- Vulkan cases may reach the backend's private headers and the pinned Vulkan headers. An abort ends the process
     -- with a message on stderr, never a modal dialog, as on d3d12.
     if has_vulkan and is_config("rojorhi_backend", "vulkan") then
-        -- VulkanSwapchainTests.cpp and VulkanNativeHandlesTests.cpp register their cases on Windows only.
+        -- VulkanNativeHandlesTests.cpp and VulkanPresentCostTests.cpp register their cases on Windows only,
+        -- VulkanSwapchainTests.cpp where the backend presents, on Windows and Android.
         if #os.files(path.join(component_dir, "Tests/Vulkan/*.cpp")) > 0 then
             add_files(path.join(component, "Tests/Vulkan/*.cpp"), vulkan_fileconfig)
+            if not is_config("rojorhi_vulkan_binding", "sets") then
+                remove_files(path.join(component, "Tests/Vulkan/VulkanBlockTests.cpp"),
+                             path.join(component, "Tests/Vulkan/VulkanSetsTests.cpp"))
+            else
+                -- A sets build has no descriptor heap.
+                remove_files(path.join(component, "Tests/Vulkan/VulkanDescriptorHeapTests.cpp"))
+            end
         end
         add_files(path.join(component, "Tests/Support/Vulkan/*.cpp"))
         add_includedirs(path.join(component, "Source/Backends/Vulkan"))
@@ -468,6 +561,11 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Support/D3D12/D3D12NoDialog.cpp"))
             add_files(path.join(component, "Tests/Support/Windows/WindowsSurface.cpp"))
             add_defines("WIN32_LEAN_AND_MEAN", "NOMINMAX")
+        elseif is_plat("android") then
+            -- A test surface is the window of an AImageReader (libmediandk), which a binary with no activity can make;
+            -- libandroid holds the references on it. Only the test binary links them: the library calls neither.
+            add_files(path.join(component, "Tests/Support/Android/AndroidSurface.cpp"))
+            add_syslinks("mediandk", "android")
         end
         add_sysincludedirs(path.join(thirdparty, "vulkan-headers/include"))
     end
@@ -516,39 +614,57 @@ target("RojoRHITests")
         if imgui_target then
             add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
         end
-    elseif has_vulkan and is_config("rojorhi_backend", "vulkan") and is_plat("linux") then
-        local vulkan_nodevice = table.concat({
-            "[#VulkanFloorTests]", "[#VulkanMemoryTests]", "[#VulkanDescriptorHeapTests]",
-            "[#VulkanPipelineCacheTests]", "[#VulkanQueryTests]", "[#VulkanShaderLibraryTests]",
-            "[#VulkanTimestampTests]", "[#VulkanPlatformTests]",
-            "colorWriteMask always maps RGB9E5Float to all four bits and preserves other formats' masks",
-            "buffer-to-image address copies require absolute texel-block alignment",
-            "Gpu heaps require a memory type shared by buffers and every floor image format",
-            "Vulkan maps sampler filters and every address mode",
-            "Vulkan sampler defaults and explicit fields map to native values",
-            "Vulkan maps the BC3 to BC7 formats to native texel blocks",
-            "Vulkan refuses an image whose size exceeds maxResourceSize",
-            "Vulkan maps every attachment load and store operation",
-            "Vulkan chooses the clear value member by color format class",
-            "Vulkan maps every direct draw topology and index type",
-            "Vulkan moves the viewport origin to the bottom and flips its height",
-            "Vulkan attachment views name one mip and one layer with the attachment aspects",
-            "the Vulkan debug messenger skips formatting and emission for a dropped loader message",
-        }, ",")
-        add_tests("nodevice", {runargs = {"-#", vulkan_nodevice}, realtime_output = true})
     elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then
-        add_tests("contract", {runargs = {"[contract]~[death]~[capture],[vulkan]~[death]~[capture]"}, realtime_output = true})
-        -- The Vulkan [capture] case checks the scope markers enabled by DeviceDesc::enableCapture.
-        add_tests("capture", {runargs = {"[capture]"}, realtime_output = true})
-        add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 300000})
-        add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, realtime_output = true})
-        -- Shared queues exercise the single-queue graphics path, which refuses presentation.
-        add_tests("conformance-shared",
-                  {runargs = {"-#", "[conformance]~[#PresentationConformanceTests]", "--order", "decl"},
-                   runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
-        -- The imgui entry runs where a host ImGui target exists, as on the other backends.
-        if imgui_target then
-            add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
+        -- The cases that open no device: all a Linux build runs, and an Android build registers them beside the rest.
+        if is_plat("linux", "android") then
+            local vulkan_nodevice = table.concat({
+                "[#VulkanFloorTests]", "[#VulkanMemoryTests]", "[#VulkanDescriptorHeapTests]",
+                "[#VulkanPipelineCacheTests]", "[#VulkanQueryTests]", "[#VulkanShaderLibraryTests]",
+                "[#VulkanTimestampTests]", "[#VulkanPlatformTests]",
+                "colorWriteMask always maps RGB9E5Float to all four bits and preserves other formats' masks",
+                "buffer-to-image address copies require absolute texel-block alignment",
+                "Gpu heaps require a memory type shared by buffers and every floor image format",
+                "Vulkan maps sampler filters and every address mode",
+                "Vulkan sampler defaults and explicit fields map to native values",
+                "Vulkan maps the BC3 to BC7 formats to native texel blocks",
+                "Vulkan refuses an image whose size exceeds maxResourceSize",
+                "Vulkan maps every attachment load and store operation",
+                "Vulkan chooses the clear value member by color format class",
+                "Vulkan maps every direct draw topology and index type",
+                "Vulkan moves the viewport origin to the bottom and flips its height",
+                "Vulkan attachment views name one mip and one layer with the attachment aspects",
+                "the Vulkan debug messenger skips formatting and emission for a dropped loader message",
+            }, ",")
+            if is_config("rojorhi_vulkan_binding", "sets") then
+                vulkan_nodevice = vulkan_nodevice .. ",[#VulkanBlockTests]"
+            end
+            add_tests("nodevice", {runargs = {"-#", vulkan_nodevice}, realtime_output = true})
+        end
+        -- No RojoRHI device opens on Linux, so it registers none of these.
+        if not is_plat("linux") then
+            -- On Windows the Vulkan loader is asked to keep the driver and layer libraries loaded when an instance is
+            -- destroyed. That unloading them causes rare access violations early in a new device's life is a
+            -- hypothesis, not a finding. A hook asks before each test, because runenvs on an entry drops the PATH xmake
+            -- computes, and xmake test joins the target's runenv to a value the parent already has.
+            if is_plat("windows") then
+                before_test(function (target)
+                    os.setenv("VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING", "1")
+                end)
+            end
+            add_tests("contract", {runargs = {"[contract]~[death]~[capture],[vulkan]~[death]~[capture]"},
+                                   realtime_output = true})
+            -- The Vulkan [capture] case checks the scope markers enabled by DeviceDesc::enableCapture.
+            add_tests("capture", {runargs = {"[capture]"}, realtime_output = true})
+            add_tests("death", {runargs = {"[death]"}, realtime_output = true, run_timeout = 300000})
+            add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, realtime_output = true})
+            -- Shared queues exercise the single-queue graphics path, which refuses presentation.
+            add_tests("conformance-shared",
+                      {runargs = {"-#", "[conformance]~[#PresentationConformanceTests]", "--order", "decl"},
+                       runenvs = {ROJORHI_TEST_SHARED_QUEUES = "1"}, realtime_output = true})
+            -- The imgui entry runs where a host ImGui target exists, as on the other backends.
+            if imgui_target then
+                add_tests("imgui", {runargs = {"[imgui]"}, realtime_output = true})
+            end
         end
     else
         add_tests("contract", {runargs = {"[contract]~[death],[core]~[death],[null]~[death]"}, realtime_output = true})
@@ -572,6 +688,8 @@ target("RojoRHITests")
     set_values("slang.embed_files", "Standard")
     -- AbiPrecise checks that its multiply and add stay two rounded operations; the other files keep the defaults.
     set_values("slang.precise_files", "AbiPrecise")
+    -- Each file also compiles for the module's sets lowering, whose bindings the rule checks; nothing loads it.
+    set_values("slang.sets", true)
     -- The probe is among those files, and the layout rule keeps it out of the conformance list: it
     -- compares the shared structs with what each target reflects.
     add_rules("rojorhi.shader_layout")
@@ -583,6 +701,77 @@ target("RojoRHITests")
         add_tests("abi", {runargs = {"[abi]"}, runenvs = {MTL_DEBUG_LAYER = "1"}, realtime_output = true})
     else
         add_tests("abi", {runargs = {"[abi]"}, realtime_output = true})
+    end
+    -- A forced-validation build leaves the listed cases out of every entry: each comma-separated clause of an entry's
+    -- Catch2 filter takes a ~"name" for each of them, ahead of its own text, which also works before a plain case name.
+    -- The list is read on load, in script scope: the description scope cannot read a file.
+    if has_config("rojorhi_force_validation") then
+        set_values("rojorhi.validation_exclusions", path.join(component_dir, "Tests/forced_validation_exclusions.txt"))
+    end
+    on_load(function (target)
+        local file = table.wrap(target:values("rojorhi.validation_exclusions"))[1]
+        if not file then
+            return
+        end
+        assert(os.isfile(file), format("rojorhi_force_validation=y reads %s, which does not exist", file))
+        local excluded = ""
+        for line in io.lines(file) do
+            line = line:trim()
+            if line ~= "" and not line:startswith("#") then
+                local name = line:match('^"([^"]+)"%s+%S')
+                assert(name, format("%s: expected a quoted case name and a reason, got: %s", file, line))
+                -- A comma ends a filter and a bracket starts a tag, even between quotes, unless a backslash escapes it.
+                excluded = excluded .. '~"' .. name:gsub("[\\,%[%]]", "\\%0") .. '"'
+            end
+        end
+        for _, test in ipairs(table.wrap(target:get("tests"))) do
+            -- An entry this cannot rewrite safely fails the configure.
+            local function accept(ok, reason)
+                assert(ok, format("rojorhi_force_validation=y cannot leave the listed cases out of test %s: %s",
+                                  test, reason))
+            end
+            local args = {}
+            local previous = nil
+            local filtered = false
+            for _, arg in ipairs(table.wrap(target:extraconf("tests", test).runargs)) do
+                -- Every argument but -#, --order and the value of --order is a filter.
+                if arg ~= "-#" and arg ~= "--order" and previous ~= "--order" then
+                    accept(not arg:startswith("-"), "it has an option other than -# and --order <value>: " .. arg)
+                    accept(not arg:find('["\\]'), "its filter holds a quote or a backslash: " .. arg)
+                    local clauses = {}
+                    for _, clause in ipairs(arg:split(",", {plain = true, strict = true})) do
+                        accept(clause:trim() ~= "", "its filter has an empty clause: " .. arg)
+                        table.insert(clauses, excluded .. clause)
+                    end
+                    table.insert(args, table.concat(clauses, ","))
+                    filtered = true
+                else
+                    table.insert(args, arg)
+                end
+                previous = arg
+            end
+            accept(filtered, "it has no filter")
+            target:extraconf_set("tests", test, "runargs", args)
+        end
+    end)
+    -- An Android binary runs on a device, where xmake test cannot start it, so the build writes every test registered
+    -- above into entries.json beside the binary, for the runner to read: its arguments, environment and time limit,
+    -- whether the build enables the validation layer, and the SHA-256 of the binary it was written for. The hook runs
+    -- on every build of the target, after the link and any strip.
+    if is_plat("android") then
+        after_build(function (target)
+            import("core.base.json")
+            local entries = {}
+            for _, name in ipairs(table.wrap(target:get("tests"))) do
+                local test = target:extraconf("tests", name)
+                entries[name] = {args = json.mark_as_array(table.wrap(test.runargs)), env = test.runenvs or {},
+                                 timeout_ms = test.run_timeout or json.null}
+            end
+            json.savefile(path.join(target:targetdir(), "entries.json"),
+                          {schema = 1, backend = get_config("rojorhi_backend"), mode = get_config("mode"),
+                           arch = target:arch(), validation = target:values("rojorhi.validation") == true,
+                           binary_sha256 = hash.sha256(target:targetfile()), entries = entries})
+        end)
     end
 
 -- The development-only targets, the benchmark harness and the probes, live in dev.lua, which a public

@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Standard.slang
-/// @brief The standard library of the contract cases that load a shader library: one entry of each stage, none of them
+/// @brief The standard library of the contract cases that load a shader library: entries covering every stage, none
 /// touching a reserved binding (no `root`, `load`, `store`, texture, sampler or `drawId` call), so that Slang gives no
 /// entry a buffer parameter and every entry can sit in a pipeline whatever its stage.
 //----------------------------------------------------------------------------------------------------------------------
@@ -80,4 +80,25 @@ void msLinesMain(
 [numthreads(1, 1, 1)]
 void csMain()
 {
+}
+
+struct PointVertex
+{
+    float4 position : SV_Position;
+    // D3D12 rasterizes every point as one pixel and has no point size; DXIL refuses SV_PointSize in a vertex shader.
+#if !defined(ROJORHI_TARGET_HLSL)
+    float pointSize : SV_PointSize;
+#endif
+};
+
+// The vertex entry for points, which writes their size; `vsMain` also draws lines and triangles, which take none.
+[shader("vertex")]
+PointVertex vsPointsMain()
+{
+    PointVertex output;
+    output.position = float4(0, 0, 0, 1);
+#if !defined(ROJORHI_TARGET_HLSL)
+    output.pointSize = 1.0;
+#endif
+    return output;
 }

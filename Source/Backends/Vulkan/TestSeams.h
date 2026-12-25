@@ -4,6 +4,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
+#if defined(ROJORHI_VULKAN_SETS)
+#include <rojoRHI/RHI.h>
+#endif
+
 #include <cstdint>
 
 // Not part of RojoRHI's interface: no public header declares these, and nothing under Include/, Examples/ or Adapters/
@@ -121,7 +125,7 @@ namespace rojoRHI::vulkan {
     // Advances the sequence by one call and returns whether to refuse it.
     bool takeAttachmentViewFailure();
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__ANDROID__)
     // Runs on the submitting thread just before it takes the spare submit lock for a Compute acquire handoff.
     // Thread-local so unrelated submits continue. Nesting is unsupported.
     class ComputeHandoffCheckpoint
@@ -140,5 +144,18 @@ namespace rojoRHI::vulkan {
         void (*m_checkpoint)(void*) noexcept;
         void* m_context;
     };
+#endif
+
+#if defined(ROJORHI_VULKAN_SETS)
+    // The device's block table, for a spike to report: the blocks live now, and the most ever live at once, which is
+    // what a lookup that misses its list's last hit scans.
+    struct BlockCounts
+    {
+        uint32_t live = 0;
+        uint32_t highWater = 0;
+    };
+
+    // Free-threaded.
+    BlockCounts blockCounts(Device device);
 #endif
 } // namespace rojoRHI::vulkan

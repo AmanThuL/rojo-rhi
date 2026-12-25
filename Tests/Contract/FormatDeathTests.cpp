@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/Death.h"
 #include "Support/RequireCreated.h"
 
@@ -83,6 +84,7 @@ TEST_CASE("VU-rojo-format-0004 a block-compressed texture is not a multiple of 4
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        test::requireSampled(device, Format::BC1Unorm);
         (void)device.createTexture({ .format = Format::BC1Unorm, .extent = { 6, 8, 1 }, .usage = TextureUsage::Sampled });
     });
 }
@@ -95,6 +97,7 @@ TEST_CASE("VU-rojo-format-0004 a BC7Unorm texture is not a multiple of 4 high", 
     }
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        test::requireSampled(device, Format::BC7Unorm);
         (void)device.createTexture({ .format = Format::BC7Unorm, .extent = { 8, 6, 1 }, .usage = TextureUsage::Sampled });
     });
 }

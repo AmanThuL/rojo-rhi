@@ -76,7 +76,9 @@ TEST_CASE("a texture barrier discards from Undefined and moves a texture through
                         .dstAccess = Access::ColorAttachmentWrite,
                         .oldLayout = Layout::Undefined,
                         .newLayout = Layout::ColorAttachment },
+        // Where the kit has already moved the depth target, this discard chains from that barrier's destination.
         TextureBarrier{ .texture = depth,
+                        .srcStage = Stage::DepthStencil,
                         .dstStage = Stage::DepthStencil,
                         .dstAccess = Access::DepthStencilWrite,
                         .oldLayout = Layout::Undefined,
@@ -113,6 +115,10 @@ TEST_CASE("a Compute list takes barriers over its stages and layouts", "[contrac
 {
     PassKit kit(QueueType::Compute);
     const Texture texture = kit.texture(Format::RGBA8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
+    // A new texture is Undefined; the batch below starts from General, and its Copy source chains from this destination.
+    const std::array<TextureBarrier, 1> toGeneral{ TextureBarrier{
+        .texture = texture, .dstStage = Stage::Copy, .dstAccess = Access::CopyWrite, .oldLayout = Layout::Undefined, .newLayout = Layout::General } };
+    kit.list.barrier({}, {}, toGeneral);
     const std::array<GlobalBarrier, 2> globals{ GlobalBarrier{ Stage::Copy, Access::CopyWrite, Stage::ComputeShader, Access::ShaderRead },
                                                 GlobalBarrier{ Stage::All, Access::None, Stage::IndirectArgs, Access::IndirectArgs } };
     const std::array<TextureBarrier, 1> textures{ TextureBarrier{ .texture = texture,

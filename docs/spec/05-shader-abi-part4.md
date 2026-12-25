@@ -1,13 +1,14 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 **Entries**: none
 
-This part defines the shader libraries the xmake shader rule packages and its per-file
-floating-point policy; [part 1](05-shader-abi.md#shader-build-abi-version-and-slang-upgrades)
-describes the rule, and parts [2](05-shader-abi-part2.md) and [3](05-shader-abi-part3.md) define the
-module's functions. It adds no entry to the interface.
+This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
+policy and the bindings of Vulkan on the Android floor;
+[part 1](05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, and parts
+[2](05-shader-abi-part2.md) and [3](05-shader-abi-part3.md) define the module's functions. It adds
+no entry to the interface.
 
 ## Packaged shader libraries
 
@@ -36,7 +37,8 @@ count, and `dxil <total>` in place of the `metallib` line, then each entry's sig
 in entry order. A reader also checks that the counts sum to `<total>`, that exactly `<total>` bytes
 remain and that each entry's slice starts with `DXBC`; the writer refuses an unsigned container.
 
-For Vulkan the rule writes `<name>.vklib` in the D3D12 form: the magic
+For Vulkan the rule writes `<name>.vklib` in the D3D12 form (the
+[Android floor](#vulkan-on-the-android-floor) takes `<name>.sets.vklib`): the magic
 `rojorhi.vulkan.shaderlibrary`, a seventh field on each entry line holding that entry's SPIR-V byte
 count, and `spirv <total>` in place of the `dxil` line, then each entry's SPIR-V module in entry
 order. The rule compiles each entry alone, as it does for DXIL: in a module of several entries the
@@ -49,6 +51,18 @@ bytes remain, that each count is a multiple of four, that each entry's slice sta
 `Fragment`, `TaskEXT`, `MeshEXT`, `GLCompute`), else `DriverFailure` naming the line: Vulkan leaves
 a pipeline that names any other entry undefined (VUID-VkPipelineShaderStageCreateInfo-pName-00707,
 Vulkan 1.4.368).
+
+On every host the rule writes `<name>.nulllib`, the Null backend's library, text alone: the magic
+`rojorhi.null.shaderlibrary`, `abi <N>` and one `entry <name> <stage>` line per entry point. A
+compute entry's line also states its threadgroup size, `entry <name> compute <x> <y> <z>`, the
+numbers of the other libraries; a task or mesh entry's states none. No stage is a number, so a
+line's last word says whether it states a size, whatever its name holds: `entry a compute 1 2 3` is
+the compute entry `a` with that size. A reader takes `entry <name> compute` without a size, the form
+before 1.4.0, and does not judge that entry under
+[`VU-rojo-pipeline-0030`](06-pipelines-part2.md#computepipelinedesc) until the library is rebuilt;
+from the next ABI value that form is malformed. A size that is not three canonical numbers of at
+least 1 is `DriverFailure` naming the line. An earlier RojoRHI refuses a line with a size. The line
+changes no ABI version.
 
 A `.d3d12lib` or a `.nulllib` may carry, and a `.vklib` carries, one more header line, `drawid
 <name> ...`, after its last entry line and before its payload line. It names the entries whose
@@ -78,6 +92,45 @@ backend may leave out per-draw work that only the identifier needs for a pipelin
 stages reads it. D3D12 leaves out none: its `b1` root constant is a slot of the root signature, and
 D3D12 requires every slot to be set before a draw, whether or not a shader reads it.
 
+A `.vklib` or a `.nulllib` may carry one further line, `vertexwrites <name> ...`: in a `.vklib`
+between its `drawid` line and its `spirv` line, in a `.nulllib` after its `drawid` line. It names
+the vertex entries that write, the ones a pipeline may not use where
+[`Capabilities::vertexStageWrites`](02-device.md#capabilities) is false
+([pipelines](06-pipelines.md#graphicspipelinedesc)). The rule reads the fact from the SPIR-V module
+of each vertex entry, by static use in the entry's call tree: the entry is named when its code
+stores, copies memory or performs an atomic through a pointer that is not to the invocation's own
+storage (`Function`, `Private`, `Input`, `Output` or `Workgroup`), when it writes an image, and when
+it uses a storage image in any way, a read or a size query included. A pointer whose storage class
+cannot be told counts as written. A write that none of those instructions makes, as through the
+pointer result of an extended instruction, is not seen. A reader takes the line without a name,
+which names no entry; the rule writes none in that case, so such a library holds the bytes it held
+before the line existed, and the line changes no ABI version. A library for Vulkan on the Android
+floor is the exception: it always carries the line, without a name where no vertex entry is named,
+and one without it is `ErrorCategory::DriverFailure`. Any other library without the line names no
+entry: one packaged before the line passes the check, and on a device without vertex-stage writes an
+entry of it that writes is undefined behaviour, which no tier detects. Malformed are a
+`vertexwrites` line before the `drawid` line, a second one, an `entry` line after it, and a name on
+it that repeats, is no entry of the library or is not a vertex entry. A `.d3d12lib` and a
+`.metal4lib` carry no such line, since every D3D12 and Metal 4 device has vertex-stage writes.
+
+A `.nulllib` may carry, and a library for Vulkan on the Android floor carries, a
+`pointsize <name> ...` line too, after the `drawid` line, on either side of the `vertexwrites` line.
+It names the vertex entries that store a point size, as a pipeline of `PrimitiveClass::Point` needs
+on that floor ([pipelines](06-pipelines.md#primitiveclass)). The rule reads the fact from the SPIR-V
+module of each vertex entry, by static use in the entry's call tree: the entry is named when its
+code stores or copies memory to the `PointSize` built-in output, through its variable, through an
+access chain into it or through the whole block that holds it. A declared output that nothing stores
+to does not count. A store counts whatever its value: the pinned Slang stores every member of an
+output struct, one the source never assigns included, so such an entry is named. Where a pointer to
+the output goes to an instruction the rule does not follow, as a function argument or an extended
+instruction's operand, the entry is named, with a warning. A reader takes the line without a name,
+which names no entry. The rule writes none into a `.nulllib` in that case; a library for Vulkan on
+the Android floor always carries the line, and one without it is `ErrorCategory::DriverFailure`. A
+`.nulllib` without the line names no entry. Malformed are a `pointsize` line before the `drawid`
+line, a second one, an `entry` line after it, and a name on it that repeats, is no entry of the
+library or is not a vertex entry. A `.vklib` for the desktop floor carries no such line, and is
+malformed with one; a `.d3d12lib` and a `.metal4lib` carry none. The line changes no ABI version.
+
 ## Precise floating point
 
 A target of the shader rule may name entry files in `slang.precise_files`, each as `add_files`
@@ -96,16 +149,18 @@ fused operation.
 The flags keep a multiply followed by an add as two rounded operations; they do not make results
 identical across targets. No output's time says which flags built it, so the rule records each
 file's policy beside its outputs in `<name>.precision`: the target's full name, the compiler's path
-and version, the `-I` directories in order and the flags. A missing or different record removes
-every output of the file, which are rebuilt and the record rewritten once all succeed; until then
-the record starts `pending`, which matches no policy, so a changed policy, or a build that failed
-partway, never leaves outputs of two policies. The record also lists the outputs of the file, each
-before it is compiled, so the next build of the target removes those of an entry or entry file that
-no longer exists and that no current file writes. It leaves a file of that name that is newer than
-the record, since only another producer can have written one. Each compiler writes beside the
-outputs, in `.partial/`, and its output replaces the old one only when the compile succeeds. Two
-entry files that would write one output name, as `Foo.slang` with an entry `bar` beside
-`Foo.bar.slang` would for DXIL, fail the build before any compile.
+and version, the `-I` directories in order, the Metal compiler's version with the macOS SDK's and
+the minimum macOS where the Metal toolchain exists, the SHA-256 of `Tools/shader_library.py` and
+`Tools/metal_readonly_buffers.py`, which shape a library's bytes, and the flags. A missing or
+different record removes every output of the file, which are rebuilt and the record rewritten once
+all succeed; until then the record starts `pending`, which matches no policy, so a changed policy,
+or a build that failed partway, never leaves outputs of two policies. The record also lists the
+outputs of the file, each before it is compiled, so the next build of the target removes those of an
+entry or entry file that no longer exists and that no current file writes. It leaves a file of that
+name that is newer than the record, since only another producer can have written one. Each compiler
+writes beside the outputs, in `.partial/`, and its output replaces the old one only when the compile
+succeeds. Two entry files that would write one output name, as `Foo.slang` with an entry `bar`
+beside `Foo.bar.slang` would for DXIL, fail the build before any compile.
 
 The `[precision]` conformance case runs `AbiPrecise` on `(1 + 2^-23) * (1 - 2^-23) - 1`, which is 0
 when the product is rounded and -2^-46 when it is fused, and passes on Metal 4. D3D12 builds the
@@ -113,3 +168,59 @@ precise DXIL, which WARP 1.0.13 runs exactly and WARP 1.0.21, the pinned softwar
 runs fused. On WARP the case therefore accepts
 either result and skips on the fused one; on any other adapter it requires the exact result, which
 one GPU returned.
+
+## Vulkan on the Android floor
+
+Vulkan on the Android floor has no descriptor heap. The backend binds through one descriptor set and
+push constants, and a shader declares neither: the module declares the set's arrays itself, in its
+`ROJORHI_TARGET_SPIRV_SETS` lowering, compiled without `-capability spvDescriptorHeapEXT`. A Vulkan
+build takes these bindings with the build option `rojorhi_vulkan_binding` set to `sets`; on a system
+other than Android such a build is a test configuration that behaves as the Android floor does.
+
+The set is set 0, made at device creation. Each binding is a runtime array in a shader, and its
+array in the set has this length:
+
+| Binding | Descriptor type | Length | Indexed by |
+|---|---|---|---|
+| 0 | `VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE` | `Limits::maxViews` | the `ViewIndex` of a `Sampled` view |
+| 1 | `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE` | `Limits::maxViews` | the `ViewIndex` of a `Storage` view |
+| 2 | `VK_DESCRIPTOR_TYPE_SAMPLER` | `Limits::maxSamplers` | `SamplerIndex` |
+
+A `ViewIndex` is the same element of both image arrays, and a view is written only into the array
+its usage names. Each binding is update-after-bind, partially bound and update-unused-while-pending,
+and visible to the vertex, fragment and compute stages. No buffer has a descriptor.
+
+The root and the draw record are one push constant range of 20 bytes at offset 0, visible to the
+same stages and set with `vkCmdPushConstants`:
+
+| Offset | Bytes | Member |
+|---|---|---|
+| 0 | 8 | the root `Addr` |
+| 8 | 8 | the draw record's `Addr` |
+| 16 | 4 | the record stride, a `uint` |
+
+The device has one pipeline layout, of this set and this range, and every pipeline is created with
+it. There is no mesh or task stage (`Capabilities::meshTasks` is false).
+
+The module marks every index into the three arrays `NonUniformResourceIndex`, whether or not the
+shader calls [`rojoRHI::nonUniform`](05-shader-abi-part2.md#rojorhinonuniform), except the `view` of
+`texture2DMS` and `texture2DMSArray`. That index is dynamically uniform under this lowering, and
+`nonUniform` may not mark it: a divergent index there is undefined, and no layer reports it. Metal 4,
+D3D12 and the descriptor heap are unchanged. A shader may test `ROJORHI_TARGET_SPIRV_SETS` to choose
+its code for this lowering.
+
+The shader rule checks each compiled module and fails the build where an access chain into one of the
+arrays, or a value taken from it on the way to an image instruction, lacks the `NonUniform`
+decoration, except into a multisample image, where the chain, such a value or the index fails when it
+has it; where an image instruction takes a value the check cannot trace to such a chain; where a
+resource has another set or binding; and where the module declares the descriptor heap or the
+untyped pointer capability. The check sees a caller's mark on a multisample index only where Slang
+carries it into the module: passed directly, through a plain local or through an inlined helper, but
+not through arithmetic, a branch or a helper that is not inlined.
+
+The library kind is `<name>.sets.vklib`, in the `.vklib`'s form with the magic
+`rojorhi.vulkan.sets.shaderlibrary` as its first line, and it always carries the `vertexwrites` and
+`pointsize` lines ([packaged shader libraries](#packaged-shader-libraries)).
+`Device::loadShaderLibrary` refuses each kind where the other binding is built, with
+`ErrorCategory::DriverFailure`: a `.vklib` on the Android floor, and a `.sets.vklib` on the desktop
+floor. Both kinds carry the one `ROJORHI_SHADER_ABI_VERSION`.

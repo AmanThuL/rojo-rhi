@@ -3,6 +3,9 @@
 /// @brief Implements Vulkan texture and sampler descriptor writes and descriptor heap layout, creation and binding; `VulkanResources.h` declares them.
 //----------------------------------------------------------------------------------------------------------------------
 
+// A `sets` build keeps the view and sampler descriptions and the entries that only call the core; `VulkanSets.cpp`
+// writes its slots.
+
 #include "VulkanResources.h"
 
 #include "Core/Counters.h"
@@ -85,6 +88,7 @@ namespace rojoRHI::vulkan {
         return info;
     }
 
+#if !defined(ROJORHI_VULKAN_SETS)
     VkHostAddressRangeEXT descriptorSlot(std::byte* host, const HeapLayout& layout, uint32_t slot)
     {
         return { host + slot * layout.stride, static_cast<size_t>(layout.stride) };
@@ -137,9 +141,11 @@ namespace rojoRHI::vulkan {
             return impl.vkd.vkWriteSamplerDescriptorsEXT(impl.device, 1, &sampler, &destination);
         }
     } // namespace
+#endif
 } // namespace rojoRHI::vulkan
 
 namespace rojoRHI {
+#if !defined(ROJORHI_VULKAN_SETS)
     Result<ViewIndex> Device::createView(Texture texture, const TextureViewDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
@@ -177,6 +183,8 @@ namespace rojoRHI {
         }
     }
 
+#endif
+
     void Device::destroy(ViewIndex view) noexcept
     {
         core::destroyView(DeviceImpl::of(*this).core, view);
@@ -187,6 +195,7 @@ namespace rojoRHI {
         return core::reserveViews(DeviceImpl::of(*this).core, count);
     }
 
+#if !defined(ROJORHI_VULKAN_SETS)
     Result<SamplerIndex> Device::createSampler(const SamplerDesc& desc) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
@@ -224,6 +233,8 @@ namespace rojoRHI {
         }
     }
 
+#endif
+
     void Device::destroy(SamplerIndex sampler) noexcept
     {
         core::destroySampler(DeviceImpl::of(*this).core, sampler);
@@ -240,6 +251,7 @@ namespace rojoRHI {
     }
 } // namespace rojoRHI
 
+#if !defined(ROJORHI_VULKAN_SETS)
 namespace rojoRHI::vulkan {
     namespace {
         uint64_t roundUp(uint64_t value, uint64_t alignment)
@@ -265,9 +277,19 @@ namespace rojoRHI::vulkan {
             Result<NativeBuffer> heap = createNativeBuffer(
                 impl, layout.size, MemoryUse::DescriptorHeap, label, nullptr, 0, layout.alignment, VK_BUFFER_USAGE_2_DESCRIPTOR_HEAP_BIT_EXT
             );
-            if (heap)
+            if (!heap)
             {
-                core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+                return heap;
+            }
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            // The memory's GPU base address can have a weaker alignment than the binding offset, and a heap binds at an
+            // aligned address alone (VUID-vkCmdBindResourceHeapEXT-pBindInfo-11235, VUID-vkCmdBindSamplerHeapEXT-pBindInfo-11226).
+            if (layout.alignment != 0 && heap->address % layout.alignment != 0)
+            {
+                const std::string reason =
+                    std::format("descriptor heap \"{}\" has a GPU address off a {}-byte boundary ({:#x})", label, layout.alignment, heap->address);
+                destroyNativeBuffer(impl, *heap);
+                return std::unexpected(Error{ ErrorCategory::DriverFailure, reason });
             }
             return heap;
         }
@@ -346,3 +368,4 @@ namespace rojoRHI::vulkan {
         core::noteNativeCall(list.core);
     }
 } // namespace rojoRHI::vulkan
+#endif

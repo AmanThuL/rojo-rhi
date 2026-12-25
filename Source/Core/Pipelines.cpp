@@ -8,8 +8,11 @@
 #include "Base/Assert.h"
 #include "Core/DeviceCore.h"
 #include "Core/Formats.h"
+#include "Core/Recording.h"
 
 #include <algorithm>
+#include <array>
+#include <expected>
 #include <format>
 #include <vector>
 
@@ -49,6 +52,121 @@ namespace rojoRHI::core {
             }
             const auto found = std::ranges::find_if(library->entries, [&](const ShaderEntryRecord& e) { return e.stage == stage && e.name == entry.name; });
             return found == library->entries.end() || found->readsDrawId;
+        }
+
+        // Whether the library records `fact` for the vertex entry `entry` names. Only checks read it, so only the Debug tier does.
+        [[maybe_unused]] bool vertexEntryHas(DeviceCore& core, const ShaderEntry& entry, bool ShaderEntryRecord::* fact)
+        {
+            if (entry.library.bits == 0)
+            {
+                return false;
+            }
+            const ShaderLibraryRecord* library = core.pool<ShaderLibrary>().checked(entry.library, false);
+            return std::ranges::any_of(library->entries, [&](const ShaderEntryRecord& e) {
+                return e.stage == ShaderStage::Vertex && e.name == entry.name && e.*fact;
+            });
+        }
+
+        // Only the check of a compute pipeline's threadgroup reads it, so only the Debug tier does. The entry is one the
+        // library holds, as `checkEntry` requires. An entry whose library records no size holds zeros, which are within
+        // every limit, so the check does not judge it.
+        [[maybe_unused]] std::array<uint32_t, 3> computeGroupSize(DeviceCore& core, const ShaderEntry& entry)
+        {
+            const ShaderLibraryRecord* library = core.pool<ShaderLibrary>().checked(entry.library, false);
+            const auto found =
+                std::ranges::find_if(library->entries, [&](const ShaderEntryRecord& e) { return e.stage == ShaderStage::Compute && e.name == entry.name; });
+            return found->groupSize;
+        }
+
+        void checkGroupSize([[maybe_unused]] DeviceCore& core, [[maybe_unused]] const ShaderEntry& entry)
+        {
+#ifndef NDEBUG
+            const Limits& limits = core.capabilities().limits;
+            const auto [x, y, z] = computeGroupSize(core, entry);
+            ROJORHI_VU(
+                x <= limits.maxGroupSize[0] && y <= limits.maxGroupSize[1] && z <= limits.maxGroupSize[2] &&
+                    groupTotalWithin(x, y, z, limits.maxThreadsPerGroup),
+                "VU-rojo-pipeline-0030",
+                "the compute entry \"{}\" has a threadgroup of {} by {} by {}, above the limits {} by {} by {} and {} threads in total",
+                entry.name,
+                x,
+                y,
+                z,
+                limits.maxGroupSize[0],
+                limits.maxGroupSize[1],
+                limits.maxGroupSize[2],
+                limits.maxThreadsPerGroup
+            );
+#endif
+        }
+
+        // Which of `entries` a header line names, `names` being what follows its first word `word`, or why the line is
+        // malformed; `refuse` says why a named entry cannot stand on it.
+        std::expected<std::vector<bool>, std::string> namedEntries(
+            std::string_view word,
+            std::string_view names,
+            std::span<const ShaderEntryRecord> entries,
+            std::optional<std::string> (*refuse)(const ShaderEntryRecord&)
+        )
+        {
+            std::vector<bool> named(entries.size(), false);
+            if (!names.empty() && !names.starts_with(' '))
+            {
+                return std::unexpected(std::format("is not `{}` followed by names, each after one space", word));
+            }
+            // Each name follows one space, so a space at the end, or two in a row, gives an empty name.
+            for (bool more = !names.empty(); more;)
+            {
+                names.remove_prefix(1);
+                const size_t space = names.find(' ');
+                const std::string_view name = names.substr(0, space);
+                more = space != std::string_view::npos;
+                names = more ? names.substr(space) : std::string_view{};
+                if (name.empty())
+                {
+                    return std::unexpected("has an empty name");
+                }
+                const auto found = std::ranges::find_if(entries, [&](const ShaderEntryRecord& e) { return e.name == name; });
+                if (found == entries.end())
+                {
+                    return std::unexpected(std::format("names \"{}\", which is no entry of the library", name));
+                }
+                if (std::optional<std::string> why = refuse(*found))
+                {
+                    return std::unexpected(std::move(*why));
+                }
+                const size_t index = static_cast<size_t>(found - entries.begin());
+                if (named[index])
+                {
+                    return std::unexpected(std::format("names \"{}\" twice", name));
+                }
+                named[index] = true;
+            }
+            return named;
+        }
+
+        // A header line that names vertex entries: sets `fact` for each it holds and clears it for every other entry.
+        std::optional<std::string> applyVertexLine(
+            std::string_view word, std::string_view names, std::span<ShaderEntryRecord> entries, bool ShaderEntryRecord::* fact
+        )
+        {
+            const std::expected<std::vector<bool>, std::string> named =
+                namedEntries(word, names, entries, [](const ShaderEntryRecord& entry) -> std::optional<std::string> {
+                    if (entry.stage == ShaderStage::Vertex)
+                    {
+                        return std::nullopt;
+                    }
+                    return std::format("names the {} entry \"{}\", which is no vertex entry", stageName(entry.stage), entry.name);
+                });
+            if (!named)
+            {
+                return named.error();
+            }
+            for (size_t i = 0; i < entries.size(); ++i)
+            {
+                entries[i].*fact = (*named)[i];
+            }
+            return std::nullopt;
         }
 
         void checkColors([[maybe_unused]] const DeviceCore& core, [[maybe_unused]] std::span<const ColorTarget> colors, [[maybe_unused]] uint32_t samples)
@@ -130,44 +248,33 @@ namespace rojoRHI::core {
 
     std::optional<std::string> applyDrawIdLine(std::string_view names, std::span<ShaderEntryRecord> entries)
     {
-        std::vector<bool> named(entries.size(), false);
-        if (!names.empty() && !names.starts_with(' '))
+        const std::expected<std::vector<bool>, std::string> named =
+            namedEntries("drawid", names, entries, [](const ShaderEntryRecord& entry) -> std::optional<std::string> {
+                if (entry.stage != ShaderStage::Fragment && entry.stage != ShaderStage::Compute)
+                {
+                    return std::nullopt;
+                }
+                return std::format("names the {} entry \"{}\", which cannot read the draw identifier", stageName(entry.stage), entry.name);
+            });
+        if (!named)
         {
-            return "is not `drawid` followed by names, each after one space";
-        }
-        // Each name follows one space, so a space at the end, or two in a row, gives an empty name.
-        for (bool more = !names.empty(); more;)
-        {
-            names.remove_prefix(1);
-            const size_t space = names.find(' ');
-            const std::string_view name = names.substr(0, space);
-            more = space != std::string_view::npos;
-            names = more ? names.substr(space) : std::string_view{};
-            if (name.empty())
-            {
-                return "has an empty name";
-            }
-            const auto found = std::ranges::find_if(entries, [&](const ShaderEntryRecord& e) { return e.name == name; });
-            if (found == entries.end())
-            {
-                return std::format("names \"{}\", which is no entry of the library", name);
-            }
-            if (found->stage == ShaderStage::Fragment || found->stage == ShaderStage::Compute)
-            {
-                return std::format("names the {} entry \"{}\", which cannot read the draw identifier", stageName(found->stage), name);
-            }
-            const size_t index = static_cast<size_t>(found - entries.begin());
-            if (named[index])
-            {
-                return std::format("names \"{}\" twice", name);
-            }
-            named[index] = true;
+            return named.error();
         }
         for (size_t i = 0; i < entries.size(); ++i)
         {
-            entries[i].readsDrawId = named[i];
+            entries[i].readsDrawId = (*named)[i];
         }
         return std::nullopt;
+    }
+
+    std::optional<std::string> applyVertexWritesLine(std::string_view names, std::span<ShaderEntryRecord> entries)
+    {
+        return applyVertexLine("vertexwrites", names, entries, &ShaderEntryRecord::vertexWrites);
+    }
+
+    std::optional<std::string> applyPointSizeLine(std::string_view names, std::span<ShaderEntryRecord> entries)
+    {
+        return applyVertexLine("pointsize", names, entries, &ShaderEntryRecord::writesPointSize);
     }
 
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc)
@@ -182,10 +289,32 @@ namespace rojoRHI::core {
             "a graphics pipeline needs exactly one of vertex and mesh"
         );
         ROJORHI_VU(desc.task.library.bits == 0 || desc.mesh.library.bits != 0, "VU-rojo-pipeline-0009", "a task entry is present without a mesh entry");
+        ROJORHI_VU(
+            desc.mesh.library.bits == 0 || core.capabilities().meshTasks, "VU-rojo-pipeline-0027", "a mesh entry is given but the device reports no meshTasks"
+        );
+        ROJORHI_VU(
+            desc.raster.fill != FillMode::Wireframe || core.capabilities().wireframe,
+            "VU-rojo-pipeline-0028",
+            "wireframe fill is requested but the device reports none"
+        );
         record.stages |= checkEntry(core, desc.vertex, ShaderStage::Vertex);
         record.stages |= checkEntry(core, desc.task, ShaderStage::Task);
         record.stages |= checkEntry(core, desc.mesh, ShaderStage::Mesh);
         record.stages |= checkEntry(core, desc.fragment, ShaderStage::Fragment);
+        ROJORHI_VU(
+            core.capabilities().vertexStageWrites || !vertexEntryHas(core, desc.vertex, &ShaderEntryRecord::vertexWrites),
+            "VU-rojo-pipeline-0029",
+            "the vertex entry \"{}\" writes memory or uses a Storage view, but the device reports no vertexStageWrites",
+            desc.vertex.name
+        );
+        // A mesh pipeline, which has no vertex entry, ignores the class.
+        ROJORHI_VU(
+            !core.requiresPointSizeWrite() || desc.primitive != PrimitiveClass::Point || desc.vertex.library.bits == 0 ||
+                vertexEntryHas(core, desc.vertex, &ShaderEntryRecord::writesPointSize),
+            "VU-rojo-pipeline-0031",
+            "the vertex entry \"{}\" of a Point pipeline writes no point size, which Vulkan on the Android floor requires",
+            desc.vertex.name
+        );
         // A task and mesh pipeline reads when either entry is named.
         record.meshReadsDrawId = entryReadsDrawId(core, desc.mesh, ShaderStage::Mesh);
         record.readsDrawId =
@@ -230,6 +359,7 @@ namespace rojoRHI::core {
         record.kind = PipelineKind::Compute;
         ROJORHI_VU(desc.compute.library.bits != 0, "VU-rojo-pipeline-0013", "a compute pipeline has no compute entry");
         record.stages = checkEntry(core, desc.compute, ShaderStage::Compute);
+        checkGroupSize(core, desc.compute);
         return record;
     }
 } // namespace rojoRHI::core

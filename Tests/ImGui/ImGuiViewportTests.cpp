@@ -174,11 +174,13 @@ namespace {
         g_surfaces = {};
         g_framebufferScale = ImVec2(1.0f, 1.0f);
         device = test::requireCreated(createDevice(DeviceDesc{ .validation = kValidation, .label = "imgui.device", .pipelineCacheData = false }), "device");
+        // A host format other than the platform windows', so they use the adapter's second pipeline.
+        const Format hostFormat = device.capabilities().sdrSwapchainFormat == Format::RGBA8Unorm ? Format::BGRA8Unorm : Format::RGBA8Unorm;
         try
         {
             target = test::requireCreated(
                 device.createTexture(
-                    TextureDesc{ .format = Format::RGBA8Unorm,
+                    TextureDesc{ .format = hostFormat,
                                  .extent = { kEdge, kEdge, 1 },
                                  .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
                                  .label = "imgui.target" }
@@ -214,10 +216,8 @@ namespace {
             main->PlatformHandle = handleOf(0);
             main->PlatformHandleRaw = main->PlatformHandle;
 
-            // The host pass is RGBA8Unorm, so the platform windows use the adapter's second pipeline.
-            const Result<void> initialized = imgui::init(
-                imgui::InitDesc{ .device = device, .colorFormat = Format::RGBA8Unorm, .surfaces = { .create = createSurface, .destroy = destroySurface } }
-            );
+            const Result<void> initialized =
+                imgui::init(imgui::InitDesc{ .device = device, .colorFormat = hostFormat, .surfaces = { .create = createSurface, .destroy = destroySurface } });
             REQUIRE(initialized);
         }
         catch (...)

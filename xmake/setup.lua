@@ -14,6 +14,20 @@ local imgui_pin = "83f668625ad45364de71d385aeb6a5dd04bee02e"
 -- links no Vulkan library, so a build needs no SDK.
 local vulkan_headers_tag = "v1.4.363"
 local vulkan_headers_pin = "6802bb4733b63ed5efd3adb308a6c885ef180ea1"
+-- Fetched only with --android, on any host: the NDK an Android build compiles with and the Khronos validation layer a
+-- run on an Android device loads. The NDK has one archive for each host, each checked by its own SHA-256, and the
+-- revision is checked again in its source.properties. Of the layer's libraries only the two 64-bit ones are kept. The
+-- Vulkan headers above are fetched too.
+local android_ndk_pin = "r30"
+local android_ndk_revision = "30.0.16248370"
+local android_ndk_sha256 = {
+    darwin = "d125634de97b26deb1e1bb1a562f9d839aa5803d1784a1e414485f5ccbe6739f",
+    linux = "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2",
+    windows = "b830098aaf18b67a42eb831c404e15e5f2990a474f054ac145b0bc957ac6d729",
+}
+local android_layers_pin = "1.4.363.1"
+local android_layers_sha256 = "2c17b00a95b18fd63244b27332ef86f45c9269769f798a6261ce80b869c41af4"
+local android_layers_abis = {"arm64-v8a", "x86_64"}
 -- Every downloaded archive is checked by its SHA-256 before anything is extracted from it, and the
 -- Slang compiler binary is checked again by its own hash after extraction. metal-cpp is pinned by
 -- commit, which git verifies.
@@ -126,9 +140,11 @@ local xess_files = {
 task("setup")
     -- An explicit (even empty) options table is required for -P to work with this task: a
     -- set_menu with no "options" key rejects -P as an unrecognized option outright.
-    set_menu {usage = "xmake setup", description = "fetch the pinned third-party dependencies",
-              options = {}}
+    set_menu {usage = "xmake setup [--android]", description = "fetch the pinned third-party dependencies",
+              options = {{nil, "android", "k", nil,
+                          "Also fetch for an Android build: the NDK, the validation layer and the Vulkan headers"}}}
     on_run(function ()
+        import("core.base.option")
         import("net.http")
         import("utils.archive")
         import("core.project.config")
@@ -246,30 +262,109 @@ task("setup")
 
         -- Fetches the Vulkan headers by commit and checks that the checkout is unmodified. The fetch runs in a staging
         -- directory that replaces ThirdParty/vulkan-headers only once its commit is checked out, so an interrupted fetch
-        -- leaves nothing a later run would trust, and that run fetches again.
+        -- leaves nothing a later run would trust, and that run fetches again. A checkout at another commit is replaced
+        -- the same way only when it is what an earlier pin left: no file changed, untracked or ignored, and one commit
+        -- over HEAD, every ref and every reflog, as setup's depth-1 fetch makes it. Any other one is refused.
         local function fetch_vulkan_headers()
             local headers = path.join(thirdparty, "vulkan-headers")
-            if not os.isdir(path.join(headers, ".git")) then
+            local modified = format("%s has modified files; restore them with git checkout, or delete the "
+                                    .. "directory and run xmake setup again", headers)
+            -- os.tryrm reports a failure only by its result, and os.mv onto a directory that stayed would move into it.
+            local function remove(dir)
+                os.tryrm(dir)
+                assert(not os.exists(dir) and not os.islink(dir),
+                       format("setup could not remove %s; close whatever holds a file in it, or delete the "
+                              .. "directory, and run xmake setup again", dir))
+            end
+            local fetch = not os.isdir(path.join(headers, ".git"))
+            if not fetch and os.iorunv("git", {"-C", headers, "rev-parse", "HEAD"}):trim() ~= vulkan_headers_pin then
+                local status = os.iorunv("git", {"-C", headers, "status", "--porcelain", "--untracked-files=all",
+                                                 "--ignored"})
+                assert(status:trim() == "", modified)
+                local commits = os.iorunv("git", {"-C", headers, "rev-list", "--all", "--reflog", "HEAD",
+                                                  "--count"}):trim()
+                assert(commits == "1", format("%s is not at %s and holds more than the one commit setup fetches (a "
+                                              .. "commit, a branch or a stash of yours, or more history), so setup "
+                                              .. "does not replace it; move or delete the directory and run xmake "
+                                              .. "setup again", headers, vulkan_headers_pin))
+                fetch = true
+            end
+            if fetch then
                 local staging = path.join(thirdparty, ".fetch-vulkan-headers")
-                os.tryrm(staging)
+                remove(staging)
                 os.mkdir(staging)
                 os.execv("git", {"-C", staging, "init", "-q"})
                 os.execv("git", {"-C", staging, "remote", "add", "origin", "https://github.com/KhronosGroup/Vulkan-Headers.git"})
                 os.execv("git", {"-C", staging, "fetch", "--depth", "1", "origin", vulkan_headers_pin})
                 os.execv("git", {"-C", staging, "checkout", "-q", "FETCH_HEAD"})
-                os.tryrm(headers)
+                remove(headers)
                 os.mv(staging, headers)
             end
             local head = os.iorunv("git", {"-C", headers, "rev-parse", "HEAD"}):trim()
             assert(head == vulkan_headers_pin, format("%s is at %s; expected %s", headers, head, vulkan_headers_pin))
             local clean = try {function () os.iorunv("git", {"-C", headers, "diff", "--quiet", "HEAD", "--"}); return true end}
-            assert(clean, format("%s has modified files; restore them with git checkout, or delete the directory and run "
-                                 .. "xmake setup again", headers))
+            assert(clean, modified)
         end
 
-        -- A vulkan build compiles against the Vulkan headers, fetched on Windows and x86-64 Linux
-        -- only where the tree has Source/Backends/Vulkan.
+        -- A vulkan build compiles against the Vulkan headers, fetched on Windows and x86-64 Linux, and on any host with
+        -- --android, only where the tree has Source/Backends/Vulkan.
         local has_vulkan = os.isdir(path.join(os.projectdir(), "Source/Backends/Vulkan"))
+
+        -- An Android build is a cross-build from a desktop host, so its inputs are fetched here, before the branches by
+        -- host that return early.
+        if option.get("android") then
+            local ndk_host = is_host("windows") and "windows" or is_host("macosx") and "darwin"
+                             or is_host("linux") and os.arch() == "x86_64" and "linux"
+            assert(ndk_host, format("xmake setup --android needs the Android NDK, which is published for macOS, "
+                                    .. "Windows and x86-64 Linux hosts; this host is %s %s", os.host(), os.arch()))
+
+            local ndk = path.join(thirdparty, "android-ndk")
+            local ndk_zip = format("android-ndk-%s-%s.zip", android_ndk_pin, ndk_host)
+            local ndk_url = "https://dl.google.com/android/repository/" .. ndk_zip
+            -- The system unzip keeps the toolchain's executable bits and symlinks.
+            local ndk_extract = fetch_pin("android-ndk", ndk_url, android_ndk_sha256[ndk_host], ndk_zip,
+                                          "source.properties", not is_host("windows"))
+            if ndk_extract then
+                -- The archive holds one directory, which is moved and not copied: it is gigabytes.
+                os.mv(path.join(ndk_extract, "android-ndk-" .. android_ndk_pin), ndk)
+                finish_pin("android-ndk", android_ndk_sha256[ndk_host], ndk_extract)
+            end
+            local properties = path.join(ndk, "source.properties")
+            local revision = io.readfile(properties):match("Pkg%.Revision%s*=%s*([%w%.%-]+)")
+            assert(revision == android_ndk_revision,
+                   format("%s is revision %s; expected %s", properties, tostring(revision), android_ndk_revision))
+
+            local layers = path.join(thirdparty, "android-layers")
+            local layer_library = "libVkLayer_khronos_validation.so"
+            -- The pin counts only while every library is kept; a partial directory is fetched again.
+            for _, abi in ipairs(android_layers_abis) do
+                if not os.isfile(path.join(layers, abi, layer_library)) then
+                    os.tryrm(path.join(layers, ".archive-sha256"))
+                end
+            end
+            local layers_zip = format("android-binaries-%s.zip", android_layers_pin)
+            local layers_release = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download"
+            local layers_url = format("%s/vulkan-sdk-%s/%s", layers_release, android_layers_pin, layers_zip)
+            local layers_extract = fetch_pin("android-layers", layers_url, android_layers_sha256, layers_zip,
+                                             path.join("arm64-v8a", layer_library))
+            if layers_extract then
+                os.mkdir(layers)
+                local binaries = path.join(layers_extract, "android-binaries-" .. android_layers_pin)
+                for _, abi in ipairs(android_layers_abis) do
+                    os.mv(path.join(binaries, abi), path.join(layers, abi))
+                end
+                finish_pin("android-layers", android_layers_sha256, layers_extract)
+            end
+
+            if has_vulkan then
+                fetch_vulkan_headers()
+            end
+            print("android setup done: ndk %s (%s), validation layer %s%s", android_ndk_pin, android_ndk_revision,
+                  android_layers_pin, has_vulkan and format(", vulkan-headers %s", vulkan_headers_tag) or "")
+            print('configure with: xmake f -p android -a arm64-v8a --ndk="%s" --ndk_sdkver=34 -m debug '
+                  .. "--rojorhi_backend=%s -y", ndk, has_vulkan and "vulkan" or "null")
+        end
+
         if is_host("windows") then
             -- Slang and the D3D12 runtime are fetched on Windows: the shader checks need Slang and
             -- no Metal toolchain, and the D3D12 executables load the Agility SDK and WARP.

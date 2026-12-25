@@ -11,6 +11,7 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 #include "Support/UpscaleKit.h"
 
@@ -161,6 +162,7 @@ namespace {
         const std::array<FenceValue, 1> signal{ FenceValue{ fence, value + 1 } };
         device.queue(QueueType::Graphics).submit({}, value > 0 ? std::span<const FenceValue>(wait) : std::span<const FenceValue>(), signal);
         REQUIRE(device.wait({ fence, value + 1 }, UINT64_MAX));
+        device.destroy(fence);
     }
 
     // A scope's label is copied into the list's frame-arena page; claiming the page first keeps its creation out of a
@@ -233,6 +235,22 @@ namespace {
                 ),
                 "buffer"
             );
+        }
+
+        // Moves the new target out of Undefined, once, before the first pass; the move makes no native call.
+        void moveTarget(CommandList list) const
+        {
+            test::moveNewTexture(list, target, Layout::ColorAttachment);
+        }
+
+        // Destroys everything the constructor made, for a case that expects no warning at the device's destruction.
+        void destroy(Device device) const
+        {
+            device.destroy(pipeline);
+            device.destroy(library);
+            device.destroy(target);
+            device.destroy(records);
+            device.destroy(counts);
         }
 
         void begin(CommandList list, std::string_view label) const
@@ -787,6 +805,7 @@ TEST_CASE("a render pass with a counted draw writes both its timestamps on its r
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     const metal4::ListState& native = CommandListImpl::of(list).state;
     const metal4::DrawState& draw = CommandListImpl::of(list).draw;
@@ -857,6 +876,7 @@ TEST_CASE("a pass whose encoder opens at endRenderPass writes both its timestamp
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     const uint64_t calls = state.counts.nativeRecordCalls;
     const std::array colors{ ColorAttachment{ .texture = drawing.target, .load = LoadOp::Clear } };
@@ -893,6 +913,7 @@ TEST_CASE("a pass that splits writes two timestamps, the begin on its first rend
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     const uint64_t encoders = state.counts.encodersOpened;
     const metal4::DrawState& draw = CommandListImpl::of(list).draw;
@@ -940,6 +961,7 @@ TEST_CASE("a scope that opens a pass's render encoder writes after the pass's be
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     drawing.begin(list, "test.pass");
     const uint32_t passPair = state.scopeLog.back().timestamp;
@@ -984,6 +1006,7 @@ TEST_CASE("a scope inside a pass writes its timestamps on the render encoder; a 
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     const metal4::ListState& native = CommandListImpl::of(list).state;
     drawing.begin(list, "test.pass");
@@ -1082,6 +1105,7 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
         Device device = kit.kit.device;
         CommandList list = kit.kit.list;
         const Drawing drawing(device);
+        drawing.moveTarget(list);
         drawing.begin(list, "test.pass");
         list.beginScope("test.inner");
         list.draw(3);
@@ -1092,6 +1116,13 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
         retireOpenFrame(device);
         CHECK(device.scopeTimings().size() == 3);
         device.endFrame();
+        // A validating device warns at its destruction about every object left alive, which the case would count.
+        drawing.destroy(device);
+        for (const Texture texture : { kit.params.color, kit.params.depth, kit.params.motion, kit.params.output })
+        {
+            device.destroy(texture);
+        }
+        device.destroy(kit.upscaler);
         kit.kit.destroyDevice();
     }
     CHECK(g_warnings.empty());
@@ -1105,6 +1136,7 @@ TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     claimArenaPage(list);
+    drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     const metal4::ListState& native = CommandListImpl::of(list).state;
     drawing.begin(list, "test.pass");
@@ -1175,7 +1207,27 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
             uint64_t scopeEnd = 0;
             uint64_t end = 0;
         };
-        const auto record = [&](const char* suffix, Upscaler upscaler) {
+        // The second round writes a buffer, a target and an upscale output of its own, so it owes no barrier for the first's.
+        const Buffer c = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.c" }), "buffer");
+        const Texture other = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.other" }
+            ),
+            "texture"
+        );
+        const Texture output = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = kit.desc.outputFormat,
+                             .extent = { kit.desc.output.width, kit.desc.output.height, 1 },
+                             .usage = TextureUsage::Storage | TextureUsage::RenderTarget,
+                             .label = "test.output" }
+            ),
+            "texture"
+        );
+        drawing.moveTarget(list);
+        test::moveNewTexture(list, other, Layout::ColorAttachment);
+        test::moveNewTexture(list, output, Layout::ShaderWrite);
+        const auto record = [&](const char* suffix, Upscaler upscaler, Buffer destination, Texture target) {
             Sites sites;
             uint64_t calls = state.counts.nativeRecordCalls;
             const auto delta = [&](uint64_t& site) {
@@ -1187,9 +1239,9 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
             delta(sites.upscale);
             // The copy takes the compute wait the upscale owes and the pass's encoder its render wait, in both rounds, so the
             // sites of the two rounds owe the same fences.
-            list.copyBuffer(a, 0, b, 0, 256);
+            list.copyBuffer(a, 0, destination, 0, 256);
             calls = state.counts.nativeRecordCalls;
-            const std::array colors{ ColorAttachment{ .texture = drawing.target, .load = LoadOp::Clear } };
+            const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
             list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kEdge, kEdge }, .label = std::string("test.pass") + suffix });
             list.setPipeline(drawing.pipeline);
             list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
@@ -1204,11 +1256,13 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
             delta(sites.end);
             return sites;
         };
-        const Sites timed = record(".timed", kit.upscaler);
+        const Sites timed = record(".timed", kit.upscaler, b, drawing.target);
         // The three sites claimed three pairs; the rest of the slot's capacity goes to scopes outside a pass.
         recordScopes(list, kCapacity - 3);
         // An upscaler upscales once a frame, so the second round uses another.
-        const Sites untimed = record(".untimed", test::requireCreated(device.createUpscaler(kit.desc), "upscaler"));
+        kit.params.output = output;
+        const Upscaler second = test::requireCreated(device.createUpscaler(kit.desc), "upscaler");
+        const Sites untimed = record(".untimed", second, c, other);
         CHECK(untimed.begin == timed.begin - 1);
         CHECK(untimed.scopeBegin == timed.scopeBegin - 1);
         CHECK(untimed.scopeEnd == timed.scopeEnd - 1);
@@ -1240,6 +1294,10 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         CHECK(g_warnings[0].find("3 scope") != std::string::npos);
         CHECK(g_warnings[0].find("claimed timestamp pair(s) were never written") == std::string::npos);
         device.endFrame();
+        device.destroy(c);
+        device.destroy(other);
+        device.destroy(output);
+        device.destroy(second);
         kit.kit.destroyDevice();
     }
 }
@@ -1261,6 +1319,7 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
         CommandList list = kit.kit.list;
         const Drawing drawing(device);
         claimArenaPage(list);
+        drawing.moveTarget(list);
         const core::CommandListCore& state = core::coreOf(list);
         const uint64_t calls = state.counts.nativeRecordCalls;
         const uint64_t encoders = state.counts.encodersOpened;
@@ -1271,6 +1330,7 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
         list.draw(3);
         list.endScope();
         list.endRenderPass();
+        test::transition(list, drawing.target, Layout::ColorAttachment, Layout::ColorAttachment);
         drawing.begin(list, "test.counted");
         drawing.counted(device, list);
         list.endRenderPass();

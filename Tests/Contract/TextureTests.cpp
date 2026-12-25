@@ -111,7 +111,10 @@ TEST_CASE("a texture takes a full mip chain and every attachment usage", "[contr
     CHECK(
         device.createTexture({ .format = Format::D32FloatS8, .extent = { 64, 64, 1 }, .usage = TextureUsage::DepthStencil | TextureUsage::Sampled }).has_value()
     );
-    CHECK(device.createTexture({ .format = Format::BC1Unorm, .extent = { 64, 64, 1 }, .mips = 7, .usage = TextureUsage::Sampled }).has_value());
+    if (device.formatCapabilities(Format::BC1Unorm).sampled)
+    {
+        CHECK(device.createTexture({ .format = Format::BC1Unorm, .extent = { 64, 64, 1 }, .mips = 7, .usage = TextureUsage::Sampled }).has_value());
+    }
     if (device.capabilities().placementSparse)
     {
         CHECK(
@@ -160,9 +163,15 @@ TEST_CASE("initial data may pad its rows, leave a subresource empty and describe
                   { .type = TextureType::Tex3D, .format = Format::R16Float, .extent = { 4, 2, 4 }, .usage = TextureUsage::Sampled }, std::span(&slices, 1)
               )
               .has_value());
-    const std::vector<std::byte> blocks(8);
-    const TextureData compressed{ blocks, 8, 0 };
-    CHECK(device.createTexture({ .format = Format::BC1Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }, std::span(&compressed, 1)).has_value());
+    // A device need not sample a BC format.
+    if (device.formatCapabilities(Format::BC1Unorm).sampled)
+    {
+        const std::vector<std::byte> blocks(8);
+        const TextureData compressed{ blocks, 8, 0 };
+        CHECK(
+            device.createTexture({ .format = Format::BC1Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::Sampled }, std::span(&compressed, 1)).has_value()
+        );
+    }
     destroyDevice(device);
 }
 

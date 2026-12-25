@@ -2,6 +2,7 @@
 #include "Shaders.h"
 
 #include <array>
+#include <optional>
 #include <span>
 
 using namespace rojoRHI;
@@ -31,10 +32,10 @@ int main()
 
     Device device = check(createDevice({ .validation = example::kValidation, .label = "triangle" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "triangle" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kTriangleLibrary, "triangle"), "loadShaderLibrary");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline pipeline = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .vertex = { library, "triangleVertex" }, .fragment = { library, "triangleFragment" }, .colors = colors, .label = "triangle" }
@@ -48,7 +49,26 @@ int main()
         Vertex{ { 0.6f, -0.45f, 0.0f, 1.0f }, { 0.3f, 0.4f, 1.0f, 1.0f } },
     };
 
+    // A swapchain lasts no longer than the surface it presents to. A desktop window keeps one surface; Android takes it away
+    // on every pause, and the swapchain goes before the system has the window back. The loop makes one on the next surface.
+    const auto makeSwapchain = [&] {
+        return check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "triangle" }), "createSwapchain");
+    };
+    std::optional<Swapchain> swapchain;
+    window.onSurfaceGoing([&] {
+        if (swapchain)
+        {
+            device.destroy(*swapchain);
+            swapchain.reset();
+        }
+    });
+
+    // A desktop's surface is there from the start; on Android the first one arrives in the loop.
     Extent2D extent = window.extent();
+    if (window.surface() != nullptr)
+    {
+        swapchain = makeSwapchain();
+    }
     while (window.poll())
     {
         const Extent2D size = window.extent();
@@ -56,15 +76,22 @@ int main()
         {
             continue;
         }
-        if (size.width != extent.width || size.height != extent.height)
+        if (!swapchain)
         {
-            swapchain.resize(size);
+            // A new swapchain takes the surface's size.
+            swapchain = makeSwapchain();
+            extent = size;
+        }
+        else if (size.width != extent.width || size.height != extent.height)
+        {
+            // A resized window, and on Android a rotated one.
+            swapchain->resize(size);
             extent = size;
         }
 
         // A slot's command lists and upload memory are reused, so this waits for the frame that last used them.
         device.beginFrame();
-        const Texture image = swapchain.acquire();
+        const Texture image = swapchain->acquire();
         // No image freed in time; the open frame must still be closed.
         if (image == Texture{})
         {
@@ -106,13 +133,16 @@ int main()
         list.end();
 
         graphics.submit(std::array{ list });
-        graphics.present(swapchain);
+        graphics.present(*swapchain);
         device.endFrame();
     }
 
     device.destroy(pipeline);
     device.destroy(library);
-    device.destroy(swapchain);
+    if (swapchain)
+    {
+        device.destroy(*swapchain);
+    }
     destroyDevice(device);
     return 0;
 }

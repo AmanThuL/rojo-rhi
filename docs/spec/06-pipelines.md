@@ -1,16 +1,16 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.3.3
+**API version**: 1.4.0
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
 4 and the D3D12 backend use one fixed global layout, an argument table on Metal 4 and one global
-root signature on D3D12, and the Vulkan backend uses one descriptor heap pair (see [shader
-ABI](05-shader-abi.md)). Metal 4 columns describe the implemented backend; D3D12 columns describe
-the backend, implemented and conformant (T1) on one GPU, an NVIDIA GeForce RTX 3080 Ti on driver
-621.14, with its overhead budgets not yet met and other vendors unverified;
-Vulkan columns describe the backend [conventions](00-conventions.md) describes. Cost
+root signature on D3D12, and the Vulkan backend uses one descriptor heap pair, one descriptor set on
+the Android floor (see [shader ABI](05-shader-abi.md)). Metal 4 columns describe the implemented
+backend; D3D12 columns describe the backend, implemented and conformant (T1) on one GPU, an NVIDIA
+GeForce RTX 3080 Ti on driver 621.14, with its overhead budgets not yet met and other vendors
+unverified; Vulkan columns describe the backend [conventions](00-conventions.md) describes. Cost
 classes are defined in [conventions](00-conventions.md).
 
 - **Depth-stencil and blend stay in the pipeline.** The No Graphics API proposal makes both
@@ -24,11 +24,6 @@ classes are defined in [conventions](00-conventions.md).
 - **No run-time specialization.** Permutations are compiled offline through Slang generics or
   preprocessor definitions. D3D12 has no specialization constants. Metal 4's unspecialized color
   state is a backend-internal optimization, not interface.
-- **Stutter control.** `createPipeline` is free-threaded and synchronous; RojoRHI creates no
-  threads, so a consumer parallelizes creation on its own job system. A `PipelineCache` blob saved
-  by the consumer and passed back at device creation skips recompilation. Counters report pipelines
-  created, cache hits and misses, and compile time ([diagnostics](14-diagnostics.md)); the budget
-  for hidden pipeline variants is zero on every backend.
 
 ### `ShaderEntry`
 
@@ -40,14 +35,12 @@ Names one entry point of a loaded shader library. A default-constructed entry (n
 means the stage is absent. `name` is copied by `createPipeline` and need not outlive the call.
 
 #### Valid usage
-
 - `VU-rojo-pipeline-0001` When the stage is present, `library` is a live `ShaderLibrary` and `name`
   is not empty.
 - `VU-rojo-pipeline-0002` When the stage is present, `name` names an entry point of `library`
   whose shader stage is the stage of the descriptor field holding the entry.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL4::LibraryFunctionDescriptor` (`setLibrary`, `setName`) | `D3D12_SHADER_BYTECODE` of the entry's DXIL | `VkPipelineShaderStageCreateInfo` (module, `pName`) |
@@ -76,7 +69,7 @@ before return. Free-threaded. Destroyed through `Device::destroy` ([device](02-d
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib` |
+| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib`; on the Android floor, none for a task or mesh entry |
 | Cost | native | cheap: blob parsed and copied | native |
 
 ### `BlendState`
@@ -164,10 +157,10 @@ Rasterizer state baked into a graphics pipeline. With `depthBias` false, depth-b
 the command list are ignored; with it true they apply ([dynamic state](06-pipelines-part2.md)).
 
 #### Valid usage
-
 - `VU-rojo-pipeline-0006` `conservative` is true only when `Capabilities::conservativeRaster` is
   true; [device](02-device.md) states the coverage it then guarantees.
 - `VU-rojo-pipeline-0026` On a vertex pipeline, `conservative` needs `PrimitiveClass::Triangle`.
+- `VU-rojo-pipeline-0028` `fill` is `FillMode::Wireframe` only if `Capabilities::wireframe` is true.
 
 #### Mapping
 
@@ -247,15 +240,20 @@ The topology class baked into a graphics pipeline with a vertex stage. The exact
 the class is dynamic (`CommandList::setPrimitiveTopology`). A mesh pipeline ignores the class: its
 mesh entry point declares its output topology.
 
-#### Valid usage
+A point is one pixel on every backend if its vertex entry point writes a point size of 1.0
+(`SV_PointSize`) on every target but HLSL; else the result differs by backend, as the table says.
+RojoRHI checks only the write, and only on Vulkan on the Android floor, which requires it.
 
-- None.
+#### Valid usage
+- `VU-rojo-pipeline-0031` On Vulkan on the Android floor, where `vertex` is present and `primitive`
+  is `PrimitiveClass::Point`, the entry that `vertex` names writes a point size.
 
 #### Mapping
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL4::RenderPipelineDescriptor::setInputPrimitiveTopology` (`MTL::PrimitiveTopologyClass`) | `PrimitiveTopologyType` | input-assembly topology with `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY` |
+| Point size | the size the vertex entry writes as `[[point_size]]`; undefined without the write | every point is one pixel and has no size; the shader compiler refuses `SV_PointSize` in a vertex shader, so the output struct declares the member, and the entry writes it, only under `#if !defined(ROJORHI_TARGET_HLSL)` | desktop floor: 1.0 when unwritten, under maintenance 5, which it requires; Android floor, without it: the entry writes the size (`VU-rojo-pipeline-0031`); a size other than 1.0 needs `largePoints`, which the backend does not enable |
 | Cost | native | native | native |
 
 ### `GraphicsPipelineDesc`
@@ -278,12 +276,15 @@ struct GraphicsPipelineDesc {
 Describes a vertex pipeline (`vertex`, optional `fragment`) or a mesh pipeline (optional `task`,
 `mesh`, optional `fragment`). Spans and strings are copied by `createPipeline`. Every color format
 and `depthFormat` report `samples` among their sample counts, and `depthFormat` reports
-`depthAttachment`, as `VU-rojo-format-0003` requires.
+`depthAttachment`, as `VU-rojo-format-0003` requires. A vertex entry that only reads a texture reads
+it through a `Sampled` view, since `VU-rojo-pipeline-0029` forbids more than Vulkan does.
 
 #### Valid usage
-
 - `VU-rojo-pipeline-0008` Exactly one of `vertex` and `mesh` is present.
 - `VU-rojo-pipeline-0009` `task` is present only when `mesh` is present.
+- `VU-rojo-pipeline-0027` `mesh` and `task` are present only when `Capabilities::meshTasks` is true.
+- `VU-rojo-pipeline-0029` Where `Capabilities::vertexStageWrites` is false, the entry that `vertex`
+  names writes through no `Addr`, performs no `atomicAdd` and uses no `Storage` view.
 - `VU-rojo-pipeline-0010` `colors` holds at most `Limits::maxColorAttachments` entries.
 - `VU-rojo-pipeline-0011` `depthFormat` is `Format::Undefined` or a depth or depth-stencil format;
   `depthStencil.depthTest` requires a depth component and `depthStencil.stencilTest` a stencil
@@ -293,8 +294,7 @@ and `depthFormat` report `samples` among their sample counts, and `depthFormat` 
   capability once ([formats and limits](15-formats-and-limits.md)).
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::RenderPipelineDescriptor` or `MTL4::MeshRenderPipelineDescriptor`, rasterization disabled when there is neither a fragment entry nor a depth format; Metal runs a vertex entry without rasterization only when it returns nothing, so a vertex pipeline without a fragment entry that Metal refuses is compiled once more with the other setting; a mesh pipeline with color targets and a depth format and no fragment entry returns `ErrorCategory::DriverFailure` | pipeline state stream: the global root signature, VS and an empty input layout or AS and MS, PS when a fragment entry is present, blend, sample mask, `RASTERIZER2`, `DEPTH_STENCIL2`, topology type (the class's for a vertex pipeline; for a mesh pipeline the output topology its mesh entry declares, none when it declares none), RTV and DSV formats, sample description, flags | `VkGraphicsPipelineCreateInfo` with `VkPipelineRenderingCreateInfo`, no vertex input, descriptor-heap flag |
+| Call | `MTL4::RenderPipelineDescriptor` or `MTL4::MeshRenderPipelineDescriptor`, rasterization disabled when there is neither a fragment entry nor a depth format; Metal runs a vertex entry without rasterization only when it returns nothing, so a vertex pipeline without a fragment entry that Metal refuses is compiled once more with the other setting; a mesh pipeline with color targets and a depth format and no fragment entry returns `ErrorCategory::DriverFailure` | pipeline state stream: the global root signature, VS and an empty input layout or AS and MS, PS when a fragment entry is present, blend, sample mask, `RASTERIZER2`, `DEPTH_STENCIL2`, topology type (the class's for a vertex pipeline; for a mesh pipeline the output topology its mesh entry declares, none when it declares none), RTV and DSV formats, sample description, flags | `VkGraphicsPipelineCreateInfo` with `VkPipelineRenderingCreateInfo`, no vertex input, descriptor-heap flag (on the Android floor the set's pipeline layout instead) |
 | Cost | native | native | native |

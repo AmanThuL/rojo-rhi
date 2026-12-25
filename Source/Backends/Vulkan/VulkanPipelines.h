@@ -58,11 +58,26 @@ namespace rojoRHI::vulkan {
         VkResult m_refused = VK_SUCCESS; // What vkCreatePipelineCache returned when a recording device has no cache.
     };
 
+#if defined(ROJORHI_VULKAN_SETS)
+    // A `sets` build's libraries hold the sets modules under a magic line of their own, so that neither form's library
+    // loads on the other.
+    inline constexpr std::string_view kLibraryMagic = "rojorhi.vulkan.sets.shaderlibrary";
+    inline constexpr std::string_view kHeapLibraryMagic = "rojorhi.vulkan.shaderlibrary";
+    // The `sets` library always carries the `vertexwrites` line, so that one without it is not read as naming no entry.
+    inline constexpr bool kLibraryRequiresVertexWrites = true;
+    // It always carries the `pointsize` line too, which no heap library does.
+    inline constexpr bool kLibraryRequiresPointSize = true;
+#else
     inline constexpr std::string_view kLibraryMagic = "rojorhi.vulkan.shaderlibrary";
+    inline constexpr bool kLibraryRequiresVertexWrites = false;
+    inline constexpr bool kLibraryRequiresPointSize = false;
+#endif
 
-    // `core::parseShaderLibrary` with the Vulkan form: the magic `kLibraryMagic`, the required `drawid` line, the `spirv`
-    // payload line, and each entry's slice checked to be a SPIR-V module of whole words, starting with SPIR-V's magic
-    // number, that holds one `OpEntryPoint`, of the entry's name and its stage's execution model (chapter 05 part 4).
+    // `core::parseShaderLibrary` with the Vulkan form: the magic `kLibraryMagic`, the required `drawid` line, a
+    // `vertexwrites` line, optional unless `kLibraryRequiresVertexWrites`, a `pointsize` line where
+    // `kLibraryRequiresPointSize`, the `spirv` payload line, and each entry's slice checked to be a SPIR-V module of whole
+    // words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of the entry's name and its stage's
+    // execution model (chapter 05 part 4).
     Result<core::LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob);
 
     // One `VkShaderModule` per entry, in the order of `ShaderLibraryRecord::entries`.

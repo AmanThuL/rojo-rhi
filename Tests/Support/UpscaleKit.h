@@ -55,7 +55,7 @@ namespace rojoRHI::test {
         Texture moved(Texture texture, Layout layout);
 
         // The kit's valid inputs and output move out of `Undefined` for the upscale on a Graphics list without validation,
-        // where the backend's layouts are native (`layoutsAreNative`), as `PassKit` moves its targets.
+        // as `PassKit` moves its targets. A validating kit leaves those moves to the case.
         bool m_moveTextures = false;
     };
 } // namespace rojoRHI::test

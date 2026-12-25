@@ -197,7 +197,11 @@ namespace rojoRHI {
         // A `Copy` list dispatches and draws nothing, so it binds no heap.
         if (type != QueueType::Copy)
         {
+#if defined(ROJORHI_VULKAN_SETS)
+            vulkan::bindGlobalSet(impl, list, type);
+#else
             vulkan::bindDescriptorHeaps(impl, list);
+#endif
         }
         // The command buffer keeps its name across recordings, so a list acquired again with the same label sends none.
         if (native.label != list.core.label && impl.vki.vkSetDebugUtilsObjectNameEXT != nullptr)

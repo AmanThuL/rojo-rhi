@@ -151,6 +151,11 @@ namespace rojoRHI::test {
         return true;
     }
 
+    bool buffersAreBlockRanges()
+    {
+        return false;
+    }
+
     bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace)
     {
         return false;
@@ -174,11 +179,6 @@ namespace rojoRHI::test {
     std::string_view misplacedClearEndsRecording()
     {
         return {};
-    }
-
-    bool layoutsAreNative()
-    {
-        return false;
     }
 
     std::string_view upscalesNeverComplete()

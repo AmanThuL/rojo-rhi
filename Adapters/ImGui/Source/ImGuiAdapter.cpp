@@ -24,7 +24,6 @@
 namespace rojoRHI::imgui {
     using detail::fatal;
     using detail::g_state;
-    using detail::kPlatformFormat;
     using detail::State;
 
     detail::State* detail::g_state = nullptr;
@@ -205,6 +204,7 @@ namespace rojoRHI::imgui {
         State* state = new State{ .device = desc.device,
                                   .label = std::string(desc.label),
                                   .colorFormat = desc.colorFormat,
+                                  .platformFormat = desc.device.capabilities().sdrSwapchainFormat,
                                   .surfaces = desc.surfaces,
                                   .ring = detail::FrameRing(desc.device, std::string(desc.label)) };
         const auto fail = [state](Error error) -> Result<void> {
@@ -226,9 +226,9 @@ namespace rojoRHI::imgui {
         }
         state->hostPipeline = *host;
         state->platformPipeline = state->hostPipeline;
-        if (state->colorFormat != kPlatformFormat)
+        if (state->colorFormat != state->platformFormat)
         {
-            Result<Pipeline> platform = createPipeline(state->device, state->library, kPlatformFormat, std::format("{}.pipeline.platform", state->label));
+            Result<Pipeline> platform = createPipeline(state->device, state->library, state->platformFormat, std::format("{}.pipeline.platform", state->label));
             if (!platform)
             {
                 return fail(platform.error());

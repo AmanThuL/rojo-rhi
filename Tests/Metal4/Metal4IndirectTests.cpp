@@ -12,6 +12,7 @@
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -184,6 +185,11 @@ namespace {
 
         void begin(CommandList list, StoreOp store = StoreOp::Store) const
         {
+            if (!targetMoved)
+            {
+                test::moveNewTexture(list, target, Layout::ColorAttachment);
+                targetMoved = true;
+            }
             const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .store = store } };
             list.beginRenderPass(passOf(colors));
             list.setPipeline(pipeline);
@@ -217,6 +223,7 @@ namespace {
         Pipeline pipeline;
         Pipeline other;
         Texture target;
+        mutable bool targetMoved = false;
         Buffer records;
         Buffer indexedRecords;
         Buffer indices;
@@ -266,6 +273,7 @@ namespace {
 
         void begin(CommandList list) const
         {
+            test::moveNewTexture(list, target, Layout::ColorAttachment);
             const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
             list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kOracleEdge, kOracleEdge }, .label = "test.pass" });
             list.setPipeline(pipeline);
@@ -840,6 +848,7 @@ TEST_CASE("a counted draw that claims a new frame-arena page reads its kernel's 
     }
     REQUIRE(pages.size() >= 2);
     list.endRenderPass();
+    test::transition(list, oracle.target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     std::vector<float> expected(size_t{ kOracleEdge } * kOracleEdge, 0.0f);
     for (uint32_t i = 0; i < kDraws; ++i)
@@ -883,6 +892,7 @@ TEST_CASE("counted indexed draws read the index buffer each names", "[metal4]")
     list.drawIndexedIndirect(secondIndices, IndexType::UInt16, kit.device.address(manySecond), 4);
     list.drawIndexedIndirect(firstIndices, IndexType::UInt16, kit.device.address(manyFirst), 4);
     list.endRenderPass();
+    test::transition(list, oracle.target, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
     // The oracle writes drawId + 1, instance + 1 and the triangle's first vertex + 1.
     std::vector<uint16_t> expected(size_t{ kOracleEdge } * kOracleEdge * 4, 0);

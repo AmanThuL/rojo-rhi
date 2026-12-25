@@ -332,9 +332,17 @@ namespace rojoRHI {
             capabilities.uploadInDeviceMemory = true; // Unified memory.
             // Sparse resources are placement sparse resources with 64 KiB pages.
             capabilities.placementSparse = impl.device->supportsPlacementSparse();
+            // Every GPU of the floor draws meshes, fills triangles as lines and samples timestamps.
+            capabilities.meshTasks = true;
             capabilities.meshTasksIndirect = impl.device->supportsFamily(MTL::GPUFamilyApple9);
+            capabilities.wireframe = true;
+            // Every GPU of the floor writes from a vertex function, and a backend kernel reads a draw count.
+            capabilities.vertexStageWrites = true;
+            capabilities.indirectDrawCount = true;
             capabilities.conservativeRaster = false; // Metal 4 has no conservative rasterization.
+            capabilities.scopeTimings = true;
             capabilities.capture = metal4::captureSupported();
+            capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
             capabilities.upscalers = metal4::metalUpscalers(impl.device, impl.upscalerSupport);
             impl.core.setFormatTable(metal4::metalFormatTable(impl.device));
         }

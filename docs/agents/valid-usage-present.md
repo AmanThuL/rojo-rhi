@@ -5,8 +5,8 @@ Generated from `docs/spec/`; do not edit by hand.
 | Rule | Statement | Fix | Defined in |
 | --- | --- | --- | --- |
 | `VU-rojo-present-0001` | `nativeSurface` is not null. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
-| `VU-rojo-present-0002` | `nativeSurface` is the surface that `windowSystem` names for the compiled backend: for `Platform`, a `CA::MetalLayer*` on Metal 4 and an `HWND` on D3D12 and on Vulkan under Windows. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
-| `VU-rojo-present-0003` | `format` is the format `ColorSpace` lists for `colorSpace`. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
+| `VU-rojo-present-0002` | `nativeSurface` is the surface that `windowSystem` names for the compiled backend: for `Platform`, a `CA::MetalLayer*` on Metal 4 and an `HWND` on D3D12 and on Vulkan under Windows, and an `ANativeWindow*` on Vulkan under Android. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
+| `VU-rojo-present-0003` | `format` is one of the formats `ColorSpace` lists for `colorSpace`. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
 | `VU-rojo-present-0004` | `imageCount` is 2 or 3. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
 | `VU-rojo-present-0005` | `maxLatency` is at least 1 and at most `imageCount`. |  | [`SwapchainDesc`](../spec/11-presentation.md#swapchaindesc) |
 | `VU-rojo-present-0006` | `desc.nativeSurface`, with `desc.nativeDisplay` where `windowSystem` is not `WindowSystem::Platform`, is not the surface of another swapchain of this device that has not been destroyed. |  | [`Device::createSwapchain`](../spec/11-presentation.md#devicecreateswapchain) |

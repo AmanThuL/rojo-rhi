@@ -207,7 +207,9 @@ TEST_CASE("a remap of buffer bytes needs a new barrier, and an unmap clears thei
 
 TEST_CASE("a mip-tail mapping changes every tail mip of its layers and nothing else", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     const Heap heap = test::requireCreated(kit.device.createHeap(HeapDesc{ .size = 64 * 65536, .memory = Memory::Gpu, .label = "test.heap" }), "heap");
@@ -244,7 +246,9 @@ TEST_CASE("a mip-tail mapping changes every tail mip of its layers and nothing e
 
 TEST_CASE("a submission with no lists to the compute queue stays unjoined until a graphics submission waits on it", "[core]")
 {
-#ifndef NDEBUG
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
     PassKit kit(QueueType::Graphics, true);
     core::Tracker& tracker = core::coreOf(kit.device).tracker();
     CHECK(tracker.unjoined() == std::nullopt);

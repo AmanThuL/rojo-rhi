@@ -58,9 +58,6 @@ struct PresentVaryings
     float2 uv : TEXCOORD0;
 };
 
-static const float2 kCorners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
-static const float3 kNormals[6] = { float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1) };
-
 float4 transform(Mat4 m, float4 p)
 {
     return float4(dot(m.r0, p), dot(m.r1, p), dot(m.r2, p), dot(m.r3, p));
@@ -91,10 +88,13 @@ SceneVaryings sceneVertex(rojoRHI::VertexIds ids)
     uint vertex = rojoRHI::vertexIndex(ids);
     float phase = frac(sin(float(instance) * 12.9898) * 43758.5453);
 
-    float3 n = kNormals[vertex / 6];
+    // Local, not program scope: Metal shader validation reads a program-scope array as zero here.
+    const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
+    const float3 normals[6] = { float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1) };
+    float3 n = normals[vertex / 6];
     float3 u = n.yzx;
     float3 v = cross(n, u);
-    float2 c = kCorners[vertex % 6];
+    float2 c = corners[vertex % 6];
     float3 local = 0.5 * (n + c.x * u + c.y * v);
 
     Mat4 viewProj = { root.viewProj0, root.viewProj1, root.viewProj2, root.viewProj3 };
@@ -158,6 +158,6 @@ float4 presentFragment(PresentVaryings input) : SV_Target
 {
     PresentRoot root = rojoRHI::root<PresentRoot>();
     float3 hdr = rojoRHI::texture2D(root.image).Sample(rojoRHI::sampler(root.sampler), input.uv).rgb;
-    // Reinhard tone mapping, then sRGB encoding by hand: the swapchain's BGRA8Unorm images take sRGB-encoded values.
+    // Reinhard tone mapping, then sRGB encoding by hand: the swapchain's SDR images take sRGB-encoded values.
     return float4(encodeSrgb(hdr / (1.0 + hdr)), 1.0);
 }

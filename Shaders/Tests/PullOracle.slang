@@ -35,7 +35,7 @@ float4 pullFragmentMain() : SV_Target
 }
 
 [shader("compute")]
-[numthreads(256, 1, 1)]
+[numthreads(128, 1, 1)]
 void copyMain(uint3 id : SV_DispatchThreadID)
 {
     CopyRoot root = rojoRHI::root<CopyRoot>();

@@ -7,7 +7,9 @@
 #include "Core/DeviceCore.h"
 #include "Core/Recording.h"
 #include "Metal4Device.h"
+#include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -116,6 +118,12 @@ TEST_CASE("acquire and end count beginCommandBuffer, setLabel and endCommandBuff
     const std::array<CommandList, 1> lists{ list };
     device.queue(QueueType::Copy).submit(lists);
     CHECK(device.counters().nativeRecordCalls == before.nativeRecordCalls + 3);
+    // The frame's graphics queue waits on the copy queue's work, as a frame must.
+    const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+    const std::array<FenceValue, 1> joined{ FenceValue{ fence, 1 } };
+    device.queue(QueueType::Copy).submit({}, {}, joined);
+    device.queue(QueueType::Graphics).submit({}, joined);
+    device.destroy(fence);
     device.endFrame();
     destroyDevice(device);
 }
@@ -185,14 +193,18 @@ TEST_CASE("a list keeps the encoders it ended until its slot is reused and frees
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const metal4::Encoders& encoders = CommandListImpl::of(list).encoders;
-    // A scope boundary ends the fill's compute encoder; the second fill opens another, which end ends.
-    list.fillBuffer(buffer, 0, 256, 1);
+    // beginScope ends the first fill's compute encoder and endScope the second's; `end` then has no barrier to carry, so it
+    // opens none. The fills write halves of their own, so they owe no barrier.
+    list.fillBuffer(buffer, 0, 128, 1);
     list.beginScope("test.scope");
     CHECK(encoders.endedCount() == 1);
-    list.fillBuffer(buffer, 0, 256, 2);
+    list.fillBuffer(buffer, 128, 128, 2);
     list.endScope();
+    CHECK(encoders.endedCount() == 2);
     list.end();
     CHECK(encoders.endedCount() == 2);
+    const core::RecordCounts& counts = test::timedCounts(list);
+    CHECK(counts.encodersOpened == 2);
     device.queue(QueueType::Graphics).submit(std::array{ list });
     device.endFrame();
     // The frame wait of the slot's reuse proves the encoders' work done; the hook releases them before the list is handed out.
@@ -267,7 +279,14 @@ TEST_CASE("declareAccess makes no native call", "[metal4]")
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     list.declareAccess(std::array{ ResourceAccess{ .buffer = buffer, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } });
     CHECK(core::coreOf(list).counts.nativeRecordCalls == 2);
+    // A validating device keeps the declaration until a dispatch or draw follows it.
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.library"), "shader library");
+    const Pipeline pipeline = test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }), "pipeline");
+    list.setPipeline(pipeline);
+    list.dispatch(1, 1, 1);
     endAndSubmit(device, std::array{ list });
+    device.destroy(pipeline);
+    device.destroy(library);
     device.endFrame();
     destroyDevice(device);
 }
@@ -489,6 +508,7 @@ TEST_CASE("a render pass on a device without debug markers sends three calls few
         );
         device.beginFrame();
         CommandList list = device.acquireCommandList(QueueType::Graphics, "test.pass");
+        test::moveNewTexture(list, target, Layout::ColorAttachment);
         const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
         const uint64_t before = CommandListImpl::of(list).core.counts.nativeRecordCalls;
         list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = "test.pass" });

@@ -13,6 +13,9 @@
 #include "Core/Memory.h"
 #include "Core/Recording.h"
 #include "Core/Records.h"
+#if defined(ROJORHI_VULKAN_SETS)
+#include "VulkanBlocks.h"
+#endif
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 
@@ -123,8 +126,23 @@ namespace rojoRHI {
                 alignment = std::max(alignment, granularity);
                 size = alignUp(size, granularity);
             }
+#if defined(ROJORHI_VULKAN_SETS)
+            alignment = std::max(alignment, vulkan::kBlockRangeAlignment);
+#endif
             return PlacementRequirements{ size, alignment };
         }
+
+#ifndef NDEBUG
+        // What tells the address map's buffers apart.
+        uint64_t identityOf(const vulkan::NativeBuffer& buffer)
+        {
+#if defined(ROJORHI_VULKAN_SETS)
+            return buffer.identity;
+#else
+            return handleBits(buffer.buffer);
+#endif
+        }
+#endif
     } // namespace
 
     namespace vulkan {
@@ -159,7 +177,15 @@ namespace rojoRHI {
             VkBufferUsageFlags2 usage
         )
         {
+#if defined(ROJORHI_VULKAN_SETS)
+            if (usage == 0)
+            {
+                return createBufferRange(impl, size, use, label, heap, offset, alignment);
+            }
+#endif
             VkBufferCreateInfo info = bufferCreateInfo(size);
+            // Only the descriptor heaps pass a usage, and a `sets` build has neither them nor maintenance 5's structure.
+#if !defined(ROJORHI_VULKAN_SETS)
             // With the structure chained, its usages replace `info.usage`.
             VkBufferUsageFlags2CreateInfo usage2{ VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO };
             usage2.usage = VkBufferUsageFlags2{ info.usage } | usage;
@@ -167,6 +193,7 @@ namespace rojoRHI {
             {
                 info.pNext = &usage2;
             }
+#endif
             NativeBuffer native;
             native.size = size;
             if (const VkResult result = impl.vkd.vkCreateBuffer(impl.device, &info, nullptr, &native.buffer); result != VK_SUCCESS)
@@ -230,7 +257,10 @@ namespace rojoRHI {
 
         void destroyNativeBuffer(DeviceImpl& impl, const NativeBuffer& buffer)
         {
-            impl.vkd.vkDestroyBuffer(impl.device, buffer.buffer, nullptr);
+#if defined(ROJORHI_VULKAN_SETS)
+            if (buffer.ownsBuffer)
+#endif
+                impl.vkd.vkDestroyBuffer(impl.device, buffer.buffer, nullptr);
             if (buffer.ownsMemory)
             {
                 impl.memory.free(buffer.memory);
@@ -239,7 +269,11 @@ namespace rojoRHI {
 
         NativeMemory nativeMemory(DeviceImpl& impl)
         {
+#if defined(ROJORHI_VULKAN_SETS)
+            return blockMemory(impl, NativeMemory{ .context = &impl, .allocate = allocateMemory, .free = freeMemory, .headroom = headroom });
+#else
             return NativeMemory{ .context = &impl, .allocate = allocateMemory, .free = freeMemory, .headroom = headroom };
+#endif
         }
 
         Result<uint32_t> gpuHeapTypes(uint32_t bufferTypes, std::span<const ImageMemoryTypes> imageTypes)
@@ -285,6 +319,10 @@ namespace rojoRHI {
             VkMemoryRequirements2 requirements{ VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
             impl.vkd.vkGetDeviceBufferMemoryRequirements(impl.device, &bufferQuery, &requirements);
             const uint32_t bufferTypes = requirements.memoryRequirements.memoryTypeBits;
+#if defined(ROJORHI_VULKAN_SETS)
+            // Every buffer of one usage takes this alignment, and `Limits::maxBufferSize` is a multiple of it.
+            impl.bufferAlignment = requirements.memoryRequirements.alignment;
+#endif
 
             struct ImageProbe
             {
@@ -344,7 +382,15 @@ namespace rojoRHI {
             }
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
 #ifndef NDEBUG
-            impl.addresses.erase(payload->address, handleBits(payload->buffer));
+            impl.addresses.erase(payload->address, identityOf(*payload));
+#endif
+#if defined(ROJORHI_VULKAN_SETS)
+            // A memory object of the buffer's own goes with it, and so does that memory's buffer, the one native object a
+            // range releases.
+            if (payload->ownsMemory && payload->memory.block == nullptr)
+            {
+                core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            }
 #endif
             destroyNativeBuffer(impl, *payload);
             delete payload;
@@ -386,7 +432,7 @@ namespace rojoRHI {
                 return std::unexpected(std::move(page.error()));
             }
 #ifndef NDEBUG
-            impl.addresses.insert(payload->address, size, core::HandlePool<Buffer, core::BufferRecord>::slotIndex(*page), handleBits(payload->buffer));
+            impl.addresses.insert(payload->address, size, core::HandlePool<Buffer, core::BufferRecord>::slotIndex(*page), identityOf(*payload));
 #endif
             // An address of frame data is the page's GPU address plus the offset, as every Vulkan address is.
             return core::ArenaPage{ .buffer = *page, .host = payload->memory.host, .size = size, .address = payload->address };
@@ -400,6 +446,10 @@ namespace rojoRHI {
                 return;
             }
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
+#if defined(ROJORHI_VULKAN_SETS)
+            // The heap's block buffer goes with its memory; the core counts the memory's release.
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+#endif
             if (!impl.stager.deferHeapRelease(payload->memory))
             {
                 impl.memory.free(payload->memory);
@@ -458,7 +508,7 @@ namespace rojoRHI {
         // The pool's record owns the payload now; the retire hook frees it.
 #ifndef NDEBUG
         // Only Debug checks decode addresses, so only Debug builds keep the address map.
-        impl.addresses.insert(payload->address, desc.size, core::HandlePool<Buffer, core::BufferRecord>::slotIndex(*handle), handleBits(payload->buffer));
+        impl.addresses.insert(payload->address, desc.size, core::HandlePool<Buffer, core::BufferRecord>::slotIndex(*handle), identityOf(*payload));
 #endif
         return handle;
     }
@@ -518,7 +568,7 @@ namespace rojoRHI {
         // frame may retire the slot and destroy the buffer. A bad handle is reported by the destroy before anything is
         // marked.
         const vulkan::NativeBuffer* payload = vulkan::bufferPayload(impl.core, buffer);
-        const uint64_t identity = payload != nullptr ? handleBits(payload->buffer) : 0;
+        const uint64_t identity = payload != nullptr ? identityOf(*payload) : 0;
         const uint64_t base = payload != nullptr ? payload->address : 0;
 #endif
         core::destroyBuffer(impl.core, buffer);

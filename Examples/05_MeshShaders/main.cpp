@@ -35,13 +35,15 @@ int main()
 
     Device device = check(createDevice({ .validation = example::kValidation, .label = "mesh-shaders" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
-    Swapchain swapchain = check(device.createSwapchain({ .nativeSurface = window.surface(), .label = "mesh-shaders" }), "createSwapchain");
+    const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
+    Swapchain swapchain =
+        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "mesh-shaders" }), "createSwapchain");
 
     ShaderLibrary geometry = check(device.loadShaderLibrary(embedded::kMeshShadersLibrary, "geometry"), "loadShaderLibrary");
     // The fragment entry has a library of its own: Metal rejects MeshShaders.slang's file-wide groupshared
     // declarations in a fragment function.
     ShaderLibrary shading = check(device.loadShaderLibrary(embedded::kShadingLibrary, "shading"), "loadShaderLibrary");
-    const std::array colors{ ColorTarget{ .format = Format::BGRA8Unorm } };
+    const std::array colors{ ColorTarget{ .format = swapchainFormat } };
     Pipeline terrain = check(
         device.createPipeline(
             GraphicsPipelineDesc{ .task = { geometry, "terrainTask" },
