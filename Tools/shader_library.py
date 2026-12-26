@@ -23,6 +23,7 @@ byte count of that entry's DXIL, and a closing `dxil` line:
   abi <N>
   entry <name> <stage> <x> <y> <z> <bytes>     one line per entry point, in reflection order
   drawid [<name> ...]                          the entries that may read the draw identifier, in entry order
+  float16 <name> ...                           only where one does: the entries that need float16, in entry order
   dxil <total>
   <total raw bytes: each entry's DXIL container in entry order, then end of file>
 
@@ -48,6 +49,7 @@ module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
   entry <name> <stage> <x> <y> <z> <bytes>     one line per entry point, in reflection order
   drawid [<name> ...]                          the entries that read the draw index, in entry order
   vertexwrites <name> ...                      only where one does: the vertex entries that write, in entry order
+  float16 <name> ...                           only where one does: the entries that need float16, in entry order
   spirv <total>
   <total raw bytes: each entry's SPIR-V module in entry order, then end of file>
 
@@ -81,6 +83,21 @@ instruction's operand, may or may not be stored through: the entry is then named
 answer lets a valid program run, where leaving the name out would stop it in RojoRHI's check, and a
 build error would break a shader that builds today; the validation layer still reports a missing write.
 
+An entry is on the `float16` line of a Vulkan library of either binding, or of a Null library, when its module
+declares the Float16 capability, whatever made the compiler declare it. In a D3D12 library it is on the line when
+its DXIL container's `SFI0` part, the feature flags DXC writes, has native low precision: a 16-bit float or integer
+operation sets the flag. f16tof32 and f32tof16, which declare Float16 in SPIR-V, do not, and neither does
+unpackHalf2x16ToFloat, which declares no Float16. Where the part cannot be read, the entry is left off the line and
+the tool warns, naming the file, the entry and why, since a wrong name would stop a program that runs. The line is
+written after the others and only where it names an entry, so any other library keeps the bytes it had before the
+line. No Metal 4 library carries it.
+
+A Vulkan library of either binding fails on an entry whose module declares StorageInputOutput16, as a 16-bit
+stage input or output of any type does: it needs a Vulkan feature that no floor enables. The other formats
+package such an entry. A build that does not ask for a Vulkan library passes --skip-refused SOURCE to
+--format vulkan: where that refusal alone would fail the run, no library is written, a warning names SOURCE and
+the run succeeds.
+
 The Null library (--format null) is text only:
 
   rojorhi.null.shaderlibrary
@@ -90,6 +107,7 @@ The Null library (--format null) is text only:
   drawid [<name> ...]                          the entries that read the draw index, in entry order
   vertexwrites <name> ...                      as in the Vulkan library
   pointsize <name> ...                         only where one does: the vertex entries that store a point size
+  float16 <name> ...                           as in the Vulkan library
 
 It has no payload, and no size for a task or mesh entry; the parser of
 Source/Backends/Null/NullShaderLibrary.cpp reads it. A compute entry's size is the SPIR-V module's, as
@@ -102,6 +120,17 @@ member or semantic and the fix: a member of struct type; any other member with n
 none of MSL's mesh built-ins, as Slang writes a struct that a fragment entry in the same compile also
 takes as its input; and a user semantic that ends in a digit. It does not fail: such a shader builds
 at 1.0, and a minor release keeps it building.
+
+When packaging a Vulkan library (--format vulkan or --format vulkan-sets) or a Metal 4 library
+(--format metal4), the tool also reads each fragment entry's `SV_TARGET` outputs from the Slang
+reflection (--reflection) and warns on stderr, one line per mismatched target, without failing or
+changing any library's bytes (chapter 05): on Vulkan, each non-dual-source target whose declared
+`SV_Target<n>` number differs from its SPIR-V location (the sum of `binding.index` over the leaf and
+every enclosing struct); on Metal 4, a plain return value declared above `SV_Target0` whose return
+struct in the MSL (--msl) carries `[[color(0)]]` and no `[[color(<n>)]]`. A file whose target numbers
+differ by a `ROJORHI_TARGET_*` macro is judged by its Metal source. D3D12 and Null do not warn, and a
+reflection whose shape is not as expected, or an MSL entry that is not found, gives no warning and no
+failure.
 """
 
 from __future__ import annotations
@@ -129,6 +158,8 @@ DXIL_SIZE_FIELD = 24
 DXIL_PART_COUNT_FIELD = 28
 DXIL_PART_OFFSETS = 32
 PSV_PART = b"PSV0"
+SFI0_PART = b"SFI0"  # the shader feature flags, a little-endian uint64
+SFI0_NATIVE_LOW_PRECISION = 0x40000
 PSV_RUNTIME_INFO_MIN = 24  # PSVRuntimeInfo0: the stage union and the two wave lane counts; later versions append fields
 PSV_BIND_INFO_MIN = 16  # PSVResourceBindInfo0: type, space, lower bound, upper bound; later versions append fields
 PSV_RESOURCE_CBV = 2  # PSVResourceType::CBV
@@ -180,6 +211,9 @@ WRITTEN_POINTER = {
     **{opcode: 2 for opcode in (227, *range(229, 243), 318, 5614, 5615, 6035)},
 }  # fmt: skip
 OP_DECORATE = 71
+OP_CAPABILITY = 17
+CAPABILITY_FLOAT16 = 9
+CAPABILITY_STORAGE_INPUT_OUTPUT_16 = 4436
 OP_MEMBER_DECORATE = 72
 DECORATION_BUILT_IN = 11
 BUILT_IN_DRAW_INDEX = 4426
@@ -202,6 +236,19 @@ DRAW_STAGES = {"vertex", "task", "mesh"}
 
 class LibraryError(Exception):
     """An input that cannot be packaged into a shader library."""
+
+
+# The exit status of a run that only StageIoError failed, by which Tools/package_shaders.py tells it apart.
+REFUSED_STATUS = 3
+
+
+class StageIoError(LibraryError):
+    """A Vulkan library refused for a 16-bit stage input or output, the one refusal --skip-refused passes over.
+    `refusal` is the message without the file."""
+
+    def __init__(self, refusal: str, source: Path | str | None = None) -> None:
+        super().__init__(refusal if source is None else f"{source}: {refusal}")
+        self.refusal = refusal
 
 
 class Reflected(NamedTuple):
@@ -535,6 +582,27 @@ def point_size_writers(spirv: bytes) -> tuple[set[str], set[str]]:
     return names, reached(entries, calls, untraced) - names
 
 
+def declared_capabilities(spirv: bytes) -> set[int]:
+    return {operands[0] for _, opcode, operands in instructions(read_words(spirv))
+            if opcode == OP_CAPABILITY and operands}  # fmt: skip
+
+
+def spirv_float16_entries(entries: list[Entry], modules: dict[str, bytes]) -> list[str]:
+    """The `float16` line's names from SPIR-V, in entry order: each entry whose module, compiled alone and already
+    checked by spirv_draw_readers, declares Float16."""
+    return [e.name for e in entries if CAPABILITY_FLOAT16 in declared_capabilities(modules[e.name])]
+
+
+def refuse_16_bit_stage_io(entries: list[Entry], modules: dict[str, bytes]) -> None:
+    """A Vulkan library fails on an entry with a 16-bit stage input or output, whose feature no floor enables."""
+    for entry in entries:
+        if CAPABILITY_STORAGE_INPUT_OUTPUT_16 in declared_capabilities(modules[entry.name]):
+            raise StageIoError(
+                f"{entry.stage} entry '{entry.name}' declares StorageInputOutput16: a 16-bit stage input or output, a "
+                "half or a 16-bit integer, needs a Vulkan feature that no floor enables (pass a float or a uint)"
+            )
+
+
 def library_entries(
     reflected: list[Reflected], spirv: dict[str, tuple[int, tuple[int, int, int] | None]]
 ) -> list[Entry]:
@@ -587,12 +655,18 @@ def point_size_lines(sizers: list[str]) -> list[str]:
     return [" ".join(["pointsize", *sizers])] if sizers else []
 
 
+def float16_lines(floats: list[str]) -> list[str]:
+    """The `float16` line, or none where no entry needs float16, as for `vertexwrites`."""
+    return [" ".join(["float16", *floats])] if floats else []
+
+
 def package_null(
     abi: int,
     entries: list[Entry],
     readers: list[str],
     writers: list[str] | None = None,
     sizers: list[str] | None = None,
+    floats: list[str] | None = None,
 ) -> bytes:
     lines = [NULL_MAGIC_LINE, f"abi {abi}"]
     # A compute entry's line alone states its size, which the check of the device's limits reads.
@@ -603,6 +677,7 @@ def package_null(
     lines.append(" ".join(["drawid"] + readers))
     lines += vertex_writes_lines(writers or [])
     lines += point_size_lines(sizers or [])
+    lines += float16_lines(floats or [])
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -646,7 +721,10 @@ def package_vulkan(
         lines.append(" ".join(["pointsize", *spirv_point_size_writers(entries, modules, source)]))
     else:
         lines += vertex_writes_lines(writers)
+    lines += float16_lines(spirv_float16_entries(entries, modules))
     lines.append(f"spirv {sum(len(modules[e.name]) for e in entries)}")
+    # Last, so that a caller who passes this refusal over passes over nothing else.
+    refuse_16_bit_stage_io(entries, modules)
     return ("\n".join(lines) + "\n").encode("ascii") + b"".join(modules[e.name] for e in entries)
 
 
@@ -727,7 +805,7 @@ def check_dxil(name: str, data: bytes) -> None:
 
 
 class UnknownFact(LibraryError):
-    """An output that cannot tell whether an entry reads the draw identifier."""
+    """An output that cannot tell a fact about an entry."""
 
     def __init__(self, entry: str, reason: str) -> None:
         super().__init__(reason)
@@ -739,6 +817,13 @@ def taken_to_read(source: Path | str, unknown: UnknownFact) -> bool:
     print(f"shader_library: warning: {source}: {unknown}, so whether entry '{unknown.entry}' reads the draw "
           "identifier cannot be told and it is taken to read it", file=sys.stderr)  # fmt: skip
     return True
+
+
+def left_unnamed(source: Path | str, unknown: UnknownFact) -> bool:
+    """Warns that `unknown.entry` is left off the `float16` line, and says it is not named."""
+    print(f"shader_library: warning: {source}: {unknown}, so whether entry '{unknown.entry}' needs float16 cannot "
+          "be told and it is left off the `float16` line", file=sys.stderr)  # fmt: skip
+    return False
 
 
 def dxil_parts(name: str, data: bytes) -> dict[bytes, bytes]:
@@ -805,6 +890,16 @@ def dxil_reads_draw_record(name: str, data: bytes) -> bool:
         if kind == PSV_RESOURCE_CBV and space == DRAW_RECORD_SPACE and lower <= DRAW_RECORD_REGISTER <= upper:
             return True
     return False
+
+
+def dxil_uses_low_precision(name: str, data: bytes) -> bool:
+    """Whether the entry's SFI0 feature flags have native low precision, which its 16-bit operations set."""
+    flags = dxil_parts(name, data).get(SFI0_PART)
+    if flags is None:
+        raise UnknownFact(name, f"the DXIL of entry '{name}' has no SFI0 part")
+    if len(flags) != 8:
+        raise UnknownFact(name, f"the SFI0 part of entry '{name}' is {len(flags)} bytes, not 8")
+    return bool(struct.unpack("<Q", flags)[0] & SFI0_NATIVE_LOW_PRECISION)
 
 
 def msl_parameters(msl: str, entry: Entry | Reflected) -> tuple[int, int]:
@@ -921,7 +1016,9 @@ def msl_draw_readers(msl: str, entries: list[Entry], source: Path | str) -> list
     return readers
 
 
-def package_d3d12(abi: int, entries: list[Entry], dxil: dict[str, bytes], readers: list[str]) -> bytes:
+def package_d3d12(
+    abi: int, entries: list[Entry], dxil: dict[str, bytes], readers: list[str], floats: list[str] | None = None
+) -> bytes:
     names = [e.name for e in entries]
     missing = [n for n in names if n not in dxil]
     if missing:
@@ -936,6 +1033,7 @@ def package_d3d12(abi: int, entries: list[Entry], dxil: dict[str, bytes], reader
         f"entry {e.name} {e.stage} {e.size[0]} {e.size[1]} {e.size[2]} {len(dxil[e.name])}" for e in entries
     ]
     lines.append(" ".join(["drawid"] + readers))
+    lines += float16_lines(floats or [])
     lines.append(f"dxil {sum(len(dxil[n]) for n in names)}")
     return ("\n".join(lines) + "\n").encode("ascii") + b"".join(dxil[n] for n in names)
 
@@ -947,13 +1045,166 @@ def read_input(path: Path, binary: bool) -> bytes | str:
         raise LibraryError(f"cannot read: {error}") from error
 
 
+# Each target, because Slang refuses a struct where only some carry a location.
+TARGET_FIX = ("return the targets as direct members of one struct, in order from SV_Target0 with none skipped, or "
+              "each with [[vk::location(n)]] beside its SV_Target<n>")  # fmt: skip
+MSL_COLOR = re.compile(r"\[\[\s*color\s*\(\s*(\d+)\s*\)\s*\]\]")
+
+
+class FragmentTarget(NamedTuple):
+    entry: str
+    origin: str  # "plain", "member" or "out"
+    path: str
+    declared: int
+    location: int
+
+
+def varying_output_binding(node: object) -> dict | None:
+    """The `varyingOutput` binding dict of `node`, from `binding` or `bindings`, or None."""
+    if not isinstance(node, dict):
+        return None
+    binding = node.get("binding")
+    items = [binding] if isinstance(binding, dict) else node.get("bindings")
+    if not isinstance(items, list):
+        return None
+    return next((item for item in items if isinstance(item, dict) and item.get("kind") == "varyingOutput"), None)
+
+
+def varying_output_index(node: object) -> int | None:
+    """The `binding.index` of a non-dual-source `varyingOutput` node, or None when it is not one or has another shape."""
+    binding = varying_output_binding(node)
+    if binding is None:
+        return None
+    space = binding.get("space", 0)
+    if type(space) is not int or space != 0:
+        return None
+    index = binding.get("index")
+    return index if type(index) is int and index >= 0 else None
+
+
+def msl_fragment_colors(msl: str, name: str) -> set[int] | None:
+    """The `[[color(n)]]` numbers on the return struct of fragment entry `name` in comment-stripped `msl`, or None
+    when the function or its return struct is not found."""
+    found = re.search(
+        rf"\[\[\s*fragment\s*\]\](?:[^;{{}}()\[]|\[\[[^\]]*\]\])*?\b({MSL_IDENTIFIER})\s+{re.escape(name)}\s*\(",
+        msl,
+    )
+    members = msl_struct_members(msl, found.group(1)) if found else None
+    if members is None:
+        return None
+    return {int(color) for member in members for color in MSL_COLOR.findall(member)}
+
+
+def collect_fragment_targets(entry: str, node: object, origin: str, path: str, offset: int,
+                             out: list[FragmentTarget]) -> None:  # fmt: skip
+    """Walks one fragment result or parameter tree, collecting each `SV_TARGET` leaf with its cumulative location."""
+    index = varying_output_index(node)
+    if index is None or not isinstance(node, dict):
+        return
+    location = offset + index
+    node_type = node.get("type")
+    if not isinstance(node_type, dict):
+        return
+    if node_type.get("kind") == "struct":
+        fields = node_type.get("fields")
+        if not isinstance(fields, list):
+            return
+        child_origin = "member" if origin == "plain" else origin
+        for field in fields:
+            if not isinstance(field, dict):
+                continue
+            name = field.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            child_path = f"{path}.{name}" if path else name
+            collect_fragment_targets(entry, field, child_origin, child_path, location, out)
+        return
+    semantic = node.get("semanticName")
+    if not isinstance(semantic, str) or semantic.upper() != "SV_TARGET":
+        return
+    raw = node.get("semanticIndex", 0)
+    if type(raw) is not int or raw < 0:
+        return
+    out.append(FragmentTarget(entry, origin, path, raw, location))
+
+
+def fragment_targets(reflection: object) -> list[FragmentTarget]:
+    """Every `SV_TARGET` output of every fragment entry in `reflection`, skipping any unexpected shape."""
+    if not isinstance(reflection, dict):
+        return []
+    items = reflection.get("entryPoints")
+    if not isinstance(items, list):
+        return []
+    targets: list[FragmentTarget] = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("stage") != "fragment":
+            continue
+        name = item.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        if "result" in item:
+            collect_fragment_targets(name, item["result"], "plain", "", 0, targets)
+        parameters = item.get("parameters")
+        if isinstance(parameters, list):
+            for param in parameters:
+                if not isinstance(param, dict):
+                    continue
+                param_name = param.get("name")
+                if not isinstance(param_name, str) or not param_name:
+                    continue
+                collect_fragment_targets(name, param, "out", param_name, 0, targets)
+    return targets
+
+
+def fragment_target_warnings(reflection: object, backend: str, msl: str | None = None) -> list[str]:
+    """What each fragment entry's `SV_Target<n>` outputs in `reflection` write to another attachment on `backend`
+    under the pinned Slang (chapter 05), one warning per target:
+    - on `vulkan`: any non-dual-source target whose declared number differs from its SPIR-V location (the sum of
+      `binding.index` over the leaf and every enclosing struct);
+    - on `metal4`: a plain return value declared above 0 whose return struct in `msl` carries `[[color(0)]]` and no
+      `[[color(<n>)]]`.
+    Other backends, missing MSL entries and unexpected reflection shapes give no warning and no failure."""
+    if backend not in ("vulkan", "metal4"):
+        return []
+    stripped_msl = MSL_COMMENT_OR_STRING.sub(" ", msl) if backend == "metal4" and msl is not None else None
+    label = "Vulkan" if backend == "vulkan" else "Metal 4"
+    warnings: list[str] = []
+    for target in fragment_targets(reflection):
+        if backend == "vulkan":
+            if target.declared == target.location:
+                continue
+            written = target.location
+        else:
+            if target.origin != "plain" or target.declared == 0 or stripped_msl is None:
+                continue
+            colors = msl_fragment_colors(stripped_msl, target.entry)
+            if colors is None or 0 not in colors or target.declared in colors:
+                continue
+            written = 0
+        if target.origin == "plain":
+            subject = "the return value"
+        else:
+            subject = f"{'target' if target.origin == 'member' else 'out parameter'} '{target.path}'"
+        warnings.append(
+            f"fragment entry '{target.entry}' declares {subject} as SV_Target{target.declared}, which writes "
+            f"attachment {written} on {label}; {TARGET_FIX}"
+        )
+    return warnings
+
+
+def warn_fragment_targets(reflection: object, source: Path | str, backend: str, msl: str | None = None) -> None:
+    for warning in fragment_target_warnings(reflection, backend, msl):
+        print(f"shader_library: warning: {source}: {warning}", file=sys.stderr)
+
+
 def build(module: Path, reflection: Path, spirv: Path, msl: Path, metallib: Path) -> bytes:
     try:
         abi = abi_version(read_input(module, False))
     except LibraryError as error:
         raise LibraryError(f"{module}: {error}") from error
     try:
-        reflected = reflected_entries(json.loads(read_input(reflection, False)))
+        reflection_data = json.loads(read_input(reflection, False))
+        reflected = reflected_entries(reflection_data)
     except ValueError as error:
         raise LibraryError(f"{reflection}: {error}") from error
     except LibraryError as error:
@@ -969,9 +1220,11 @@ def build(module: Path, reflection: Path, spirv: Path, msl: Path, metallib: Path
         raise LibraryError(f"{msl}: {error}") from error
     msl_draw_readers(msl_text, entries, msl)
     try:
-        return package(abi, entries, read_input(metallib, True))
+        packaged = package(abi, entries, read_input(metallib, True))
     except LibraryError as error:
         raise LibraryError(f"{metallib}: {error}") from error
+    warn_fragment_targets(reflection_data, reflection, "metal4", msl_text)
+    return packaged
 
 
 def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Path]) -> bytes:
@@ -990,6 +1243,7 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
     stages = {e.name: e.stage for e in entries}
     contents: dict[str, bytes] = {}
     reading: set[str] = set()
+    halved: set[str] = set()
     for name, path in dxil.items():
         try:
             contents[name] = read_input(path, True)
@@ -1003,8 +1257,16 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
                 reads = taken_to_read(path, unknown)
             if reads:
                 reading.add(name)
+        if name in stages:
+            try:
+                low = dxil_uses_low_precision(name, contents[name])
+            except UnknownFact as unknown:
+                low = left_unnamed(path, unknown)
+            if low:
+                halved.add(name)
+    readers = [e.name for e in entries if e.name in reading]
     try:
-        return package_d3d12(abi, entries, contents, [e.name for e in entries if e.name in reading])
+        return package_d3d12(abi, entries, contents, readers, [e.name for e in entries if e.name in halved])
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
@@ -1017,14 +1279,19 @@ def build_vulkan(
     except LibraryError as error:
         raise LibraryError(f"{module}: {error}") from error
     try:
-        reflected = reflected_entries(json.loads(read_input(reflection, False)))
+        reflection_data = json.loads(read_input(reflection, False))
+        reflected = reflected_entries(reflection_data)
     except (ValueError, LibraryError) as error:
         raise LibraryError(f"{reflection}: {error}") from error
     entries, data, contents, traced = spirv_inputs(reflected, spirv, modules)
     try:
-        return package_vulkan(abi, entries, data, contents, traced, magic, spirv)
+        packaged = package_vulkan(abi, entries, data, contents, traced, magic, spirv)
+    except StageIoError as error:
+        raise StageIoError(error.refusal, spirv) from error
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
+    warn_fragment_targets(reflection_data, reflection, "vulkan")
+    return packaged
 
 
 def spirv_inputs(
@@ -1079,7 +1346,8 @@ def build_null(
     try:
         readers = spirv_draw_readers(entries, data, contents, traced)
         writers = spirv_vertex_writers(entries, contents)
-        return package_null(abi, entries, readers, writers, spirv_point_size_writers(entries, contents, spirv))
+        sizers = spirv_point_size_writers(entries, contents, spirv)
+        return package_null(abi, entries, readers, writers, sizers, spirv_float16_entries(entries, contents))
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
@@ -1118,8 +1386,15 @@ def main(argv: list[str] | None = None) -> int:
         "--spirv-entry", action="append", default=[], type=entry_file_argument, metavar="NAME=PATH",
         help="SPIR-V module of the entry NAME compiled alone, once for each entry (vulkan, vulkan-sets, null)",
     )  # fmt: skip
+    parser.add_argument(
+        "--skip-refused", type=Path, metavar="SOURCE",
+        help="where an entry's 16-bit stage input or output refuses the library, write none, warn naming the shader "
+        "source SOURCE and succeed (vulkan)",
+    )  # fmt: skip
     parser.add_argument("--out", required=True, type=Path, help="library to write")
     args = parser.parse_args(argv)
+    if args.format != "vulkan" and args.skip_refused is not None:
+        parser.error(f"--format {args.format} takes no --skip-refused")
     if args.format not in ("vulkan", "vulkan-sets", "null") and args.spirv_entry:
         parser.error(f"--format {args.format} takes no --spirv-entry")
     if args.spirv is None:
@@ -1153,12 +1428,21 @@ def main(argv: list[str] | None = None) -> int:
             data = build(args.module, args.reflection, args.spirv, args.msl, args.metallib)
         write_atomically(args.out, data)
     except (LibraryError, OSError) as error:
-        print(f"shader_library: {error}", file=sys.stderr)
+        status = REFUSED_STATUS if isinstance(error, StageIoError) else 1
+        if isinstance(error, StageIoError) and args.skip_refused is not None:
+            status = 0
+            print(
+                f"shader_library: warning: {args.skip_refused}: {error.refusal}; no Vulkan library is written",
+                file=sys.stderr,
+            )
+        else:
+            print(f"shader_library: {error}", file=sys.stderr)
         try:
             args.out.unlink(missing_ok=True)
         except OSError as unlink_error:
             print(f"shader_library: cannot remove {args.out}: {unlink_error}", file=sys.stderr)
-        return 1
+            return 1
+        return status
     return 0
 
 

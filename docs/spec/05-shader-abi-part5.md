@@ -1,13 +1,59 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
-This part defines the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer
-atomically through an `Addr`. The model, the layout rules and the root block are in
+This part defines what a shader may do with the 16-bit floating-point type `half`, and the
+`RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through an
+`Addr`. The model, the layout rules and the root block are in
 [part 1](05-shader-abi.md), and the `Addr` accessors in [part 2](05-shader-abi-part2.md). Every
 function lives in namespace `rojoRHI`. Each entry states its requirements as normative prose,
 because no tier can diagnose a shader's use of them.
+
+## 16-bit floating point
+
+Since 1.4.1 a shader may compute in Slang's `half` and its vectors and matrices, on a device whose
+[`Capabilities::float16`](02-device.md#capabilities) is true. A pipeline with an entry that does is
+otherwise a valid-usage violation ([graphics](06-pipelines.md#graphicspipelinedesc),
+[compute](06-pipelines-part2.md#computepipelinedesc)). A program that also runs without the bit
+compiles its shaders a second time with `float` in place of `half`, by a macro of its own.
+
+**`half` is an IEEE 754 binary16 float on every backend, 2 bytes wherever it is stored.** A result
+that depends on how an operation rounds is not portable. Where it may stand:
+
+| Place | `half` |
+|---|---|
+| locals, parameters, return values | yes |
+| group-shared memory | yes; each counts 2 bytes against `Limits::maxGroupSharedMemory` |
+| what a shader loads or stores through an `Addr` | yes, in natural layout; the byte address stays a multiple of 4, so a lone `half` at an odd index is not addressable, and a `half2` or a struct of two is |
+| the root block | no: its members are [32-bit](05-shader-abi.md#layout-rules) |
+| stage inputs and outputs | not portable: a Vulkan library fails to build |
+
+A 16-bit stage input or output, a `half` or a 16-bit integer, needs a Vulkan feature that no floor
+enables. So the packaging of a `.vklib` of either floor fails where an entry's SPIR-V module
+declares `StorageInputOutput16`, and names the entry. No other library is refused: with another
+backend configured, the xmake build leaves the Vulkan library out with a warning and builds the
+others. Pass a `float` or a `uint`.
+
+`packHalf2x16` and `unpackHalf2x16ToFloat` convert between two `float` values and one `uint`, and
+need no bit. `f32tof16` and `f16tof32` need it on Vulkan, where the module they compile to declares
+the `Float16` capability, and not on D3D12, so a portable program takes the first two.
+Wave operations on 16-bit types are not covered by this reference: the shader build does not refuse
+them, and on Vulkan they need a feature that the backend does not enable.
+
+**On D3D12 a 16-bit integer needs `Capabilities::float16` too, despite the bit's name,** where a
+shader loads or stores it, holds it in group-shared memory, passes it between stages, gives it to a
+wave operation, or computes and stores it at 16 bits: one device feature governs native 16-bit floats
+and integers alike. On Metal 4 and Vulkan, 16-bit integers in memory and in arithmetic need no bit.
+DXC may widen 16-bit arithmetic between 32-bit loads and stores, which then needs nothing, and a
+program does not rely on that. No D3D12 device without the feature has been seen, so the refusal of a
+pipeline there is *unverified*; the rule is tested on the Null backend with the bit forced off.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Arithmetic | `half` | `half` with DXC's native 16-bit types, which need `Native16BitShaderOpsSupported` | `OpTypeFloat 16` under the `Float16` capability, with the `shaderFloat16` feature |
+| Load and store | `device` pointer (*unverified*) | raw buffer access of 16-bit elements | `PhysicalStorageBuffer` pointer, with the `storageBuffer16BitAccess` feature both floors require |
 
 ## Atomics
 

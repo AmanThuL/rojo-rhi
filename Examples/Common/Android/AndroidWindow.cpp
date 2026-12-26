@@ -3,18 +3,28 @@
 /// @brief Implements the examples' window over a NativeActivity, and runs an example's `main` from `android_main`.
 //----------------------------------------------------------------------------------------------------------------------
 #include "Common/Example.h"
+#include "Common/Overlay.h"
 
+#include <android/configuration.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
+#include <imgui.h>
+#include <imgui_impl_android.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <vector>
 
-// An example's `main`, which the Android build renames (Examples/xmake.lua), since a program may not call `main`.
-int exampleMain();
+// An example's `main`, which the Android build renames (Examples/xmake.lua), since a program may not call `main`. An example
+// defines one of the two, and the other is null.
+[[gnu::weak]] int exampleMain();
+[[gnu::weak]] int exampleMain(int argc, char** argv);
 
 namespace example {
     namespace {
@@ -23,6 +33,11 @@ namespace example {
         thread_local android_app* g_app = nullptr;
         thread_local bool g_closing = false;
         thread_local std::chrono::steady_clock::time_point g_start;
+        // Whether this thread's activity holds Dear ImGui.
+        thread_local bool g_overlay = false;
+        // Dear ImGui and RojoRHI's adapter each keep one state for the whole process. An activity that is finishing can still be
+        // drawing when the next one, on its own thread, sets up its overlay, so only one activity holds them at a time.
+        std::mutex g_imguiMutex;
 
         // Android discards standard output and error. Bionic lets a program replace both streams, so each line goes to logcat,
         // tagged `rojorhi`, as it is written: RojoRHI's messages too, the last one before a failed check aborts.
@@ -71,6 +86,57 @@ namespace example {
                 processEvent(-1);
             }
         }
+        // Handles events until `window` has a surface. An activity destroyed or closed first ends the process, as `exitFailure`
+        // does, though nothing failed.
+        void waitForSurface(const Window& window)
+        {
+            while (window.surface() == nullptr)
+            {
+                if (g_app->destroyRequested || g_closing)
+                {
+                    std::printf("window: closed before a surface arrived\n");
+                    finishActivity();
+                    std::_Exit(EXIT_SUCCESS);
+                }
+                processEvent(-1);
+            }
+        }
+
+        // The words of the intent's string extra `args`, as in `am start ... --es args "--vertex"`.
+        std::vector<std::string> intentArguments(ANativeActivity* activity)
+        {
+            JNIEnv* env = nullptr;
+            if (activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+            {
+                return {};
+            }
+            // `clazz` is the activity object, despite its name.
+            const jmethodID getIntent = env->GetMethodID(env->GetObjectClass(activity->clazz), "getIntent", "()Landroid/content/Intent;");
+            const jobject intent = env->CallObjectMethod(activity->clazz, getIntent);
+            std::string text;
+            if (intent != nullptr)
+            {
+                const jmethodID getStringExtra = env->GetMethodID(env->GetObjectClass(intent), "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
+                const auto value = static_cast<jstring>(env->CallObjectMethod(intent, getStringExtra, env->NewStringUTF("args")));
+                if (value != nullptr)
+                {
+                    if (const char* chars = env->GetStringUTFChars(value, nullptr))
+                    {
+                        text = chars;
+                        env->ReleaseStringUTFChars(value, chars);
+                    }
+                }
+            }
+            activity->vm->DetachCurrentThread();
+
+            std::istringstream stream(text);
+            std::vector<std::string> words;
+            for (std::string word; stream >> word;)
+            {
+                words.push_back(word);
+            }
+            return words;
+        }
     } // namespace
 
     void exitFailure()
@@ -91,6 +157,11 @@ namespace example {
             if (command == APP_CMD_INIT_WINDOW)
             {
                 window.m_surface = app->window;
+                // The backend keeps the window it was given, and each surface is a new one.
+                if (g_overlay)
+                {
+                    ImGui_ImplAndroid_Init(app->window);
+                }
                 std::printf("window: a surface of %ux%u arrived\n", window.extent().width, window.extent().height);
             }
             else if (command == APP_CMD_TERM_WINDOW && window.m_surface != nullptr)
@@ -104,15 +175,16 @@ namespace example {
                 std::printf("window: the surface is gone\n");
             }
         };
-        // Escape ends the program, as on a desktop.
+        // Escape ends the program, as on a desktop; everything else is the overlay's where there is one.
         g_app->onInputEvent = [](android_app*, AInputEvent* event) -> int32_t {
-            if (AInputEvent_getType(event) != AINPUT_EVENT_TYPE_KEY || AKeyEvent_getKeyCode(event) != AKEYCODE_ESCAPE)
+            if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_ESCAPE)
             {
-                return 0;
+                g_closing = true;
+                return 1;
             }
-            g_closing = true;
-            return 1;
+            return g_overlay ? ImGui_ImplAndroid_HandleInputEvent(event) : 0;
         };
+        waitForSurface(*this);
     }
 
     Window::~Window()
@@ -154,6 +226,48 @@ namespace example {
     {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
     }
+
+    ImGuiContext* createOverlayContext(Window& window)
+    {
+        // Events are answered while waiting: the activity that holds ImGui may be waiting for Android's main thread, which may
+        // be waiting for this one. The surface can go meanwhile, and the lock is taken only while there is one, so that no
+        // activity waits for a surface, or ends the process, while it holds it.
+        for (;;)
+        {
+            waitForSurface(window);
+            if (g_imguiMutex.try_lock())
+            {
+                break;
+            }
+            processEvent(10);
+        }
+
+        IMGUI_CHECKVERSION();
+        ImGuiContext* context = ImGui::CreateContext();
+        // Sizes are in density-independent pixels, so text reads the same on every screen.
+        // A configuration that names no density is not scaled.
+        const int32_t density = AConfiguration_getDensity(g_app->config);
+        const bool named = density != ACONFIGURATION_DENSITY_DEFAULT && density != ACONFIGURATION_DENSITY_ANY && density != ACONFIGURATION_DENSITY_NONE;
+        const float scale = named ? float(density) / float(ACONFIGURATION_DENSITY_MEDIUM) : 1.0f;
+        ImGui::GetStyle().ScaleAllSizes(scale);
+        ImGui::GetStyle().FontScaleDpi = scale;
+        ImGui_ImplAndroid_Init(g_app->window);
+        g_overlay = true;
+        return context;
+    }
+
+    void newOverlayPlatformFrame()
+    {
+        ImGui_ImplAndroid_NewFrame();
+    }
+
+    void destroyOverlayContext(ImGuiContext* context)
+    {
+        g_overlay = false;
+        ImGui_ImplAndroid_Shutdown();
+        ImGui::DestroyContext(context);
+        g_imguiMutex.unlock();
+    }
 } // namespace example
 
 void android_main(android_app* app)
@@ -165,7 +279,18 @@ void android_main(android_app* app)
         return true;
     }();
     example::g_app = app;
-    const int result = exampleMain();
+    std::vector<std::string> arguments = example::intentArguments(app->activity);
+    arguments.insert(arguments.begin(), "example");
+    std::vector<char*> argv;
+    for (std::string& argument : arguments)
+    {
+        argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+
+    int (*const withArguments)(int, char**) = &exampleMain;
+    int (*const withoutArguments)() = &exampleMain;
+    const int result = withArguments != nullptr ? withArguments(int(arguments.size()), argv.data()) : withoutArguments();
     std::printf("main returned %d\n", result);
     example::finishActivity();
 }

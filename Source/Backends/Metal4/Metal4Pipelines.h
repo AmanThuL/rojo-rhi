@@ -169,7 +169,7 @@ namespace rojoRHI::metal4 {
 
     // The serializer is set on the compiler descriptor before the compiler is made; the archives are loaded after. The
     // blob only grows: flushing empties the serializer, so a pipeline created again after a harvest is serialized
-    // again, into a later archive. Each loaded archive costs one `access` and one probe per creation.
+    // again, into a later archive. Each loaded archive costs one `access` and up to one look-up for each native creation tried.
     class PipelineCache
     {
       public:
@@ -192,11 +192,11 @@ namespace rojoRHI::metal4 {
         // that every file is still readable; once one is not, it warns once and returns null from then on.
         const MTL4::CompilerTaskOptions* options();
 
-        // Called only after `options` returned task options for the same creation. The caller holds an autorelease
-        // pool.
-        bool probe(const MTL4::PipelineDescriptor* descriptor) const;
+        // Called only after `options` returned task options for the same creation. Returns +1, or null on a miss. The
+        // caller holds an autorelease pool.
+        MTL::RenderPipelineState* find(const MTL4::PipelineDescriptor* descriptor) const;
 
-        bool probe(const MTL4::ComputePipelineDescriptor* descriptor) const;
+        MTL::ComputePipelineState* find(const MTL4::ComputePipelineDescriptor* descriptor) const;
 
         // Held shared while the compiler makes a pipeline: Metal's serializer crashes when it is flushed while a
         // compilation records into it.

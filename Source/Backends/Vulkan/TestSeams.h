@@ -125,6 +125,53 @@ namespace rojoRHI::vulkan {
     // Advances the sequence by one call and returns whether to refuse it.
     bool takeAttachmentViewFailure();
 
+    // While one is alive, a swapchain created takes its device as offering no present waits: `LatencyBound::Display` is
+    // refused, and `LatencyBound::Images` presents on its images' bound. That swapchain still carries present IDs where the
+    // surface takes them, so a case can wait on presents; the backend does not. A swapchain keeps what it was created with.
+    // Free-threaded; the seams nest.
+    class IgnorePresentWaits
+    {
+      public:
+        IgnorePresentWaits();
+        ~IgnorePresentWaits();
+
+        IgnorePresentWaits(const IgnorePresentWaits&) = delete;
+        IgnorePresentWaits& operator=(const IgnorePresentWaits&) = delete;
+    };
+
+    // Whether an `IgnorePresentWaits` is alive; read once by `createSwapchain`.
+    bool presentWaitsIgnored();
+
+    // While one is alive, a device created enables neither present extension that waits, as on a device without them.
+    // A device keeps what it was created with. Free-threaded; the seams nest.
+    class HidePresentWaits
+    {
+      public:
+        HidePresentWaits();
+        ~HidePresentWaits();
+
+        HidePresentWaits(const HidePresentWaits&) = delete;
+        HidePresentWaits& operator=(const HidePresentWaits&) = delete;
+    };
+
+    // Whether a `HidePresentWaits` is alive; read once by `createDevice`.
+    bool presentWaitsHidden();
+
+    // While one is alive, a device created takes `VK_KHR_swapchain_maintenance1` as not advertised, so it enables the EXT
+    // form where the device has it. A device keeps what it was created with. Free-threaded; the seams nest.
+    class HideKhrSwapchainMaintenance
+    {
+      public:
+        HideKhrSwapchainMaintenance();
+        ~HideKhrSwapchainMaintenance();
+
+        HideKhrSwapchainMaintenance(const HideKhrSwapchainMaintenance&) = delete;
+        HideKhrSwapchainMaintenance& operator=(const HideKhrSwapchainMaintenance&) = delete;
+    };
+
+    // Whether a `HideKhrSwapchainMaintenance` is alive; read once by `createDevice`.
+    bool khrSwapchainMaintenanceHidden();
+
 #if defined(_WIN32) || defined(__ANDROID__)
     // Runs on the submitting thread just before it takes the spare submit lock for a Compute acquire handoff.
     // Thread-local so unrelated submits continue. Nesting is unsupported.

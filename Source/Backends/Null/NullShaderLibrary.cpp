@@ -121,8 +121,18 @@ namespace rojoRHI {
         }
         std::vector<core::ShaderEntryRecord> entries;
         bool drawIdLine = false;
-        bool vertexWritesLine = false;
-        bool pointSizeLine = false;
+        // The lines that record a fact of the entries they name, each at most once, after the `drawid` line.
+        struct FactLine
+        {
+            std::string_view word;
+            std::optional<std::string> (*apply)(std::string_view names, std::span<core::ShaderEntryRecord> entries);
+            bool seen = false;
+        };
+        FactLine facts[] = {
+            { "vertexwrites", core::applyVertexWritesLine },
+            { "pointsize", core::applyPointSizeLine },
+            { "float16", core::applyFloat16Line },
+        };
         for (size_t i = 2; i < lines.size(); ++i)
         {
             const std::string_view line = lines[i];
@@ -148,46 +158,26 @@ namespace rojoRHI {
                 drawIdLine = true;
                 continue;
             }
-            if (line == "vertexwrites" || line.starts_with("vertexwrites "))
+            const auto fact = std::ranges::find_if(facts, [&](const FactLine& f) { return f.word == line.substr(0, line.find(' ')); });
+            if (fact != std::end(facts))
             {
-                if (vertexWritesLine)
+                if (fact->seen)
                 {
-                    return malformed(std::format("line {} is a second `vertexwrites` line", i + 1));
+                    return malformed(std::format("line {} is a second `{}` line", i + 1, fact->word));
                 }
                 if (!drawIdLine)
                 {
-                    return malformed(std::format("line {} is a `vertexwrites` line before the `drawid` line", i + 1));
+                    return malformed(std::format("line {} is a `{}` line before the `drawid` line", i + 1, fact->word));
                 }
                 if (i + 1 == lines.size() && !text.ends_with('\n'))
                 {
-                    return malformed(std::format("line {}, the `vertexwrites` line, ends without a line feed", i + 1));
+                    return malformed(std::format("line {}, the `{}` line, ends without a line feed", i + 1, fact->word));
                 }
-                if (const std::optional<std::string> why = core::applyVertexWritesLine(line.substr(12), entries))
+                if (const std::optional<std::string> why = fact->apply(line.substr(fact->word.size()), entries))
                 {
-                    return malformed(std::format("line {}, the `vertexwrites` line, {}", i + 1, *why));
+                    return malformed(std::format("line {}, the `{}` line, {}", i + 1, fact->word, *why));
                 }
-                vertexWritesLine = true;
-                continue;
-            }
-            if (line == "pointsize" || line.starts_with("pointsize "))
-            {
-                if (pointSizeLine)
-                {
-                    return malformed(std::format("line {} is a second `pointsize` line", i + 1));
-                }
-                if (!drawIdLine)
-                {
-                    return malformed(std::format("line {} is a `pointsize` line before the `drawid` line", i + 1));
-                }
-                if (i + 1 == lines.size() && !text.ends_with('\n'))
-                {
-                    return malformed(std::format("line {}, the `pointsize` line, ends without a line feed", i + 1));
-                }
-                if (const std::optional<std::string> why = core::applyPointSizeLine(line.substr(9), entries))
-                {
-                    return malformed(std::format("line {}, the `pointsize` line, {}", i + 1, *why));
-                }
-                pointSizeLine = true;
+                fact->seen = true;
                 continue;
             }
             if (drawIdLine)

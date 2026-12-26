@@ -11,6 +11,13 @@
 struct ImGuiContext;
 
 namespace example {
+    // The overlay's platform half, which each window's file implements: Example.cpp over GLFW, Android/AndroidWindow.cpp over
+    // a NativeActivity. It makes a Dear ImGui context for `window` with its platform backend, before rojoRHI::imgui::init, and
+    // destroys both after that adapter's shutdown.
+    ImGuiContext* createOverlayContext(Window& window);
+    void newOverlayPlatformFrame();
+    void destroyOverlayContext(ImGuiContext* context);
+
     // An ImGui window showing the last retired frame's GPU scope timings and the last recorded frame's counters.
     class Overlay
     {

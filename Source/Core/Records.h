@@ -134,12 +134,15 @@ namespace rojoRHI::core {
         // The library's `pointsize` line names the entry (chapter 05 part 4). A library with no line records none, and
         // only the rule of Vulkan on the Android floor reads it.
         bool writesPointSize = false;
+        // The library's `float16` line names the entry (chapter 05 part 4). A library with no line records none.
+        bool usesFloat16 = false;
     };
 
     struct ShaderLibraryRecord
     {
         std::string label;
         std::vector<ShaderEntryRecord> entries;
+        bool nativeless = false; // The backend made no native object for it, so its retirement releases none.
         void* native = nullptr;
     };
 

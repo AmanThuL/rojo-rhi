@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <thread>
 
 namespace rojoRHI::test {
     namespace {
@@ -32,11 +33,12 @@ namespace rojoRHI::test {
         AImage* image = nullptr;
         while (!window.m_closing && AImageReader_acquireNextImage(reader, &image) == AMEDIA_OK)
         {
+            std::this_thread::sleep_for(window.m_held);
             AImage_delete(image);
         }
     }
 
-    ReaderWindow::ReaderWindow()
+    ReaderWindow::ReaderWindow(std::chrono::milliseconds held) : m_held(held)
     {
         // One image at the consumer at a time, the fewest a reader holds.
         const media_status_t made =

@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -118,9 +118,9 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`CompareOp`](06-pipelines.md#compareop) | 06 | native | native | native | none |
 | [`DepthStencilState`](06-pipelines.md#depthstencilstate) | 06 | cheap | native | native | none |
 | [`PrimitiveClass`](06-pipelines.md#primitiveclass) | 06 | native | native | native | none |
-| [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites` |
-| [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | none |
-| [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | native | native | native | none |
+| [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites`, `float16` |
+| [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | `float16` |
+| [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | costly | native | native | none |
 | [`PipelineCache`](06-pipelines-part2.md#pipelinecache) | 06 | cheap | cheap | native | none |
 | [`Device::pipelineCacheData`](06-pipelines-part2.md#devicepipelinecachedata) | 06 | cheap | cheap | native | none |
 | [`CommandList::setViewport`](06-pipelines-part2.md#commandlistsetviewport) | 06 | native | native | native | none |
@@ -185,6 +185,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Swapchain::resize`](11-presentation.md#swapchainresize) | 11 | native | native | native | none |
 | [`Swapchain::acquire`](11-presentation.md#swapchainacquire) | 11 | cheap | native | native | none |
 | [`Queue::present`](11-presentation.md#queuepresent) | 11 | native | native | cheap | none |
+| [`LatencyBound`](11-presentation-part2.md#latencybound) | 11 | native | native | cheap | none |
 | [`UpscalerKind`](12-upscaling.md#upscalerkind) | 12 | native | native | native | none |
 | [`UpscalerSupport`](12-upscaling.md#upscalersupport) | 12 | native | native | native | none |
 | [`UpscalerFlags`](12-upscaling.md#upscalerflags) | 12 | native | native | native | none |

@@ -1,6 +1,9 @@
 #include "Common/Example.h"
+#include "Common/Overlay.h"
 
 #include <GLFW/glfw3.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
 
 #if defined(__APPLE__)
 #define GLFW_EXPOSE_NATIVE_COCOA
@@ -102,48 +105,26 @@ namespace example {
         return glfwGetTime();
     }
 
-    void runFrames(
-        Window& window,
-        rojoRHI::Device device,
-        rojoRHI::Swapchain swapchain,
-        rojoRHI::Extent2D extent,
-        const std::function<void(rojoRHI::Extent2D)>& onResize,
-        const std::function<void(rojoRHI::Texture image, rojoRHI::Extent2D extent)>& recordFrame,
-        const std::function<void(rojoRHI::Extent2D extent)>& beforeFrame
-    )
+    ImGuiContext* createOverlayContext(Window& window)
     {
-        while (window.poll())
+        IMGUI_CHECKVERSION();
+        ImGuiContext* context = ImGui::CreateContext();
+        if (!ImGui_ImplGlfw_InitForOther(window.handle(), true))
         {
-            const rojoRHI::Extent2D size = window.extent();
-            if (size.width == 0 || size.height == 0)
-            {
-                continue;
-            }
-            if (size.width != extent.width || size.height != extent.height)
-            {
-                swapchain.resize(size);
-                if (onResize)
-                {
-                    onResize(size);
-                }
-                extent = size;
-            }
-
-            if (beforeFrame)
-            {
-                beforeFrame(extent);
-            }
-
-            device.beginFrame();
-            const rojoRHI::Texture image = swapchain.acquire();
-            if (image == rojoRHI::Texture{})
-            {
-                device.endFrame();
-                continue;
-            }
-
-            recordFrame(image, extent);
-            device.endFrame();
+            std::fprintf(stderr, "ImGui_ImplGlfw_InitForOther failed\n");
+            exitFailure();
         }
+        return context;
+    }
+
+    void newOverlayPlatformFrame()
+    {
+        ImGui_ImplGlfw_NewFrame();
+    }
+
+    void destroyOverlayContext(ImGuiContext* context)
+    {
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext(context);
     }
 } // namespace example

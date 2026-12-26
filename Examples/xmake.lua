@@ -3,8 +3,8 @@
 -- in Common/Scene/ and the two-phase occlusion culling in Common/Occlusion/, whose shaders each
 -- example opting in below compiles into itself. They build on the metal4, d3d12 and vulkan
 -- backends, the last on Windows and Android, with `xmake f --rojorhi_examples=y`. A desktop needs
--- GLFW, which xmake fetches. Android builds the examples listed below only, each as the shared
--- library of a NativeActivity, which Tools/android_apk.py packages.
+-- GLFW, which xmake fetches. Android builds each as the shared library of a NativeActivity, which
+-- Tools/android_apk.py packages.
 option("rojorhi_examples")
     set_default(false)
     set_showmenu(true)
@@ -24,8 +24,6 @@ if not android then
 end
 
 local examples_dir = os.scriptdir()
--- Android has the Common parts of these.
-local android_examples = {path.join(examples_dir, "02_Triangle")}
 local component_dir = path.directory(examples_dir)
 local thirdparty_dir = path.join(component_dir, "ThirdParty")
 local imgui_backends_dir = path.relative(path.join(thirdparty_dir, "imgui/backends"), examples_dir)
@@ -33,17 +31,29 @@ local imgui_backends_dir = path.relative(path.join(thirdparty_dir, "imgui/backen
 local glue_dir = path.join(get_config("ndk") or path.join(thirdparty_dir, "android-ndk"), "sources/android/native_app_glue")
 
 if android then
+    target("RojoRHIExampleImGuiAndroid")
+        set_kind("static")
+        set_default(false)
+        set_warnings("none")
+        add_files(path.join(imgui_backends_dir, "imgui_impl_android.cpp"))
+        -- Linked into each example's shared library, as RojoRHIExampleCommon is.
+        add_cxflags("-fPIC")
+        add_sysincludedirs(imgui_backends_dir, {public = true})
+        add_deps(rojorhi_imgui_target)
+    target_end()
+
     target("RojoRHIExampleCommon")
         set_kind("static")
         set_default(false)
-        add_files("Common/Android/*.cpp")
+        -- Example.cpp is the GLFW window; Android's is Common/Android/.
+        add_files("Common/*.cpp|Example.cpp", "Common/Android/*.cpp", "Common/Scene/*.cpp", "Common/Occlusion/*.cpp")
         add_includedirs(".", glue_dir, {public = true})
         -- The NDK's clang warns about the designated initializers that leave fields to their defaults, which the examples
         -- do on purpose, here and below.
         add_cxxflags("-Wno-missing-designated-field-initializers")
         -- Linked into each example's shared library.
         add_cxflags("-fPIC")
-        add_deps("RojoRHI")
+        add_deps("RojoRHI", "RojoRHIImGui", "RojoRHIExampleImGuiAndroid")
         add_syslinks("android", "log", {public = true})
     target_end()
 else
@@ -114,7 +124,7 @@ local shared_dirs = {
     ["12_ComposedFrame"] = {"Occlusion"},
 }
 
-for _, dir in ipairs(android and android_examples or os.dirs(path.join(examples_dir, "*_*"))) do
+for _, dir in ipairs(os.dirs(path.join(examples_dir, "*_*"))) do
     local name = path.filename(dir)
     target(name)
         if android then

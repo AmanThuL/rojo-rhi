@@ -33,6 +33,11 @@ namespace rojoRHI::core {
             return !record.swapchainImage;
         }
 
+        bool releasesNative(const ShaderLibraryRecord& record)
+        {
+            return !record.nativeless;
+        }
+
 #if defined(ROJORHI_VULKAN_SETS)
         // A buffer is a range of its memory's one native buffer, so retiring it releases no native object; the backend
         // counts what a memory object of the buffer's own takes with it.

@@ -156,6 +156,28 @@ TEST_CASE("a swapchain that states the capabilities' SDR format is created and p
     destroyDevice(device);
 }
 
+TEST_CASE("a swapchain that accepts its images as the latency bound is created and presents", "[contract]")
+{
+    void* const surface = test::surface(0);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    for (const uint32_t maxLatency : { 1u, 2u, 3u })
+    {
+        CAPTURE(maxLatency);
+        const Result<Swapchain> created = device.createSwapchain(
+            SwapchainDesc{
+                .nativeSurface = surface, .format = device.capabilities().sdrSwapchainFormat, .maxLatency = maxLatency, .latencyBound = LatencyBound::Images }
+        );
+        INFO((created ? "ok" : created.error().message));
+        REQUIRE(created.has_value());
+        for (int frame = 0; frame < 8; ++frame)
+        {
+            presentFrame(device, *created);
+        }
+        device.destroy(*created);
+    }
+    destroyDevice(device);
+}
+
 TEST_CASE("a swapchain that states the other SDR format presents or is refused as Unsupported", "[contract]")
 {
     void* const surface = test::surface(0);

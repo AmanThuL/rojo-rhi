@@ -2,7 +2,7 @@
 name: rojorhi-gpu-driven-draw
 description: Use when writing a GPU-driven culling pass and counted indirect draw in RojoRHI.
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
 ---
 
 # Write a GPU-Driven Indirect Draw

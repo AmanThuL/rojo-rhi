@@ -448,6 +448,9 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
     const std::map<std::string_view, std::string> writes = { { "AbiVertex", "vertexwrites vertexMain" } };
     // The files with a vertex entry that stores a point size; no other .nulllib has the line.
     const std::map<std::string_view, std::string> sizes = { { "PointFaceOracle", "pointsize pointFaceVertexMain" }, { "Standard", "pointsize vsPointsMain" } };
+    // The files with an entry that declares Float16, their line the last in both forms; no other file has it.
+    const std::map<std::string_view, std::string> halves = { { "AbiFloat16", "float16 halfMain halfMemoryMain halfBitsMain" },
+                                                             { "AbiFloat16Vertex", "float16 halfVertexMain" } };
     for (const std::string_view name : kConformanceShaders)
     {
         const std::filesystem::path directory = "Shaders";
@@ -465,6 +468,14 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         std::vector<std::string> nullLines = headerLines(readFile(directory / (std::string(name) + ".nulllib")), "\n", nullEnd);
         REQUIRE(nullLines.size() >= 4);
         nullLines.erase(nullLines.begin(), nullLines.begin() + 2);
+        const auto halved = halves.find(name);
+        const std::size_t half = halved != halves.end() ? 1 : 0;
+        if (half != 0)
+        {
+            CHECK(nullLines.back() == halved->second);
+            CHECK(lines[lines.size() - 2] == halved->second);
+            nullLines.pop_back();
+        }
         if (const auto sizer = sizes.find(name); sizer != sizes.end())
         {
             CHECK(nullLines.back() == sizer->second);
@@ -475,13 +486,13 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         if (extra != 0)
         {
             CHECK(nullLines.back() == written->second);
-            CHECK(lines[lines.size() - 2] == written->second);
+            CHECK(lines[lines.size() - 2 - half] == written->second);
             nullLines.pop_back();
         }
         const std::string nullDrawId = nullLines.back();
         nullLines.pop_back();
-        REQUIRE(lines.size() == nullLines.size() + 4 + extra);
-        CHECK(lines[lines.size() - 2 - extra] == nullDrawId);
+        REQUIRE(lines.size() == nullLines.size() + 4 + extra + half);
+        CHECK(lines[lines.size() - 2 - extra - half] == nullDrawId);
         REQUIRE(library.entries.size() == nullLines.size());
         std::size_t total = 0;
         std::string modules;
@@ -502,7 +513,7 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
             modules += readFile(directory / file);
         }
         const auto named = expected.find(name);
-        CHECK(lines[lines.size() - 2 - extra] == (named != expected.end() ? named->second : std::string("drawid")));
+        CHECK(lines[lines.size() - 2 - extra - half] == (named != expected.end() ? named->second : std::string("drawid")));
         CHECK(lines.back() == std::format("spirv {}", total));
         CHECK(library.bytes.size() - library.payload == total);
         CHECK(library.bytes.substr(library.payload) == modules);

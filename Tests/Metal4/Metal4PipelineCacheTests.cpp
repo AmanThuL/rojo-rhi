@@ -5,10 +5,16 @@
 #include <rojoRHI/RHI.h>
 
 #include "Metal4Device.h"
+#include "Metal4Pipelines.h"
+#include "ShaderList.h"
 #include "Support/Backend.h"
+#include "Support/Metal4/Metal4Readback.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <Metal/Metal.hpp>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -17,9 +23,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <iterator>
@@ -27,6 +35,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -71,17 +80,73 @@ namespace {
         }
     };
 
+    constexpr uint32_t kOracleGroupX = 8;
+    constexpr uint32_t kOracleGroupY = 4;
+    constexpr uint32_t kOracleGroupZ = 2;
+    constexpr uint32_t kOracleCells = kOracleGroupX * kOracleGroupY * kOracleGroupZ;
+    constexpr std::array<uint32_t, 4> kOracleUntouched{ 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
+
+    struct GridRoot
+    {
+        Addr output;
+        uint32_t width;
+        uint32_t height;
+    };
+
+    class DeviceGuard
+    {
+      public:
+        explicit DeviceGuard(Device target) : device(target)
+        {
+        }
+
+        DeviceGuard(const DeviceGuard&) = delete;
+
+        DeviceGuard& operator=(const DeviceGuard&) = delete;
+
+        ~DeviceGuard()
+        {
+            destroyDevice(device);
+        }
+
+        Device device;
+    };
+
+    class FrameGuard
+    {
+      public:
+        explicit FrameGuard(Device target) : m_device(target)
+        {
+            m_device.beginFrame();
+        }
+
+        FrameGuard(const FrameGuard&) = delete;
+
+        FrameGuard& operator=(const FrameGuard&) = delete;
+
+        ~FrameGuard()
+        {
+            m_device.endFrame();
+        }
+
+      private:
+        Device m_device;
+    };
+
     ShaderLibrary loadStandard(Device& device)
     {
         return test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
     }
 
-    Pipeline createRender(Device& device, ShaderLibrary library)
+    ShaderLibrary loadOracle(Device& device, std::string_view name)
+    {
+        return test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile(name), name), "shader library");
+    }
+
+    Pipeline createRender(Device& device, ShaderLibrary library, std::string_view label = "test.render")
     {
         return test::requireCreated(
-            device.createPipeline(
-                GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = "test.render" }
-            ),
+            device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = kColor, .label = label }),
             "render pipeline"
         );
     }
@@ -97,11 +162,77 @@ namespace {
         );
     }
 
-    Pipeline createCompute(Device& device, ShaderLibrary library)
+    Pipeline createCompute(Device& device, ShaderLibrary library, std::string_view label = "test.compute")
     {
+        return test::requireCreated(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = label }), "compute pipeline");
+    }
+
+    Pipeline createOracleCompute(Device& device)
+    {
+        const ShaderLibrary dispatchLibrary = loadOracle(device, "DispatchOracle");
         return test::requireCreated(
-            device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" }, .label = "test.compute" }), "compute pipeline"
+            device.createPipeline(ComputePipelineDesc{ .compute = { dispatchLibrary, "gridMain" }, .label = "test.dispatchOracle" }), "compute pipeline"
         );
+    }
+
+    const metal4::PipelineState& pipelineStateOf(Device& device, Pipeline pipeline)
+    {
+        const auto* state = static_cast<const metal4::PipelineState*>(DeviceImpl::of(device).core.pool<Pipeline>().native(pipeline));
+        REQUIRE(state != nullptr);
+        return *state;
+    }
+
+    Buffer createOracleOutput(Device& device)
+    {
+        const std::vector<std::array<uint32_t, 4>> initialCells(kOracleCells, kOracleUntouched);
+        return test::requireCreated(
+            device.createBuffer(
+                BufferDesc{
+                    .size = initialCells.size() * sizeof(initialCells[0]), .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.out" },
+                std::as_bytes(std::span(initialCells))
+            ),
+            "output buffer"
+        );
+    }
+
+    void recordOracleDispatch(Device& device, CommandList& list, Pipeline compute, Buffer output)
+    {
+        list.setPipeline(compute);
+        list.pushRoot(GridRoot{ device.address(output), kOracleGroupX, kOracleGroupY });
+        list.dispatch(1, 1, 1);
+    }
+
+    std::vector<std::byte> expectedOracleGrid()
+    {
+        std::vector<std::array<uint32_t, 4>> expectedGrid(kOracleCells);
+        for (uint32_t z = 0; z < kOracleGroupZ; ++z)
+        {
+            for (uint32_t y = 0; y < kOracleGroupY; ++y)
+            {
+                for (uint32_t x = 0; x < kOracleGroupX; ++x)
+                {
+                    expectedGrid[(z * kOracleGroupY + y) * kOracleGroupX + x] = { x, y, z, 1 };
+                }
+            }
+        }
+        std::vector<std::byte> expectedCompute(expectedGrid.size() * sizeof(expectedGrid[0]));
+        std::memcpy(expectedCompute.data(), expectedGrid.data(), expectedCompute.size());
+        return expectedCompute;
+    }
+
+    void checkOracleDispatch(Device& device, Pipeline compute)
+    {
+        const Buffer output = createOracleOutput(device);
+        const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+        const FrameGuard frame(device);
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.oracleDispatch");
+        recordOracleDispatch(device, list, compute, output);
+        list.end();
+        const std::array<CommandList, 1> submitted{ list };
+        const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+        device.queue(QueueType::Graphics).submit(submitted, {}, signal);
+        REQUIRE(device.wait(signal[0], UINT64_MAX));
+        CHECK(test::readBuffer(device, output) == expectedOracleGrid());
     }
 
     std::vector<std::byte> harvest(Device& device)
@@ -114,7 +245,7 @@ namespace {
         return test::requireCreated(createDevice(DeviceDesc{ .pipelineCache = blob }), "device");
     }
 
-    Device deviceWarnings(std::span<const std::byte> blob, std::vector<std::string>& warnings)
+    Device deviceWarnings(std::span<const std::byte> blob, std::vector<std::string>& warnings, bool record = true)
     {
         {
             const std::lock_guard lock(gMessageMutex);
@@ -122,7 +253,7 @@ namespace {
         }
         setMessageCallback(collectWarning, nullptr);
         // The callback is cleared before requireCreated can throw.
-        const Result<Device> created = createDevice(DeviceDesc{ .pipelineCache = blob });
+        const Result<Device> created = createDevice(DeviceDesc{ .pipelineCache = blob, .pipelineCacheData = record });
         setMessageCallback(nullptr, nullptr);
         const Device device = test::requireCreated(created, "device");
         const std::lock_guard lock(gMessageMutex);
@@ -292,26 +423,68 @@ TEST_CASE("a second device created with the first's blob counts a hit for each p
     Device first = test::requireCreated(createDevice(), "device");
     const ShaderLibrary library = loadStandard(first);
     createRender(first, library);
+    CHECK(DeviceImpl::of(first).unrecordedPipelineCreations.load() == 1);
     createMesh(first, library);
+    CHECK(DeviceImpl::of(first).unrecordedPipelineCreations.load() == 2);
     createCompute(first, library);
+    CHECK(DeviceImpl::of(first).unrecordedPipelineCreations.load() == 3);
+    CHECK(DeviceImpl::of(first).compilerPipelineCreations.load() == 3);
     const Counters created = first.counters();
+    CHECK(created.pipelinesCreated == 3);
     CHECK(created.pipelineCacheHits == 0);
     CHECK(created.pipelineCacheMisses == 3);
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
 
-    std::vector<std::string> warnings;
-    Device second = deviceWarnings(blob, warnings);
-    CHECK(warnings.empty());
-    const ShaderLibrary again = loadStandard(second);
-    createRender(second, again);
-    createMesh(second, again);
-    createCompute(second, again);
-    const Counters counters = second.counters();
-    CHECK(counters.pipelinesCreated == 3);
-    CHECK(counters.pipelineCacheHits == 3);
+    for (const bool record : { false, true })
+    {
+        INFO((record ? "recording" : "not recording"));
+        std::vector<std::string> warnings;
+        Device second = deviceWarnings(blob, warnings, record);
+        CHECK(warnings.empty());
+        const ShaderLibrary again = loadStandard(second);
+        createRender(second, again);
+        createMesh(second, again);
+        createCompute(second, again);
+        const Counters counters = second.counters();
+        CHECK(counters.pipelinesCreated == 3);
+        CHECK(counters.pipelineCacheHits == 3);
+        CHECK(counters.pipelineCacheMisses == 0);
+        CHECK(DeviceImpl::of(second).unrecordedPipelineCreations.load() == 0);
+        CHECK(DeviceImpl::of(second).compilerPipelineCreations.load() == (record ? 3u : 0u));
+        destroyDevice(second);
+    }
+}
+
+TEST_CASE("a refused pipeline on a recording device returns an error and counts nothing", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    Device device = test::requireCreated(createDevice(), "device");
+    const ShaderLibrary standard = loadStandard(device);
+    const ShaderLibrary fragment = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("AbiFragment"), "test.abiFragment"), "shader library");
+    const Result<Pipeline> refused = device.createPipeline(
+        GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .fragment = { fragment, "fragmentMain" }, .colors = kColor, .label = "test.mismatch" }
+    );
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::DriverFailure);
+    const std::string_view message = refused.error().message;
+    constexpr std::string_view kPrefix = "the pipeline \"test.mismatch\" was not created: ";
+    INFO(message);
+    CHECK(message.starts_with(kPrefix));
+    const std::string_view reason = message.starts_with(kPrefix) ? message.substr(kPrefix.size()) : std::string_view();
+    CHECK_FALSE(reason.empty());
+    CHECK(reason != "no error description");
+    // `metal4::describe` formats a present NS::Error as "<description> (<domain> <code>)".
+    const size_t domainOpen = reason.rfind(" (");
+    CHECK(domainOpen != std::string_view::npos);
+    CHECK(domainOpen > 0);
+    CHECK(reason.ends_with(')'));
+    CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == 1);
+    const Counters counters = device.counters();
+    CHECK(counters.pipelinesCreated == 0);
+    CHECK(counters.pipelineCacheHits == 0);
     CHECK(counters.pipelineCacheMisses == 0);
-    destroyDevice(second);
+    destroyDevice(device);
 }
 
 TEST_CASE("a blob covers the pipelines it served as hits", "[metal4]")
@@ -335,15 +508,22 @@ TEST_CASE("a blob covers the pipelines it served as hits", "[metal4]")
 
 TEST_CASE("a second pipelineCacheData on one device still covers the pipelines the first covered", "[metal4]")
 {
-    Device first = test::requireCreated(createDevice(), "device");
-    const ShaderLibrary library = loadStandard(first);
-    createRender(first, library);
-    const std::vector<std::byte> early = harvest(first);
-    createCompute(first, library);
-    const std::vector<std::byte> late = harvest(first);
-    // A harvest with no pipeline created since the last still covers both.
-    const std::vector<std::byte> idle = harvest(first);
-    destroyDevice(first);
+    REQUIRE(kMetalLibrariesBuilt);
+    std::vector<std::byte> early;
+    std::vector<std::byte> late;
+    std::vector<std::byte> idle;
+    {
+        DeviceGuard guard{ test::requireCreated(createDevice(), "device") };
+        Device& first = guard.device;
+        const ShaderLibrary library = loadStandard(first);
+        createRender(first, library);
+        early = harvest(first);
+        // A dispatch oracle gives the second archive a pipeline whose output the GPU verifies.
+        (void)createOracleCompute(first);
+        late = harvest(first);
+        // A harvest with no pipeline created since the last still covers both.
+        idle = harvest(first);
+    }
 
     // The idle harvest is the late blob again, with one archive section for each serialization.
     CHECK(idle == late);
@@ -353,26 +533,41 @@ TEST_CASE("a second pipelineCacheData on one device still covers the pipelines t
     CHECK(lateLines == 2);
 
     // The first blob holds the render pipeline alone.
-    Device second = deviceWith(early);
-    const ShaderLibrary again = loadStandard(second);
-    createRender(second, again);
-    createCompute(second, again);
-    CHECK(second.counters().pipelineCacheHits == 1);
-    CHECK(second.counters().pipelineCacheMisses == 1);
-    destroyDevice(second);
+    {
+        DeviceGuard guard{ deviceWith(early) };
+        Device& second = guard.device;
+        const ShaderLibrary again = loadStandard(second);
+        createRender(second, again);
+        (void)createOracleCompute(second);
+        CHECK(second.counters().pipelineCacheHits == 1);
+        CHECK(second.counters().pipelineCacheMisses == 1);
+    }
 
     // The later ones hold both, though the first serialization came between them.
-    for (const std::vector<std::byte>* bytes : { &late, &idle })
+    for (const auto& [name, bytes] : { std::pair{ "late", &late }, std::pair{ "idle", &idle } })
     {
-        std::vector<std::string> warnings;
-        Device third = deviceWarnings(*bytes, warnings);
-        CHECK(warnings.empty());
-        const ShaderLibrary last = loadStandard(third);
-        createRender(third, last);
-        createCompute(third, last);
-        CHECK(third.counters().pipelineCacheHits == 2);
-        CHECK(third.counters().pipelineCacheMisses == 0);
-        destroyDevice(third);
+        INFO(name);
+        for (const bool record : { false, true })
+        {
+            INFO((record ? "recording" : "not recording"));
+            std::vector<std::string> warnings;
+            DeviceGuard guard{ deviceWarnings(*bytes, warnings, record) };
+            Device& third = guard.device;
+            CHECK(warnings.empty());
+            const ShaderLibrary last = loadStandard(third);
+            createRender(third, last);
+            const Pipeline compute = createOracleCompute(third);
+            const Counters counters = third.counters();
+            CHECK(counters.pipelinesCreated == 2);
+            CHECK(counters.pipelineCacheHits == 2);
+            CHECK(counters.pipelineCacheMisses == 0);
+            CHECK(DeviceImpl::of(third).unrecordedPipelineCreations.load() == 0);
+            CHECK(DeviceImpl::of(third).compilerPipelineCreations.load() == (record ? 2u : 0u));
+            if (!record)
+            {
+                checkOracleDispatch(third, compute);
+            }
+        }
     }
 }
 
@@ -620,7 +815,11 @@ TEST_CASE("a device created with pipelineCacheData cleared returns zero bytes, w
     Device first = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     // No serializer at all, not one whose blob is withheld: a serializer would leave a gpuarchiver directory.
     CHECK(DeviceImpl::of(first).compiler->pipelineDataSetSerializer() == nullptr);
-    createRender(first, loadStandard(first));
+    const ShaderLibrary library = loadStandard(first);
+    createRender(first, library);
+    createMesh(first, library);
+    createCompute(first, library);
+    CHECK(DeviceImpl::of(first).unrecordedPipelineCreations.load() == 0);
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
     CHECK(blob.empty());
@@ -653,9 +852,165 @@ TEST_CASE("a device created with pipelineCacheData cleared is served hits from a
     createRender(device, loadStandard(device));
     CHECK(device.counters().pipelineCacheHits == 1);
     CHECK(device.counters().pipelineCacheMisses == 0);
+    CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == 0);
+    CHECK(DeviceImpl::of(device).compilerPipelineCreations.load() == 0);
     const std::vector<std::byte> harvested = harvest(device);
     CHECK(harvested.empty());
     destroyDevice(device);
+}
+
+TEST_CASE("a device with pipelineCacheData cleared runs archive-hit pipelines on the GPU", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    constexpr uint32_t kEdge = 256;
+    constexpr std::array<ColorTarget, 1> kTargetColor = { ColorTarget{ .format = Format::RGBA16Float } };
+
+    const auto halfOf = [](float value) -> uint16_t {
+        if (value == 0.0f)
+        {
+            return 0;
+        }
+        const auto bits = std::bit_cast<uint32_t>(value);
+        const uint32_t sign = (bits >> 16) & 0x8000u;
+        const auto exponent = static_cast<uint32_t>(static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15);
+        return static_cast<uint16_t>(sign | (exponent << 10) | ((bits >> 13) & 0x3FFu));
+    };
+    const auto halfTexel = [&](float r, float g, float b, float a) { return std::array<uint16_t, 4>{ halfOf(r), halfOf(g), halfOf(b), halfOf(a) }; };
+    const auto texelAt = [&](const std::vector<std::byte>& bytes, uint32_t x, uint32_t y) {
+        std::array<uint16_t, 4> texel{};
+        const size_t offset = (size_t{ y } * kEdge + x) * sizeof(texel);
+        REQUIRE(offset + sizeof(texel) <= bytes.size());
+        std::memcpy(texel.data(), bytes.data() + offset, sizeof(texel));
+        return texel;
+    };
+    const auto createOracles = [&](Device& device) {
+        const Pipeline compute = createOracleCompute(device);
+        const ShaderLibrary drawLibrary = loadOracle(device, "DrawOracle");
+        const ShaderLibrary meshLibrary = loadOracle(device, "MeshOracle");
+        const Pipeline draw = test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .vertex = { drawLibrary, "oracleVertexMain" },
+                    .fragment = { drawLibrary, "oracleFragmentMain" },
+                    .colors = kTargetColor,
+                    .label = "test.drawOracle",
+                }
+            ),
+            "draw pipeline"
+        );
+        const Pipeline mesh = test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .task = { meshLibrary, "oracleTaskMain" },
+                    .mesh = { meshLibrary, "oracleMeshMain" },
+                    .fragment = { meshLibrary, "meshFragmentMain" },
+                    .colors = kTargetColor,
+                    .label = "test.meshOracle",
+                }
+            ),
+            "mesh pipeline"
+        );
+        return std::array<Pipeline, 3>{ compute, draw, mesh };
+    };
+
+    Device first = test::requireCreated(createDevice(), "device");
+    (void)createOracles(first);
+    const std::vector<std::byte> blob = harvest(first);
+    destroyDevice(first);
+
+    std::vector<std::string> warnings;
+    Device second = deviceWarnings(blob, warnings, false);
+    CHECK(warnings.empty());
+    const auto [compute, draw, mesh] = createOracles(second);
+    const Counters counters = second.counters();
+    CHECK(counters.pipelinesCreated == 3);
+    CHECK(counters.pipelineCacheHits == 3);
+    CHECK(counters.pipelineCacheMisses == 0);
+    CHECK(DeviceImpl::of(second).unrecordedPipelineCreations.load() == 0);
+    CHECK(DeviceImpl::of(second).compilerPipelineCreations.load() == 0);
+
+    const Buffer output = createOracleOutput(second);
+    const DrawIndirectArgs drawRecord{ .drawId = 17, .vertexCount = 3, .instanceCount = 1, .firstVertex = 0, .firstInstance = 0 };
+    const Buffer drawArgs = test::requireCreated(
+        second.createBuffer(
+            BufferDesc{ .size = sizeof(drawRecord), .memory = Memory::Gpu, .usage = BufferUsage::IndirectArgs, .label = "test.drawArgs" },
+            std::as_bytes(std::span(&drawRecord, 1))
+        ),
+        "draw args buffer"
+    );
+    const auto createTarget = [&](std::string_view label) {
+        return test::requireCreated(
+            second.createTexture(
+                TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = label }
+            ),
+            "render target"
+        );
+    };
+    const Texture drawTarget = createTarget("test.drawTarget");
+    const Texture meshTarget = createTarget("test.meshTarget");
+    const Fence fence = test::requireCreated(second.createFence(0, "test.fence"), "fence");
+
+    second.beginFrame();
+    CommandList list = second.acquireCommandList(QueueType::Graphics, "test.archiveHits");
+    recordOracleDispatch(second, list, compute, output);
+
+    constexpr Viewport kFull{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) };
+    constexpr Rect2D kFullRect{ 0, 0, kEdge, kEdge };
+    test::transition(list, drawTarget, Layout::Undefined, Layout::ColorAttachment);
+    const std::array<ColorAttachment, 1> drawColor{ ColorAttachment{ .texture = drawTarget, .load = LoadOp::Clear } };
+    list.beginRenderPass(RenderPassDesc{ .colors = drawColor, .area = kFullRect, .label = "test.drawPass" });
+    list.setPipeline(draw);
+    list.setViewport(kFull);
+    list.setScissor(kFullRect);
+    list.draw(3);
+    list.drawIndirect(second.address(drawArgs), 1);
+    list.endRenderPass();
+    test::transition(list, drawTarget, Layout::ColorAttachment, Layout::CopySrc);
+
+    test::transition(list, meshTarget, Layout::Undefined, Layout::ColorAttachment);
+    const std::array<ColorAttachment, 1> meshColor{ ColorAttachment{ .texture = meshTarget, .load = LoadOp::Clear } };
+    list.beginRenderPass(RenderPassDesc{ .colors = meshColor, .area = kFullRect, .label = "test.meshPass" });
+    list.setPipeline(mesh);
+    list.setViewport(kFull);
+    list.setScissor(kFullRect);
+    list.drawMeshTasks(2, 1, 1);
+    list.endRenderPass();
+    test::transition(list, meshTarget, Layout::ColorAttachment, Layout::CopySrc);
+
+    list.end();
+    const std::array<CommandList, 1> submitted{ list };
+    const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+    second.queue(QueueType::Graphics).submit(submitted, {}, signal);
+    REQUIRE(second.wait(signal[0], UINT64_MAX));
+
+    const std::vector<std::byte> computeBytes = test::readBuffer(second, output);
+    const std::vector<std::byte> drawBytes = test::readTexture(second, drawTarget, 0, 0);
+    const std::vector<std::byte> meshBytes = test::readTexture(second, meshTarget, 0, 0);
+
+    CHECK(computeBytes == expectedOracleGrid());
+
+    const std::array<uint16_t, 4> directPixel = halfTexel(1.0f, 1.0f, 1.0f, 1.0f);
+    const std::array<uint16_t, 4> indirectPixel = halfTexel(18.0f, 1.0f, 1.0f, 1.0f);
+    CHECK(texelAt(drawBytes, 0, 0) == directPixel);
+    CHECK(texelAt(drawBytes, 17, 0) == indirectPixel);
+
+    const std::array<uint16_t, 4> meshPixel0 = halfTexel(1.0f, 1.0f, 0.0f, 1.0f);
+    const std::array<uint16_t, 4> meshPixel1 = halfTexel(1.0f, 2.0f, 0.0f, 1.0f);
+    CHECK(texelAt(meshBytes, 0, 0) == meshPixel0);
+    CHECK(texelAt(meshBytes, 0, 64) == meshPixel1);
+
+    std::vector<std::byte> expectedDraw(size_t{ kEdge } * kEdge * sizeof(directPixel), std::byte{ 0 });
+    std::memcpy(expectedDraw.data(), directPixel.data(), sizeof(directPixel));
+    std::memcpy(expectedDraw.data() + 17 * sizeof(indirectPixel), indirectPixel.data(), sizeof(indirectPixel));
+    CHECK(drawBytes == expectedDraw);
+
+    std::vector<std::byte> expectedMesh(size_t{ kEdge } * kEdge * sizeof(meshPixel0), std::byte{ 0 });
+    std::memcpy(expectedMesh.data(), meshPixel0.data(), sizeof(meshPixel0));
+    std::memcpy(expectedMesh.data() + size_t{ 64 } * kEdge * sizeof(meshPixel1), meshPixel1.data(), sizeof(meshPixel1));
+    CHECK(meshBytes == expectedMesh);
+
+    second.endFrame();
+    destroyDevice(second);
 }
 
 TEST_CASE("two devices alive at once keep their own caches", "[metal4]")
@@ -721,8 +1076,9 @@ TEST_CASE("counters report hits and misses as creations served or not", "[metal4
 
 TEST_CASE("a pipeline compiled again with rasterization the other way is a hit", "[metal4]")
 {
-    // A vertex entry that returns a position with nothing to rasterize is refused without rasterization and compiled again
-    // with it, so the hit is the second compile's.
+    // A vertex entry that returns a position with nothing to rasterize starts with rasterization off, which Metal refuses to
+    // compile, and is compiled again with it on. The archive then gives a state for either setting, and a look-up it serves
+    // is not refused, so a device that does not record takes the first. The recording compiler still refuses it.
     const auto vertexOnly = [](Device& device) {
         const ShaderLibrary library = loadStandard(device);
         (void)test::requireCreated(
@@ -734,11 +1090,152 @@ TEST_CASE("a pipeline compiled again with rasterization the other way is a hit",
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
 
-    Device second = deviceWith(blob);
-    vertexOnly(second);
-    CHECK(second.counters().pipelineCacheHits == 1);
-    CHECK(second.counters().pipelineCacheMisses == 0);
-    destroyDevice(second);
+    for (const bool record : { false, true })
+    {
+        INFO((record ? "recording" : "not recording"));
+        std::vector<std::string> warnings;
+        Device second = deviceWarnings(blob, warnings, record);
+        CHECK(warnings.empty());
+        vertexOnly(second);
+        CHECK(second.counters().pipelineCacheHits == 1);
+        CHECK(second.counters().pipelineCacheMisses == 0);
+        CHECK(DeviceImpl::of(second).unrecordedPipelineCreations.load() == 0);
+        CHECK(DeviceImpl::of(second).compilerPipelineCreations.load() == (record ? 2u : 0u));
+        destroyDevice(second);
+    }
+}
+
+TEST_CASE("a pipeline of a void vertex entry and a depth format leaves depth as it was, served by a blob or not", "[metal4]")
+{
+    // With a depth format RojoRHI asks for rasterization on, which Metal refuses to compile for an entry that returns
+    // nothing. An archive that answered that request could give a state that rasterizes without a position and writes
+    // undefined depth. No blob is observed to serve a void entry's pipeline (Apple M4 Pro, macOS 27.3.1), so the case
+    // reports the hits and checks what must hold either way.
+    REQUIRE(kMetalLibrariesBuilt);
+    constexpr uint32_t kEdge = 64;
+    constexpr uint32_t kVertices = 300;
+    constexpr float kCleared = 0.25f;
+    constexpr float kDrawn = 0.5f; // The depth of `fullscreenVertexMain`.
+
+    struct VertexRoot
+    {
+        Addr output;
+        uint32_t lowestVertex;
+        uint32_t verticesPerInstance;
+        uint32_t lowestDraw;
+        uint32_t verticesPerDraw;
+        uint32_t drawCount;
+        uint32_t pad;
+    };
+
+    const auto createDepth = [](Device& device, std::string_view library, std::string_view entry, bool write) {
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{
+                    .vertex = { loadOracle(device, library), entry },
+                    .depthStencil = { .depthTest = true, .depthWrite = write, .depthCompare = CompareOp::Always },
+                    .depthFormat = Format::D32Float,
+                    .label = entry,
+                }
+            ),
+            "depth pipeline"
+        );
+    };
+
+    std::vector<std::byte> blob;
+    {
+        DeviceGuard guard{ test::requireCreated(createDevice(), "device") };
+        (void)createDepth(guard.device, "AbiVertex", "vertexMain", true);
+        // A second pipeline, so that the blob holds an archive whatever Metal records of the first.
+        (void)createDepth(guard.device, "DrawOracle", "fullscreenVertexMain", true);
+        blob = harvest(guard.device);
+    }
+
+    for (const bool served : { false, true })
+    {
+        for (const bool record : { false, true })
+        {
+            INFO((served ? "with the blob, " : "without a blob, ") << (record ? "recording" : "not recording"));
+            std::vector<std::string> warnings;
+            DeviceGuard guard{ deviceWarnings(served ? std::span<const std::byte>(blob) : std::span<const std::byte>{}, warnings, record) };
+            Device& device = guard.device;
+            CHECK(warnings.empty());
+            const Pipeline storing = createDepth(device, "AbiVertex", "vertexMain", true);
+            INFO("hits after the void entry's pipeline: " << device.counters().pipelineCacheHits);
+            INFO("compiler creations: " << DeviceImpl::of(device).compilerPipelineCreations.load());
+            // Drawn before, without writing depth, so a position left over from it would cover the target.
+            const Pipeline covering = createDepth(device, "DrawOracle", "fullscreenVertexMain", false);
+            const Pipeline writing = createDepth(device, "DrawOracle", "fullscreenVertexMain", true);
+            CHECK((device.counters().pipelineCacheHits > 0) == served); // The blob's archive is asked.
+
+            const std::vector<std::array<uint32_t, 4>> untouched(kVertices, kOracleUntouched);
+            const Buffer output = test::requireCreated(
+                device.createBuffer(
+                    BufferDesc{
+                        .size = untouched.size() * sizeof(untouched[0]), .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.out" },
+                    std::as_bytes(std::span(untouched))
+                ),
+                "output buffer"
+            );
+            std::array<Texture, 2> depths{};
+            for (Texture& depth : depths)
+            {
+                depth = test::requireCreated(
+                    device.createTexture(
+                        TextureDesc{ .format = Format::D32Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth" }
+                    ),
+                    "depth texture"
+                );
+            }
+            const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+            const FrameGuard frame(device);
+            CommandList list = device.acquireCommandList(QueueType::Graphics, "test.voidVertexDepth");
+            // The second target is the control: a draw that does write depth changes it.
+            for (size_t i = 0; i < depths.size(); ++i)
+            {
+                test::transition(list, depths[i], Layout::Undefined, Layout::DepthStencilWrite);
+                list.beginRenderPass(
+                    RenderPassDesc{ .depth = { .texture = depths[i], .load = LoadOp::Clear, .clearDepth = kCleared },
+                                    .area = { 0, 0, kEdge, kEdge },
+                                    .label = "test.depthPass" }
+                );
+                list.setPipeline(covering);
+                list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+                list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
+                list.draw(3);
+                list.setPipeline(i == 0 ? storing : writing);
+                if (i == 0)
+                {
+                    list.pushRoot(VertexRoot{ .output = device.address(output), .verticesPerInstance = kVertices });
+                }
+                list.draw(i == 0 ? kVertices : 3);
+                list.endRenderPass();
+                test::transition(list, depths[i], Layout::DepthStencilWrite, Layout::CopySrc);
+            }
+            list.end();
+            const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+            device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
+            REQUIRE(device.wait(signal[0], UINT64_MAX));
+
+            std::vector<std::array<uint32_t, 4>> stored(kVertices);
+            for (uint32_t vertex = 0; vertex < kVertices; ++vertex)
+            {
+                stored[vertex] = { vertex, 0, 0, 0 };
+            }
+            const std::vector<std::byte> outputBytes = test::readBuffer(device, output);
+            CHECK(std::ranges::equal(outputBytes, std::as_bytes(std::span(stored))));
+            for (size_t i = 0; i < depths.size(); ++i)
+            {
+                const std::vector<std::byte> bytes = test::readTexture(device, depths[i], 0, 0);
+                std::vector<float> values(size_t{ kEdge } * kEdge);
+                REQUIRE(bytes.size() == values.size() * sizeof(float));
+                std::memcpy(values.data(), bytes.data(), bytes.size());
+                const float expected = i == 0 ? kCleared : kDrawn;
+                INFO((i == 0 ? "the void entry's target" : "the control's target"));
+                CHECK(std::ranges::count_if(values, [expected](float value) { return value != expected; }) == 0);
+            }
+        }
+    }
 }
 
 TEST_CASE("an archive whose file disappeared is one warning and every later pipeline a miss", "[metal4]")
@@ -775,6 +1272,88 @@ TEST_CASE("an archive whose file disappeared is one warning and every later pipe
     CHECK(counters.pipelineCacheHits == 0);
     CHECK(counters.pipelineCacheMisses == 2);
     destroyDevice(device);
+}
+
+TEST_CASE("a compute pipeline returned from an archive still dispatches after the archive file disappears", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    std::vector<std::byte> blob;
+    {
+        DeviceGuard guard{ test::requireCreated(createDevice(), "device") };
+        (void)createOracleCompute(guard.device);
+        blob = harvest(guard.device);
+    }
+
+    const std::vector<std::string> before = temporaryFiles();
+    {
+        std::vector<std::string> warnings;
+        DeviceGuard guard{ deviceWarnings(blob, warnings, false) };
+        Device& device = guard.device;
+        CHECK(warnings.empty());
+        const Pipeline compute = createOracleCompute(device);
+        const Counters counters = device.counters();
+        CHECK(counters.pipelinesCreated == 1);
+        CHECK(counters.pipelineCacheHits == 1);
+        CHECK(counters.pipelineCacheMisses == 0);
+        CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == 0);
+        CHECK(DeviceImpl::of(device).compilerPipelineCreations.load() == 0);
+
+        std::vector<std::string> added;
+        std::ranges::set_difference(temporaryFiles(), before, std::back_inserter(added));
+        const bool oneFile = added.size() == 1;
+        std::error_code error;
+        const bool removed = oneFile && std::filesystem::remove(userTemporaryDirectory() / added[0], error);
+        REQUIRE(oneFile);
+        INFO(error.message());
+        REQUIRE(removed);
+
+        checkOracleDispatch(device, compute);
+    }
+    CHECK(temporaryFiles() == before);
+}
+
+TEST_CASE("pipelines loaded from an archive on a non-recording device keep the new labels", "[metal4]")
+{
+    constexpr std::string_view kOldCompute = "test.compute.old";
+    constexpr std::string_view kOldRender = "test.render.old";
+    constexpr std::string_view kNewCompute = "test.compute.new";
+    constexpr std::string_view kNewRender = "test.render.new";
+
+    std::vector<std::byte> blob;
+    {
+        DeviceGuard guard{ test::requireCreated(createDevice(), "device") };
+        const ShaderLibrary library = loadStandard(guard.device);
+        createCompute(guard.device, library, kOldCompute);
+        createRender(guard.device, library, kOldRender);
+        blob = harvest(guard.device);
+    }
+
+    std::vector<std::string> warnings;
+    DeviceGuard guard{ deviceWarnings(blob, warnings, false) };
+    Device& second = guard.device;
+    CHECK(warnings.empty());
+    const ShaderLibrary library = loadStandard(second);
+    const Pipeline compute = createCompute(second, library, kNewCompute);
+    const Pipeline render = createRender(second, library, kNewRender);
+
+    const Counters counters = second.counters();
+    INFO(std::format("pipelineCacheHits = {}, pipelineCacheMisses = {}", counters.pipelineCacheHits, counters.pipelineCacheMisses));
+    REQUIRE(counters.pipelineCacheHits + counters.pipelineCacheMisses == 2);
+
+    const metal4::PipelineState& computeState = pipelineStateOf(second, compute);
+    const metal4::PipelineState& renderState = pipelineStateOf(second, render);
+    REQUIRE(computeState.compute != nullptr);
+    REQUIRE(renderState.render != nullptr);
+    std::string computeLabel;
+    std::string renderLabel;
+    {
+        // The label getters autorelease their strings.
+        const metal4::AutoreleasePool pool;
+        computeLabel = metal4::toStdString(computeState.compute->label());
+        renderLabel = metal4::toStdString(renderState.render->label());
+    }
+    CHECK(computeLabel == kNewCompute);
+    CHECK(renderLabel == kNewRender);
 }
 
 TEST_CASE("createDevice removes an unlocked archive file older than a minute", "[metal4]")

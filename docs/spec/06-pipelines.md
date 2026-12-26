@@ -1,7 +1,7 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
@@ -19,11 +19,9 @@ classes are defined in [conventions](00-conventions.md).
   lookup per draw. The portable interface takes the D3D12 constraint; the mapping tables say so.
 - **Dynamic state** is the small set every backend sets on the command list: viewport, scissor,
   stencil reference, blend constants, exact topology within the pipeline's class, and depth-bias
-  values. Those entries, compute pipelines, `createPipeline` and the pipeline cache are in
-  [pipelines: creation and dynamic state](06-pipelines-part2.md).
-- **No run-time specialization.** Permutations are compiled offline through Slang generics or
-  preprocessor definitions. D3D12 has no specialization constants. Metal 4's unspecialized color
-  state is a backend-internal optimization, not interface.
+  values. They, compute pipelines, creation and the cache are in [part 2](06-pipelines-part2.md).
+- **No run-time specialization.** Permutations compile offline, by Slang generics or preprocessor
+  definitions. D3D12 has none, and Metal 4's unspecialized color state is internal to its backend.
 
 ### `ShaderEntry`
 
@@ -69,7 +67,7 @@ before return. Free-threaded. Destroyed through `Device::destroy` ([device](02-d
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib`; on the Android floor, none for a task or mesh entry |
+| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib`; none for an entry the `float16` line names without `Capabilities::float16` or, on the Android floor, for a task or mesh entry |
 | Cost | native | cheap: blob parsed and copied | native |
 
 ### `BlendState`
@@ -285,6 +283,8 @@ it through a `Sampled` view, since `VU-rojo-pipeline-0029` forbids more than Vul
 - `VU-rojo-pipeline-0027` `mesh` and `task` are present only when `Capabilities::meshTasks` is true.
 - `VU-rojo-pipeline-0029` Where `Capabilities::vertexStageWrites` is false, the entry that `vertex`
   names writes through no `Addr`, performs no `atomicAdd` and uses no `Storage` view.
+- `VU-rojo-pipeline-0032` Where `Capabilities::float16` is false, no entry it names needs
+  [16-bit floats](05-shader-abi-part5.md#16-bit-floating-point).
 - `VU-rojo-pipeline-0010` `colors` holds at most `Limits::maxColorAttachments` entries.
 - `VU-rojo-pipeline-0011` `depthFormat` is `Format::Undefined` or a depth or depth-stencil format;
   `depthStencil.depthTest` requires a depth component and `depthStencil.stencilTest` a stencil

@@ -51,6 +51,9 @@
 -- reads it, restoring `const` on the four reserved ByteAddressBuffers that the pinned Slang (2026.14.1) lowers to a
 -- writable `uint32_t device*`, which makes the Metal compiler warn on every non-void vertex function, and failing
 -- the build on any other writable `[[buffer(N)]]` parameter; a Slang pin bump must re-prove it.
+-- A 16-bit stage input or output refuses a Vulkan library. A vulkan configure fails on it. Any other warns, writes
+-- no <name>.vklib, removes an earlier build's <name>.vklib and <name>.sets.vklib, leaves an empty
+-- <name>.vklib.refused, so that a build with nothing changed packages nothing, and builds the other libraries.
 -- Requirements: Python 3 on every host (python3, else python, on PATH), the Metal toolchain for metallibs, a DXC
 -- for DXIL.
 --
@@ -268,7 +271,8 @@ rule("rojorhi.slang")
         local newest = math.max(os.mtime(slangc), os.mtime(rule_file), os.mtime(readonly_tool))
         -- A sets build of the Vulkan backend loads <name>.sets.vklib, so it takes the sets modules whatever the
         -- target asks.
-        local sets_binding = get_config("rojorhi_backend") == "vulkan" and get_config("rojorhi_vulkan_binding") == "sets"
+        local vulkan_backend = get_config("rojorhi_backend") == "vulkan"
+        local sets_binding = vulkan_backend and get_config("rojorhi_vulkan_binding") == "sets"
         local sets = sets_binding or target:values("slang.sets")
         local sets_tool = path.join(root, "Tools", "check_spirv_sets.py")
         assert(not sets or os.isfile(sets_tool), format("rojorhi.slang: %s is missing", sets_tool))
@@ -296,7 +300,8 @@ rule("rojorhi.slang")
         -- one entry and <name>.<entry>.dxil for each entry of a file of several, and in a file of several, each
         -- entry's SPIR-V module, <name>.<entry>.spv. No two entry files may write one name, which a file of several
         -- entries and a file named after one of them would.
-        local extensions = {"metal", "metal.json", "spv", "vklib", "hlsl", "nulllib", "metallib", "metal4lib", "d3d12lib"}
+        local extensions = {"metal", "metal.json", "spv", "vklib", "vklib.refused", "hlsl", "nulllib", "metallib",
+                            "metal4lib", "d3d12lib"}
         local function dxil_names(name, entries)
             if #entries == 1 then
                 return {name .. ".dxil"}
@@ -492,8 +497,9 @@ rule("rojorhi.slang")
         -- it succeeds; the outputs are removed first, so a failed compile leaves none. `compile` receives the
         -- partial paths in the order of `outputs`. slangc (v2026.14.1) leaves an -o file untouched when its new
         -- text is identical, which would keep it stale on every later build, so the partial paths are removed
-        -- too; os.rm raises when a file exists and cannot be removed.
-        local function staged(outputs, compile)
+        -- too; os.rm raises when a file exists and cannot be removed. With `optional`, the compile need not write
+        -- every output.
+        local function staged(outputs, compile, optional)
             local paths = {}
             for _, output in ipairs(outputs) do
                 os.rm(output)
@@ -510,7 +516,9 @@ rule("rojorhi.slang")
                 raise("%s", tostring(failure))
             end
             for index, output in ipairs(outputs) do
-                os.mv(paths[index], output)
+                if not optional or os.isfile(paths[index]) then
+                    os.mv(paths[index], output)
+                end
             end
         end
         for _, source in ipairs(sources) do
@@ -576,8 +584,8 @@ rule("rojorhi.slang")
                 write_record(record, pending)
             end
             -- The record is rewritten after each output is published, so it is never older than an output it lists.
-            local function publish(outputs, compile)
-                staged(outputs, compile)
+            local function publish(outputs, compile, optional)
+                staged(outputs, compile, optional)
                 write_record(record, pending)
             end
             -- The source is named once, before its first stale output is rebuilt, so a no-op build prints none.
@@ -669,12 +677,28 @@ rule("rojorhi.slang")
                 vk_inputs = math.max(vk_inputs, os.mtime(module_file))
             end
             local vklib_built = false
-            if spv_built or reflection_built or not os.isfile(vklib) or os.mtime(vklib) < vk_inputs then
-                publish({vklib}, function (vklib_out)
+            -- Where another backend's build left the library out, this empty file's time stands for the library's. A
+            -- vulkan build never reads it, so it fails on what was left out.
+            local refused = vklib .. ".refused"
+            local packaged = (vulkan_backend or os.isfile(vklib)) and vklib or refused
+            if spv_built or reflection_built or not os.isfile(packaged) or os.mtime(packaged) < vk_inputs then
+                publish({vklib, refused}, function (vklib_out, refused_out)
+                    local skip = vulkan_backend and {} or {"--skip-refused", source}
                     run(python, "shader_library", table.join({tool, "--format", "vulkan", "--module", module,
-                        "--reflection", reflection, "--spirv", spv}, entry_args, {"--out", vklib_out}))
-                end)
-                vklib_built = true
+                        "--reflection", reflection, "--spirv", spv}, entry_args, skip, {"--out", vklib_out}))
+                    if not os.isfile(vklib_out) then
+                        -- A sets build's library of an earlier source would still load where this one is refused.
+                        os.rm(path.join(outdir, name .. ".sets.vklib"))
+                        io.writefile(refused_out, "")
+                    end
+                end, true)
+                vklib_built = os.isfile(vklib)
+            end
+            -- Listed only where it exists, so every other file's record stays as it was.
+            if os.isfile(refused) then
+                table.insert(writes, name .. ".vklib.refused")
+                table.insert(listed, name .. ".vklib.refused")
+                pending = record_text((recorded and "" or "pending\n") .. policy, listed)
             end
             -- A sets build's library is the same container over the sets modules, under its own magic line.
             if sets_binding then

@@ -61,6 +61,10 @@ namespace {
                                           .requiresPointSize = true,
                                           .checkEntry = checkTest };
 
+    constexpr core::LibraryFormat kHalves{
+        .magic = "rojorhi.test.shaderlibrary", .backend = "Test", .payload = "code", .requiresDrawId = true, .takesFloat16 = true, .checkEntry = checkTest
+    };
+
     // Two entries of 4 bytes each: `okv1` for a vertex entry and `okc1` for a compute one, then `tail`, then the payload.
     std::vector<std::byte> blobOf(std::string_view tail, std::string_view payload = "okv1okc1")
     {
@@ -220,4 +224,68 @@ TEST_CASE("a malformed pointsize line is refused, naming its line", "[core]")
 TEST_CASE("the shared library reader reports another ABI stamp as ShaderAbiMismatch before the entry lines", "[core]")
 {
     checkRefused(bytesOf("rojorhi.test.shaderlibrary\nabi 99\nentry broken\n"), kRequired, ErrorCategory::ShaderAbiMismatch, "ABI version 99");
+}
+
+TEST_CASE("a form that takes the float16 line reads it, naming an entry of any stage, and another form refuses it", "[core]")
+{
+    const std::vector<std::byte> blob = blobOf("drawid\nfloat16 vsMain csMain\n");
+    const Result<core::LibraryHeader> header = core::parseShaderLibrary(blob, kHalves);
+    REQUIRE(header.has_value());
+    CHECK(header->entries[0].usesFloat16);
+    CHECK(header->entries[1].usesFloat16);
+    CHECK(header->entries[1].code.data() == blob.data() + blob.size() - 4);
+    for (const std::string_view tail : { "drawid\n", "drawid\nfloat16\n" })
+    {
+        INFO(tail);
+        const Result<core::LibraryHeader> none = core::parseShaderLibrary(blobOf(tail), kHalves);
+        REQUIRE(none.has_value());
+        CHECK_FALSE(none->entries[0].usesFloat16);
+        CHECK_FALSE(none->entries[1].usesFloat16);
+    }
+    checkRefused(blob, kRequired, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+    checkRefused(blob, kWrites, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+}
+
+TEST_CASE("the float16 line stands on either side of the lines a form requires, and satisfies neither", "[core]")
+{
+    constexpr core::LibraryFormat kAll{ .magic = "rojorhi.test.shaderlibrary",
+                                        .backend = "Test",
+                                        .payload = "code",
+                                        .requiresDrawId = true,
+                                        .takesVertexWrites = true,
+                                        .requiresVertexWrites = true,
+                                        .requiresPointSize = true,
+                                        .takesFloat16 = true,
+                                        .checkEntry = checkTest };
+    for (const std::string_view tail : { "drawid\nfloat16 csMain\nvertexwrites\npointsize\n",
+                                         "drawid\nvertexwrites\nfloat16 csMain\npointsize\n",
+                                         "drawid\npointsize\nvertexwrites\nfloat16 csMain\n" })
+    {
+        INFO(tail);
+        const Result<core::LibraryHeader> header = core::parseShaderLibrary(blobOf(tail), kAll);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[1].usesFloat16);
+        CHECK_FALSE(header->entries[0].usesFloat16);
+        CHECK_FALSE(header->entries[0].vertexWrites);
+        CHECK_FALSE(header->entries[0].writesPointSize);
+    }
+    checkRefused(
+        blobOf("drawid\nfloat16\npointsize\n"), kAll, ErrorCategory::DriverFailure, "line 8: is the `code` line, but no `vertexwrites` line precedes it"
+    );
+}
+
+TEST_CASE("a malformed float16 line is refused, naming its line", "[core]")
+{
+    const std::array<std::pair<std::string_view, std::string_view>, 5> cases{ {
+        { "float16 vsMain\n", "line 5: is a `float16` line, but no `drawid` line precedes it" },
+        { "drawid\nfloat16 vsMain\nfloat16 vsMain\n", "line 7: is a second `float16` line, after line 6" },
+        { "drawid\nfloat16 otherMain\n", "line 6: the `float16` line names \"otherMain\", which is no entry of the library" },
+        { "drawid\nfloat16 vsMain vsMain\n", "line 6: the `float16` line names \"vsMain\" twice" },
+        { "drawid\nfloat16 vsMain \n", "line 6: the `float16` line has an empty name" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(blobOf(tail), kHalves, ErrorCategory::DriverFailure, message);
+    }
 }

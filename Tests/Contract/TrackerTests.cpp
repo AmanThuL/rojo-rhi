@@ -13,8 +13,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstddef>
+#include <format>
+#include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -209,9 +211,10 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
     device.beginFrame();
     // Each thread creates, transitions, submits and destroys its own textures, so every layout chain is correct whatever
     // order the two queues' submissions interleave in.
-    // A creation on a thread cannot REQUIRE, so a refusal is counted and the main thread checks the count after the join.
-    std::atomic<int> refusedCreations{ 0 };
-    const auto work = [device, &refusedCreations](QueueType type) mutable {
+    // A creation on a thread cannot REQUIRE, so each refusal is kept and the main thread checks them after the join.
+    std::mutex refusalsMutex;
+    std::vector<std::string> refusals;
+    const auto work = [device, &refusalsMutex, &refusals](QueueType type) mutable {
         for (int round = 0; round < 64; ++round)
         {
             const Result<Texture> created = device.createTexture(
@@ -219,7 +222,10 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
             );
             if (!created)
             {
-                ++refusedCreations;
+                const std::lock_guard lock(refusalsMutex);
+                refusals.push_back(
+                    std::format("{} thread, round {}: {}", type == QueueType::Graphics ? "Graphics" : "Compute", round, created.error().message)
+                );
                 continue;
             }
             const Texture texture = *created;
@@ -234,7 +240,7 @@ TEST_CASE("two queues submitting from two threads share the tracker without a ra
     std::thread compute(work, QueueType::Compute);
     graphics.join();
     compute.join();
-    REQUIRE(refusedCreations.load() == 0);
+    REQUIRE(refusals == std::vector<std::string>{});
     // The frame's graphics work joins the compute work before it ends.
     const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
     const std::array<FenceValue, 1> joined{ FenceValue{ fence, 1 } };

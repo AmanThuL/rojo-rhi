@@ -74,8 +74,12 @@ built and run, and what has not.
   Debug, Release and Release without link-time optimization, and the Starter in Debug and Release.
   In a Release `heap` build each exits 1 with `createDevice`'s message that Android takes the `sets`
   binding. The `x86_64` builds have not run. Not yet built: from a Windows or Linux host, with
-  another NDK or platform, or through CMake's own Android support in place of the NDK's toolchain
-  file.
+  an NDK other than r30 and r27d (below) or another platform, or through CMake's own Android support
+  in place of the NDK's toolchain file.
+
+  With NDK r27d (27.3.13750724), on 2026-12-25: the Starter alone, on `vulkan` for `arm64-v8a`, in
+  Debug and Release with CMake 4.4.0. It runs to the end on the emulator, whose pages are 16 KB;
+  linked for 4 KB, as in 1.4.0, the Debug build crashed there as it started.
 
   From Gradle, by hand on the same Mac on 2026-12-24: the Starter's `Android/` project, with Gradle
   9.9.4, the Android Gradle plugin 9.5.3, JDK 25, CMake 4.4.0, NDK r30 and both ABIs. The Debug APK

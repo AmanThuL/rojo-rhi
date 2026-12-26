@@ -56,12 +56,12 @@ int main()
     example::Window window("RojoRHI - GPU-Driven Scene", 1280, 720);
 
     Device device = check(createDevice({ .validation = example::kValidation, .scopeTimings = true, .label = "gpu-driven-scene" }), "createDevice");
+    const bool counted = example::indirectCount(device, scene::kInstanceCount);
     Queue graphics = device.queue(QueueType::Graphics);
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "gpu-driven-scene" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "gpu-driven-scene" });
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kGpuDrivenSceneLibrary, "gpu-driven-scene"), "loadShaderLibrary");
     Pipeline cull = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cull" }, .label = "cull" }), "createPipeline");
@@ -214,6 +214,24 @@ int main()
             list.barrier(reuse);
 
             list.beginScope("cull");
+            if (!counted)
+            {
+                // No draw reads the count, so only this barrier orders the fill after the last frame's cull wrote it.
+                const std::array countReuse{ BufferBarrier{ .buffer = count,
+                                                            .srcStage = Stage::ComputeShader,
+                                                            .srcAccess = Access::ShaderWrite,
+                                                            .dstStage = Stage::Copy,
+                                                            .dstAccess = Access::CopyWrite } };
+                list.barrier({}, countReuse);
+                // Every record is drawn, so each starts as zero.
+                list.fillBuffer(records, 0, scene::kInstanceCount * sizeof(DrawIndexedIndirectArgs), 0);
+                const std::array recordsToCull{ BufferBarrier{ .buffer = records,
+                                                               .srcStage = Stage::Copy,
+                                                               .srcAccess = Access::CopyWrite,
+                                                               .dstStage = Stage::ComputeShader,
+                                                               .dstAccess = Access::ShaderWrite } };
+                list.barrier({}, recordsToCull);
+            }
             list.fillBuffer(count, 0, sizeof(uint32_t), 0);
             const std::array toCull{ BufferBarrier{ .buffer = count,
                                                     .srcStage = Stage::Copy,
@@ -305,7 +323,7 @@ int main()
             // and the next frame's reuse barrier.
             const std::array drawAccesses{ ResourceAccess{ .buffer = visibleInstances, .stage = Stage::VertexShader, .access = Access::ShaderRead } };
             list.declareAccess(drawAccesses);
-            list.drawIndexedIndirect(indices, IndexType::UInt16, device.address(records), scene::kInstanceCount, device.address(count));
+            list.drawIndexedIndirect(indices, IndexType::UInt16, device.address(records), scene::kInstanceCount, counted ? device.address(count) : Addr{});
             list.endRenderPass();
 
             const std::array toPresent{ TextureBarrier{ .texture = image,
@@ -317,7 +335,7 @@ int main()
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
         }
     );
 
@@ -340,7 +358,7 @@ int main()
     device.destroy(scenePipeline);
     device.destroy(cull);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

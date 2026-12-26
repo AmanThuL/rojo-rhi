@@ -1,10 +1,12 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanPipelineTests.cpp
-/// @brief Tests Vulkan pipelines on the device: graphics creation, the mesh drawId refusal and the pipeline cache.
+/// @brief Tests Vulkan pipelines on the device: graphics creation, the mesh drawId refusal, libraries without float16 and the pipeline cache.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
+#include "Support/GpuKit.h"
 #include "VulkanDevice.h"
 #include "VulkanPipelines.h"
 
@@ -136,6 +138,92 @@ TEST_CASE("a Vulkan mesh entry that calls drawId under a task stage is Unsupport
     destroyDevice(device);
 }
 #endif
+
+namespace {
+    // A `sets` build on the floor's features has no float16; a device that has it makes every module.
+    void requireNoFloat16(Device device)
+    {
+        if (device.capabilities().float16)
+        {
+            SKIP("the device reports float16");
+        }
+    }
+
+    // AbiFloat16Vertex's library without its last entry, `halfFragmentMain`, the one that runs without float16: a
+    // library of which a device without the bit can run no entry.
+    std::vector<std::byte> halfVertexAlone()
+    {
+        const std::vector<std::byte> blob = test::shaderLibraryFile("AbiFloat16Vertex");
+        std::string text(reinterpret_cast<const char*>(blob.data()), blob.size());
+        const size_t line = text.find("entry halfFragmentMain ");
+        REQUIRE(line != std::string::npos);
+        const size_t lineEnd = text.find('\n', line);
+        // An entry line ends with its module's byte count, and the `spirv` line holds their sum.
+        const size_t removed = std::stoull(text.substr(text.rfind(' ', lineEnd) + 1));
+        text.erase(line, lineEnd + 1 - line);
+        const size_t total = text.find("\nspirv ") + 7;
+        const size_t totalEnd = text.find('\n', total);
+        const size_t all = std::stoull(text.substr(total, totalEnd - total));
+        text.resize(text.size() - removed);
+        text.replace(total, totalEnd - total, std::to_string(all - removed));
+        const auto bytes = std::as_bytes(std::span(text));
+        return { bytes.begin(), bytes.end() };
+    }
+} // namespace
+
+TEST_CASE("a Vulkan library of which no entry runs without float16 makes no module and releases none", "[vulkan][float16]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoFloat16(kit.device);
+    const std::vector<std::byte> blob = halfVertexAlone();
+    const Counters before = kit.device.counters();
+    const Result<ShaderLibrary> library = kit.device.loadShaderLibrary(blob, "test.halfVertexAlone");
+    REQUIRE(library.has_value());
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls);
+    kit.device.destroy(*library);
+    kit.nextFrame();
+    kit.nextFrame();
+    CHECK(kit.device.counters().deferredDestructionsRetired == before.deferredDestructionsRetired + 1);
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls);
+}
+
+TEST_CASE("a Vulkan library counts only the modules it makes without float16, at load and at retirement", "[vulkan][float16]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoFloat16(kit.device);
+    const Counters before = kit.device.counters();
+    // `storedHalfMain` of the first and `halfFragmentMain` of the second are the entries that run.
+    const ShaderLibrary compute = loadLibrary(kit.device, "AbiFloat16");
+    const ShaderLibrary vertex = loadLibrary(kit.device, "AbiFloat16Vertex");
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls + 2);
+    kit.device.destroy(compute);
+    kit.device.destroy(vertex);
+    kit.nextFrame();
+    kit.nextFrame();
+    CHECK(kit.device.counters().deferredDestructionsRetired == before.deferredDestructionsRetired + 2);
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls + 4);
+}
+
+TEST_CASE("a Vulkan pipeline of an entry with no module for want of float16 is DriverFailure in a Release build", "[vulkan][float16]")
+{
+#ifndef NDEBUG
+    SKIP("a Debug build stops it at VU-rojo-pipeline-0033");
+#else
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoFloat16(kit.device);
+    const ShaderLibrary library = loadLibrary(kit.device, "AbiFloat16");
+    const Counters before = kit.device.counters();
+    const Result<Pipeline> refused = kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "halfMain" }, .label = "test.float16" });
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::DriverFailure);
+    CHECK_THAT(refused.error().message, Catch::Matchers::ContainsSubstring("cannot run the compute entry \"halfMain\""));
+    CHECK(kit.device.counters().pipelinesCreated == before.pipelinesCreated);
+    kit.device.destroy(library);
+#endif
+}
 
 namespace {
     std::vector<std::string> gWarnings;

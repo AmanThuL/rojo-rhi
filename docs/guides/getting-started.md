@@ -65,10 +65,10 @@ and the Vulkan headers on Windows; and Slang and the Vulkan headers on x86-64 Li
 it also fetches Dear ImGui, which the ImGui adapter builds against. xmake keeps an option a later
 `xmake f` leaves out, so name the backend in every configure.
 
-An Android build is a cross-build, checked from a macOS host. A `vulkan` device opens on the
-emulator and has opened on one phone chip, where the tests ran without the
-validation layer, which is not acceptance: Android is not a supported platform. `--android` adds the
-NDK, that layer and the Vulkan headers to what setup fetches, and `-a` is `arm64-v8a` or `x86_64`:
+An Android build is a cross-build, checked from macOS and Windows hosts. A `vulkan` device opens on
+the emulator and has opened on one phone chip, where the tests ran without the
+validation layer: Android is not a supported platform. `--android` adds the NDK, that layer and the
+Vulkan headers to what setup fetches. `-a` is `arm64-v8a` or `x86_64`; `$PWD` is `%CD%` in `cmd`:
 
 ```
 xmake setup --android
@@ -160,14 +160,14 @@ presents, and it shows the model the rest of the interface follows:
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.4.0, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.4.1, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.4.0
+git -C RojoRHI checkout v1.4.1
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.4.0"
+git commit -m "Add RojoRHI v1.4.1"
 ```
 
 Then fetch RojoRHI's dependencies. `xmake setup` writes them into `ThirdParty/` of the checkout it

@@ -235,6 +235,7 @@ namespace rojoRHI::vulkan {
         bool platformSurface = false;
         bool surfaceCapabilities2 = false;
         bool surfaceMaintenance1 = false;
+        bool surfaceMaintenance1Ext = false; // The EXT form, which only a swapchain without present waits uses.
         bool swapchainColorspace = false;
     };
 
@@ -244,6 +245,12 @@ namespace rojoRHI::vulkan {
         bool presentId2 = false;
         bool presentWait2 = false;
         bool swapchainMaintenance1 = false;
+        bool swapchainMaintenance1Ext = false; // The EXT form, enabled only where the KHR one is not.
+
+        bool presentFences() const
+        {
+            return swapchainMaintenance1 || swapchainMaintenance1Ext;
+        }
     };
 
     // Windows loads `vulkan-1.dll` from the system directory alone. Linux loads `libvulkan.so.1` and Android

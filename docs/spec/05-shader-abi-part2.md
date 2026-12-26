@@ -1,14 +1,14 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
-[part 1](05-shader-abi.md); the built-ins are in [part 3](05-shader-abi-part3.md), and the atomic
-functions in [part 5](05-shader-abi-part5.md). Every function lives in namespace `rojoRHI`. As [part
-1](05-shader-abi.md#model) explains, each entry states its requirements as normative prose, because
-no tier can diagnose a shader's use of them.
+[part 1](05-shader-abi.md); the built-ins are in [part 3](05-shader-abi-part3.md), 16-bit floating
+point and the atomic functions in [part 5](05-shader-abi-part5.md). Every function lives in
+namespace `rojoRHI`. As [part 1](05-shader-abi.md#model) explains, each entry states its
+requirements as normative prose, because no tier can diagnose a shader's use of them.
 
 Where a cell does not say `unverified`, the D3D12 lowerings below are verified
 on WARP and

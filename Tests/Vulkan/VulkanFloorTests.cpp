@@ -270,8 +270,8 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     }
     std::ranges::sort(cleared);
     CHECK(
-        cleared ==
-        std::vector<std::string_view>{ "drawIndirectCount", "fillModeNonSolid", "multiDrawIndirect", "textureCompressionBC", "vertexPipelineStoresAndAtomics" }
+        cleared == std::vector<std::string_view>{
+                       "drawIndirectCount", "fillModeNonSolid", "multiDrawIndirect", "shaderFloat16", "textureCompressionBC", "vertexPipelineStoresAndAtomics" }
     );
     CHECK_FALSE(query.extensions.memoryBudget);
     CHECK_FALSE(query.extensions.depthRangeUnrestricted);
@@ -423,6 +423,16 @@ TEST_CASE("the Vulkan floor is met without unified image layouts", "[vulkan]")
     FloorQuery query = passingQuery();
     query.extensions.unifiedImageLayouts = false;
     query.features.unifiedImageLayouts.unifiedImageLayouts = VK_FALSE;
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+TEST_CASE("the Vulkan floor is met without shaderFloat16, which it never requires", "[vulkan]")
+{
+    const auto feature = std::ranges::find(floorFeatures(), "VkPhysicalDeviceVulkan12Features::shaderFloat16", &FloorFeature::name);
+    REQUIRE(feature != floorFeatures().end());
+    CHECK(feature->need == FeatureNeed::Optional);
+    FloorQuery query = passingQuery();
+    feature->set(query.features, VK_FALSE);
     CHECK(checkFloor("Test GPU", query).has_value());
 }
 

@@ -7,6 +7,7 @@
 #include <android/native_window.h>
 #include <media/NdkImageReader.h>
 
+#include <chrono>
 #include <mutex>
 
 namespace rojoRHI::test {
@@ -15,8 +16,9 @@ namespace rojoRHI::test {
     class ReaderWindow
     {
       public:
-        // Fails the running case when the reader cannot be made.
-        ReaderWindow();
+        // Fails the running case when the reader cannot be made. The listener holds each image for `held` before it drops it, as
+        // a compositor that shows one image each vertical blank would.
+        explicit ReaderWindow(std::chrono::milliseconds held = {});
         ~ReaderWindow();
 
         ReaderWindow(const ReaderWindow&) = delete;
@@ -37,6 +39,7 @@ namespace rojoRHI::test {
 
         AImageReader* m_reader = nullptr;
         ANativeWindow* m_window = nullptr;
+        std::chrono::milliseconds m_held;
         std::mutex m_dropping; // Held while the listener takes images.
         bool m_closing = false;
     };

@@ -228,6 +228,7 @@ TEST_CASE("the device reports no conservative raster, upload in device memory an
     CHECK(caps.wireframe);
     CHECK(caps.vertexStageWrites);
     CHECK(caps.indirectDrawCount);
+    CHECK(caps.float16);
     CHECK(caps.scopeTimings);
     destroyDevice(device);
 }

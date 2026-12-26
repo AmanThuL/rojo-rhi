@@ -197,6 +197,7 @@ namespace rojoRHI::vulkan {
             extensions.surfaceCapabilities2 = complete;
         }
         extensions.surfaceMaintenance1 &= extensions.surfaceCapabilities2;
+        extensions.surfaceMaintenance1Ext &= extensions.surfaceCapabilities2;
 #undef ROJORHI_VULKAN_LOAD_OPTIONAL
     }
 
@@ -214,11 +215,13 @@ namespace rojoRHI::vulkan {
         extensions.presentId2 &= extensions.swapchain;
         extensions.presentWait2 &= extensions.presentId2;
         extensions.swapchainMaintenance1 &= extensions.swapchain;
-        if (extensions.swapchainMaintenance1)
+        extensions.swapchainMaintenance1Ext &= extensions.swapchain;
+        if (extensions.presentFences())
         {
             bool complete = true;
             ROJORHI_VULKAN_PRESENT_FENCE_FUNCTIONS(ROJORHI_VULKAN_LOAD_OPTIONAL)
-            extensions.swapchainMaintenance1 = complete;
+            extensions.swapchainMaintenance1 &= complete;
+            extensions.swapchainMaintenance1Ext &= complete;
         }
         if (extensions.presentWait2)
         {

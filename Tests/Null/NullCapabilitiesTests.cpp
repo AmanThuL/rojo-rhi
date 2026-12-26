@@ -23,6 +23,7 @@ TEST_CASE("the Null device reports every optional feature and the floor name Nul
     CHECK(caps.wireframe);
     CHECK(caps.vertexStageWrites);
     CHECK(caps.indirectDrawCount);
+    CHECK(caps.float16);
     CHECK(caps.conservativeRaster);
     CHECK(caps.scopeTimings);
     CHECK(caps.sdrSwapchainFormat == Format::BGRA8Unorm);

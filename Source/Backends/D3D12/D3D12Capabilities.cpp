@@ -111,6 +111,12 @@ namespace rojoRHI::d3d12 {
         {
             return std::unexpected(failure(impl, result, "D3D12_FEATURE_D3D12_OPTIONS3"));
         }
+        // Never required: a query that fails reports the optional bit false.
+        D3D12_FEATURE_DATA_D3D12_OPTIONS4 options4 = {};
+        if (FAILED(query(device, D3D12_FEATURE_D3D12_OPTIONS4, options4)))
+        {
+            options4 = {};
+        }
         // The floor check already required these two to answer; a query that fails anyway reports its optional bits false.
         D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12 = {};
         if (FAILED(query(device, D3D12_FEATURE_D3D12_OPTIONS12, options12)))
@@ -162,6 +168,7 @@ namespace rojoRHI::d3d12 {
         // Feature level 12_2 has UAV writes in every stage, and ExecuteIndirect takes a count buffer.
         capabilities.vertexStageWrites = true;
         capabilities.indirectDrawCount = true;
+        capabilities.float16 = options4.Native16BitShaderOpsSupported != FALSE;
         capabilities.scopeTimings = true;
         // Tier 1 rasterizes every pixel a triangle touches, overestimating by up to half a pixel; chapter 02 states it.
         capabilities.conservativeRaster = impl.features.conservativeRasterTier >= static_cast<uint32_t>(D3D12_CONSERVATIVE_RASTERIZATION_TIER_1);

@@ -342,7 +342,11 @@ namespace rojoRHI {
         VkPresentId2KHR ids{ VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR, &fence };
         ids.swapchainCount = 1;
         ids.pPresentIds = &id;
-        VkPresentInfoKHR info{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &ids };
+        VkPresentInfoKHR info{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, &fence };
+        if (swapchain.presentIds)
+        {
+            info.pNext = &ids;
+        }
         info.waitSemaphoreCount = 1;
         info.pWaitSemaphores = &sync.semaphore;
         info.swapchainCount = 1;
@@ -364,7 +368,8 @@ namespace rojoRHI {
         {
             vulkan::requireSuccess(result, "vkQueuePresentKHR in Queue::present");
         }
-        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR)
+        // Only a swapchain bounded by the display waits on these.
+        if ((result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) && swapchain.bound == LatencyBound::Display)
         {
             swapchain.current.lastPresentId = id;
         }

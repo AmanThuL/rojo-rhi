@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -164,10 +164,10 @@ are backend-neutral, so the measurement methodology scores them on every backend
 | `descriptorWrites` | Heap-slot writes: Metal 4 ID-table entries, descriptors on the D3D12 backend |
 | `globalBarriers`, `bufferBarriers`, `textureBarriers` | Barrier records passed to `CommandList::barrier`, by kind |
 | `nativeBarriers` | Native barrier commands a list records: those `CommandList::barrier` emits after batching and those other commands record; a barrier that creation stages for initial data is not counted |
-| `pipelinesCreated` | Pipelines created, including any variant a backend creates on its own |
+| `pipelinesCreated` | Pipelines created, including any variant a backend creates on its own; on Metal 4, the discarded unrecorded creation on a recording device is not counted here, in `pipelineCacheHits`, or in `pipelineCacheMisses` |
 | `pipelineCacheHits` | Pipeline creations the backend knows the pipeline cache served; on Vulkan, those whose creation feedback is valid and carries the hit |
 | `pipelineCacheMisses` | The other pipelines created. On a Vulkan device that returns no valid feedback, every creation counts here, whether or not the cache served it |
-| `pipelineCompileNanoseconds` | CPU time spent in pipeline creation; the one timed field, not exact |
+| `pipelineCompileNanoseconds` | CPU time spent in pipeline creation; the one timed field, not exact. On Metal 4, covers both the discarded unrecorded creation and the recorded one |
 | `encodersOpened` | Native encoders on Metal 4; render passes begun elsewhere |
 | `deferredDestructionsRetired` | Deferred destructions that have completed: the native release has run or, where a view or a sampler has no native object, its slot has returned to its heap |
 

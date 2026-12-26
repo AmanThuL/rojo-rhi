@@ -180,6 +180,7 @@ verification status is under [Platforms](#platforms).
 | Indirect mesh draws | device: Apple9 or newer | yes | Optional, reported by `Capabilities::meshTasksIndirect`. |
 | Indirect draws with a GPU count | yes, encoded by a backend kernel | yes | Reported by `Capabilities::indirectDrawCount`. |
 | Writes from vertex shaders | yes | yes | Reported by `Capabilities::vertexStageWrites`. |
+| 16-bit floats in shaders (`half`) | yes | device: native 16-bit shader operations | Optional, reported by `Capabilities::float16`; a `half` may not cross stages on Vulkan. |
 | Draws per indirect call | 65,536 | 16,777,216 | A limit, `Limits::maxDrawIndirectCount`: the device's value, at least 65,535 on Metal 4 and D3D12. |
 | Sparse tiles | device: every Apple7 Mac, Apple8 or newer | device: tiled resources tier 2 or higher; 3D textures need tier 3; no 1D | Optional, reported by `Capabilities::placementSparse`; 64 KiB tiles. |
 | Upscalers | MetalFX | FSR, when its runtime sits beside the executable | Optional: `Capabilities::upscalers` lists the kinds a device offers, and an unlisted kind fails creation rather than being replaced. |

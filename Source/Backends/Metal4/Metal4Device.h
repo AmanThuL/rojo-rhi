@@ -170,11 +170,13 @@ namespace rojoRHI {
         bool markers = false;
         metal4::PipelineCache pipelineCache;
         MTL4::Compiler* compiler = nullptr; // The consumer's pipelines and MetalFX scalers, with the cache's serializer.
-        // The backend's kernels, with no serializer: the cache covers the consumer's pipelines (chapter 06), and a
-        // compiler with a `CaptureBinaries` serializer leaves a `gpuarchiver-*` directory in the user cache once it
-        // compiles a pipeline Metal's shader cache misses. Kept for the device's life, so a kernel made after
-        // creation uses it too.
+        // No serializer. Makes the backend's kernels, which the pipeline cache does not cover (chapter 06), and on a
+        // recording device the first, discarded creation of a pipeline the cache misses. Kept for the device's life.
         MTL4::Compiler* kernelCompiler = nullptr;
+        // Internal count of unrecorded first creations on a recording device's misses; for tests, not a public counter.
+        std::atomic<uint64_t> unrecordedPipelineCreations = 0;
+        // Internal count of pipeline creations through `compiler`; for tests, not a public counter.
+        std::atomic<uint64_t> compilerPipelineCreations = 0;
         metal4::Kernels kernels; // Made with `kernelCompiler`.
         metal4::DepthStencilCache depthStencils;
         metal4::Residency residency; // Every queue keeps it attached.

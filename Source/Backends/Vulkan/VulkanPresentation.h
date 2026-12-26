@@ -18,6 +18,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,15 @@ namespace rojoRHI {
         {
             VkSemaphore semaphore = VK_NULL_HANDLE;
             uint64_t frame = 0;
+            VkFence fence = VK_NULL_HANDLE; // Signalled with the semaphore; null where the latency bound is the display.
+        };
+
+        // An image whose acquire fence had not signalled by acquire's deadline. It stays the swapchain's: acquired from
+        // Vulkan, not handed to the caller, its semaphore not yet waited on.
+        struct KeptAcquire
+        {
+            uint32_t image;
+            size_t sync; // Its index in the generation's acquirePool.
         };
 
         struct PendingAcquire
@@ -55,6 +65,7 @@ namespace rojoRHI {
             std::deque<PresentSync> presents;
             std::deque<AcquireSync> acquirePool;
             std::vector<PresentSync> presentPool;
+            std::optional<KeptAcquire> kept;
             uint64_t lastPresentId = 0;
             uint64_t waitedPresentId = 0;
             uint64_t retiredFrame = 0;
@@ -78,6 +89,13 @@ namespace rojoRHI {
         uint64_t presentId = 0;
         VkExtent2D maxImageExtent = {}; // Optimal 2D format extent and framebuffer limits for color attachments.
         vulkan::SwapchainStatus status = vulkan::SwapchainStatus::Ready;
+        bool imagesAccepted = false; // SwapchainDesc::latencyBound is Images.
+        bool waitsOffered = false;   // The device offers present waits to this swapchain.
+        bool waitsIgnored = false;   // A test took them away; the present IDs stay for the test.
+        // What bounds the queue, decided by the first generation from the device and the surface, and kept.
+        std::optional<LatencyBound> bound;
+        bool presentIds = false; // The native swapchains carry present IDs.
+        bool warnedImageCount = false;
         bool pendingResize = false; // core.extent holds the request while current's last present is pending.
         vulkan::SwapchainGeneration current;
         // A generation's movable deque can throw on MSVC. Retiring a node leaves the other generations in place.

@@ -339,6 +339,7 @@ namespace rojoRHI {
             // Every GPU of the floor writes from a vertex function, and a backend kernel reads a draw count.
             capabilities.vertexStageWrites = true;
             capabilities.indirectDrawCount = true;
+            capabilities.float16 = true;
             capabilities.conservativeRaster = false; // Metal 4 has no conservative rasterization.
             capabilities.scopeTimings = true;
             capabilities.capture = metal4::captureSupported();

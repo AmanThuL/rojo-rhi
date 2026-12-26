@@ -1,5 +1,122 @@
 # Changelog
 
+## 1.4.1 (2026-12-26)
+
+- Interface: adds `Capabilities::float16`, `enum class LatencyBound { Display, Images }` and
+  `SwapchainDesc::latencyBound`, `LatencyBound::Display` by default and last in the struct, so an
+  initializer written before keeps its meaning.
+- Shader ABI: unchanged.
+- On Metal 4, a device that records its pipelines (`DeviceDesc::pipelineCacheData`, the default) no
+  longer compiles them again at every start, the known issue stated for 1.4.0. From the second start
+  on, Metal's shader cache serves them: 12 compute pipelines took 0.7 ms in place of about 200 ms on
+  an Apple M4 Pro under macOS 27.3.1. `Device::createPipeline` creates each pipeline that the saved
+  blob does not serve twice, the first time unrecorded, which was observed to add 0.02 to 0.11 ms a
+  pipeline once the cache holds it. Apple documents none of this, so it may change with the system.
+- On Metal 4, a saved blob was observed never to serve the pipeline of a vertex entry that returns
+  nothing (Apple M4 Pro, macOS 27.3.1). It was so before this release, and a plain Metal program
+  shows the same. Rendering is correct, but each such pipeline is a miss at every start, so a
+  program that has some saves its blob only when the misses exceed their number.
+- A start that creates pipelines and does not save them was observed to leave no folder in the
+  user's cache directory any more. Each call of `Device::pipelineCacheData` on a recording device
+  still leaves one, so [chapter 06](docs/spec/06-pipelines-part2.md#devicepipelinecachedata) advises
+  saving only when `Counters::pipelineCacheMisses` is above zero. Upscalers are created as before.
+- The reference says when an entry of the `native` cost class may make one of its native calls
+  again: where the best hand-written native code would too for the same work, with the repeated
+  call, its occasion and its measured cost stated in the entry's cell
+  ([chapter 00](docs/spec/00-conventions.md)). This rule changes no entry's class by itself.
+- On Metal 4, a device that does not record its pipelines (`DeviceDesc::pipelineCacheData` set to
+  `false`) now uses each pipeline served by `DeviceDesc::pipelineCache` directly instead of creating
+  it again. A recording device still creates a hit again so that the next blob holds it; that
+  creation was observed to add a median of 0.004 to 0.012 ms (Apple M4 Pro, macOS 27.3.1).
+- The reference now gives `Device::createPipeline` the cost class `costly` on Metal 4, in place of
+  `native`, for a vertex pipeline without a fragment entry whose first creation Metal refuses. The
+  behaviour is unchanged: RojoRHI creates it again with rasterization the other way, and the refused
+  creation takes a median of 4 to 7 ms at every start (Apple M4 Pro, macOS 27.3.1).
+- The reference now gives `Device::createPipeline` the class `cheap` on Metal 4, in place of
+  `native`, where the saved blob holds more than one archive. The behaviour is unchanged: RojoRHI
+  asks each archive for the pipeline, which with 16 archives takes 0.13 ms for a compute pipeline
+  and 0.25 ms for a render pipeline, against 0.03 and 0.06 ms for native code (the same machine). A
+  program that calls `Device::pipelineCacheData` once in a run keeps one archive, where a hit costs
+  about what it costs native code.
+- A shader may compute in `half`, and load and store it, where the new `Capabilities::float16` is
+  true: always on Metal 4 and Null, on Vulkan where the device has `shaderFloat16`, and on D3D12
+  where it has native 16-bit shader operations. A pipeline with an entry that does needs the bit
+  (`VU-rojo-pipeline-0032`, `VU-rojo-pipeline-0033`;
+  [chapter 05](docs/spec/05-shader-abi-part5.md#16-bit-floating-point)). A `.vklib`, `.d3d12lib` or
+  `.nulllib` with such an entry carries a new `float16` line, which an earlier RojoRHI refuses:
+  rebuild such libraries with the RojoRHI that loads them. Any other library keeps its bytes, and the
+  shader ABI version is unchanged.
+- On D3D12 the same two rules cover 16-bit integers. They forbid a pipeline with an entry that keeps
+  a 16-bit integer, as a `uint16_t` it loads or stores, on a device without native 16-bit shader
+  operations, once its library is packaged with this version. Such a pipeline could not run there
+  before. Read `Capabilities::float16` before creating it, and do not rely on its creation returning
+  an error. Metal 4 and Vulkan need no bit for 16-bit integers in memory and arithmetic.
+- The packaging of a `.vklib` now fails on an entry with a 16-bit stage input or output, a `half` or
+  a 16-bit integer. Such a library built before and was never valid: it needs a Vulkan feature that
+  the backend does not enable. Metal 4 and D3D12 libraries build as before, and an xmake build
+  configured for another backend than Vulkan leaves such a `.vklib` out with a warning.
+- Packaging a shader warns where a fragment entry's `SV_Target<n>` writes another attachment than
+  its number says, the known issue stated for 1.4.0, and says how to fix it: any such target on
+  Vulkan, and a plain return value above `SV_Target0` that is the entry's only output on Metal 4.
+  The build does not fail, and no library's bytes change.
+- The Vulkan backend can present where the device or surface has no present waits, which most
+  Android phones lack, to a swapchain that asks for `LatencyBound::Images`
+  ([chapter 11, part 2](docs/spec/11-presentation-part2.md#latency-bound)). There `maxLatency` is
+  not a promise: it sizes the swapchain's images, and the images bound the queue. It needs present
+  fences (`VK_KHR_swapchain_maintenance1` or its EXT form), a second queue in the graphics queue
+  family and `PresentMode::Fifo`. With the default nothing changes.
+- On Vulkan, a device that has present fences, in either form, and could not present before now
+  reserves a second queue of the graphics family for presentation, which its `Compute`, `Copy` and
+  upload queues share where the family has no more.
+- The Android `x86_64` build, which 1.4.0 only compiled, has run: every test entry and the twelve
+  examples, on an emulator on a Windows PC
+  (results). Android is not a supported platform.
+- With CMake on Android, a program or shared library that links RojoRHI is aligned for 16 KB pages.
+  By default an NDK before r28 aligned it to 4 KB, and it crashed as it started on a device with
+  16 KB pages.
+- The conformance case for a frame after the GPU idled changes what it asserts. Each scope's time,
+  and the time from the later frame's first scope to its last, is now held to the host's own time
+  from the submission to the return of its wait, plus 1 ms, on every backend. This replaces the
+  Metal 4 check that the first fill takes at most twice its twin, which failed now and then on a
+  busy Mac where the first fill took longer and the host's time grew with it. A scope that took in
+  part of the idle fails once that part exceeds 1 ms and the host's own overhead. The bound of half
+  the idle gap applies only where the frame itself took less than that, so a slow device can pass.
+  The case no longer fails where Metal writes a scope's begin time late, the known issue stated for
+  1.4.0, which remains.
+- All twelve examples build as Android apps, `NativeActivity`s, where only `02_Triangle` did
+  ([how](Examples/README.md#android)). Flags come in the intent's string extra `args`. Where a
+  device has no indirect draw count, 04, 09, 10 and 12 draw every record, and 05 ends with a message
+  where there are no mesh shaders. They ask for `LatencyBound::Images`, so they also present where
+  there are no present waits. Android is not a supported platform.
+- The CMake build works with Ninja where one configure fetches both Slang and the files of the
+  `metal4`, `d3d12` or `vulkan` backend, as a first build of the Starter or of a program with the
+  ImGui adapter does. In 1.4.0 Ninja refused that build, because `xmake/setup.lua` was named by two
+  paths.
+- **How 1.4.1 was measured.** No benchmark run was made for this release. All three backends' timed
+  code changed since 1.4.0, so the figures are those of the last nightly comparison on each machine,
+  on 2026-12-26, of the development repository's `229eb0eb` against that backend's reference binary.
+  A margin is a fifth of a row's budget, in ns an operation.
+  - **Metal 4**, on an Apple M4 Pro. The night holds part of this release's timed changes: what came
+    after it, how a device that does not record its pipelines uses a saved blob, was not measured.
+    No row is slower than its margin. A submit of one command list, at 100 submits, is inside only
+    by the faster move accepted for 1.4.0: it read −4.64 ns against a margin of 3.02. No faster
+    submit is claimed. The render pass's three rows were not read: they are set aside, since the Mac
+    mini's processor changes its clock under that workload by far more than their margins.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti. The night holds part of this release's timed
+    changes: what came after it, the version that RojoRHI tells NGX, was not measured. **One row
+    was slower than its margin twice:** a counted indirect draw, at 1,000 draws, read +1.20 ns and
+    then +3.36 ns a draw against a margin of 1.00, where a draw costs about 92 ns in native code.
+    Native code, with no RojoRHI in it, read slower in the same two readings, by 2.56 and 1.15 ns.
+    No change of this release was found in the code that such a draw runs, and the cause is not
+    known. A slowdown of up to 3.5 ns a draw on this row was
+    accepted for this release on 2026-12-26. No other row is slower than its margin, none is inside
+    only by an accepted move, and every judged row was read.
+  - **Vulkan**, on the same GPU. The night holds all of this release's timed changes. No row is
+    slower than its margin, none is inside only by an accepted move, and every judged row was read.
+  - On the Windows test machine the references were built with the MSVC compiler 19.52.37029 and
+    this release's code with 19.52.37032, so on D3D12 and Vulkan the compiler's effect and the
+    library's are not separated.
+
 ## 1.4.0 (2026-12-25)
 
 - `ROJORHI_VERSION_*` is 1.4.0. RojoRHI builds for Android and passes on the emulator. Its tests

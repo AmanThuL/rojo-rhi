@@ -162,6 +162,7 @@ namespace rojoRHI::vulkan {
         // and Vulkan bounds a stored count by maxDrawIndirectCount, so a counted draw needs that limit at UINT32_MAX.
         capabilities.vertexStageWrites = query.features.core.features.vertexPipelineStoresAndAtomics != VK_FALSE;
         capabilities.indirectDrawCount = query.features.v12.drawIndirectCount != VK_FALSE && native.maxDrawIndirectCount == UINT32_MAX;
+        capabilities.float16 = query.features.v12.shaderFloat16 != VK_FALSE;
         // A scope's two timestamps are written by a queue of the graphics family, where every queue is, into pools reset from
         // the host, and calibrated timestamps make the begin times of different submissions comparable.
         capabilities.scopeTimings = impl.timestamps.frequency(QueueType::Graphics) != 0.0 && query.features.v12.hostQueryReset != VK_FALSE &&

@@ -53,7 +53,9 @@ void VertexPath::draw(CommandList list, Extent2D extent, const Mat4& viewProj, V
     // The tracker cannot see the vertex shader's address-based read of the compacted instance indices.
     const std::array drawAccesses{ ResourceAccess{ .buffer = cull.visibleInstances, .stage = Stage::VertexShader, .access = Access::ShaderRead } };
     list.declareAccess(drawAccesses);
-    list.drawIndexedIndirect(m_scene.indices, IndexType::UInt16, m_device.address(cull.records), scene::kInstanceCount, m_device.address(cull.count));
+    // Without the indirect count every record is drawn (Common/Example.h); the caller zeroed those the cull did not write.
+    const Addr count = m_device.capabilities().indirectDrawCount ? m_device.address(cull.count) : Addr{};
+    list.drawIndexedIndirect(m_scene.indices, IndexType::UInt16, m_device.address(cull.records), scene::kInstanceCount, count);
 }
 
 void VertexPath::destroy()

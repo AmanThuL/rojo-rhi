@@ -16,9 +16,7 @@
 #include "VulkanDevice.h"
 #include "VulkanRecording.h"
 
-#if defined(ROJORHI_VULKAN_SETS)
 #include <algorithm>
-#endif
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -44,12 +42,16 @@ namespace rojoRHI {
         {
             for (const VkShaderModule module : payload.modules)
             {
-                impl.vkd.vkDestroyShaderModule(impl.device, module, nullptr);
+                if (module != VK_NULL_HANDLE)
+                {
+                    impl.vkd.vkDestroyShaderModule(impl.device, module, nullptr);
+                }
             }
         }
 
         // The library's entries are searched under the pool's lock, since creation is not recording. A library that
-        // holds no such entry, which only a Release build lets through, is `DriverFailure`.
+        // holds no such entry, and an entry with no module because the device cannot run it, which only a Release build
+        // lets through, are `DriverFailure`.
         Result<VkShaderModule> moduleOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
         {
             const auto* payload = static_cast<const vulkan::LibraryPayload*>(core.pool<ShaderLibrary>().native(entry.library));
@@ -70,6 +72,12 @@ namespace rojoRHI {
             {
                 return std::unexpected(
                     Error{ ErrorCategory::DriverFailure, std::format("the shader library holds no {} entry named \"{}\"", core::stageName(stage), entry.name) }
+                );
+            }
+            if (payload->modules[index] == VK_NULL_HANDLE)
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::DriverFailure, std::format("the device cannot run the {} entry \"{}\"", core::stageName(stage), entry.name) }
                 );
             }
             return payload->modules[index];
@@ -283,16 +291,20 @@ namespace rojoRHI {
         std::vector<uint32_t> words;
         for (const core::LibraryEntry& entry : header->entries)
         {
+            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize, entry.usesFloat16 });
+            // A module that declares Float16 needs shaderFloat16, so none is made without it: the library's other entries
+            // stay usable, and the core refuses a pipeline that names this one.
+            bool runs = !entry.usesFloat16 || impl.core.capabilities().float16;
 #if defined(ROJORHI_VULKAN_SETS)
             // A task or mesh module needs the mesh shading feature, so none is made; with `meshTasks` false the core
             // refuses a mesh pipeline before any looks for one.
-            if (entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh)
+            runs = runs && entry.stage != core::ShaderStage::Task && entry.stage != core::ShaderStage::Mesh;
+#endif
+            if (!runs)
             {
                 payload->modules.push_back(VK_NULL_HANDLE);
-                record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId });
                 continue;
             }
-#endif
             words.resize(entry.code.size() / 4);
             std::memcpy(words.data(), entry.code.data(), entry.code.size());
             VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
@@ -309,8 +321,8 @@ namespace rojoRHI {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
             vulkan::setName(impl.vki, impl.device, VK_OBJECT_TYPE_SHADER_MODULE, handleBits(module), std::format("{}.{}", record.label, entry.name));
             payload->modules.push_back(module);
-            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize });
         }
+        record.nativeless = std::ranges::all_of(payload->modules, [](VkShaderModule module) { return module == VK_NULL_HANDLE; });
         record.native = payload.get();
         const ShaderLibrary library = impl.core.pool<ShaderLibrary>().allocate(std::move(record));
         if (library.bits == 0)
@@ -653,6 +665,7 @@ namespace rojoRHI::vulkan {
                                                       .takesVertexWrites = true,
                                                       .requiresVertexWrites = kLibraryRequiresVertexWrites,
                                                       .requiresPointSize = kLibraryRequiresPointSize,
+                                                      .takesFloat16 = true,
                                                       .checkEntry = checkSpirv };
     } // namespace
 
@@ -680,24 +693,21 @@ namespace rojoRHI::vulkan {
             return;
         }
         DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
+        size_t made = 0; // An entry the device cannot run has no module.
         for (const VkShaderModule module : payload->modules)
         {
-            impl.vkd.vkDestroyShaderModule(impl.device, module, nullptr);
+            if (module != VK_NULL_HANDLE)
+            {
+                impl.vkd.vkDestroyShaderModule(impl.device, module, nullptr);
+                ++made;
+            }
         }
-        // The core counts the library's release once; each module past the first is one more native call.
-#if defined(ROJORHI_VULKAN_SETS)
-        // A task or mesh entry has no module.
-        const auto made = static_cast<size_t>(std::ranges::count_if(payload->modules, [](VkShaderModule module) { return module != VK_NULL_HANDLE; }));
+        // The core counts the library's release once, unless no module was made; each module past the first is one
+        // more native call.
         if (made > 1)
         {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, made - 1);
         }
-#else
-        if (payload->modules.size() > 1)
-        {
-            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, payload->modules.size() - 1);
-        }
-#endif
         delete payload;
         record.native = nullptr;
     }

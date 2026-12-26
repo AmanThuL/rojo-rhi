@@ -61,8 +61,7 @@ int main(int argc, char** argv)
     Device device = check(createDevice({ .validation = example::kValidation, .label = "heaps-and-aliasing" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "heaps-and-aliasing" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "heaps-and-aliasing" });
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kHeapsAndAliasingLibrary, "heaps-and-aliasing"), "loadShaderLibrary");
     const std::array transientColors{ ColorTarget{ .format = Format::RGBA16Float } };
@@ -107,7 +106,7 @@ int main(int argc, char** argv)
         device.destroy(checker);
         device.destroy(rings);
         device.destroy(library);
-        device.destroy(swapchain);
+        swapchain.destroy();
         destroyDevice(device);
         return 1;
     }
@@ -137,20 +136,14 @@ int main(int argc, char** argv)
         );
     }
 
-    // Start at zero so the first frame resizes the swapchain, applying any window resize that happened during setup.
-    Extent2D extent{};
     while (window.poll())
     {
-        const Extent2D size = window.extent();
-        if (size.width < 2 || size.height == 0)
+        const Extent2D extent = window.extent();
+        if (extent.width < 2 || extent.height == 0)
         {
             continue;
         }
-        if (size.width != extent.width || size.height != extent.height)
-        {
-            swapchain.resize(size);
-            extent = size;
-        }
+        Swapchain& target = swapchain.current(extent);
 
         device.beginFrame();
         const Texture image = swapchain.acquire();
@@ -280,7 +273,7 @@ int main(int argc, char** argv)
         list.end();
 
         graphics.submit(std::array{ list });
-        graphics.present(swapchain);
+        graphics.present(target);
         device.endFrame();
     }
 
@@ -295,7 +288,7 @@ int main(int argc, char** argv)
     device.destroy(checker);
     device.destroy(rings);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

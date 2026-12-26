@@ -60,6 +60,7 @@ namespace rojoRHI {
             enabled.platformSurface = enabled.surface && enable(ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION);
             enabled.surfaceCapabilities2 = enabled.surface && enable(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
             enabled.surfaceMaintenance1 = enabled.surfaceCapabilities2 && enable(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            enabled.surfaceMaintenance1Ext = enabled.surfaceCapabilities2 && enable(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
             enabled.swapchainColorspace = enabled.surface && enable(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
         }
 
@@ -79,7 +80,7 @@ namespace rojoRHI {
                 {
                     wait.pNext = std::exchange(root.pNext, &wait);
                 }
-                if (enabled.swapchainMaintenance1)
+                if (enabled.presentFences()) // The KHR and EXT feature structures are one.
                 {
                     maintenance.pNext = std::exchange(root.pNext, &maintenance);
                 }
@@ -93,9 +94,13 @@ namespace rojoRHI {
             vulkan::SwapchainExtensions& extensions = impl.swapchainExtensions;
             // The floor's Vulkan, 1.3 or 1.4, supplies the core properties2 dependency of swapchain maintenance1.
             extensions.swapchain = surface.surface && advertised.swapchain;
-            extensions.presentId2 = extensions.swapchain && surface.surfaceCapabilities2 && advertised.presentId2;
+            const bool waits = !vulkan::presentWaitsHidden();
+            extensions.presentId2 = extensions.swapchain && surface.surfaceCapabilities2 && advertised.presentId2 && waits;
             extensions.presentWait2 = extensions.presentId2 && advertised.presentWait2;
-            extensions.swapchainMaintenance1 = extensions.swapchain && surface.surfaceMaintenance1 && advertised.swapchainMaintenance1;
+            extensions.swapchainMaintenance1 =
+                extensions.swapchain && surface.surfaceMaintenance1 && advertised.swapchainMaintenance1 && !vulkan::khrSwapchainMaintenanceHidden();
+            extensions.swapchainMaintenance1Ext =
+                extensions.swapchain && surface.surfaceMaintenance1Ext && advertised.swapchainMaintenance1Ext && !extensions.swapchainMaintenance1;
             VkPhysicalDeviceFeatures2 queried{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
             features.link(queried, extensions);
             if (queried.pNext != nullptr)
@@ -105,11 +110,13 @@ namespace rojoRHI {
             extensions.presentId2 &= features.id.presentId2 == VK_TRUE;
             extensions.presentWait2 &= extensions.presentId2 && features.wait.presentWait2 == VK_TRUE;
             extensions.swapchainMaintenance1 &= features.maintenance.swapchainMaintenance1 == VK_TRUE;
+            extensions.swapchainMaintenance1Ext &= features.maintenance.swapchainMaintenance1 == VK_TRUE;
             features.link(enabled, extensions);
             for (const auto& [active, name] : { std::pair{ extensions.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME },
                                                 std::pair{ extensions.presentId2, VK_KHR_PRESENT_ID_2_EXTENSION_NAME },
                                                 std::pair{ extensions.presentWait2, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME },
-                                                std::pair{ extensions.swapchainMaintenance1, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME } })
+                                                std::pair{ extensions.swapchainMaintenance1, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME },
+                                                std::pair{ extensions.swapchainMaintenance1Ext, VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME } })
             {
                 if (active)
                 {
@@ -351,8 +358,8 @@ namespace rojoRHI {
 #if defined(ROJORHI_VULKAN_PRESENTS)
             PresentationFeatures presentation;
             enableSwapchainExtensions(impl, enabled.core, presentation, extensions);
-            presentationEnabled =
-                impl.surfaceExtensions.platformSurface && impl.swapchainExtensions.presentWait2 && impl.swapchainExtensions.swapchainMaintenance1;
+            // Present waits are not needed: a swapchain bounded by its images presents with the fences alone.
+            presentationEnabled = impl.surfaceExtensions.platformSurface && impl.swapchainExtensions.presentFences();
 #endif
 
             // The floor selects the adapter without requiring presentation. The enabled features decide its final indices.
@@ -688,6 +695,9 @@ namespace rojoRHI {
             constinit std::atomic<uint32_t> g_graphicsQueueCountLimit = UINT32_MAX;
             std::atomic<uint32_t> g_addressReadSeams = 0;
             std::atomic<uint32_t> g_bufferUploadSeams = 0;
+            std::atomic<uint32_t> g_ignorePresentWaitSeams = 0;
+            std::atomic<uint32_t> g_hidePresentWaitSeams = 0;
+            std::atomic<uint32_t> g_hideKhrMaintenanceSeams = 0;
             std::atomic<uint32_t> g_descriptorWriteFailures = 0;
             // The seam can still be alive after all its failures have been taken.
             std::atomic_flag g_descriptorWriteSeamAlive;
@@ -790,6 +800,51 @@ namespace rojoRHI {
         bool bufferUploadForced()
         {
             return g_bufferUploadSeams.load(std::memory_order_relaxed) > 0;
+        }
+
+        IgnorePresentWaits::IgnorePresentWaits()
+        {
+            g_ignorePresentWaitSeams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        IgnorePresentWaits::~IgnorePresentWaits()
+        {
+            g_ignorePresentWaitSeams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool presentWaitsIgnored()
+        {
+            return g_ignorePresentWaitSeams.load(std::memory_order_relaxed) > 0;
+        }
+
+        HidePresentWaits::HidePresentWaits()
+        {
+            g_hidePresentWaitSeams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        HidePresentWaits::~HidePresentWaits()
+        {
+            g_hidePresentWaitSeams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool presentWaitsHidden()
+        {
+            return g_hidePresentWaitSeams.load(std::memory_order_relaxed) > 0;
+        }
+
+        HideKhrSwapchainMaintenance::HideKhrSwapchainMaintenance()
+        {
+            g_hideKhrMaintenanceSeams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        HideKhrSwapchainMaintenance::~HideKhrSwapchainMaintenance()
+        {
+            g_hideKhrMaintenanceSeams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool khrSwapchainMaintenanceHidden()
+        {
+            return g_hideKhrMaintenanceSeams.load(std::memory_order_relaxed) > 0;
         }
 
         FailDescriptorWrites::FailDescriptorWrites(uint32_t count)

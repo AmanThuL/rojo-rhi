@@ -192,6 +192,7 @@ namespace rojoRHI {
         capabilities.wireframe = true;
         capabilities.vertexStageWrites = true;
         capabilities.indirectDrawCount = true;
+        capabilities.float16 = true;
         capabilities.conservativeRaster = true;
         capabilities.scopeTimings = true;
         capabilities.capture = false;

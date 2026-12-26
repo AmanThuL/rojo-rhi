@@ -1,15 +1,15 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
 accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
 [4](05-shader-abi-part4.md) (packaged libraries, precise floating point, the bindings of Vulkan on
-the Android floor) and [5](05-shader-abi-part5.md) (the atomics). Notation, cost classes and
-valid-usage identifiers follow [conventions](00-conventions.md). The D3D12 lowerings are verified on
-WARP and on one GPU.
+the Android floor) and [5](05-shader-abi-part5.md) (16-bit floating point and the atomics).
+Notation, cost classes and valid-usage identifiers follow [conventions](00-conventions.md). The
+D3D12 lowerings are verified on WARP and on one GPU.
 
 ## Model
 
@@ -74,13 +74,15 @@ float4 psMain(VsOut input) : SV_Target
 }
 ```
 
-A fragment entry that writes any attachment but the first returns its colour targets as members of
-a struct, either declared in order from `SV_Target0` with none skipped, or each carrying its
-attachment's index twice, as `[[vk::location(n)]]` and `SV_Target<n>`. With the pinned Slang the
-SPIR-V target numbers a struct's members in the order they are declared and ignores the number in
-`SV_Target<n>`, and the Metal target sends a plain return value marked `SV_Target<n>` to attachment
-0 whatever `n` is. A shader that breaks this rule compiles for every target and writes another
-attachment than its source names, with no message; D3D12 follows the number. A plain return value
+A fragment entry that writes any attachment but the first returns its colour targets as direct
+members of one struct, either declared in order from `SV_Target0` with none skipped, or each
+carrying its attachment's index twice, as `[[vk::location(n)]]` and `SV_Target<n>`. With the pinned
+Slang the SPIR-V target numbers a struct's members in the order they are declared and ignores the
+number in `SV_Target<n>`, and the Metal target sends a plain return value marked `SV_Target<n>` that
+is the entry's only output to attachment 0 whatever `n` is. A shader that breaks this rule compiles
+for every target and can write another attachment than its source names, and the compiler says
+nothing; D3D12 follows the number. Packaging warns where a target would write another attachment,
+and does not fail. It judges a file by the numbers it declares for Metal. A plain return value
 marked `SV_Target`, as above, writes attachment 0 on every backend.
 
 A bindless shader's reads are invisible to the CPU, so no tier can diagnose how a shader calls the

@@ -70,8 +70,7 @@ int main()
     Device device = check(createDevice({ .validation = example::kValidation, .label = "bindless" }), "createDevice");
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "bindless" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "bindless" });
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kBindlessTexturesLibrary, "bindless"), "loadShaderLibrary");
     const std::array colors{ ColorTarget{ .format = swapchainFormat } };
@@ -146,7 +145,7 @@ int main()
         list.end();
 
         graphics.submit(std::array{ list });
-        graphics.present(swapchain);
+        graphics.present(swapchain.get());
     });
 
     for (uint32_t i = 0; i < kTextureCount; ++i)
@@ -158,7 +157,7 @@ int main()
     device.destroy(instanceBuffer);
     device.destroy(pipeline);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

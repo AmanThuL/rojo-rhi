@@ -2,7 +2,6 @@
 #include "Shaders.h"
 
 #include <array>
-#include <optional>
 #include <span>
 
 using namespace rojoRHI;
@@ -50,49 +49,23 @@ int main()
     };
 
     // A swapchain lasts no longer than the surface it presents to. A desktop window keeps one surface; Android takes it away
-    // on every pause, and the swapchain goes before the system has the window back. The loop makes one on the next surface.
-    const auto makeSwapchain = [&] {
-        return check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "triangle" }), "createSwapchain");
-    };
-    std::optional<Swapchain> swapchain;
-    window.onSurfaceGoing([&] {
-        if (swapchain)
-        {
-            device.destroy(*swapchain);
-            swapchain.reset();
-        }
-    });
+    // on every pause. WindowSwapchain (Common/) destroys the swapchain then, and `current` makes one on the next surface.
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "triangle" });
 
-    // A desktop's surface is there from the start; on Android the first one arrives in the loop.
-    Extent2D extent = window.extent();
-    if (window.surface() != nullptr)
-    {
-        swapchain = makeSwapchain();
-    }
     while (window.poll())
     {
-        const Extent2D size = window.extent();
-        if (size.width == 0 || size.height == 0)
+        const Extent2D extent = window.extent();
+        if (extent.width == 0 || extent.height == 0)
         {
             continue;
         }
-        if (!swapchain)
-        {
-            // A new swapchain takes the surface's size.
-            swapchain = makeSwapchain();
-            extent = size;
-        }
-        else if (size.width != extent.width || size.height != extent.height)
-        {
-            // A resized window, and on Android a rotated one.
-            swapchain->resize(size);
-            extent = size;
-        }
+        // Resizes the swapchain for a resized window, on Android a rotated one, and after a frame that got no image.
+        Swapchain& target = swapchain.current(extent);
 
         // A slot's command lists and upload memory are reused, so this waits for the frame that last used them.
         device.beginFrame();
-        const Texture image = swapchain->acquire();
-        // No image freed in time; the open frame must still be closed.
+        const Texture image = swapchain.acquire();
+        // No image; the open frame must still be closed.
         if (image == Texture{})
         {
             device.endFrame();
@@ -133,16 +106,13 @@ int main()
         list.end();
 
         graphics.submit(std::array{ list });
-        graphics.present(*swapchain);
+        graphics.present(target);
         device.endFrame();
     }
 
     device.destroy(pipeline);
     device.destroy(library);
-    if (swapchain)
-    {
-        device.destroy(*swapchain);
-    }
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

@@ -17,6 +17,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -61,7 +62,8 @@ namespace {
     {
         uint64_t abi = 0;
         std::vector<LibraryEntry> entries;
-        std::optional<std::string> drawId; // What follows the word on the `drawid` line; absent with no line.
+        std::optional<std::string> drawId;  // What follows the word on the `drawid` line; absent with no line.
+        std::optional<std::string> float16; // The same of the `float16` line.
         uint64_t declaredBytes = 0;
         std::vector<char> payload; // The bytes after the closing line, to the end of the file.
         std::string error;         //"line <n>: <breach>" for the first breach; empty when there is none.
@@ -256,6 +258,15 @@ namespace {
                 header.drawId = std::string(line.substr(6));
                 continue;
             }
+            if (line == "float16" || line.starts_with("float16 "))
+            {
+                if (!header.drawId || header.float16)
+                {
+                    return fail("a float16 line before the drawid line, or a second one");
+                }
+                header.float16 = std::string(line.substr(7));
+                continue;
+            }
             const std::string closing = std::format("{} ", format.closing);
             if (!line.starts_with(closing))
             {
@@ -413,10 +424,11 @@ namespace {
         {
             if (lines[i].starts_with("drawid"))
             {
-                // Only a vertexwrites line and then a pointsize line may follow it.
+                // Only a vertexwrites line, a pointsize line and then a float16 line may follow it.
                 std::size_t next = i + 1;
                 next += next < lines.size() && lines[next].starts_with("vertexwrites ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("pointsize ") ? 1u : 0u;
+                next += next < lines.size() && lines[next].starts_with("float16 ") ? 1u : 0u;
                 REQUIRE(next == lines.size());
                 break;
             }
@@ -447,6 +459,7 @@ TEST_CASE("every conformance shader packages a Metal shader library", "[abi]")
         CHECK(header.abi == core::kShaderAbiVersion);
         CHECK_FALSE(header.entries.empty());
         CHECK(header.declaredBytes == header.payload.size());
+        CHECK_FALSE(header.float16.has_value());
         REQUIRE(header.payload.size() >= 4);
         CHECK(std::string_view(header.payload.data(), 4) == kMetal.payloadMagic);
     }
@@ -495,10 +508,14 @@ TEST_CASE("the D3D12 shader libraries carry each entry's stage, threadgroup size
         SKIP("the build had no DXC");
     }
     checkEntryLists(kD3D12);
+    // By its DXIL, so AbiFloat16's `halfBitsMain`, which only calls f16tof32, is not named, as it is in the other forms.
+    const std::map<std::string_view, std::string> halves = { { "AbiFloat16", " halfMain halfMemoryMain" }, { "AbiFloat16Vertex", " halfVertexMain" } };
     for (const std::string_view name : kConformanceShaders)
     {
         INFO(name);
         const LibraryHeader header = readLibrary(kD3D12, name);
+        const auto halved = halves.find(name);
+        CHECK(header.float16 == (halved != halves.end() ? std::optional(halved->second) : std::nullopt));
         std::set<std::string, std::less<>> readers;
         for (const LibraryEntry& entry : header.entries)
         {
@@ -567,8 +584,18 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         REQUIRE(lines.size() >= 3);
         CHECK(lines[0] == "rojorhi.null.shaderlibrary");
         CHECK(lines[1] == std::format("abi {}", core::kShaderAbiVersion));
-        // The rule writes the vertexwrites line and then the pointsize line last, each where it names a vertex entry, and
-        // neither names any other.
+        // The rule writes the float16 line last, where an entry declares Float16.
+        std::vector<std::string> halfEntries;
+        if (lines.back().starts_with("float16 "))
+        {
+            for (const std::string_view entry : splitSpaces(std::string_view(lines.back()).substr(std::string_view("float16 ").size())))
+            {
+                halfEntries.emplace_back(entry);
+            }
+            lines.pop_back();
+        }
+        // The rule writes the vertexwrites line and then the pointsize line before it, each where it names a vertex entry,
+        // and neither names any other.
         std::vector<std::string> vertexEntries;
         for (const std::string_view word : { "pointsize ", "vertexwrites " })
         {
@@ -607,6 +634,11 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         for (std::size_t i = 1; i < named.size(); ++i)
         {
             CHECK(readers.contains(named[i]));
+        }
+        for (const std::string& entry : halfEntries)
+        {
+            INFO(entry);
+            CHECK(names.contains(entry));
         }
         for (const std::string& entry : vertexEntries)
         {

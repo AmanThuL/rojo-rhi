@@ -192,8 +192,23 @@ namespace rojoRHI::core {
         std::vector<uint64_t> bytes;
         std::vector<size_t> lines;
         size_t drawIdLine = 0;
-        size_t vertexWritesLine = 0;
-        size_t pointSizeLine = 0;
+        // The lines that record a fact of the entries they name, each at most once, after the `drawid` line.
+        struct FactLine
+        {
+            std::string_view word;
+            bool taken;
+            std::optional<std::string> (*apply)(std::string_view names, std::span<ShaderEntryRecord> entries);
+            bool ShaderEntryRecord::* recorded;
+            bool LibraryEntry::* fact;
+            size_t line = 0;
+        };
+        FactLine facts[] = {
+            { "vertexwrites", format.takesVertexWrites, applyVertexWritesLine, &ShaderEntryRecord::vertexWrites, &LibraryEntry::vertexWrites },
+            { "pointsize", format.requiresPointSize, applyPointSizeLine, &ShaderEntryRecord::writesPointSize, &LibraryEntry::writesPointSize },
+            { "float16", format.takesFloat16, applyFloat16Line, &ShaderEntryRecord::usesFloat16, &LibraryEntry::usesFloat16 },
+        };
+        const FactLine& vertexWrites = facts[0];
+        const FactLine& pointSize = facts[1];
         for (;;)
         {
             const std::optional<std::string_view> line = nextLine(reader);
@@ -215,7 +230,7 @@ namespace rojoRHI::core {
                         std::format("is the `{}` line, but no `drawid` line precedes it, which a {} library requires", format.payload, format.backend)
                     );
                 }
-                if (format.requiresVertexWrites && vertexWritesLine == 0)
+                if (format.requiresVertexWrites && vertexWrites.line == 0)
                 {
                     return malformed(
                         format,
@@ -227,7 +242,7 @@ namespace rojoRHI::core {
                         )
                     );
                 }
-                if (format.requiresPointSize && pointSizeLine == 0)
+                if (format.requiresPointSize && pointSize.line == 0)
                 {
                     return malformed(
                         format,
@@ -303,18 +318,16 @@ namespace rojoRHI::core {
                 drawIdLine = reader.line;
                 continue;
             }
-            const bool writes = format.takesVertexWrites && isKeywordLine(*line, "vertexwrites");
-            if (writes || (format.requiresPointSize && isKeywordLine(*line, "pointsize")))
+            const auto fact = std::ranges::find_if(facts, [&](const FactLine& f) { return f.taken && isKeywordLine(*line, f.word); });
+            if (fact != std::end(facts))
             {
-                const std::string_view word = writes ? "vertexwrites" : "pointsize";
-                size_t& seen = writes ? vertexWritesLine : pointSizeLine;
                 if (drawIdLine == 0)
                 {
-                    return malformed(format, reader.line, std::format("is a `{}` line, but no `drawid` line precedes it", word));
+                    return malformed(format, reader.line, std::format("is a `{}` line, but no `drawid` line precedes it", fact->word));
                 }
-                if (seen != 0)
+                if (fact->line != 0)
                 {
-                    return malformed(format, reader.line, std::format("is a second `{}` line, after line {}", word, seen));
+                    return malformed(format, reader.line, std::format("is a second `{}` line, after line {}", fact->word, fact->line));
                 }
                 std::vector<ShaderEntryRecord> records;
                 records.reserve(header.entries.size());
@@ -322,24 +335,16 @@ namespace rojoRHI::core {
                 {
                     records.push_back({ e.name, e.stage });
                 }
-                const auto apply = writes ? applyVertexWritesLine : applyPointSizeLine;
-                if (const std::optional<std::string> why = apply(line->substr(word.size()), records))
+                if (const std::optional<std::string> why = fact->apply(line->substr(fact->word.size()), records))
                 {
-                    return malformed(format, reader.line, std::format("the `{}` line {}", word, *why));
+                    return malformed(format, reader.line, std::format("the `{}` line {}", fact->word, *why));
                 }
+                // Each line sets its own fact and leaves the others'.
                 for (size_t i = 0; i < records.size(); ++i)
                 {
-                    // Each line sets its own fact and leaves the other's.
-                    if (writes)
-                    {
-                        header.entries[i].vertexWrites = records[i].vertexWrites;
-                    }
-                    else
-                    {
-                        header.entries[i].writesPointSize = records[i].writesPointSize;
-                    }
+                    header.entries[i].*(fact->fact) = records[i].*(fact->recorded);
                 }
-                seen = reader.line;
+                fact->line = reader.line;
                 continue;
             }
             if (drawIdLine != 0)

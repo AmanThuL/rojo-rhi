@@ -318,6 +318,8 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, vulkanMemoryModel, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, vulkanMemoryModelDeviceScope, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, shaderInt8, Enabled),
+            // Chapter 05's half: `Capabilities::float16` on every floor, so never required.
+            ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, shaderFloat16, Optional),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, storageBuffer8BitAccess, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, hostQueryReset, Enabled),
             ROJORHI_VULKAN_FEATURE(v12, VkPhysicalDeviceVulkan12Features, shaderSampledImageArrayNonUniformIndexing, Enabled),
@@ -533,6 +535,7 @@ namespace rojoRHI::vulkan {
             set.presentation.presentId2 |= name == VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
             set.presentation.presentWait2 |= name == VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME;
             set.presentation.swapchainMaintenance1 |= name == VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+            set.presentation.swapchainMaintenance1Ext |= name == VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
         }
         return set;
     }

@@ -45,8 +45,12 @@ namespace rojoRHI {
         // that leaves the field empty shares one NGX profile.
         constexpr const char* kProjectId = "8d0f5e2a-4b7c-4c1e-9a3d-2f6b7e1c0a95";
 
-        // The engine version NGX is told, RojoRHI's interface version.
-        constexpr const char* kEngineVersion = "0.2.0";
+#define ROJORHI_VERSION_STRING_IMPL(major, minor, patch) #major "." #minor "." #patch
+#define ROJORHI_VERSION_STRING(major, minor, patch) ROJORHI_VERSION_STRING_IMPL(major, minor, patch)
+        // The engine version NGX is told, RojoRHI's version from `Include/rojoRHI/RHI.h`.
+        constexpr const char* kEngineVersion = ROJORHI_VERSION_STRING(ROJORHI_VERSION_MAJOR, ROJORHI_VERSION_MINOR, ROJORHI_VERSION_PATCH);
+#undef ROJORHI_VERSION_STRING
+#undef ROJORHI_VERSION_STRING_IMPL
 
         // The quality modes the backend chooses among, from native resolution to the smallest render extent.
         constexpr std::array kModes{ NVSDK_NGX_PerfQuality_Value_DLAA,       NVSDK_NGX_PerfQuality_Value_UltraQuality,

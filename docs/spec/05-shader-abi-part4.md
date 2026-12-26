@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
@@ -130,6 +130,25 @@ the Android floor always carries the line, and one without it is `ErrorCategory:
 line, a second one, an `entry` line after it, and a name on it that repeats, is no entry of the
 library or is not a vertex entry. A `.vklib` for the desktop floor carries no such line, and is
 malformed with one; a `.d3d12lib` and a `.metal4lib` carry none. The line changes no ABI version.
+
+A `.vklib` of either floor, a `.d3d12lib` or a `.nulllib` may carry a `float16 <name> ...` line,
+since 1.4.1: after the `drawid` line, before or after either line above, and before the payload line
+where there is one. It names, in entry order, the entries of any stage that a pipeline may not use
+where [`Capabilities::float16`](02-device.md#capabilities) is false: those whose compiled code needs
+the device feature behind the bit ([16-bit floats](05-shader-abi-part5.md#16-bit-floating-point)).
+In a `.vklib` that is an entry whose SPIR-V module declares the `Float16` capability, and a
+`.nulllib`'s line is the `.vklib`'s. In a `.d3d12lib` it is an entry whose DXIL carries the native
+low precision flag, which an entry that keeps 16-bit integer operations carries too. So one entry may
+be named in one library and not in the other. The rule writes the line only where it names an entry,
+so any other library holds the bytes it held before the line existed, and the line changes no ABI
+version. An earlier RojoRHI refuses a library that has it. A reader takes the line without a name. A
+library without the line names no entry, on the Android floor too, so an entry of it that needs the
+feature passes the check. On a device without the feature such an entry is undefined behaviour on
+Vulkan, which no tier detects; on D3D12 the pipeline's creation is expected to fail natively and
+return an error (*unverified*: no such device has been seen). Malformed are a `float16` line before
+the `drawid` line, a second one, an `entry` line after it, and a name on it that repeats or is no
+entry of the library. A `.metal4lib` carries no such line, since every Metal 4 device computes in
+`half`.
 
 ## Precise floating point
 

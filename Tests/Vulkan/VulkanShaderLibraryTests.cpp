@@ -211,6 +211,32 @@ TEST_CASE("a heap build refuses a library packaged for the sets binding", "[vulk
 }
 #endif
 
+TEST_CASE("a Vulkan library's float16 line names entries of any stage, in each order with the other lines, and none needs it", "[vulkan]")
+{
+    const Result<core::LibraryHeader> without = vulkan::parseShaderLibrary(blobOf(kVertexModule, kComputeModule));
+    REQUIRE(without.has_value());
+    CHECK_FALSE(without->entries[0].usesFloat16);
+    CHECK_FALSE(without->entries[1].usesFloat16);
+#if defined(ROJORHI_VULKAN_SETS)
+    for (const std::string_view facts : { "drawid vsMain\nfloat16 vsMain csMain\nvertexwrites\npointsize\n",
+                                          "drawid vsMain\nvertexwrites\nfloat16 vsMain csMain\npointsize\n",
+                                          "drawid vsMain\nvertexwrites\npointsize\nfloat16 vsMain csMain\n" })
+#else
+    for (const std::string_view facts : { "drawid vsMain\nfloat16 vsMain csMain\n",
+                                          "drawid vsMain\nfloat16 vsMain csMain\nvertexwrites\n",
+                                          "drawid vsMain\nvertexwrites\nfloat16 vsMain csMain\n" })
+#endif
+    {
+        INFO(facts);
+        const std::vector<std::byte> blob = blobOf(kVertexModule, kComputeModule, facts);
+        const Result<core::LibraryHeader> header = vulkan::parseShaderLibrary(blob);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[0].usesFloat16);
+        CHECK(header->entries[1].usesFloat16);
+        CHECK(header->entries[1].code.data() == blob.data() + blob.size() - kComputeModule.size());
+    }
+}
+
 TEST_CASE("an entry whose SPIR-V is not whole words, or does not start with SPIR-V's magic, is DriverFailure naming its line", "[vulkan]")
 {
     checkRefused(

@@ -192,8 +192,7 @@ int main(int argc, char** argv)
     Queue graphics = device.queue(QueueType::Graphics);
     const Extent2D initial = window.extent();
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "sparse-streaming" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "sparse-streaming" });
     example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kSparseStreamingLibrary, "sparse-streaming"), "loadShaderLibrary");
@@ -504,7 +503,7 @@ int main(int argc, char** argv)
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
             copiedFrames[slot] = frame;
 
             if (firstFrame)
@@ -590,7 +589,7 @@ int main(int argc, char** argv)
     // Destroying the texture unmaps its tiles, so the heap they came from can go after it.
     device.destroy(texture);
     device.destroy(heap);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

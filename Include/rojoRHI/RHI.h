@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 4
-#define ROJORHI_VERSION_PATCH 0
+#define ROJORHI_VERSION_PATCH 1
 
 namespace rojoRHI {
     // Fundamentals
@@ -865,6 +865,12 @@ namespace rojoRHI {
         Wayland,  ///< nativeDisplay is a wl_display*; nativeSurface is a wl_surface*.
     };
 
+    enum class LatencyBound : uint8_t
+    {
+        Display, ///< maxLatency counts presents not yet displayed. Creation is refused where that cannot be kept.
+        Images,  ///< Accepts the image count as the bound where the display's cannot be kept; maxLatency sizes it.
+    };
+
     struct SwapchainDesc
     {
         void* nativeSurface = nullptr;      ///< The surface windowSystem names: for Platform, see WindowSystem::Platform.
@@ -876,6 +882,7 @@ namespace rojoRHI {
         std::string_view label;
         void* nativeDisplay = nullptr;                      ///< Window-system connection that nativeSurface belongs to; null for Platform. Since 1.2.0.
         WindowSystem windowSystem = WindowSystem::Platform; ///< Which window system nativeSurface and nativeDisplay name. Since 1.2.0.
+        LatencyBound latencyBound = LatencyBound::Display;  ///< What bounds the queue of presents. Since 1.4.1.
     };
 
     // Upscaling
@@ -1071,6 +1078,7 @@ namespace rojoRHI {
         bool wireframe = false;         ///< FillMode::Wireframe works.
         bool vertexStageWrites = false; ///< A vertex entry may write memory and use Storage views.
         bool indirectDrawCount = false; ///< An indirect draw may read its draw count from the GPU.
+        bool float16 = false;           ///< An entry may compute in half.
         bool conservativeRaster = false;
         bool scopeTimings = false;                      ///< The device can time the scopes DeviceDesc::scopeTimings asks for.
         bool capture = false;                           ///< Device::beginCapture can start a capture in this process.

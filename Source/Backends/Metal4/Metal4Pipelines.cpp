@@ -19,6 +19,7 @@
 #include <dispatch/dispatch.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -104,36 +105,80 @@ namespace rojoRHI {
             return desc.fragment.library.bits != 0 || desc.depthFormat != Format::Undefined;
         }
 
-        // Every pipeline compiles through the compiler, which serves a cached one from the archive, so the serializer
-        // records each pipeline, hit or miss.
-        MTL::RenderPipelineState* compileRender(DeviceImpl& impl, const MTL4::RenderPipelineDescriptor* descriptor, NS::Error** error, bool& hit)
+        // On a recording device every pipeline is made by `compiler`, hit or miss, so the serializer records each; alone, it
+        // is observed to stay out of Metal's shader cache and recompile at every start (Apple M4 Pro, macOS 27.3.1;
+        // undocumented). On a recording device a miss is first made by `kernelCompiler` (no serializer, no cache lock) with
+        // the same descriptor and released before the return, so it is not a variant in chapter 14's sense; only the time
+        // counter covers it. On a device that does not record, a hit returns the archive's state directly.
+        template<typename Descriptor, typename Make> auto compile(DeviceImpl& impl, const Descriptor* descriptor, NS::Error** error, bool& hit, Make&& make)
         {
             const core::ScopedNanoseconds timer(impl.core.counts().pipelineCompileNanoseconds);
             const MTL4::CompilerTaskOptions* options = impl.pipelineCache.options();
-            hit = options != nullptr && impl.pipelineCache.probe(descriptor);
+            auto* found = options != nullptr ? impl.pipelineCache.find(descriptor) : nullptr;
+            hit = found != nullptr;
             *error = nullptr;
+            const bool recording = impl.pipelineCache.serializer() != nullptr;
+            if (found != nullptr)
+            {
+                if (!recording)
+                {
+                    return found;
+                }
+                found->release();
+            }
+            else if (recording)
+            {
+                impl.unrecordedPipelineCreations.fetch_add(1, std::memory_order_relaxed);
+                auto* unrecorded = make(impl.kernelCompiler, descriptor, options, error);
+                if (unrecorded == nullptr)
+                {
+                    return unrecorded;
+                }
+                unrecorded->release();
+                *error = nullptr;
+            }
             const std::shared_lock compiling = impl.pipelineCache.compiling();
-            return impl.compiler->newRenderPipelineState(descriptor, options, error);
+            impl.compilerPipelineCreations.fetch_add(1, std::memory_order_relaxed);
+            return make(impl.compiler, descriptor, options, error);
+        }
+
+        MTL::RenderPipelineState* compileRender(DeviceImpl& impl, const MTL4::RenderPipelineDescriptor* descriptor, NS::Error** error, bool& hit)
+        {
+            return compile(
+                impl,
+                descriptor,
+                error,
+                hit,
+                [](MTL4::Compiler* compiler, const MTL4::RenderPipelineDescriptor* desc, const MTL4::CompilerTaskOptions* options, NS::Error** out) {
+                    return compiler->newRenderPipelineState(desc, options, out);
+                }
+            );
         }
 
         MTL::RenderPipelineState* compileMesh(DeviceImpl& impl, const MTL4::MeshRenderPipelineDescriptor* descriptor, NS::Error** error, bool& hit)
         {
-            const core::ScopedNanoseconds timer(impl.core.counts().pipelineCompileNanoseconds);
-            const MTL4::CompilerTaskOptions* options = impl.pipelineCache.options();
-            hit = options != nullptr && impl.pipelineCache.probe(descriptor);
-            *error = nullptr;
-            const std::shared_lock compiling = impl.pipelineCache.compiling();
-            return impl.compiler->newRenderPipelineState(descriptor, options, error);
+            return compile(
+                impl,
+                descriptor,
+                error,
+                hit,
+                [](MTL4::Compiler* compiler, const MTL4::MeshRenderPipelineDescriptor* desc, const MTL4::CompilerTaskOptions* options, NS::Error** out) {
+                    return compiler->newRenderPipelineState(desc, options, out);
+                }
+            );
         }
 
         MTL::ComputePipelineState* compileCompute(DeviceImpl& impl, const MTL4::ComputePipelineDescriptor* descriptor, NS::Error** error, bool& hit)
         {
-            const core::ScopedNanoseconds timer(impl.core.counts().pipelineCompileNanoseconds);
-            const MTL4::CompilerTaskOptions* options = impl.pipelineCache.options();
-            hit = options != nullptr && impl.pipelineCache.probe(descriptor);
-            *error = nullptr;
-            const std::shared_lock compiling = impl.pipelineCache.compiling();
-            return impl.compiler->newComputePipelineState(descriptor, options, error);
+            return compile(
+                impl,
+                descriptor,
+                error,
+                hit,
+                [](MTL4::Compiler* compiler, const MTL4::ComputePipelineDescriptor* desc, const MTL4::CompilerTaskOptions* options, NS::Error** out) {
+                    return compiler->newComputePipelineState(desc, options, out);
+                }
+            );
         }
 
         // Returns why Metal refused it, or an empty string. The caller holds an autorelease pool.

@@ -463,32 +463,30 @@ namespace rojoRHI::metal4 {
         return m_options;
     }
 
-    bool PipelineCache::probe(const MTL4::PipelineDescriptor* descriptor) const
+    MTL::RenderPipelineState* PipelineCache::find(const MTL4::PipelineDescriptor* descriptor) const
     {
         for (MTL4::Archive* archive : m_archives)
         {
             NS::Error* error = nullptr;
             if (MTL::RenderPipelineState* state = archive->newRenderPipelineState(descriptor, &error); state != nullptr)
             {
-                state->release();
-                return true;
+                return state;
             }
         }
-        return false;
+        return nullptr;
     }
 
-    bool PipelineCache::probe(const MTL4::ComputePipelineDescriptor* descriptor) const
+    MTL::ComputePipelineState* PipelineCache::find(const MTL4::ComputePipelineDescriptor* descriptor) const
     {
         for (MTL4::Archive* archive : m_archives)
         {
             NS::Error* error = nullptr;
             if (MTL::ComputePipelineState* state = archive->newComputePipelineState(descriptor, &error); state != nullptr)
             {
-                state->release();
-                return true;
+                return state;
             }
         }
-        return false;
+        return nullptr;
     }
 
     std::shared_lock<std::shared_mutex> PipelineCache::compiling()

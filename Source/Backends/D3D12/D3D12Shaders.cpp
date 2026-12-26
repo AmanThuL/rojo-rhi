@@ -277,7 +277,9 @@ namespace rojoRHI::d3d12 {
             return std::format("gives \"{}\" bytes that do not start with DXBC", entry.name);
         }
 
-        constexpr core::LibraryFormat kLibraryFormat{ .magic = kLibraryMagic, .backend = "D3D12", .payload = "dxil", .checkEntry = checkDxil };
+        constexpr core::LibraryFormat kLibraryFormat{
+            .magic = kLibraryMagic, .backend = "D3D12", .payload = "dxil", .takesFloat16 = true, .checkEntry = checkDxil
+        };
     } // namespace
 
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob)

@@ -177,6 +177,13 @@ function(rojorhi_slang_remove_scratch base)
     endif()
 endfunction()
 
+# Makes a moved pin of <setup> reconfigure. The path is registered without a "..", as CMakeLists.txt registers the same
+# file for a backend's own pins: Ninja refuses a build whose file is named two ways.
+function(rojorhi_slang_watch setup)
+    get_filename_component(setup "${setup}" ABSOLUTE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${setup}")
+endfunction()
+
 # Sets <out_var> to the Slang compiler binary of this host (bin/slangc, or bin/slangc.exe on Windows), fetching the
 # tree into <build>/_deps first unless the one there is whole, and prints the one status line. The host's archive,
 # compiler file and hashes:
@@ -359,8 +366,7 @@ function(rojorhi_slang_fetch setup out_var)
 
     # The one line every configure prints; the download lines above appear only when something is downloaded.
     message(STATUS "RojoRHI: Slang ${pin_slang_pin} ${state} in ${root}/bin")
-    # A moved pin must reconfigure.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${setup}")
+    rojorhi_slang_watch("${setup}")
     set(${out_var} "${root}/${host_binary}" PARENT_SCOPE)
 endfunction()
 

@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -53,7 +53,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.4.0
+**API version**: 1.4.1
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
@@ -157,7 +157,7 @@ by a colon and a short note. There are exactly four classes:
 
 | Class | Meaning |
 |---|---|
-| `native` | The entry lowers one-to-one onto the backend's own call or type; the backend adds only argument translation. |
+| `native` | The entry lowers one-to-one onto the backend's own call or type; the backend adds only argument translation. Where native code needs several calls for the work, the mapping names them. An entry may also make one of those calls again where the best hand-written native code would too, a fixed number of times for each call of the entry. Its cell then says which call is repeated, when, and what that was measured to cost, and its mapping names the repetition. |
 | `cheap` | The backend adds small, fixed work per call: a table lookup, one extra load or write, a deferred-release queue entry. Nothing scales with the number of resources or draws. |
 | `costly` | The backend emulates: tracking, hidden pipeline variants, shader rewriting, extra dispatches or extra memory, with work that grows with use. The note says what the cost is and, where one exists, which measurement decides it. |
 | `impossible` | The backend cannot express the entry. The entry is unavailable there, and the reference says how a caller learns that: a capability or an `ErrorCategory::Unsupported` error. |

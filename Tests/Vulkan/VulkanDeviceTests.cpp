@@ -104,6 +104,8 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
 #endif
     CHECK(capabilities.upscalers.empty());
+    // Left optional on every floor, so the device reports what it has.
+    CHECK(capabilities.float16 == (impl.floor.features.v12.shaderFloat16 == VK_TRUE));
     const VkPhysicalDeviceLimits& nativeLimits = impl.floor.properties.core.properties.limits;
 #if defined(ROJORHI_VULKAN_SETS)
     // A `sets` device reports what it has of what the Android floor leaves optional.
@@ -124,6 +126,7 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK_FALSE(capabilities.wireframe);
     CHECK_FALSE(capabilities.vertexStageWrites);
     CHECK_FALSE(capabilities.indirectDrawCount);
+    CHECK_FALSE(capabilities.float16);
     CHECK_FALSE(capabilities.scopeTimings);
     CHECK(capabilities.limits.maxDrawIndirectCount == 1);
     CHECK_FALSE(created->formatCapabilities(Format::BC1Unorm).sampled);

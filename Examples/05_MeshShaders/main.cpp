@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 
 using namespace rojoRHI;
 using example::check;
@@ -34,10 +35,16 @@ int main()
     example::Window window("RojoRHI - Mesh Shaders", 1280, 720);
 
     Device device = check(createDevice({ .validation = example::kValidation, .label = "mesh-shaders" }), "createDevice");
+    // Every desktop floor has mesh shaders; Vulkan on the Android floor may not.
+    if (!device.capabilities().meshTasks)
+    {
+        std::fprintf(stderr, "this device has no mesh shaders\n");
+        destroyDevice(device);
+        return 1;
+    }
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "mesh-shaders" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "mesh-shaders" });
 
     ShaderLibrary geometry = check(device.loadShaderLibrary(embedded::kMeshShadersLibrary, "geometry"), "loadShaderLibrary");
     // The fragment entry has a library of its own: Metal rejects MeshShaders.slang's file-wide groupshared
@@ -130,7 +137,7 @@ int main()
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
         }
     );
 
@@ -138,7 +145,7 @@ int main()
     device.destroy(terrain);
     device.destroy(shading);
     device.destroy(geometry);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

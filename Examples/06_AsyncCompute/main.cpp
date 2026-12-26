@@ -64,8 +64,7 @@ int main()
     Queue graphics = device.queue(QueueType::Graphics);
     Queue compute = device.queue(QueueType::Compute);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "async-compute" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "async-compute" });
     example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kAsyncComputeLibrary, "async-compute"), "loadShaderLibrary");
@@ -163,7 +162,7 @@ int main()
 
             // The draw waits only for the step that wrote `previous`, frame N-1's, so it overlaps this frame's step.
             graphics.submit(std::array{ draw }, std::array{ FenceValue{ simulated, frame - 1 } }, std::array{ FenceValue{ drawn, frame } });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
             // A frame retires on the graphics queue alone, so its step is joined into graphics work before endFrame;
             // otherwise beginFrame could recycle the step's list while it still runs.
             graphics.submit({}, std::array{ FenceValue{ simulated, frame } });
@@ -179,7 +178,7 @@ int main()
     device.destroy(particles);
     device.destroy(simulate);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

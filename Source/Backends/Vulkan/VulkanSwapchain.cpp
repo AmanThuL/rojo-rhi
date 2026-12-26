@@ -7,6 +7,7 @@
 
 #include "Base/Assert.h"
 #include "Core/Swapchains.h"
+#include "TestSeams.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 
@@ -127,20 +128,8 @@ namespace rojoRHI {
             setName(device.vki, device.device, type, reinterpret_cast<uint64_t>(handle), label);
         }
 
-        const char* missingExtension(const DeviceImpl& device)
+        const char* firstMissing(std::span<const std::pair<bool, const char*>> required)
         {
-            const auto& instance = device.surfaceExtensions;
-            const auto& logical = device.swapchainExtensions;
-            const std::pair<bool, const char*> required[] = {
-                { instance.surface, VK_KHR_SURFACE_EXTENSION_NAME },
-                { instance.platformSurface, ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION },
-                { logical.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME },
-                { instance.surfaceCapabilities2, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME },
-                { logical.presentId2, "VK_KHR_present_id2 (presentId2)" },
-                { logical.presentWait2, "VK_KHR_present_wait2 (presentWait2)" },
-                { instance.surfaceMaintenance1, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME },
-                { logical.swapchainMaintenance1, "VK_KHR_swapchain_maintenance1 (swapchainMaintenance1)" },
-            };
             for (const auto& [available, name] : required)
             {
                 if (!available)
@@ -149,6 +138,41 @@ namespace rojoRHI {
                 }
             }
             return nullptr;
+        }
+
+        // What a swapchain whose latency bound is the display needs of the device and instance.
+        const char* missingExtension(const DeviceImpl& device, bool waitsIgnored)
+        {
+            const auto& instance = device.surfaceExtensions;
+            const auto& logical = device.swapchainExtensions;
+            const std::pair<bool, const char*> required[] = {
+                { instance.surface, VK_KHR_SURFACE_EXTENSION_NAME },
+                { instance.platformSurface, ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION },
+                { logical.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME },
+                { instance.surfaceCapabilities2, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME },
+                { logical.presentId2 && !waitsIgnored, "VK_KHR_present_id2 (presentId2)" },
+                { logical.presentWait2, "VK_KHR_present_wait2 (presentWait2)" },
+                { instance.surfaceMaintenance1, VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME },
+                { logical.swapchainMaintenance1, "VK_KHR_swapchain_maintenance1 (swapchainMaintenance1)" },
+            };
+            return firstMissing(required);
+        }
+
+        // What a swapchain that accepts its images as the bound needs where it has no present waits: present fences, in
+        // either form, to retire it by.
+        const char* missingFenceExtension(const DeviceImpl& device)
+        {
+            const auto& instance = device.surfaceExtensions;
+            const auto& logical = device.swapchainExtensions;
+            const std::pair<bool, const char*> required[] = {
+                { instance.surface, VK_KHR_SURFACE_EXTENSION_NAME },
+                { instance.platformSurface, ROJORHI_VULKAN_PLATFORM_SURFACE_EXTENSION },
+                { logical.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME },
+                { instance.surfaceCapabilities2, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME },
+                { instance.surfaceMaintenance1 || instance.surfaceMaintenance1Ext, "VK_KHR_surface_maintenance1 or VK_EXT_surface_maintenance1" },
+                { logical.presentFences(), "VK_KHR_swapchain_maintenance1 or VK_EXT_swapchain_maintenance1 (swapchainMaintenance1)" },
+            };
+            return firstMissing(required);
         }
 
         VkColorSpaceKHR colorSpaceOf(ColorSpace space)
@@ -255,9 +279,11 @@ namespace rojoRHI {
             return generation.presents.empty() ? VK_NULL_HANDLE : generation.presents.back().fence;
         }
 
-        AcquireSync& takeAcquireSync(DeviceImpl& device, SwapchainImpl& swapchain)
+        // Returns the index of a sync in the generation's pool whose semaphore, and whose fence where it has one, are unused.
+        size_t takeAcquireSync(DeviceImpl& device, SwapchainImpl& swapchain)
         {
             auto& pool = swapchain.current.acquirePool;
+            const bool fenced = swapchain.bound == LatencyBound::Images;
             if (!pool.empty())
             {
                 uint64_t completed = 0;
@@ -269,10 +295,33 @@ namespace rojoRHI {
                 const auto ready = std::ranges::find_if(pool, [&](const AcquireSync& sync) { return sync.frame <= completed; });
                 if (ready != pool.end())
                 {
-                    return *ready;
+                    if (fenced)
+                    {
+                        // The host waited for the fence before it published the semaphore, or the acquire failed and left
+                        // it unsignaled, so nothing uses it (VUID-vkAcquireNextImageKHR-fence-10066).
+                        const VkResult reset = device.vkd.vkResetFences(device.device, 1, &ready->fence);
+                        core::DeviceCounts::add(device.core.counts().nativeHostCalls);
+                        requireSuccess(reset, "vkResetFences for swapchain acquire");
+                    }
+                    return static_cast<size_t>(ready - pool.begin());
                 }
             }
-            return pool.emplace_back(makeBinarySemaphore(device, swapchain.core.label + ".acquire"), 0);
+            AcquireSync sync{ makeBinarySemaphore(device, swapchain.core.label + ".acquire"), 0 };
+            if (fenced)
+            {
+                VkFenceCreateInfo info{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+                requireSuccess(device.vkd.vkCreateFence(device.device, &info, nullptr, &sync.fence), "vkCreateFence for swapchain acquire");
+                core::DeviceCounts::add(device.core.counts().nativeCreateCalls);
+                nameObject(device, VK_OBJECT_TYPE_FENCE, sync.fence, swapchain.core.label + ".acquire.fence");
+            }
+            pool.push_back(sync);
+            return pool.size() - 1;
+        }
+
+        // The fence of the image the generation kept, which nothing else covers: it was acquired and never presented.
+        VkFence keptFence(const SwapchainGeneration& generation)
+        {
+            return generation.kept ? generation.acquirePool[generation.kept->sync].fence : VK_NULL_HANDLE;
         }
 
         // Return the native release call count so retirement and resize can count their releases after they run.
@@ -309,7 +358,13 @@ namespace rojoRHI {
             {
                 device.vkd.vkDestroySemaphore(device.device, sync.semaphore, nullptr);
                 ++released;
+                if (sync.fence != VK_NULL_HANDLE)
+                {
+                    device.vkd.vkDestroyFence(device.device, sync.fence, nullptr);
+                    ++released;
+                }
             }
+            generation.kept.reset();
             for (const PresentSync& sync : generation.presentPool)
             {
                 device.vkd.vkDestroyFence(device.device, sync.fence, nullptr);
@@ -393,12 +448,19 @@ namespace rojoRHI {
             {
                 return framesPassed;
             }
-            const VkResult status = presentFenceStatus(device, lastPresentFence(generation));
-            if (status != VK_SUCCESS && status != VK_NOT_READY)
+            for (const VkFence fence : { lastPresentFence(generation), keptFence(generation) })
             {
-                return std::unexpected(failure(status, "vkGetFenceStatus for swapchain retirement"));
+                const VkResult status = presentFenceStatus(device, fence);
+                if (status == VK_NOT_READY)
+                {
+                    return false;
+                }
+                if (status != VK_SUCCESS)
+                {
+                    return std::unexpected(failure(status, "vkGetFenceStatus for swapchain retirement"));
+                }
             }
-            return status == VK_SUCCESS;
+            return true;
         }
 
 #if defined(__ANDROID__)
@@ -447,8 +509,7 @@ namespace rojoRHI {
 
         VkResult waitForPresentationRetirement(DeviceImpl& device, const SwapchainImpl& swapchain, std::optional<Clock::time_point> deadline = std::nullopt)
         {
-            const auto wait = [&](const SwapchainGeneration& generation) {
-                const VkFence fence = lastPresentFence(generation);
+            const auto waitOne = [&](VkFence fence) {
                 if (deadline)
                 {
                     const VkResult status = presentFenceStatus(device, fence);
@@ -458,6 +519,10 @@ namespace rojoRHI {
                     }
                 }
                 return waitFence(device, fence, deadline ? remainingNs(*deadline) : UINT64_MAX);
+            };
+            const auto wait = [&](const SwapchainGeneration& generation) {
+                const VkResult presented = waitOne(lastPresentFence(generation));
+                return presented != VK_SUCCESS ? presented : waitOne(keptFence(generation));
             };
             for (const SwapchainGeneration& previous : swapchain.previous)
             {
@@ -736,7 +801,12 @@ namespace rojoRHI {
             surfaceInfo.surface = swapchain.surface;
             VkSurfaceCapabilitiesPresentWait2KHR waitCaps{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR };
             VkSurfaceCapabilitiesPresentId2KHR idCaps{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_ID_2_KHR, &waitCaps };
-            VkSurfaceCapabilities2KHR capabilities{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR, &idCaps };
+            VkSurfaceCapabilities2KHR capabilities{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR };
+            // The structures are chained only where the device has their extensions and the answer is used.
+            if (device.swapchainExtensions.presentWait2 && (swapchain.waitsOffered || swapchain.waitsIgnored))
+            {
+                capabilities.pNext = &idCaps;
+            }
             const VkResult queried = device.vki.vkGetPhysicalDeviceSurfaceCapabilities2KHR(device.physical, &surfaceInfo, &capabilities);
             core::DeviceCounts::add(device.core.counts().nativeHostCalls);
             if (queried != VK_SUCCESS)
@@ -744,21 +814,42 @@ namespace rojoRHI {
                 noteWsiResult(swapchain, queried);
                 return std::unexpected(failure(queried, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
             }
-            if (idCaps.presentId2Supported != VK_TRUE)
+            const bool surfaceWaits = idCaps.presentId2Supported == VK_TRUE && waitCaps.presentWait2Supported == VK_TRUE;
+            if (!swapchain.bound)
+            {
+                // The display wherever the device and the surface offer present waits, whichever bound was asked for.
+                swapchain.bound = swapchain.imagesAccepted && !(swapchain.waitsOffered && surfaceWaits) ? LatencyBound::Images : LatencyBound::Display;
+                swapchain.presentIds = surfaceWaits && (swapchain.bound == LatencyBound::Display || swapchain.waitsIgnored);
+            }
+            const bool byImages = swapchain.bound == LatencyBound::Images;
+            if (!byImages && idCaps.presentId2Supported != VK_TRUE)
             {
                 return unsupported("the surface capability presentId2Supported (VK_KHR_present_id2)");
             }
-            if (waitCaps.presentWait2Supported != VK_TRUE)
+            if (!byImages && waitCaps.presentWait2Supported != VK_TRUE)
             {
                 return unsupported("the surface capability presentWait2Supported (VK_KHR_present_wait2)");
             }
+            // Without a wait the queue is bounded by the images, which only Fifo was measured to hold.
+            if (byImages && swapchain.core.mode != PresentMode::Fifo)
+            {
+                return unsupported(std::format("present mode {} without present waits (PresentMode::Fifo only)", presentModeName(swapchain.core.mode)));
+            }
             const VkSurfaceCapabilitiesKHR& caps = capabilities.surfaceCapabilities;
             // VUID-VkSwapchainCreateInfoKHR-minImageCount-01272 permits an unbounded maximum reported as zero.
-            if (caps.maxImageCount != 0 && swapchain.requestedImages > caps.maxImageCount)
+            // Bounded by its images, the swapchain takes the surface's minimum and one more for each present past the first.
+            const uint32_t minImages = byImages ? caps.minImageCount + swapchain.core.maxLatency - 1 : std::max(swapchain.requestedImages, caps.minImageCount);
+            if (caps.maxImageCount != 0 && minImages > caps.maxImageCount)
             {
                 return std::unexpected(
                     Error{ ErrorCategory::Unsupported,
-                           std::format("imageCount {} exceeds the surface's maxImageCount {}", swapchain.requestedImages, caps.maxImageCount) }
+                           byImages ? std::format(
+                                          "maxLatency {} without present waits needs {} images, above the surface's maxImageCount {}",
+                                          swapchain.core.maxLatency,
+                                          minImages,
+                                          caps.maxImageCount
+                                      )
+                                    : std::format("imageCount {} exceeds the surface's maxImageCount {}", swapchain.requestedImages, caps.maxImageCount) }
                 );
             }
 
@@ -826,10 +917,10 @@ namespace rojoRHI {
 
             VkSwapchainCreateInfoKHR info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
             // The flags allow present IDs and waits as required by VUID-VkPresentId2KHR-None-10820 and VUID-vkWaitForPresent2KHR-None-10816.
-            info.flags = VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+            info.flags = swapchain.presentIds ? VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR : 0;
             info.surface = swapchain.surface;
             // VUID-VkSwapchainCreateInfoKHR-presentMode-02839 requires at least the surface minimum for these modes.
-            info.minImageCount = std::max(swapchain.requestedImages, caps.minImageCount);
+            info.minImageCount = minImages;
             info.imageFormat = format;
             info.imageColorSpace = space;
             info.imageExtent = extent;
@@ -940,6 +1031,15 @@ namespace rojoRHI {
             {
                 dropGeneration(device, swapchain.current);
                 return images;
+            }
+            if (byImages && swapchain.current.images.size() > minImages && !std::exchange(swapchain.warnedImageCount, true))
+            {
+                ROJORHI_LOG_WARN(
+                    "Vulkan swapchain \"{}\": the driver created {} images where {} were asked for, so as many more presents may wait",
+                    swapchain.core.label,
+                    swapchain.current.images.size(),
+                    minImages
+                );
             }
             // The first wait after recreation must name an ID submitted on this generation.
             swapchain.current.waitedPresentId = swapchain.presentId;
@@ -1108,6 +1208,8 @@ namespace rojoRHI {
         auto swapchain = std::make_unique<SwapchainImpl>();
         swapchain->core = core::prepareSwapchain(device.core, desc, {}, false);
         swapchain->requestedImages = desc.imageCount;
+        swapchain->imagesAccepted = desc.latencyBound == LatencyBound::Images;
+        swapchain->waitsIgnored = vulkan::presentWaitsIgnored();
         auto& presentation = device.presentation;
         std::unique_ptr<SwapchainImpl> previous;
         // Reserve the window and detach any destroyed owner under the presentation mutex. Core registration uses its
@@ -1138,8 +1240,11 @@ namespace rojoRHI {
                 presentation.swapchains.erase(entry);
             }
         }
+        swapchain->waitsOffered = missingExtension(device, swapchain->waitsIgnored) == nullptr;
         Result<void> created = [&]() -> Result<void> {
-            if (const char* missing = missingExtension(device))
+            const char* missing =
+                swapchain->imagesAccepted && !swapchain->waitsOffered ? missingFenceExtension(device) : missingExtension(device, swapchain->waitsIgnored);
+            if (missing != nullptr)
             {
                 return std::unexpected(Error{ ErrorCategory::Unsupported, std::format("Vulkan presentation requires {}", missing) });
             }
@@ -1293,6 +1398,11 @@ namespace rojoRHI {
             vulkan::waitSemaphore(device, device.frames.semaphore(), frame, UINT64_MAX, "Swapchain::resize");
         }
         const auto timeout = std::chrono::duration_cast<std::chrono::nanoseconds>(kAcquireTimeout).count();
+        // A kept image's fence is waited for as long. Unsignaled then, its generation retires later with it.
+        if (const VkResult kept = waitFence(device, keptFence(swapchain.current), static_cast<uint64_t>(timeout)); kept != VK_TIMEOUT)
+        {
+            vulkan::requireSuccess(kept, "vkWaitForFences in Swapchain::resize");
+        }
         if (!waitForLastPresent(device, swapchain, static_cast<uint64_t>(timeout)))
         {
             // A timeout keeps the old handle unretired so its last present still counts toward maxLatency.
@@ -1338,7 +1448,8 @@ namespace rojoRHI {
             return {};
         }
         vulkan::SwapchainGeneration& generation = swapchain.current;
-        while (swapchain.presentId - generation.waitedPresentId >= swapchain.core.maxLatency)
+        const bool byImages = swapchain.bound == LatencyBound::Images;
+        while (!byImages && swapchain.presentId - generation.waitedPresentId >= swapchain.core.maxLatency)
         {
             // A present error that consumed an ID also made the generation unavailable. Every ID waited on here
             // therefore names a non-error present of this generation, as required by VUID-vkWaitForPresent2KHR-presentId-10817.
@@ -1362,24 +1473,48 @@ namespace rojoRHI {
             }
             generation.waitedPresentId = wait.presentId;
         }
-        vulkan::AcquireSync& sync = takeAcquireSync(device, swapchain);
         uint32_t index = 0;
-        const uint64_t timeout = remainingNs(deadline);
-        if (timeout == 0)
+        size_t slot = 0;
+        if (generation.kept)
         {
-            return {};
+            index = generation.kept->image;
+            slot = generation.kept->sync;
         }
-        // A finite timeout is valid even when the surface cannot guarantee forward progress (VUID-vkAcquireNextImageKHR-surface-07783).
-        const VkResult result = device.vkd.vkAcquireNextImageKHR(device.device, generation.handle, timeout, sync.semaphore, VK_NULL_HANDLE, &index);
-        core::DeviceCounts::add(device.core.counts().nativeHostCalls);
-        if (result == VK_TIMEOUT || result == VK_NOT_READY || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR)
+        else
         {
-            noteWsiResult(swapchain, result);
-            return {};
+            slot = takeAcquireSync(device, swapchain);
+            const vulkan::AcquireSync& taken = generation.acquirePool[slot];
+            const uint64_t timeout = remainingNs(deadline);
+            if (timeout == 0)
+            {
+                return {};
+            }
+            // A finite timeout is valid even when the surface cannot guarantee forward progress (VUID-vkAcquireNextImageKHR-surface-07783).
+            const VkResult result = device.vkd.vkAcquireNextImageKHR(device.device, generation.handle, timeout, taken.semaphore, taken.fence, &index);
+            core::DeviceCounts::add(device.core.counts().nativeHostCalls);
+            // A call that acquires no image leaves the semaphore and the fence as they were.
+            if (result == VK_TIMEOUT || result == VK_NOT_READY || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR)
+            {
+                noteWsiResult(swapchain, result);
+                return {};
+            }
+            if (result != VK_SUBOPTIMAL_KHR)
+            {
+                vulkan::requireSuccess(result, "vkAcquireNextImageKHR in Swapchain::acquire");
+            }
         }
-        if (result != VK_SUBOPTIMAL_KHR)
+        vulkan::AcquireSync& sync = generation.acquirePool[slot];
+        if (byImages)
         {
-            vulkan::requireSuccess(result, "vkAcquireNextImageKHR in Swapchain::acquire");
+            // With no present wait, the image is the caller's only once the presentation engine has let it go.
+            const VkResult waited = waitFence(device, sync.fence, remainingNs(deadline));
+            if (waited == VK_TIMEOUT)
+            {
+                generation.kept = { index, slot };
+                return {};
+            }
+            vulkan::requireSuccess(waited, "vkWaitForFences in Swapchain::acquire");
+            generation.kept.reset();
         }
         ROJORHI_INTERNAL_ASSERT(index < generation.images.size(), "Vulkan named an image the swapchain does not have");
         swapchain.imageIndex = index;

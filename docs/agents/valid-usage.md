@@ -2,7 +2,7 @@
 
 Generated from `docs/spec/`; do not edit by hand.
 
-Total: 331 rules. A rule `VU-rojo-<family>-<number>` is on its family's page.
+Total: 333 rules. A rule `VU-rojo-<family>-<number>` is on its family's page.
 
 | Family | Rules |
 | --- | --- |
@@ -15,7 +15,7 @@ Total: 331 rules. A rule `VU-rojo-<family>-<number>` is on its family's page.
 | [`format`](valid-usage-format.md) | 6 |
 | [`heap`](valid-usage-heap.md) | 6 |
 | [`indirect`](valid-usage-indirect.md) | 26 |
-| [`pipeline`](valid-usage-pipeline.md) | 31 |
+| [`pipeline`](valid-usage-pipeline.md) | 33 |
 | [`present`](valid-usage-present.md) | 20 |
 | [`queue`](valid-usage-queue.md) | 9 |
 | [`sparse`](valid-usage-sparse.md) | 14 |

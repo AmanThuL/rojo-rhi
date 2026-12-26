@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.0.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.1.
 
 ## API reference
 
@@ -44,9 +44,9 @@
   1](docs/spec/05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, and
   parts [2](docs/spec/05-shader-abi-part2.md) and [3](docs/spec/05-shader-abi-part3.md) define the
   module's functions.
-- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part5.md): This part defines the
-  `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through an
-  `Addr`.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part5.md): This part defines what a shader
+  may do with the 16-bit floating-point type `half`, and the `RojoRHI.slang` function that changes
+  an unsigned 32-bit word of a buffer atomically through an `Addr`.
 - [06. Pipelines](docs/spec/06-pipelines.md): A pipeline holds only the state that at least one
   backend must bake at creation.
 - [06. Pipelines: creation and dynamic state](docs/spec/06-pipelines-part2.md): This part of the
@@ -71,9 +71,9 @@
   each [`QueueType`](docs/spec/07-command-recording.md): `Graphics`, `Compute` and `Copy`.
 - [11. Presentation](docs/spec/11-presentation.md): A swapchain owns the images one native surface
   displays.
-- [11. Presentation (part 2)](docs/spec/11-presentation-part2.md): This part states what
-  presentation on Android adds to [part 1](docs/spec/11-presentation.md), which holds the entries
-  and their valid usage.
+- [11. Presentation (part 2)](docs/spec/11-presentation-part2.md): This part states what bounds a
+  swapchain's queue of presents, what a presentation call on Win32 can wait on, and what
+  presentation on Android adds to [part 1](docs/spec/11-presentation.md).
 - [12. Upscaling](docs/spec/12-upscaling.md): An upscaler reconstructs a high-resolution image from
   a jittered low-resolution frame, its depth, its motion and the upscaler's private history.
 - [12. Upscaling (part 2)](docs/spec/12-upscaling-part2.md): This part states the rules the vendor
@@ -258,6 +258,7 @@
   [`Swapchain::resize`](docs/spec/11-presentation.md#swapchainresize),
   [`Swapchain::acquire`](docs/spec/11-presentation.md#swapchainacquire),
   [`Queue::present`](docs/spec/11-presentation.md#queuepresent)
+- 11. Presentation (part 2): [`LatencyBound`](docs/spec/11-presentation-part2.md#latencybound)
 - 12. Upscaling: [`UpscalerKind`](docs/spec/12-upscaling.md#upscalerkind),
   [`UpscalerSupport`](docs/spec/12-upscaling.md#upscalersupport),
   [`UpscalerFlags`](docs/spec/12-upscaling.md#upscalerflags),
@@ -287,5 +288,5 @@
 
 ## Agent documents
 
-- [Valid usage rules](docs/agents/valid-usage.md): all 331 rules, a page for each family.
+- [Valid usage rules](docs/agents/valid-usage.md): all 333 rules, a page for each family.
 - [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

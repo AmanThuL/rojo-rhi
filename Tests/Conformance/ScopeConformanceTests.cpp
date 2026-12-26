@@ -808,12 +808,14 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
 namespace {
     // How long the host leaves the GPU idle between the two frames of the idle-gap case.
     constexpr std::chrono::milliseconds kIdleGap{ 50 };
-#if defined(ROJORHI_TEST_BACKEND_METAL4)
-    // The first scope after the idle may run longer than its twin while the GPU's clock ramps; on Metal 4 forty runs
-    // (in declaration order, under two random seeds, and alone) read at most 1.55, and a scope that took in 5 ms of a
-    // 50 ms idle would read 6 or more.
-    constexpr double kTwinFactor = 2.0;
-#endif
+    // Milliseconds allowed for comparing the GPU's clock with the host's over one frame. The host's span contains the GPU's
+    // work, so this only has to cover the drift between the two clocks and their rounding.
+    constexpr double kClockToleranceMs = 1.0;
+
+    double elapsedMilliseconds(std::chrono::steady_clock::time_point start)
+    {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    }
 } // namespace
 
 TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier than the frame before it ended", "[conformance]")
@@ -847,20 +849,29 @@ TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier th
         }
         list.end();
         const std::array<FenceValue, 1> signal{ FenceValue{ .fence = done, .value = frame + 1 } };
+        const auto start = std::chrono::steady_clock::now();
         device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
+        return start;
+    };
+    const auto waitForFrame = [&](uint64_t value, std::chrono::steady_clock::time_point start) {
+        const bool completed = device.wait(FenceValue{ .fence = done, .value = value }, 10'000'000'000);
+        const double span = elapsedMilliseconds(start);
+        REQUIRE(completed);
+        return span;
     };
     // Frame 1 completes, then the host waits with nothing submitted, so the GPU idles before frame 2: without a
     // stable power state, D3D12 promises no comparison of timestamps across such a gap.
     device.beginFrame();
-    record(0);
+    const auto frame1Start = record(0);
     device.endFrame();
-    REQUIRE(device.wait(FenceValue{ .fence = done, .value = 1 }, 10'000'000'000));
+    const double frame1Span = waitForFrame(1, frame1Start);
     const auto idle = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(kIdleGap);
     device.beginFrame();
-    const double hostGap = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - idle).count();
-    record(1);
+    const double hostGap = elapsedMilliseconds(idle);
+    const auto frame2Start = record(1);
     device.endFrame();
+    const double frame2Span = waitForFrame(2, frame2Start);
     std::vector<Interval> scopes;
     for (uint32_t frame = 0; frame < kFramesInFlight; ++frame)
     {
@@ -877,32 +888,47 @@ TEST_CASE("a frame after the GPU idled begins on the queue's clock no earlier th
     const double twinTime = twin.end - twin.begin;
     INFO(
         "before " << before.begin << " to " << before.end << "; after " << after.begin << " to " << after.end << "; twin " << twin.begin << " to " << twin.end
+                  << "; host spans " << frame1Span << " and " << frame2Span << " ms"
     );
     CHECK(before.begin > 0.0);
     // The queue's clock holds across the idle gap: the later frame begins no earlier than the earlier one ended.
     CHECK(after.begin >= before.end);
-    // A duration is read within one list, so the idle gap is part of no duration: each is positive and under half the
-    // host's gap, while the GPU's clock may drop across the idle, so the durations across it need not be alike.
+    // A duration is read within one list, so the idle gap is part of no duration: each is positive and no longer than its
+    // frame's host submit-to-wait span plus the clock tolerance, while the GPU's clock may drop across the idle, so the
+    // durations across it need not be alike.
     CHECK(beforeTime > 0.0);
     CHECK(afterTime > 0.0);
     CHECK(twinTime > 0.0);
-    CHECK(beforeTime < hostGap / 2.0);
-    CHECK(afterTime < hostGap / 2.0);
-    CHECK(twinTime < hostGap / 2.0);
-#if defined(ROJORHI_TEST_BACKEND_METAL4)
-    // The twin bounds the first scope after the idle, so a duration that took in part of the idle fails; asserted on
-    // Metal 4 alone, the backend its factor was measured on, and reported on the others.
-    CHECK(afterTime <= kTwinFactor * twinTime);
-#endif
-    // Reported on every backend (the after/twin ratio is also asserted on Metal 4): how much of the host's gap the
-    // queue's clock saw, the before and after durations, and the twin in the same list. A counter that stopped while
-    // the GPU idled reads less than the host waited.
+    CHECK(beforeTime <= frame1Span + kClockToleranceMs);
+    CHECK(afterTime <= frame2Span + kClockToleranceMs);
+    CHECK(twinTime <= frame2Span + kClockToleranceMs);
+    // Where the frame itself fits in half the host's gap, no duration may reach it. The host's span is usually the
+    // tighter bound; a slower device, whose work alone may pass half the gap, is held to that span only.
+    const double halfGap = hostGap / 2.0;
+    if (frame1Span < halfGap)
+    {
+        CHECK(beforeTime < halfGap);
+    }
+    if (frame2Span < halfGap)
+    {
+        CHECK(afterTime < halfGap);
+        CHECK(twinTime < halfGap);
+    }
+    // Wall time from the first begin to the last end (not the sum, since a scope may begin before the one ahead of it
+    // ends). Both run between frame 2's submit and wait, so `frame2Span` bounds it. A scope that took in part of the
+    // idle fails once that part exceeds the tolerance and the host's own overhead in the span, so a host that wakes late
+    // hides more.
+    const double frame2Wall = std::max(after.end, twin.end) - std::min(after.begin, twin.begin);
+    CHECK(frame2Wall <= frame2Span + kClockToleranceMs);
+    // Reported on every backend: how much of the host's gap the queue's clock saw, the before, after and twin durations,
+    // the after/twin ratio, and the wall time across frame 2's scopes. A counter that stopped while the GPU idled reads
+    // less than the host waited.
     WARN(
         "idle gap: the queue's clock saw " << (after.begin - before.end) << " ms between the frames, the host waited " << hostGap
                                            << " ms from the first frame's completion to the second frame's beginFrame"
                                            << "; the fill took " << beforeTime << " ms before the gap and " << afterTime << " ms after it, a ratio of "
                                            << (afterTime / beforeTime) << "; its twin in the same list took " << twinTime << " ms, after/twin "
-                                           << (afterTime / twinTime)
+                                           << (afterTime / twinTime) << "; frame 2's scopes spanned " << frame2Wall << " ms"
     );
     device.destroy(done);
     destroyDevice(device);

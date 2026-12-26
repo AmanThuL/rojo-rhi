@@ -2,7 +2,7 @@
 name: rojorhi-start
 description: Use when starting a C++ project on RojoRHI from setup through a first dispatch.
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
 ---
 
 # Start a RojoRHI Project

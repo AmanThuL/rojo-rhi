@@ -12,6 +12,9 @@ same inputs, by the same compiler commands and `Tools/shader_library.py` invocat
   <name>.metal4lib                the Metal 4 library, only for --target metal4
   <name>.sets.vklib               the Vulkan library of the `sets` build, only for --target vulkan-sets
 
+Naming vulkan or vulkan-sets, as the default does, asks for a Vulkan library, so an entry that one refuses fails
+the run.
+
 Besides them, --out holds what the rule keeps beside its libraries: <name>.metal and <name>.metal.json (the
 MSL and the reflection every library reads), <name>.spv, <name>.<entry>.spv for each entry of a file of
 several, and <name>.dxil, or <name>.<entry>.dxil for a file of several, for d3d12, <name>.metallib, the
@@ -54,6 +57,11 @@ DEFAULT_TARGETS = ("null", "vulkan")
 TARGETS = ("null", "vulkan", "d3d12", "metal4", "vulkan-sets")
 METAL_FLAGS = ["-sdk", "macosx", "metal", "-std=metal4.0", "-mmacosx-version-min=26.0"]
 METAL_PRECISE_FLAGS = ["-fno-fast-math", "-ffp-contract=off"]
+# shader_library.py's REFUSED_STATUS: a Vulkan library it refuses for a 16-bit stage input or output.
+REFUSED_STATUS = 3
+WITHOUT_VULKAN = (
+    "to package without a Vulkan library, name the other targets with --target, once for each, as in --target null\n"
+)
 SPIRV_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-capability", "spvDescriptorHeapEXT"]
 SPIRV_SETS_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"]
 LIBRARY_TOOL = Path(__file__).resolve().with_name("shader_library.py")
@@ -190,7 +198,8 @@ def metal4_library_argv(python: str, tool: str, module: str, reflection: str, sp
 def run_checked(run: Runner, label: str, argv: Sequence[str]) -> str:
     result = run(argv)
     if result.returncode != 0:
-        raise PackageError(f"{label} failed for {' '.join(argv)}\n{result.stderr}")
+        hint = WITHOUT_VULKAN if label == "shader_library" and result.returncode == REFUSED_STATUS else ""
+        raise PackageError(f"{label} failed for {' '.join(argv)}\n{result.stderr}{hint}")
     return result.stderr
 
 
@@ -420,7 +429,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--target", action="append", default=[], metavar="{null,vulkan,d3d12,metal4,vulkan-sets}",
         help="library to write, once for each (default: null and vulkan); vulkan-sets is for the `sets` build, "
-        "Android's binding and a test configuration elsewhere",
+        "Android's binding and a test configuration elsewhere; with vulkan, as by default, an entry that a Vulkan "
+        "library refuses fails the run",
     )  # fmt: skip
     parser.add_argument("--out", required=True, type=Path, help="directory to write to")
     parser.add_argument("entries", nargs="+", metavar="ENTRY.slang", help="entry files")

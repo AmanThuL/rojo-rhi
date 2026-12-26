@@ -14,7 +14,12 @@ cmake --build build/android
 ```
 
 - **The NDK.** `$NDK` is `ThirdParty/android-ndk`, which `xmake setup --android` fetches, or your
-  own NDK. Only r30 and `android-34` have been built.
+  own NDK. r30 is the one RojoRHI is tested with, on `android-34`.
+- **16 KB pages.** Some 64-bit Android devices have them, and there a program or shared library
+  aligned to 4 KB fails. Each target that links RojoRHI is linked for 16 KB, which also loads on
+  4 KB pages. By default an NDK before r28 leaves whatever else you build at 4 KB. Use r28 or later,
+  or r27 configured with `-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`; `OFF` keeps RojoRHI's targets
+  at 4 KB too. Libraries you did not build need the same alignment from whoever built them.
 - **The backend.** On a macOS host, name it: the default there, `metal4`, is refused.
 - **Host tools.** Python, git and the Slang compiler are the host's, and the Slang the build can
   fetch is the host's too.

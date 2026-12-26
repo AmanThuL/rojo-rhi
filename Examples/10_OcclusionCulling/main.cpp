@@ -51,15 +51,16 @@ int main(int argc, char** argv)
     const DeviceDesc deviceDesc{ .validation = example::kValidation, .scopeTimings = true, .label = "occlusion-culling" };
     Device device = check(createDevice(deviceDesc), "createDevice");
     const Capabilities& caps = device.capabilities();
-    const bool useMeshlets = caps.meshTasksIndirect && !forceVertex;
+    const bool counted = example::indirectCount(device, scene::kInstanceCount);
+    // The meshlet path reads only the counted records, so it needs the indirect count.
+    const bool useMeshlets = caps.meshTasksIndirect && counted && !forceVertex;
     std::printf("path: %s\n", useMeshlets ? "meshlets" : "vertex");
 
     Queue graphics = device.queue(QueueType::Graphics);
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "occlusion-culling" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "occlusion-culling" });
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kOcclusionCullingLibrary, "occlusion-culling"), "loadShaderLibrary");
     Pipeline cull1 = check(device.createPipeline(ComputePipelineDesc{ .compute = { library, "cullPhase1" }, .label = "cull1" }), "createPipeline");
@@ -155,7 +156,7 @@ int main(int argc, char** argv)
         if (meshletPath->maxTaskGroups() > taskGroupLimit)
         {
             std::fprintf(stderr, "meshlet task-group count %u exceeds device limit %u\n", meshletPath->maxTaskGroups(), taskGroupLimit);
-            std::exit(EXIT_FAILURE);
+            example::exitFailure();
         }
     }
     else
@@ -270,6 +271,19 @@ int main(int argc, char** argv)
             list.beginScope("cull1");
             list.fillBuffer(phase1.count, 0, sizeof(uint32_t), 0);
             list.fillBuffer(phase2.count, 0, sizeof(uint32_t), 0);
+            if (!counted)
+            {
+                for (const Buffer records : { phase1.records, phase2.records })
+                {
+                    list.fillBuffer(records, 0, scene::kInstanceCount * recordSize, 0);
+                    const std::array recordsToCull{ BufferBarrier{ .buffer = records,
+                                                                   .srcStage = Stage::Copy,
+                                                                   .srcAccess = Access::CopyWrite,
+                                                                   .dstStage = Stage::ComputeShader,
+                                                                   .dstAccess = Access::ShaderWrite } };
+                    list.barrier({}, recordsToCull);
+                }
+            }
             // Both zero fills finish before the culls increment their counts.
             const std::array toCull{
                 BufferBarrier{ .buffer = phase1.count,
@@ -409,7 +423,7 @@ int main(int argc, char** argv)
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
             copiedFrames[slot] = frame;
         },
         // Match the device's frame rotation even when acquiring an image times out.
@@ -451,7 +465,7 @@ int main(int argc, char** argv)
     device.destroy(cull2);
     device.destroy(cull1);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

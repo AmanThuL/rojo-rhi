@@ -3,12 +3,10 @@
 #include <rojoRHI/ImGuiAdapter.h>
 
 #include <imgui.h>
-#include <imgui_impl_glfw.h>
 
 #include <array>
 #include <cinttypes>
 #include <cstdio>
-#include <cstdlib>
 #include <span>
 #include <utility>
 
@@ -42,20 +40,13 @@ namespace example {
 
     Overlay::Overlay(Window& window, rojoRHI::Device device, rojoRHI::Format colorFormat) : m_device(device)
     {
-        IMGUI_CHECKVERSION();
-        m_context = ImGui::CreateContext();
+        m_context = createOverlayContext(window);
         ImGui::GetIO().IniFilename = nullptr;
-
-        if (!ImGui_ImplGlfw_InitForOther(window.handle(), true))
-        {
-            std::fprintf(stderr, "ImGui_ImplGlfw_InitForOther failed\n");
-            std::exit(EXIT_FAILURE);
-        }
 
         if (const rojoRHI::Result<void> result = rojoRHI::imgui::init({ .device = device, .colorFormat = colorFormat, .label = "overlay" }); !result)
         {
             std::fprintf(stderr, "rojoRHI::imgui::init failed: %s\n", result.error().message.c_str());
-            std::exit(EXIT_FAILURE);
+            exitFailure();
         }
     }
 
@@ -72,16 +63,15 @@ namespace example {
             return;
         }
         rojoRHI::imgui::shutdown();
-        ImGui_ImplGlfw_Shutdown();
-        ImGui::DestroyContext(m_context);
+        destroyOverlayContext(m_context);
         m_context = nullptr;
     }
 
     void Overlay::newFrame(rojoRHI::Extent2D extent)
     {
         rojoRHI::imgui::newFrame();
-        ImGui_ImplGlfw_NewFrame();
-        // Pin ImGui's display size to the extent `draw` will render at: ImGui_ImplGlfw_NewFrame reads the window
+        newOverlayPlatformFrame();
+        // Pin ImGui's display size to the extent `draw` will render at: the platform backend reads the window's
         // size after the example's resize check, so a resize in between could otherwise produce scissors outside
         // the overlay render pass area.
         ImGuiIO& io = ImGui::GetIO();
@@ -113,7 +103,7 @@ namespace example {
                 {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    const float indent = float(scope.depth) * 12.0f;
+                    const float indent = float(scope.depth) * 12.0f * ImGui::GetStyle().FontScaleDpi;
                     if (indent > 0.0f)
                     {
                         ImGui::Indent(indent);

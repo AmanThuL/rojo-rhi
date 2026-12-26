@@ -555,6 +555,14 @@ if(ROJORHI_BACKEND STREQUAL "d3d12")
     set_property(GLOBAL PROPERTY ROJORHI_D3D12_RUNTIME_SCRIPT "${PROJECT_SOURCE_DIR}/CMake/D3D12Runtime.cmake")
 endif()
 
+# 64-bit Android devices may have 16 KB pages, where a program or shared library aligned to 4 KB does not load or crashes.
+# An NDK before r28 aligns to 4 KB by default, so every link of RojoRHI asks for 16 KB, which also loads on 4 KB pages. A
+# build that sets the NDK's ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES to OFF keeps the 4 KB it asks for.
+if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND CMAKE_ANDROID_ARCH_ABI MATCHES "^(arm64-v8a|x86_64)$"
+   AND (NOT DEFINED ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES OR ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES))
+    target_link_options(RojoRHI INTERFACE "-Wl,-z,max-page-size=16384")
+endif()
+
 # The Vulkan backend's defines, the debug features and the sets binding above and on Windows the two that trim
 # windows.h, are private, as xmake's are. The Vulkan headers are system headers, so their warnings stay theirs. On
 # Windows user32 reaches every binary that links RojoRHI, and a Release build turns off C4702 and C4722 on the

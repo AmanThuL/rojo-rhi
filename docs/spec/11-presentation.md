@@ -1,7 +1,7 @@
 # 11. Presentation
 
 **Status**: Accepted
-**API version**: 1.4.0
+**API version**: 1.4.1
 
 A swapchain owns the images one native surface displays. Windowing stays the consumer's business:
 RojoRHI never creates a window or a layer, and the surface arrives as an opaque pointer. While
@@ -30,13 +30,9 @@ swapchain destroyed with work still in flight keeps its `VkSwapchainKHR` and `Vk
 creation on the same window takes them over or destroys them, or until the device is destroyed. The
 native surface, and the native display where one is named, must outlive the swapchain: each may be
 destroyed only after `Device::destroy` on the swapchain and the retirement of every frame in flight
-at that call. [Part 2](11-presentation-part2.md#pause-and-lost-surface) states both for Android. On
-Vulkan under Win32 a presentation call made off the window's thread can wait on that thread:
-swapchain creation and destruction, acquire and present may send the window a message and block
-until its thread has processed it (Vulkan 1.4.368, `vkCreateWin32SurfaceKHR`). A consumer that
-presents from another thread keeps its message loop running, and never has the window's thread wait
-on the presenting thread. DXGI's overview warns of such a wait for a full-screen swap chain during a
-mode change (multithread considerations), which the D3D12 backend never creates.
+at that call. [Part 2](11-presentation-part2.md#pause-and-lost-surface) states both for Android.
+[Part 2](11-presentation-part2.md#win32-window-threads) says what a presentation call on Win32 can
+wait on.
 
 ### `ColorSpace`
 ```cpp
@@ -128,6 +124,7 @@ struct SwapchainDesc {
     std::string_view label;
     void* nativeDisplay = nullptr;                       // since 1.2.0
     WindowSystem windowSystem = WindowSystem::Platform;  // since 1.2.0
+    LatencyBound latencyBound = LatencyBound::Display;   // since 1.4.1
 };
 ```
 
@@ -136,12 +133,13 @@ struct SwapchainDesc {
 | `nativeSurface` | The consumer-owned surface the images are displayed on |
 | `format` | Format of every image; forms a pair with `colorSpace`. For `ColorSpace::SRGB` a portable program states `Capabilities::sdrSwapchainFormat` ([device](02-device.md#capabilities)): an Android surface need not list the default, `BGRA8Unorm`, and creation then refuses it |
 | `colorSpace` | How the display interprets image values |
-| `imageCount` | Images the swapchain asks for. It rotates through exactly that many on D3D12, at most that many on Metal 4, where the count is the layer's maximum, and at least that many on Vulkan, where it is the swapchain's `minImageCount` |
+| `imageCount` | Images the swapchain asks for. It rotates through exactly that many on D3D12, at most that many on Metal 4, where the count is the layer's maximum, and at least that many on Vulkan, where it is the swapchain's `minImageCount` except as [`LatencyBound`](11-presentation-part2.md#latencybound) says |
 | `mode` | When a presented image reaches the display |
-| `maxLatency` | Most presents of this swapchain that may be queued and not yet displayed; `acquire` waits while the limit is reached |
+| `maxLatency` | Most presents of this swapchain that may be queued and not yet displayed; `acquire` waits while the limit is reached. Under `LatencyBound::Images` it may only size the images |
 | `label` | Diagnostic label, copied at creation; defaults to `rojorhi.swapchain.unnamed` |
 | `nativeDisplay` | The window system's connection that `nativeSurface` belongs to; null for `WindowSystem::Platform`; since 1.2.0 |
 | `windowSystem` | Which window system `nativeSurface` and `nativeDisplay` name; since 1.2.0 |
+| `latencyBound` | What bounds the queue of presents ([`LatencyBound`](11-presentation-part2.md#latencybound)); since 1.4.1 |
 
 #### Valid usage
 - `VU-rojo-present-0001` `nativeSurface` is not null.
@@ -157,8 +155,8 @@ struct SwapchainDesc {
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Surface | `CA::MetalLayer` | `HWND` | `VkSurfaceKHR` |
-| Image count | `CA::MetalLayer::setMaximumDrawableCount` | `BufferCount` | `minImageCount`, the larger of `imageCount` and the surface's minimum; the driver may create more. Where `imageCount` is above the surface's `maxImageCount`, creation returns `ErrorCategory::Unsupported` |
-| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first; creation refuses a device or a surface without them |
+| Image count | `CA::MetalLayer::setMaximumDrawableCount` | `BufferCount` | `minImageCount`, the larger of `imageCount` and the surface's minimum; the driver may create more. Where `imageCount` is above the surface's `maxImageCount`, creation returns `ErrorCategory::Unsupported`. A swapchain bounded by its images counts [as part 2 says](11-presentation-part2.md#without-present-waits) |
+| Latency | the backend counts pending presents: `Queue::present` adds one, and the presented handler it adds with `MTL::Drawable::addPresentedHandler`, which runs once the drawable is displayed or dropped, takes it away | `IDXGISwapChain2::SetMaximumFrameLatency` on a swapchain created with `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT` | `vkWaitForPresent2KHR`, which needs `VK_KHR_present_id2` and `VK_KHR_present_wait2`, on identifiers the backend keeps rising across a re-creation, waiting on none below the new swapchain's first; creation refuses a device or a surface without them under `LatencyBound::Display` ([part 2](11-presentation-part2.md#latencybound) for `Images`) |
 | Cost | cheap: `maxLatency` is enforced by the backend, since a layer has no latency setting | native | cheap: `maxLatency` is enforced by the backend through present waits |
 
 ### `Device::createSwapchain`
@@ -172,22 +170,23 @@ Creation returns `ErrorCategory::Unsupported` when the compiled backend, on its 
 present to `desc.windowSystem`, and, naming the format, when the surface cannot take `desc.format`.
 It returns an error for an unavailable color space or mode, or a refused surface. On Vulkan it also
 returns `ErrorCategory::Unsupported`, naming what is missing, when the instance has no surface
-extension for the window system, when the device does not report `VK_KHR_swapchain`,
-`VK_KHR_present_id2`, `VK_KHR_present_wait2` and `VK_KHR_swapchain_maintenance1`, when the surface
-reports no present-wait capability, or when the graphics queue family has one queue. These
-refusals are permanent. A Vulkan device at the floor may be unable to present.
-Creation is presentation setup and may wait: when the surface's previous swapchain was destroyed but
-its last present has not retired, D3D12 waits for that retirement, since DXGI binds one swapchain to
-a window. Vulkan hands the window over through `oldSwapchain` while a frame that used the old
-swapchain is in flight, and otherwise waits up to one second for its last present. Creation is
-free-threaded. Two presentation setup calls on one window at once, two creations or a creation and
-the `Device::destroy` of the window's swapchain, are not independent, since a window binds one
-swapchain (`VU-rojo-present-0006`), and a caller orders them. On Vulkan a creation can also return
-`ErrorCategory::Unsupported`, naming the cause, for a state that passes: another thread's creation
-or destruction in progress on its window, whatever that call returns; and, while work of the
-window's destroyed swapchain is pending, a last present that outlasts the one-second wait, a lost
-surface, or an earlier creation that failed after it took the window over. None outlasts the other
-call or that work.
+extension for the window system and, under the default `LatencyBound::Display`, when the device does
+not report `VK_KHR_swapchain`, `VK_KHR_present_id2`, `VK_KHR_present_wait2` and
+`VK_KHR_swapchain_maintenance1`, when the surface reports no present-wait capability, or when the
+graphics queue family has one queue ([part 2](11-presentation-part2.md#latencybound) has what
+`Images` needs). These refusals are permanent. A Vulkan device at the floor may be unable to
+present. Creation is presentation setup and may wait: when the surface's previous swapchain was
+destroyed but its last present has not retired, D3D12 waits for that retirement, since DXGI binds
+one swapchain to a window. Vulkan hands the window over through `oldSwapchain` while a frame that
+used the old swapchain is in flight, and otherwise waits up to one second for its last present.
+Creation is free-threaded. Two presentation setup calls on one window at once, two creations or a
+creation and the `Device::destroy` of the window's swapchain, are not independent, since a window
+binds one swapchain (`VU-rojo-present-0006`), and a caller orders them. On Vulkan a creation can
+also return `ErrorCategory::Unsupported`, naming the cause, for a state that passes: another
+thread's creation or destruction in progress on its window, whatever that call returns; and, while
+work of the window's destroyed swapchain is pending, a last present that outlasts the one-second
+wait, a lost surface, or an earlier creation that failed after it took the window over. None
+outlasts the other call or that work.
 
 #### Valid usage
 - `VU-rojo-present-0006` `desc.nativeSurface`, with `desc.nativeDisplay` where `windowSystem` is
@@ -196,7 +195,7 @@ call or that work.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | configure the `CA::MetalLayer`: `setDevice`, `setPixelFormat`, `setColorspace`, `setMaximumDrawableCount`, `setDisplaySyncEnabled`, `setFramebufferOnly`, `setAllowsNextDrawableTimeout(true)`, and `wantsExtendedDynamicRangeContent` (set through the Objective-C runtime: metal-cpp has no wrapper) | `IDXGIFactory2::CreateSwapChainForHwnd` on the graphics queue at the window's client extent, with `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `BufferCount` `imageCount` and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, plus `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` for `Immediate`; then `CheckColorSpaceSupport` and `SetColorSpace1`, `SetMaximumFrameLatency`, and `IDXGIFactory::MakeWindowAssociation` with `DXGI_MWA_NO_ALT_ENTER`; each back buffer from `GetBuffer` gets one render-target view in a CPU-only heap of the swapchain. A destroyed swapchain on the same window is released first, once the graphics queue signals a fence after its presents; otherwise the first `Device::beginFrame` that has waited for its frame releases it. A window destroyed after a fence that follows the last present completes, but before that release, as a host that waits on a fence may do, leaves no debug-layer message and no leaked reference on an RTX 3080 Ti, so the D3D12 backend needs no earlier release and no frame beyond the one stated above. | take over the surface of a destroyed swapchain for the same window while a frame that used it is in flight, passing its current handle, where it has one, as `oldSwapchain` at once; that swapchain is destroyed once the frame and its `VK_KHR_swapchain_maintenance1` present fences have passed, as a later presentation setup call on that window, `destroyDevice` or, on Android, `Device::beginFrame` finds it. Where its frames have passed, wait up to one second on its present fences, then destroy it with its surface and bind the window afresh, as with no destroyed swapchain. `vkGetPhysicalDeviceSurfaceSupportKHR` checks the graphics queue family. `vkGetPhysicalDeviceSurfaceCapabilities2KHR` queries the present-id-2 and present-wait-2 capabilities, then the backend checks the format and color space pair and the present mode. `vkCreateSwapchainKHR` uses `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` and `VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR`, the surface's current extent and transform (the identity transform on Android), and opaque composite alpha where offered, else the lowest the surface lists. On Android the surface is made with `vkCreateAndroidSurfaceKHR`, only `SRGB` is taken and a window another producer holds is refused ([part 2](11-presentation-part2.md)). Each image from `vkGetSwapchainImagesKHR` gets one color-attachment view. A creation that finds another thread's creation or destruction in progress on the same window is refused at once: waiting could deadlock, since Win32 may send a message to the window's thread from inside `vkCreateSwapchainKHR`. |
+| Call | configure the `CA::MetalLayer`: `setDevice`, `setPixelFormat`, `setColorspace`, `setMaximumDrawableCount`, `setDisplaySyncEnabled`, `setFramebufferOnly`, `setAllowsNextDrawableTimeout(true)`, and `wantsExtendedDynamicRangeContent` (set through the Objective-C runtime: metal-cpp has no wrapper) | `IDXGIFactory2::CreateSwapChainForHwnd` on the graphics queue at the window's client extent, with `DXGI_SWAP_EFFECT_FLIP_DISCARD`, `BufferCount` `imageCount` and `DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT`, plus `DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING` for `Immediate`; then `CheckColorSpaceSupport` and `SetColorSpace1`, `SetMaximumFrameLatency`, and `IDXGIFactory::MakeWindowAssociation` with `DXGI_MWA_NO_ALT_ENTER`; each back buffer from `GetBuffer` gets one render-target view in a CPU-only heap of the swapchain. A destroyed swapchain on the same window is released first, once the graphics queue signals a fence after its presents; otherwise the first `Device::beginFrame` that has waited for its frame releases it. A window destroyed after a fence that follows the last present completes, but before that release, as a host that waits on a fence may do, leaves no debug-layer message and no leaked reference on an RTX 3080 Ti, so the D3D12 backend needs no earlier release and no frame beyond the one stated above. | take over the surface of a destroyed swapchain for the same window while a frame that used it is in flight, passing its current handle, where it has one, as `oldSwapchain` at once; that swapchain is destroyed once the frame and its `VK_KHR_swapchain_maintenance1` present fences have passed, as a later presentation setup call on that window, `destroyDevice` or, on Android, `Device::beginFrame` finds it. Where its frames have passed, wait up to one second on its present fences, then destroy it with its surface and bind the window afresh, as with no destroyed swapchain. `vkGetPhysicalDeviceSurfaceSupportKHR` checks the graphics queue family. `vkGetPhysicalDeviceSurfaceCapabilities2KHR` queries the present-id-2 and present-wait-2 capabilities, then the backend checks the format and color space pair and the present mode. `vkCreateSwapchainKHR` uses `VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR` and `VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR` where the display is the latency bound, the surface's current extent and transform (the identity transform on Android), and opaque composite alpha where offered, else the lowest the surface lists. On Android the surface is made with `vkCreateAndroidSurfaceKHR`, only `SRGB` is taken and a window another producer holds is refused ([part 2](11-presentation-part2.md)). Each image from `vkGetSwapchainImagesKHR` gets one color-attachment view. A creation that finds another thread's creation or destruction in progress on the same window is refused at once: waiting could deadlock, since Win32 may send a message to the window's thread from inside `vkCreateSwapchainKHR`. [Part 2](11-presentation-part2.md#without-present-waits) has what a swapchain bounded by its images needs and changes. |
 | `SRGB` formats | `MTL::PixelFormatBGRA8Unorm` for `BGRA8Unorm`; `RGBA8Unorm` is refused with `Unsupported`, since Apple's list of the formats a layer takes does not include it ([Apple](https://developer.apple.com/documentation/quartzcore/cametallayer/pixelformat), read 2026-12-23) | `DXGI_FORMAT_B8G8R8A8_UNORM` for `BGRA8Unorm` and `DXGI_FORMAT_R8G8B8A8_UNORM` for `RGBA8Unorm`; the flip model takes both | `VK_FORMAT_B8G8R8A8_UNORM` for `BGRA8Unorm` and `VK_FORMAT_R8G8B8A8_UNORM` for `RGBA8Unorm`; creation takes the stated one where `vkGetPhysicalDeviceSurfaceFormatsKHR` lists it with `VK_COLOR_SPACE_SRGB_NONLINEAR_KHR`, and otherwise returns `Unsupported` naming it |
 | Cost | native | native | native |
 
@@ -237,7 +236,8 @@ Texture Swapchain::acquire() noexcept;
 ```
 Returns the next image of the swapchain, labelled after the swapchain, with undefined contents. The
 call first waits while `maxLatency` presents of this swapchain are pending, then until an image is
-free. These are the only waits inside the frame loop besides frame pacing in `Device::beginFrame`
+free (on a swapchain [bounded by its images](11-presentation-part2.md#latencybound), only the
+latter). These are the only waits inside the frame loop besides frame pacing in `Device::beginFrame`
 ([device](02-device.md)). It returns a null `Texture` when no image became free within one second,
 and when the swapchain has no images or can no longer present to its surface, each of which
 lasts until `Swapchain::resize`. Where the platform has lost the surface itself, as Vulkan reports
@@ -270,7 +270,7 @@ so every submission to that queue after the call is ordered after the display re
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `CA::MetalLayer::nextDrawable`; the next `Queue::submit` or `Queue::present` on the graphics queue calls `MTL4::CommandQueue::wait` with the drawable; with no images, no call | a wait of at most one second on `GetFrameLatencyWaitableObject`, then `GetCurrentBackBufferIndex`; the texture borrows that back buffer and its render-target view, which its retirement does not release; with no images, after an over-limit resize or a refused one, no call and no wait | `vkWaitForPresent2KHR` on earlier presents until fewer than `maxLatency` are queued, then `vkAcquireNextImageKHR` signalling a binary semaphore, the two under one deadline of one second; `VK_TIMEOUT`, `VK_NOT_READY`, `VK_ERROR_OUT_OF_DATE_KHR` and `VK_ERROR_SURFACE_LOST_KHR` from either are the null result; `VK_SUBOPTIMAL_KHR` from the wait completes it and from the acquire returns the image; with no images, no call and no wait |
+| Call | `CA::MetalLayer::nextDrawable`; the next `Queue::submit` or `Queue::present` on the graphics queue calls `MTL4::CommandQueue::wait` with the drawable; with no images, no call | a wait of at most one second on `GetFrameLatencyWaitableObject`, then `GetCurrentBackBufferIndex`; the texture borrows that back buffer and its render-target view, which its retirement does not release; with no images, after an over-limit resize or a refused one, no call and no wait | `vkWaitForPresent2KHR` on earlier presents until fewer than `maxLatency` are queued, then `vkAcquireNextImageKHR` signalling a binary semaphore, the two under one deadline of one second (a swapchain bounded by its images waits on no present and takes [the steps of part 2](11-presentation-part2.md#latencybound)); `VK_TIMEOUT`, `VK_NOT_READY`, `VK_ERROR_OUT_OF_DATE_KHR` and `VK_ERROR_SURFACE_LOST_KHR` from either are the null result; `VK_SUBOPTIMAL_KHR` from the wait completes it and from the acquire returns the image; with no images, no call and no wait |
 | Cost | cheap: the backend enforces `maxLatency` (one load below the limit, a wait at it) and files the drawable for the graphics queue's wait; one deadline of one second from the call bounds the latency wait, and `nextDrawable` keeps Core Animation's own one-second timeout, which hand-written code pays as well, so a null result takes about two seconds at worst; a swapchain with no images, of zero extent or after an over-limit resize, returns null at once, without the latency wait or `nextDrawable` | native: with no images, null at once, with no native call and no wait | native: with no images, null at once, with no native call and no wait; otherwise the semaphore joins the next graphics batch that drains pending acquires, including present's signal batch or the frame signal, or an earlier Compute acquire handoff on the spare queue. The batch waits at `COLOR_ATTACHMENT_OUTPUT` and begins with a barrier the backend recorded beforehand. An image's first acquire after a creation or a `resize` takes it from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`, so an image no barrier has touched can be presented. A batch that takes only later acquires begins with one barrier that moves no layout. After a `resize` that left the re-creation to it, an acquire first waits on that last present and, where the wait ends inside its deadline, makes the one attempt to create the swapchain, returning null while the present is pending and when the deadline is spent. |
 
 ### `Queue::present`
@@ -296,5 +296,5 @@ undefined contents. Presentation is serialized with submission on the queue.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::CommandQueue::signalDrawable`, then `MTL::Drawable::present` | `IDXGISwapChain::Present` with the mode's sync interval and flags; `DXGI_STATUS_OCCLUDED`, returned for a window the display does not show, is a successful present | `vkQueueSubmit2` on the graphics queue, with no command buffer of the caller's: it signals a binary semaphore and carries any acquire not yet submitted, with its barrier. Then `vkQueuePresentKHR` on the same queue waits on that semaphore, with the present's identifier (`VkPresentId2KHR`) and a present fence (`VkSwapchainPresentFenceInfoKHR`). A present that returns `VK_ERROR_OUT_OF_DATE_KHR` or `VK_ERROR_SURFACE_LOST_KHR` presents nothing. |
+| Call | `MTL4::CommandQueue::signalDrawable`, then `MTL::Drawable::present` | `IDXGISwapChain::Present` with the mode's sync interval and flags; `DXGI_STATUS_OCCLUDED`, returned for a window the display does not show, is a successful present | `vkQueueSubmit2` on the graphics queue, with no command buffer of the caller's: it signals a binary semaphore and carries any acquire not yet submitted, with its barrier. Then `vkQueuePresentKHR` on the same queue waits on that semaphore, with the present's identifier (`VkPresentId2KHR`, only where the display is the latency bound) and a present fence (`VkSwapchainPresentFenceInfoKHR`). A present that returns `VK_ERROR_OUT_OF_DATE_KHR` or `VK_ERROR_SURFACE_LOST_KHR` presents nothing. |
 | Cost | native | native | cheap: one `vkQueueSubmit2` more than native. A native program signals the present's semaphore in its frame's last submission. `Queue::submit` cannot know that a present follows, so `Queue::present` signals it in a batch of its own. |

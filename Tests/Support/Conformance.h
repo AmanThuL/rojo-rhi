@@ -118,6 +118,15 @@ namespace rojoRHI::test {
         }
     }
 
+    // As `requireIndirectDrawCount(Device)`, for an entry that needs float16.
+    inline void requireFloat16(Device device)
+    {
+        if (!device.capabilities().float16)
+        {
+            SKIP("the device reports no float16");
+        }
+    }
+
     // As `requireIndirectDrawCount(Device)`, for a case about a format a device need not sample, as a BC format is.
     inline void requireSampled(Device device, Format format)
     {

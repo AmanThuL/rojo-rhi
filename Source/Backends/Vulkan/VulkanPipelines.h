@@ -75,18 +75,19 @@ namespace rojoRHI::vulkan {
 
     // `core::parseShaderLibrary` with the Vulkan form: the magic `kLibraryMagic`, the required `drawid` line, a
     // `vertexwrites` line, optional unless `kLibraryRequiresVertexWrites`, a `pointsize` line where
-    // `kLibraryRequiresPointSize`, the `spirv` payload line, and each entry's slice checked to be a SPIR-V module of whole
-    // words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of the entry's name and its stage's
-    // execution model (chapter 05 part 4).
+    // `kLibraryRequiresPointSize`, an optional `float16` line, the `spirv` payload line, and each entry's slice checked to
+    // be a SPIR-V module of whole words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of the
+    // entry's name and its stage's execution model (chapter 05 part 4).
     Result<core::LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob);
 
-    // One `VkShaderModule` per entry, in the order of `ShaderLibraryRecord::entries`.
+    // One `VkShaderModule` per entry, in the order of `ShaderLibraryRecord::entries`; null for an entry the device cannot
+    // run: one that needs float16 without `Capabilities::float16`, or a task or mesh entry of a `sets` build.
     struct LibraryPayload
     {
         std::vector<VkShaderModule> modules;
     };
 
-    // `context` is the DeviceImpl: destroys each module. Runs under the shader library pool's lock.
+    // `context` is the DeviceImpl: destroys each module made. Runs under the shader library pool's lock.
     void retireShaderLibrary(void* context, core::ShaderLibraryRecord& record);
 
     // Fixed from creation to retirement, so recording reads it with no lock.

@@ -1,11 +1,94 @@
 # 11. Presentation (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.0
-**Entries**: none
+**API version**: 1.4.1
 
-This part states what presentation on Android adds to [part 1](11-presentation.md), which holds the
-entries and their valid usage. Notation and cost classes follow [conventions](00-conventions.md).
+This part states what bounds a swapchain's queue of presents, what a presentation call on Win32 can
+wait on, and what presentation on Android adds to [part 1](11-presentation.md). Notation and cost
+classes follow [conventions](00-conventions.md).
+
+## Latency bound
+
+### `LatencyBound`
+```cpp
+enum class LatencyBound : uint8_t { Display, Images };  // since 1.4.1
+```
+What `SwapchainDesc::latencyBound` accepts as the bound of the presents that wait to be displayed.
+
+| Enumerator | Meaning |
+|---|---|
+| `Display` | The default. `maxLatency` is the most presents queued and not yet displayed; `Device::createSwapchain` refuses a device or surface where that cannot be kept |
+| `Images` | The program accepts that the swapchain's images bound the queue where the display's bound cannot be kept, and that `maxLatency` sizes them |
+
+`Images` asks for less, and an implementation that can give more does. Metal 4, D3D12 and Null keep
+`maxLatency` against the display under either value. So does Vulkan where the device and the surface
+offer all that `Display` needs: present waits and the `VK_KHR` forms of surface and swapchain
+maintenance. Where they do not, `Images` keeps the rules below. No capability states which a surface
+gives: a program that wants to know asks for `Display` first, and for `Images` where that is
+refused.
+
+#### Valid usage
+- None.
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| `Display` | the backend's one bound | the backend's one bound | present waits (`VK_KHR_present_id2`, `VK_KHR_present_wait2`), with `VK_KHR_swapchain_maintenance1` |
+| `Images` | as `Display` | as `Display` | as `Display` where the device and the surface offer all it needs; otherwise the images, with `VK_PRESENT_MODE_FIFO_KHR` |
+| Cost | native: the field changes nothing | native: the field changes nothing | cheap: without present waits, `acquire` also waits for the acquire's fence on the host |
+
+### Without present waits
+
+On Vulkan, a swapchain created with `Images` where not all that `Display` needs is offered needs
+`VK_KHR_swapchain`, present fences (`VK_KHR_swapchain_maintenance1` or its EXT form, with the
+surface extensions each depends on), a second queue in the graphics queue family and
+`PresentMode::Fifo`. Without one of them creation returns `ErrorCategory::Unsupported`, naming it.
+
+- **Images.** The swapchain asks for the surface's `minImageCount` plus `maxLatency` less one;
+  `imageCount` does not set the count. `VU-rojo-present-0005` still holds, so `maxLatency` is at
+  most `imageCount`. Where the count is above the surface's `maxImageCount`, creation returns
+  `Unsupported`. A driver may create more images than asked: the swapchain takes them and logs one
+  warning with the count, and as many more presents may wait as there are images more.
+- **Acquire.** `acquire` returns an image once the acquire's fence has signalled, under its deadline
+  of one second. Where the fence has not signalled by then, the result is null and the image stays
+  the swapchain's for the next `acquire`.
+- **Resize and destroy.** Such an image was acquired and never presented, so no present fence covers
+  it. `resize` waits up to one second for its fence, and `Device::destroy` does not wait; where it
+  has not signalled, the native swapchain stays with those released later.
+
+**What is promised.** Presents are shown in order, one a vertical blank. `acquire` returns only an
+image the presentation engine has let go. No more presents wait in the presentation engine's queue
+than the swapchain has images; presents made before a `resize` may still be queued after it, beside
+those of the new images. How long after that queue a present reaches the screen, through a
+compositor or a remote desktop, is not bounded.
+**Not promised: `maxLatency`.** Vulkan's text gives no bound below the number of images (Vulkan
+1.4.368, `vkAcquireNextImageKHR`, `VkPresentModeKHR`).
+
+**What was measured.** RojoRHI was measured in an app window on the Android emulator's Vulkan driver
+and on a Samsung Exynos 2400e (Xclipse 940 GPU, driver 25.3.3), presenting as fast as possible and
+counting by present waits. On both, when `acquire` returned, at most `maxLatency - 1` presents
+waited to be displayed, so at most `maxLatency` waited once the new one was presented. In a separate
+program on that chip, one more could still wait when `vkAcquireNextImageKHR` itself returned, before
+the fence.
+
+An NVIDIA GeForce RTX 3080 Ti (driver 621.14) keeps the display's bound, so there the same count was
+taken in a test that withholds present waits from the swapchain. On the PC's own display the count
+settled at the number of images, which was `maxLatency + 1`, in two runs. Over a remote desktop, in
+one run, the swapchain with three images reached 15 or more, and the other two stayed at their
+number of images. The count is not the queue itself. `acquire` had just returned an image, so the
+engine held at most one image fewer than the swapchain has, and every present counted beyond that
+had given its image back: at least one on the PC's own display, and at least 13 over the remote
+desktop. Vulkan leaves the timing between a present's display and the end of its wait to the
+implementation (Vulkan 1.4.368, `vkWaitForPresent2KHR`), so whether those had reached the screen is
+not known.
+
+## Win32 window threads
+
+On Vulkan under Win32 a presentation call made off the window's thread can wait on that thread:
+swapchain creation and destruction, acquire and present may send the window a message and block
+until its thread has processed it (Vulkan 1.4.368, `vkCreateWin32SurfaceKHR`). A consumer that
+presents from another thread keeps its message loop running, and never has the window's thread wait
+on the presenting thread. DXGI's overview warns of such a wait for a full-screen swap chain during a
+mode change (multithread considerations), which the D3D12 backend never creates.
 
 ## Android
 
@@ -16,12 +99,13 @@ validation layer, and one example app has drawn under it. Neither is acceptance.
 
 ### Present waits
 
-Creating a swapchain needs present waits, as on Windows: `VK_KHR_present_id2`,
-`VK_KHR_present_wait2` and `VK_KHR_swapchain_maintenance1`, with a surface that reports the two
-present capabilities. **Most phones do not report present waits**: 51 of 252 devices on Vulkan 1.3
-or 1.4 do, in vulkan.gpuinfo.org's Android reports on vendor drivers since 2026-06-01. On the others
-`Device::createSwapchain` returns `ErrorCategory::Unsupported`, naming what is missing, until a
-later release.
+Under `LatencyBound::Display`, creating a swapchain needs present waits, as on Windows:
+`VK_KHR_present_id2`, `VK_KHR_present_wait2` and `VK_KHR_swapchain_maintenance1`, with a surface
+that reports the two present capabilities. **Most phones do not report present waits**: 51 of 252
+devices on Vulkan 1.3 or 1.4 do, in vulkan.gpuinfo.org's Android reports on vendor drivers since
+2026-06-01. On the others `Device::createSwapchain` returns `ErrorCategory::Unsupported`, naming
+what is missing, and a program that accepts [the images as the bound](#without-present-waits) asks
+for `LatencyBound::Images`.
 
 It refuses the same way where the graphics queue family has one queue, as
 [part 1](11-presentation.md) states for Vulkan; how many phones that is has not been counted.

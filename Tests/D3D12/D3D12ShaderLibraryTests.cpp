@@ -252,6 +252,61 @@ TEST_CASE("a malformed drawid line is DriverFailure naming its line", "[d3d12]")
     );
 }
 
+TEST_CASE("the float16 line names entries of any stage, and without one no entry needs float16", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry fsMain fragment 0 0 0 8\nentry csMain compute 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil + kDxil;
+    const auto needs = [&](std::string_view tail) {
+        const std::vector<std::byte> blob = blobOf(goodAbi(), entries + std::string(tail), "24", payload);
+        const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(blob);
+        REQUIRE(result.has_value());
+        std::vector<bool> flags;
+        for (const d3d12::LibraryEntry& entry : result->entries)
+        {
+            flags.push_back(entry.usesFloat16);
+        }
+        CHECK(result->entries[2].code.data() == blob.data() + blob.size() - kDxil.size());
+        return flags;
+    };
+    CHECK(needs("drawid\nfloat16 fsMain csMain\n") == std::vector<bool>{ false, true, true });
+    CHECK(needs("drawid vsMain\nfloat16 vsMain\n") == std::vector<bool>{ true, false, false });
+    CHECK(needs("drawid\nfloat16\n") == std::vector<bool>{ false, false, false });
+    // A library packaged before the line, or of which no entry needs the bit.
+    CHECK(needs("drawid\n") == std::vector<bool>{ false, false, false });
+    CHECK(needs("") == std::vector<bool>{ false, false, false });
+}
+
+TEST_CASE("a malformed float16 line is DriverFailure naming its line", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry csMain compute 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil;
+    const auto refused = [&](std::string_view tail, std::string_view text) {
+        checkRefused(blobOf(goodAbi(), entries + std::string(tail), "16", payload), ErrorCategory::DriverFailure, text);
+    };
+    refused("float16 vsMain\n", "line 5: is a `float16` line, but no `drawid` line precedes it");
+    refused("drawid\nfloat16 vsMain\nfloat16 vsMain\n", "line 7: is a second `float16` line, after line 6");
+    refused("drawid\nfloat16 otherMain\n", "line 6: the `float16` line names \"otherMain\", which is no entry of the library");
+    refused("drawid\nfloat16 vsMain vsMain\n", "line 6: the `float16` line names \"vsMain\" twice");
+    refused("drawid\nfloat16 vsMain \n", "line 6: the `float16` line has an empty name");
+}
+
+TEST_CASE("loadShaderLibrary records the entries the float16 line names", "[d3d12]")
+{
+    REQUIRE(kD3D12LibrariesBuilt);
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    core::DeviceCore& core = DeviceImpl::of(*created).core;
+    const Result<ShaderLibrary> library = created->loadShaderLibrary(test::shaderLibraryFile("AbiFloat16"), "test.float16");
+    REQUIRE(library.has_value());
+    std::vector<bool> flags;
+    for (const core::ShaderEntryRecord& entry : core.pool<ShaderLibrary>().lookup(*library).record->entries)
+    {
+        flags.push_back(entry.usesFloat16);
+    }
+    CHECK(flags == std::vector<bool>{ true, false, true, false });
+    destroyDevice(*created);
+}
+
 TEST_CASE("a library stamped with another ABI is ShaderAbiMismatch before a malformed drawid line", "[d3d12]")
 {
     const std::string wrongAbi = std::to_string(core::kShaderAbiVersion + 1);

@@ -97,10 +97,10 @@ int main()
     example::Window window("RojoRHI - GPU-Driven Culling", 1280, 720);
 
     Device device = check(createDevice({ .validation = example::kValidation, .scopeTimings = true, .label = "culling" }), "createDevice");
+    const bool counted = example::indirectCount(device, kInstanceCount);
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "culling" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "culling" });
     example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kGpuDrivenCullingLibrary, "culling"), "loadShaderLibrary");
@@ -185,6 +185,24 @@ int main()
             list.barrier(reuse);
 
             list.beginScope("cull");
+            if (!counted)
+            {
+                // No draw reads the count, so only this barrier orders the fill after the last frame's cull wrote it.
+                const std::array countReuse{ BufferBarrier{ .buffer = count,
+                                                            .srcStage = Stage::ComputeShader,
+                                                            .srcAccess = Access::ShaderWrite,
+                                                            .dstStage = Stage::Copy,
+                                                            .dstAccess = Access::CopyWrite } };
+                list.barrier({}, countReuse);
+                // Every record is drawn, so each starts as zero.
+                list.fillBuffer(records, 0, kInstanceCount * sizeof(DrawIndexedIndirectArgs), 0);
+                const std::array recordsToCull{ BufferBarrier{ .buffer = records,
+                                                               .srcStage = Stage::Copy,
+                                                               .srcAccess = Access::CopyWrite,
+                                                               .dstStage = Stage::ComputeShader,
+                                                               .dstAccess = Access::ShaderWrite } };
+                list.barrier({}, recordsToCull);
+            }
             list.fillBuffer(count, 0, sizeof(uint32_t), 0);
             const std::array toCull{ BufferBarrier{ .buffer = count,
                                                     .srcStage = Stage::Copy,
@@ -250,8 +268,9 @@ int main()
             list.setViewport({ .width = float(extent.width), .height = float(extent.height) });
             list.setScissor({ 0, 0, extent.width, extent.height });
             list.pushRoot(DrawRoot{ .viewProj = viewProj, .instances = device.address(instances), .vertices = device.address(vertices) });
-            // The cull pass decides on the GPU how many records draw; kInstanceCount only bounds them.
-            list.drawIndexedIndirect(indices, IndexType::UInt16, device.address(records), kInstanceCount, device.address(count));
+            // The cull pass decides on the GPU how many records draw, and kInstanceCount only bounds them. Without the
+            // count all kInstanceCount records draw, those the pass did not write being zero.
+            list.drawIndexedIndirect(indices, IndexType::UInt16, device.address(records), kInstanceCount, counted ? device.address(count) : Addr{});
             list.endRenderPass();
 
             overlay.draw(list, image, extent);
@@ -265,7 +284,7 @@ int main()
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
         },
         [&](Extent2D extent) { overlay.newFrame(extent); }
     );
@@ -280,7 +299,7 @@ int main()
     device.destroy(scene);
     device.destroy(cull);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

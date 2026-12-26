@@ -113,8 +113,7 @@ int main()
 
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    Swapchain swapchain =
-        check(device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .label = "upscaling" }), "createSwapchain");
+    example::WindowSwapchain swapchain(window, device, { .format = swapchainFormat, .label = "upscaling" });
     example::Overlay overlay(window, device, swapchainFormat);
 
     ShaderLibrary library = check(device.loadShaderLibrary(embedded::kUpscalingLibrary, "upscaling"), "loadShaderLibrary");
@@ -304,7 +303,7 @@ int main()
             list.end();
 
             graphics.submit(std::array{ list });
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
 
             previousViewProj = viewProj;
             previousTime = time;
@@ -319,7 +318,7 @@ int main()
     device.destroy(present);
     device.destroy(scene);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

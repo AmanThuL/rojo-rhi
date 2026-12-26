@@ -49,6 +49,10 @@ namespace rojoRHI::core {
     // Chapter 05 part 4's `pointsize` line, read as `applyVertexWritesLine` reads the other: sets `writesPointSize`.
     std::optional<std::string> applyPointSizeLine(std::string_view names, std::span<ShaderEntryRecord> entries);
 
+    // Chapter 05 part 4's `float16` line: sets `usesFloat16` for each entry `names` holds, of any stage, or returns why
+    // the line is malformed and leaves the entries as they were.
+    std::optional<std::string> applyFloat16Line(std::string_view names, std::span<ShaderEntryRecord> entries);
+
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc);
 
     PipelineRecord prepareComputePipeline(DeviceCore& core, const ComputePipelineDesc& desc);
@@ -64,6 +68,7 @@ namespace rojoRHI::core {
         bool readsDrawId = true;           // As `ShaderEntryRecord::readsDrawId`, from the `drawid` line.
         bool vertexWrites = false;         // As `ShaderEntryRecord::vertexWrites`, from the `vertexwrites` line.
         bool writesPointSize = false;      // As `ShaderEntryRecord::writesPointSize`, from the `pointsize` line.
+        bool usesFloat16 = false;          // As `ShaderEntryRecord::usesFloat16`, from the `float16` line.
     };
 
     struct LibraryHeader
@@ -85,6 +90,7 @@ namespace rojoRHI::core {
         // A library of this form carries a `pointsize` line after its `drawid` line and is malformed without it; another
         // form refuses the line.
         bool requiresPointSize = false;
+        bool takesFloat16 = false; // The form may carry a `float16` line after its `drawid` line.
         // Why an entry's slice is not of the backend's form, or `std::nullopt`; called once for each entry, in order.
         std::optional<std::string> (*checkEntry)(const LibraryEntry& entry) = nullptr;
     };
@@ -95,7 +101,8 @@ namespace rojoRHI::core {
     // or `drawid` line is read. The `drawid` line, required where the form says so, stands once between the last entry
     // line and the payload line and is read by `applyDrawIdLine`; where the form takes one, a `vertexwrites` line, read by
     // `applyVertexWritesLine`, may stand once between the two, and must where the form requires it; a form that requires
-    // the `pointsize` line, read by `applyPointSizeLine`, has it once between the two as well, before or after the other.
+    // the `pointsize` line, read by `applyPointSizeLine`, has it once between the two as well; where the form takes one, a
+    // `float16` line, read by `applyFloat16Line`, may stand once between the two. These three stand in any order.
     // The bytes after the payload line are never read as text; each entry's slice goes to `format.checkEntry`, whose reason
     // the error carries with the entry's line.
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob, const LibraryFormat& format);

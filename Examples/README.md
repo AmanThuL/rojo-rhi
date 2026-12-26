@@ -1,9 +1,10 @@
 # Examples
 
 Small, self-contained programs that show how RojoRHI is used. Each directory holds its own
-`main.cpp` and any Slang shaders of its own; `Common/` holds the GLFW window and the native surface
-a swapchain presents to (a `CAMetalLayer` on macOS, an `HWND` on Windows), the shared frame loop,
-the camera and math helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene
+`main.cpp` and any Slang shaders of its own; `Common/` holds the window and the native surface a
+swapchain presents to (GLFW with a `CAMetalLayer` on macOS or an `HWND` on Windows, a
+`NativeActivity` on Android), the swapchain on it and the shared frame loop, the camera and math
+helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene
 `09_GpuDrivenScene`, `10_OcclusionCulling` and `12_ComposedFrame` draw. `Common/Occlusion/` holds
 the two-phase occlusion culling of `10_OcclusionCulling` and `12_ComposedFrame`: its depth pyramid,
 cull buffers, meshlet and vertex draw paths and their shaders. Its C++ is built once with the rest
@@ -93,8 +94,8 @@ An NVIDIA GeForce RTX 3080 Ti on driver 621.14, on the hardware adapter.
 ## Building
 
 The examples build on the `metal4` backend (macOS) and on the `d3d12` and `vulkan` backends
-(Windows) and fetch GLFW through xmake; `02_Triangle` also builds for [Android](#android). They also
-build the ImGui adapter (`Adapters/ImGui`) with Dear ImGui and its GLFW backend from
+(Windows) and fetch GLFW through xmake; they also build for [Android](#android). A desktop build
+builds the ImGui adapter (`Adapters/ImGui`) with Dear ImGui and its GLFW backend from
 `ThirdParty/imgui`, which `xmake setup` fetches. After
 `xmake setup`:
 
@@ -120,9 +121,9 @@ lists none it draws at the output size and says so in the overlay.
 
 ## Android
 
-`02_Triangle` also builds as an Android app, a `NativeActivity` with no Java. The other examples are
-not ported, and Android is not a supported platform. On a macOS host, after `xmake setup --android`,
-with the Android SDK's build-tools and a platform, and a JDK:
+Each example also builds as an Android app, a `NativeActivity` with no Java. Android is not a
+supported platform, and the apps have run on emulators, on a macOS and a Windows host, and on one
+phone. After `xmake setup --android`, with the Android SDK's build-tools and a platform, and a JDK:
 
 ```
 xmake f -p android -a arm64-v8a --ndk="$PWD/ThirdParty/android-ndk" --ndk_sdkver=34 -m debug \
@@ -136,17 +137,53 @@ adb shell am start -n org.rojorhi.example.triangle/android.app.NativeActivity
 adb logcat -s rojorhi
 ```
 
+For an `x86_64` image, write `x86_64` for `arm64-v8a` in all three places. On Windows the command is
+`python`, `$PWD` is `%CD%` in a command prompt, and the lines above are for a POSIX shell.
+
+The package is `org.rojorhi.example.` and the example's name in lower case without its number, such
+as `org.rojorhi.example.composedframe`. Flags go in the intent's string extra `args`:
+
+```
+adb shell "am start -n org.rojorhi.example.composedframe/android.app.NativeActivity \
+    --es args '--one-queue --no-upscale'"
+```
+
+An app reads them as it starts, so stop one that is running before you start it with other flags.
+
+What an example does depends on what the device has. On the emulators:
+
+| Example | There |
+|---|---|
+| `01_HelloCompute` | Prints its result, and the activity ends |
+| `04`, `09` | On a Mac's, no indirect draw count: every record is zeroed each frame and drawn. A PC's has one |
+| `10`, `12` | The same, on the vertex path; `12` lists no upscaler |
+| `05_MeshShaders` | Says the device has no mesh shaders, and ends |
+| `07_Upscaling` | Says the device has no temporal upscaler, and ends |
+| `11_SparseStreaming` | Says the device has no sparse textures, and ends |
+
+The overlay shows no GPU scope timings there. The layouts are the desktop ones, so a portrait screen
+crops the sides of some, `03_BindlessTextures`'s grid among them.
+
 - `Tools/android_apk.py` makes a debuggable APK, signed with a key it makes beside it. A device
   holding the app signed with another key refuses the install: uninstall it first. `--sdk` and
   `--java-home` name an SDK and a JDK it does not find itself.
 - `--add` packages the Khronos validation layer. A Debug build asks for it and, without it, creates
   no device.
+- The window arrives after the activity starts, so `Window`'s constructor handles events until it
+  has one. The overlay's setup and `exitFailure` handle events too, as `poll` does.
 - Android takes the window away on every pause. `Common/Android/` reports that through
-  `Window::onSurfaceGoing`, where the example destroys its swapchain before the system has the
-  window back; its loop creates another on the next surface
+  `Window::onSurfaceGoing`, where `WindowSwapchain` (in `Common/`) destroys the swapchain before the
+  system has the window back; it creates another on the next surface
   ([chapter 11](../docs/spec/11-presentation-part2.md#pause-and-lost-surface)). A rotation that
   changes the window's size reaches the loop as a resized desktop window does: it calls
   `Swapchain::resize`.
+- Most Android phones offer no present waits, so `WindowSwapchain` asks for `LatencyBound::Images`
+  ([chapter 11](../docs/spec/11-presentation-part2.md#without-present-waits)). It presents without
+  them where the device has present fences and a second graphics queue, in `PresentMode::Fifo`
+  alone, and changes nothing where the default would work.
+- The overlay uses Dear ImGui's Android backend, scaled to the screen's density, and takes touches.
+  Dear ImGui and the adapter keep one state per process, so an activity waits for one that is still
+  finishing to give up the overlay.
 - On a rotated display the validation layer warns `WARNING-Swapchain-PreTransform` at each new
   swapchain: the backend asks for the identity pre-transform and leaves the rotation to the
   compositor.

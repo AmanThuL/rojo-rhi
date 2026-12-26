@@ -170,7 +170,9 @@ int main(int argc, char** argv)
     const DeviceDesc deviceDesc{ .validation = example::kValidation, .scopeTimings = true, .label = "composed-frame" };
     Device device = check(createDevice(deviceDesc), "createDevice");
     const Capabilities& caps = device.capabilities();
-    const bool useMeshlets = caps.meshTasksIndirect && !forceVertex;
+    const bool counted = example::indirectCount(device, scene::kInstanceCount);
+    // The meshlet path reads only the counted records, so it needs the indirect count.
+    const bool useMeshlets = caps.meshTasksIndirect && counted && !forceVertex;
     const bool twoQueues = !oneQueue;
 
     Queue graphics = device.queue(QueueType::Graphics);
@@ -178,31 +180,15 @@ int main(int argc, char** argv)
     // The baseline is the extent the swapchain was made at, so a resize during setup is caught on the first frame.
     const Extent2D initial = window.extent();
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;
-    // The surface reports no present modes: a mode it cannot provide makes createSwapchain fail, so --unpaced tries each in turn. Fifo is always available.
+    // --unpaced tries each present mode in turn, since a surface need not provide the first two. Fifo is always available.
     const std::array<PresentMode, 3> unpacedModes{ PresentMode::Immediate, PresentMode::Mailbox, PresentMode::Fifo };
-    Swapchain swapchain{};
-    bool haveSwapchain = false;
-    std::string lastError;
-    PresentMode presentMode = PresentMode::Fifo;
-    for (const PresentMode mode : unpaced ? std::span<const PresentMode>(unpacedModes) : std::span<const PresentMode>(unpacedModes).last(1))
-    {
-        Result<Swapchain> created =
-            device.createSwapchain({ .nativeSurface = window.surface(), .format = swapchainFormat, .mode = mode, .label = "composed-frame" });
-        if (created)
-        {
-            swapchain = *std::move(created);
-            presentMode = mode;
-            haveSwapchain = true;
-            break;
-        }
-        lastError = created.error().message;
-    }
-    if (!haveSwapchain)
-    {
-        std::fprintf(stderr, "createSwapchain failed: %s\n", lastError.c_str());
-        destroyDevice(device);
-        return EXIT_FAILURE;
-    }
+    example::WindowSwapchain swapchain(
+        window,
+        device,
+        { .format = swapchainFormat, .label = "composed-frame" },
+        unpaced ? std::span<const PresentMode>(unpacedModes) : std::span<const PresentMode>(unpacedModes).last(1)
+    );
+    const PresentMode presentMode = swapchain.mode();
     const bool paced = presentMode == PresentMode::Fifo;
     const char* const modeName = presentMode == PresentMode::Immediate ? "Immediate" : presentMode == PresentMode::Mailbox ? "Mailbox" : "Fifo";
     std::printf("path: %s, %s, present mode: %s", useMeshlets ? "meshlets" : "vertex", twoQueues ? "two queues" : "one queue", modeName);
@@ -351,7 +337,7 @@ int main(int argc, char** argv)
         if (meshletPath->maxTaskGroups() > taskGroupLimit)
         {
             std::fprintf(stderr, "meshlet task-group count %u exceeds device limit %u\n", meshletPath->maxTaskGroups(), taskGroupLimit);
-            std::exit(EXIT_FAILURE);
+            example::exitFailure();
         }
     }
     else
@@ -545,6 +531,16 @@ int main(int argc, char** argv)
                                                         .dstStage = Stage::ComputeShader,
                                                         .dstAccess = Access::ShaderWrite } };
                 list.barrier({}, toCull);
+                if (!counted)
+                {
+                    list.fillBuffer(cull.records, 0, scene::kInstanceCount * recordSize, 0);
+                    const std::array recordsToCull{ BufferBarrier{ .buffer = cull.records,
+                                                                   .srcStage = Stage::Copy,
+                                                                   .srcAccess = Access::CopyWrite,
+                                                                   .dstStage = Stage::ComputeShader,
+                                                                   .dstAccess = Access::ShaderWrite } };
+                    list.barrier({}, recordsToCull);
+                }
             };
 
             // Orders a phase's count writes through its indirect read to the copy that reads it for the CPU.
@@ -908,7 +904,7 @@ int main(int argc, char** argv)
                 list.end();
                 graphics.submit(std::array{ list });
             }
-            graphics.present(swapchain);
+            graphics.present(swapchain.get());
             copiedFrames[slot] = frame;
             previousViewProj = viewProj;
             reset = false;
@@ -965,7 +961,7 @@ int main(int argc, char** argv)
     device.destroy(cull1);
     device.destroy(composedLibrary);
     device.destroy(library);
-    device.destroy(swapchain);
+    swapchain.destroy();
     destroyDevice(device);
     return 0;
 }

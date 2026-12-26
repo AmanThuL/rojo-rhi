@@ -34,6 +34,25 @@ namespace rojoRHI::core {
                 stageName(stage),
                 entry.name
             );
+            // Whether the check of `float16` refuses the entry, a lookup only the Debug tier makes.
+            [[maybe_unused]] const auto refusesHalf = [&] {
+                return !core.capabilities().float16 && std::ranges::any_of(library->entries, [&](const ShaderEntryRecord& e) {
+                    return e.stage == stage && e.name == entry.name && e.usesFloat16;
+                });
+            };
+            ROJORHI_VU(
+                stage == ShaderStage::Compute || !refusesHalf(),
+                "VU-rojo-pipeline-0032",
+                "the {} entry \"{}\" needs float16, which the device does not report",
+                stageName(stage),
+                entry.name
+            );
+            ROJORHI_VU(
+                stage != ShaderStage::Compute || !refusesHalf(),
+                "VU-rojo-pipeline-0033",
+                "the compute entry \"{}\" needs float16, which the device does not report",
+                entry.name
+            );
             return stageBit(stage);
         }
 
@@ -275,6 +294,21 @@ namespace rojoRHI::core {
     std::optional<std::string> applyPointSizeLine(std::string_view names, std::span<ShaderEntryRecord> entries)
     {
         return applyVertexLine("pointsize", names, entries, &ShaderEntryRecord::writesPointSize);
+    }
+
+    std::optional<std::string> applyFloat16Line(std::string_view names, std::span<ShaderEntryRecord> entries)
+    {
+        const std::expected<std::vector<bool>, std::string> named =
+            namedEntries("float16", names, entries, [](const ShaderEntryRecord&) -> std::optional<std::string> { return std::nullopt; });
+        if (!named)
+        {
+            return named.error();
+        }
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            entries[i].usesFloat16 = (*named)[i];
+        }
+        return std::nullopt;
     }
 
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc)

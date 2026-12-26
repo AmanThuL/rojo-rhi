@@ -10,6 +10,10 @@ target("RojoRHIDearImGui")
     set_kind("static")
     set_default(false)
     set_warnings("none")
+    -- An Android program is a shared library, so what is linked into it is position-independent.
+    if is_plat("android") then
+        add_cxflags("-fPIC")
+    end
     for _, file in ipairs({"imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp"}) do
         add_files(path.join(imgui_dir, file))
     end

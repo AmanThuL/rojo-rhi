@@ -338,9 +338,10 @@ namespace {
 
     // How long the probe gives the submit call behind a closed gate to return, how long it then gives the batch to
     // complete, and how long it waits after opening the gate. The first is far above what a submit takes on a loaded
-    // machine.
+    // machine. The second is far above what the batch takes where nothing holds it: that is about a millisecond on the
+    // Android emulator, but about one run in a hundred there stalls for about 100 ms, and a shorter wait took one for held.
     constexpr std::chrono::seconds kGateSubmitBound{ 10 };
-    constexpr uint64_t kGateProbeNs = 100'000'000;
+    constexpr uint64_t kGateProbeNs = 1'000'000'000;
     constexpr uint64_t kGateDrainNs = 10'000'000'000;
 
     // Why a `QueueGate` cannot hold a case's work back, or nothing where it can. The probe submits a dispatch behind a
