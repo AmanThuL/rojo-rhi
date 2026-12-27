@@ -874,6 +874,9 @@ namespace rojoRHI::vulkan {
                 query.formatFeatures[static_cast<size_t>(row.format)] = 0;
             }
         }
+        // Vulkan 1.3 requires only the basic operations in compute, and every device keeps its size.
+        query.properties.v11.subgroupSupportedOperations &=
+            ~static_cast<VkSubgroupFeatureFlags>(VK_SUBGROUP_FEATURE_BALLOT_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT);
         lowerLimitsToAndroidFloor(query);
     }
 #endif

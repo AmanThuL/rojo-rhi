@@ -127,6 +127,15 @@ namespace rojoRHI::test {
         }
     }
 
+    // As `requireIndirectDrawCount(Device)`, for a compute entry that needs wave operations.
+    inline void requireWaveOps(Device device)
+    {
+        if (!device.capabilities().waveOps)
+        {
+            SKIP("the device reports no waveOps");
+        }
+    }
+
     // As `requireIndirectDrawCount(Device)`, for a case about a format a device need not sample, as a BC format is.
     inline void requireSampled(Device device, Format format)
     {

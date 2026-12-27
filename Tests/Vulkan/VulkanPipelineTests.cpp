@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanPipelineTests.cpp
-/// @brief Tests Vulkan pipelines on the device: graphics creation, the mesh drawId refusal, libraries without float16 and the pipeline cache.
+/// @brief Tests Vulkan pipelines on the device: graphics creation, mesh drawId refusal, libraries without float16 or wave operations and the pipeline cache.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
@@ -149,6 +149,15 @@ namespace {
         }
     }
 
+    // A `sets` build on the floor's features has neither class of wave operation.
+    void requireNoWaveClasses(Device device)
+    {
+        if (DeviceImpl::of(device).core.waveClasses() != 0)
+        {
+            SKIP("the device has a class of wave operation");
+        }
+    }
+
     // AbiFloat16Vertex's library without its last entry, `halfFragmentMain`, the one that runs without float16: a
     // library of which a device without the bit can run no entry.
     std::vector<std::byte> halfVertexAlone()
@@ -220,6 +229,58 @@ TEST_CASE("a Vulkan pipeline of an entry with no module for want of float16 is D
     REQUIRE_FALSE(refused.has_value());
     CHECK(refused.error().category == ErrorCategory::DriverFailure);
     CHECK_THAT(refused.error().message, Catch::Matchers::ContainsSubstring("cannot run the compute entry \"halfMain\""));
+    CHECK(kit.device.counters().pipelinesCreated == before.pipelinesCreated);
+    kit.device.destroy(library);
+#endif
+}
+
+TEST_CASE("a Vulkan library of which no entry runs without wave operations makes no module and releases none", "[vulkan][wave]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoWaveClasses(kit.device);
+    const Counters before = kit.device.counters();
+    const ShaderLibrary library = loadLibrary(kit.device, "WaveOpsOracle");
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls);
+    kit.device.destroy(library);
+    kit.nextFrame();
+    kit.nextFrame();
+    CHECK(kit.device.counters().deferredDestructionsRetired == before.deferredDestructionsRetired + 1);
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls);
+}
+
+TEST_CASE("a Vulkan library counts only the modules it makes without wave operations, at load and at retirement", "[vulkan][wave]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoWaveClasses(kit.device);
+    const Counters before = kit.device.counters();
+    // `waveBasicMain` of the first runs without ballot or arithmetic operations; `waveOpsMain` of the second does not.
+    const ShaderLibrary basic = loadLibrary(kit.device, "WaveBasicOracle");
+    const ShaderLibrary ops = loadLibrary(kit.device, "WaveOpsOracle");
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls + 1);
+    kit.device.destroy(basic);
+    kit.device.destroy(ops);
+    kit.nextFrame();
+    kit.nextFrame();
+    CHECK(kit.device.counters().deferredDestructionsRetired == before.deferredDestructionsRetired + 2);
+    CHECK(kit.device.counters().nativeCreateCalls == before.nativeCreateCalls + 2);
+}
+
+TEST_CASE("a Vulkan pipeline of an entry with no module for want of wave operations is DriverFailure in a Release build", "[vulkan][wave]")
+{
+#ifndef NDEBUG
+    SKIP("a Debug build stops it at VU-rojo-pipeline-0034");
+#else
+    test::requireGpu();
+    test::GpuKit kit;
+    requireNoWaveClasses(kit.device);
+    const ShaderLibrary library = loadLibrary(kit.device, "WaveOpsOracle");
+    const Counters before = kit.device.counters();
+    const Result<Pipeline> refused = kit.device.createPipeline(ComputePipelineDesc{ .compute = { library, "waveOpsMain" }, .label = "test.wave" });
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::DriverFailure);
+    CHECK_THAT(refused.error().message, Catch::Matchers::ContainsSubstring("cannot run the compute entry \"waveOpsMain\""));
     CHECK(kit.device.counters().pipelinesCreated == before.pipelinesCreated);
     kit.device.destroy(library);
 #endif

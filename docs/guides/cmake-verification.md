@@ -87,8 +87,14 @@ built and run, and what has not.
   layer. The Release APK built on `vulkan`, unsigned, with ThinLTO: its object files are LLVM
   bitcode. On the emulator (`arm64-v8a`), the `vulkan` Debug app ran with the layer from its APK and
   no validation message, twice in one process; the `vulkan` Release app, signed by hand, the Debug
-  app without the layer and the `null` app each ran to the end. Not run: `x86_64`, a phone, Android
-  Studio, and a Linux or Windows host.
+  app without the layer and the `null` app each ran to the end. On 2026-12-26 on a Windows 11
+  machine with an NVIDIA GeForce RTX 3080 Ti, with Gradle 9.9.4, CMake 4.4.0, JDK 25 and NDK r30,
+  the Debug APK for `vulkan` built from two clean copies (one without `xmake setup`, one after
+  `xmake setup -P . --android`), each holding `arm64-v8a` and `x86_64`. Both apps ran on the
+  `x86_64` emulator and printed the Starter's line; the second loaded the validation layer from its
+  APK with no validation message. Not run: a phone, Android Studio, a Linux host; on `x86_64`, the
+  Release and `null` apps; and on Windows, `assembleRelease`, the `null` app and the `arm64-v8a`
+  half of the APKs.
 
   The project's own CI on macOS cross-builds, from the source tree, the consumer with the ImGui
   adapter on `vulkan` for `arm64-v8a` in Release with warnings as errors, and runs the Android

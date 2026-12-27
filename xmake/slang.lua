@@ -40,17 +40,22 @@
 -- beside slangc. A d3d12 configure requires DXIL and fails without that DXC. Tools/shader_library.py packages each
 -- library from the reflection: the .metal4lib is the metallib behind a text header with the
 -- ROJORHI_SHADER_ABI_VERSION stamp and each entry's stage and threadgroup size (read from the file's SPIR-V module),
--- the .d3d12lib the same around each entry's signed DXIL, the .vklib the same around each entry's SPIR-V module,
--- compiled alone, with a `drawid` line naming the entries that read DrawIndex, and the .nulllib the text header
--- alone, with the .vklib's `drawid` line, which the Null backend loads; the .d3d12lib's `drawid` line is read from
--- each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
+-- the .d3d12lib the same around each entry's signed DXIL (with its size read from PSV0, or the SPIR-V module when PSV0
+-- cannot tell it), the .vklib the same around each entry's SPIR-V module, compiled alone, with a `drawid` line naming
+-- the entries that read DrawIndex, and the .nulllib the text header alone (a compute entry's size from the file's
+-- SPIR-V module, so it may differ from a .d3d12lib's), with the .vklib's `drawid` line, which the Null backend loads;
+-- the .d3d12lib's `drawid` line is read from each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on
+-- every host, of a mesh vertex output that no fragment
 -- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
 -- binds through the two descriptor heaps and holds no descriptor set or binding. Under slang.sets the build also
 -- writes the sets lowering's <name>.sets.spv and <name>.<entry>.sets.spv, on every host. Metallibs target the
--- macOS 26 deployment floor. Tools/metal_readonly_buffers.py rewrites each .metal slangc writes before anything
--- reads it, restoring `const` on the four reserved ByteAddressBuffers that the pinned Slang (2026.14.1) lowers to a
--- writable `uint32_t device*`, which makes the Metal compiler warn on every non-void vertex function, and failing
--- the build on any other writable `[[buffer(N)]]` parameter; a Slang pin bump must re-prove it.
+-- macOS 26 deployment floor. Where an entry of a file of several would not get its own lane count or lane index in
+-- that .metal, which the pinned Slang declares on the first entry that reads it alone, Tools/metal_wave_entries.py
+-- replaces the .metal by each entry compiled alone, in a namespace of its own; the reflection stays the whole file's.
+-- Tools/metal_readonly_buffers.py then rewrites each .metal before anything reads it, restoring `const` on the four
+-- reserved ByteAddressBuffers that the pinned Slang (2026.14.1) lowers to a writable `uint32_t device*`, which makes
+-- the Metal compiler warn on every non-void vertex function, and failing the build on any other writable
+-- `[[buffer(N)]]` parameter; a Slang pin bump must re-prove it.
 -- A 16-bit stage input or output refuses a Vulkan library. A vulkan configure fails on it. Any other warns, writes
 -- no <name>.vklib, removes an earlier build's <name>.vklib and <name>.sets.vklib, leaves an empty
 -- <name>.vklib.refused, so that a build with nothing changed packages nothing, and builds the other libraries.
@@ -80,7 +85,7 @@
 -- and this rule. A shader library is also rebuilt when its metallib or DXIL, reflection, SPIR-V or the packaging
 -- tool is newer. Each entry file's compile policy (the target's full name, namespace included, the compiler's
 -- path and version, the -I directories in order, the Metal compiler and macOS SDK where the Metal toolchain
--- probe passed, whether the DXIL probe passed, the content of the two scripts that shape a library's bytes, the sets
+-- probe passed, whether the DXIL probe passed, the content of the three scripts that shape a library's bytes, the sets
 -- flags where the sets modules are compiled, and the precision flags) is recorded in <name>.precision: a record
 -- that is missing or names another policy removes every name the file writes first, so a changed policy, a Metal
 -- compiler replaced by an Xcode update or a probe that flips between builds rebuilds the whole file under one
@@ -262,13 +267,16 @@ rule("rojorhi.slang")
         end
 
         -- Anything a compile reads: the entries, every module under each -I directory, the compiler, and this rule
-        -- for its flags, and the tool that rewrites its MSL. The rule sits in xmake/ beside Shaders/, as Tools/ does.
+        -- for its flags, and the two tools that rewrite its MSL. The rule sits in xmake/ beside Shaders/, as Tools/
+        -- does.
         local root = path.directory(path.directory(moduledir))
         local rule_file = path.join(root, "xmake", "slang.lua")
         assert(os.isfile(rule_file), format("rojorhi.slang: %s is missing", rule_file))
         local readonly_tool = path.join(root, "Tools", "metal_readonly_buffers.py")
         assert(os.isfile(readonly_tool), format("rojorhi.slang: %s is missing", readonly_tool))
-        local newest = math.max(os.mtime(slangc), os.mtime(rule_file), os.mtime(readonly_tool))
+        local waves_tool = path.join(root, "Tools", "metal_wave_entries.py")
+        assert(os.isfile(waves_tool), format("rojorhi.slang: %s is missing", waves_tool))
+        local newest = math.max(os.mtime(slangc), os.mtime(rule_file), os.mtime(readonly_tool), os.mtime(waves_tool))
         -- A sets build of the Vulkan backend loads <name>.sets.vklib, so it takes the sets modules whatever the
         -- target asks.
         local vulkan_backend = get_config("rojorhi_backend") == "vulkan"
@@ -360,21 +368,24 @@ rule("rojorhi.slang")
             end
         end
 
-        -- A record holds its policy lines, the target's full name among them, then one `output <file>` line for
-        -- each output its file wrote. Only lines ending in a newline are read, so a write cut short names no
-        -- output it did not finish.
+        -- A record holds its policy lines, the target's full name among them, optional per-entry DXIL lines
+        -- (`dxil-entry <entry> <stage> <mode> <dxil-sha256>`), then one `output <file>` line for each output its
+        -- file wrote. Only lines ending in a newline are read, so a write cut short names no output it did not
+        -- finish.
         local function read_record(record)
-            local policy, outputs, owner = {}, {}, nil
+            local policy, dxil_policy, outputs, owner = {}, {}, {}, nil
             for line in io.readfile(record):gmatch("([^\n]*)\n") do
                 local output = line:match("^output (.+)$")
                 if output then
                     table.insert(outputs, output)
+                elseif line:startswith("dxil-entry ") then
+                    table.insert(dxil_policy, line .. "\n")
                 elseif line ~= "" then
                     owner = owner or line:match("^target (.+)$")
                     table.insert(policy, line .. "\n")
                 end
             end
-            return table.concat(policy), outputs, owner
+            return table.concat(policy), outputs, owner, table.concat(dxil_policy)
         end
         -- A record is written under .partial/ and moved into place, so it is never seen half written. POSIX
         -- rename replaces the old record in one step; Windows may refuse an existing destination, so it is
@@ -480,10 +491,10 @@ rule("rojorhi.slang")
         local sets_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"}
         local metal = has_metal and import("metal_compiler", {rootdir = path.join(root, "xmake")})
         local metallib_policy = metal and metal() or "no"
-        -- The record names the content of the two scripts that shape a library's bytes, so a changed one rebuilds
+        -- The record names the content of the three scripts that shape a library's bytes, so a changed one rebuilds
         -- each file once, also where a kept output is no older than the script.
-        local scripts = format("shader_library.py %s\nmetal_readonly_buffers.py %s\n", hash.sha256(tool),
-                               hash.sha256(readonly_tool))
+        local scripts = format("shader_library.py %s\nmetal_readonly_buffers.py %s\nmetal_wave_entries.py %s\n",
+                               hash.sha256(tool), hash.sha256(readonly_tool), hash.sha256(waves_tool))
         local common_policy = format("target %s\nslangc %s %s\nincludes %s\nmetallib %s\ndxil %s\nspirv %s\n%s",
                                      target:fullname(), path.absolute(slangc), version, table.concat(include_args, " "),
                                      metallib_policy, dxil_available and "yes" or "no",
@@ -534,14 +545,48 @@ rule("rojorhi.slang")
             local record = path.join(outdir, name .. ".precision")
             local policy = common_policy .. format("fp-mode %s\ndxc %s\nmetal %s\n", table.concat(slang_args, " "),
                                                    table.concat(dxc_args, " "), table.concat(metal_args, " "))
-            local old_text, old_policy, kept = nil, "", {}
+            local old_text, old_policy, old_dxil_policy, kept = nil, "", "", {}
             if os.isfile(record) then
                 local outputs
                 old_text = io.readfile(record)
-                old_policy, outputs = read_record(record)
+                old_policy, outputs, _, old_dxil_policy = read_record(record)
                 kept = owned(record, outputs)
             end
             local recorded = old_policy == policy
+            local recorded_dxil, dxil_policy_changed = {}, false
+            if dxil_available and recorded then
+                local known_entries, seen_dxil = {}, {}
+                for _, entry in ipairs(entries) do
+                    known_entries[entry.name] = entry.stage
+                end
+                for line in old_dxil_policy:gmatch("([^\n]+)\n") do
+                    local entry_name, stage, mode, out_hash =
+                        line:match("^dxil%-entry ([^ \r\n]+) ([^ \r\n]+) ([^ \r\n]+) ([0-9a-f]+)$")
+                    if entry_name and (mode == "-O0" or mode == "default") and #out_hash == 64 then
+                        if known_entries[entry_name] and not seen_dxil[entry_name] then
+                            seen_dxil[entry_name] = true
+                            recorded_dxil[entry_name] = {
+                                stage = stage,
+                                mode = mode,
+                                dxil_hash = out_hash,
+                            }
+                        else
+                            if entry_name then
+                                seen_dxil[entry_name] = true
+                                recorded_dxil[entry_name] = nil
+                            end
+                            dxil_policy_changed = true
+                        end
+                    else
+                        local maybe_name = line:match("^dxil%-entry ([^ \r\n]+)")
+                        if maybe_name then
+                            seen_dxil[maybe_name] = true
+                            recorded_dxil[maybe_name] = nil
+                        end
+                        dxil_policy_changed = true
+                    end
+                end
+            end
             if not recorded then
                 for _, extension in ipairs(extensions) do
                     os.rm(path.join(outdir, name .. "." .. extension))
@@ -579,7 +624,8 @@ rule("rojorhi.slang")
                     table.insert(listed, output)
                 end
             end
-            local pending = record_text((recorded and "" or "pending\n") .. policy, listed)
+            local dxil_head = recorded and old_dxil_policy or ""
+            local pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
             if pending ~= old_text then
                 write_record(record, pending)
             end
@@ -606,8 +652,15 @@ rule("rojorhi.slang")
             local reflection_built = false
             if stale(msl) or stale(reflection) then
                 publish({msl, reflection}, function (msl_out, reflection_out)
-                    run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
-                        "-warnings-as-errors", "40100", "-reflection-json", reflection_out, "-o", msl_out}))
+                    local msl_args = table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
+                        "-warnings-as-errors", "40100"})
+                    run(slangc, "slangc", table.join(msl_args,
+                        {"-reflection-json", reflection_out, "-o", msl_out}))
+                    -- In a file of several entries, the pinned Slang gives the lane count and lane index to the first
+                    -- entry that reads each, so a later one reads them unset. The tool compiles such a file's entries
+                    -- alone, by the same command, and joins them; it leaves every other file's MSL as it is.
+                    run(python, "metal_wave_entries",
+                        table.join({waves_tool, msl_out, reflection_out, "--", slangc}, msl_args))
                     -- The module's four reserved buffers are ByteAddressBuffer, which nothing can write, but the
                     -- pinned Slang (2026.14.1) lowers them to `uint32_t device*` without `const`, and the Metal
                     -- compiler then warns "writable resources in non-void vertex function" for every vertex
@@ -620,8 +673,10 @@ rule("rojorhi.slang")
                 end)
                 reflection_built = true
             end
-            -- The file's SPIR-V module gives the Metal 4 and D3D12 libraries each entry's threadgroup size, by
-            -- entry name; without the flag a module with one entry names it `main`. Vulkan packages no part of it.
+            -- The file's SPIR-V module gives the Metal 4 and Null libraries each entry's threadgroup size (Null's
+            -- compute size may therefore differ from a .d3d12lib's) and is D3D12's fallback when an entry's PSV0
+            -- cannot tell it, by entry name; without the flag a module with one entry names it `main`. Vulkan
+            -- packages no part of it.
             local spv = path.join(outdir, name .. ".spv")
             local spv_built = false
             if stale(spv) then
@@ -698,7 +753,7 @@ rule("rojorhi.slang")
             if os.isfile(refused) then
                 table.insert(writes, name .. ".vklib.refused")
                 table.insert(listed, name .. ".vklib.refused")
-                pending = record_text((recorded and "" or "pending\n") .. policy, listed)
+                pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
             end
             -- A sets build's library is the same container over the sets modules, under its own magic line.
             if sets_binding then
@@ -768,25 +823,161 @@ rule("rojorhi.slang")
                 end
             end
 
-            -- DXIL needs an entry and stage per output; a failure here is a real error. Each entry's DXIL
-            -- then goes into the shader library, in the order of the reflection.
-            local dxil_args, dxil_files, dxil_built = {}, {}, false
-            for _, entry in ipairs(entries) do
-                local dxil = path.join(outdir, #entries == 1 and (name .. ".dxil")
-                                       or format("%s.%s.dxil", name, entry.name))
-                if dxil_available and stale(dxil) then
-                    publish({dxil}, function (dxil_out)
-                        run(slangc, "slangc", table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "dxil",
-                            "-profile", "sm_6_6", "-entry", entry.name, "-stage", entry.stage, "-o", dxil_out},
-                            dxc_args))
-                    end)
-                    dxil_built = true
-                end
-                table.insert(dxil_args, "--dxil")
-                table.insert(dxil_args, entry.name .. "=" .. dxil)
-                table.insert(dxil_files, dxil)
+            -- Strict DXBC SFI0 reader (Lua 5.1 / LuaJIT-safe): checks DXBC magic, non-zero digest, declared
+            -- container size, contiguous back-to-back part table to end of container, no duplicate parts, and
+            -- an 8-byte SFI0 part; returns whether D3D_SHADER_REQUIRES_WAVE_OPS (0x4000) is set. Any missing,
+            -- unreadable or malformed file is an error, never "no waves".
+            local function read_u32_le(data, pos)
+                local b1, b2, b3, b4 = data:byte(pos, pos + 3)
+                return b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
             end
+            local function dxil_uses_wave_ops(file, entry_name)
+                if not os.isfile(file) then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' is missing", file, entry_name)
+                end
+                local data = io.readfile(file, {encoding = "binary"})
+                if not data or #data < 32 or data:sub(1, 4) ~= "DXBC" then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' is not a DXIL container", file, entry_name)
+                end
+                if data:sub(5, 20) == string.rep("\0", 16) then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' is unsigned", file, entry_name)
+                end
+                local declared = read_u32_le(data, 25)
+                local count = read_u32_le(data, 29)
+                if declared ~= #data then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' declares %d bytes but the file has %d",
+                             file, entry_name, declared, #data)
+                end
+                if 32 + 4 * count > #data then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' has a part table that runs past the end",
+                             file, entry_name)
+                end
+                local expected = 32 + 4 * count
+                local seen, sfi0_byte1 = {}, nil
+                for index = 0, count - 1 do
+                    local offset = read_u32_le(data, 33 + 4 * index)
+                    if offset ~= expected or offset + 8 > #data then
+                        os.raise("rojorhi.slang: %s: the DXIL of entry '%s' has an invalid part %d offset %d",
+                                 file, entry_name, index, offset)
+                    end
+                    local code = data:sub(offset + 1, offset + 4)
+                    local size = read_u32_le(data, offset + 5)
+                    if offset + 8 + size > #data then
+                        os.raise("rojorhi.slang: %s: the DXIL of entry '%s' part %d runs past the end",
+                                 file, entry_name, index)
+                    end
+                    if seen[code] then
+                        os.raise("rojorhi.slang: %s: the DXIL of entry '%s' holds duplicate %s parts",
+                                 file, entry_name, code)
+                    end
+                    seen[code] = true
+                    if code == "SFI0" then
+                        if size ~= 8 then
+                            os.raise("rojorhi.slang: %s: the SFI0 part of entry '%s' is %d bytes, not 8",
+                                     file, entry_name, size)
+                        end
+                        -- D3D_SHADER_REQUIRES_WAVE_OPS (0x4000) is bit 6 of byte 1 (0-based) of the little-endian u64.
+                        sfi0_byte1 = data:byte(offset + 10)
+                    end
+                    expected = offset + 8 + size
+                end
+                if expected ~= #data then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' parts end at byte %d, not %d",
+                             file, entry_name, expected, #data)
+                end
+                if sfi0_byte1 == nil then
+                    os.raise("rojorhi.slang: %s: the DXIL of entry '%s' has no SFI0 part", file, entry_name)
+                end
+                return math.floor(sfi0_byte1 / 64) % 2 == 1
+            end
+
+            -- DXC (v1.9.2607, and v1.9.2609), at any optimization level above -Od/-O0, copies a wave
+            -- operation that stands between two branches on one per-thread value into both arms of the first
+            -- branch, so each arm's lanes reduce alone. Compile each compute entry's DXIL optimized first,
+            -- inspect its SFI0 shader feature flags for D3D_SHADER_REQUIRES_WAVE_OPS (0x4000), and recompile
+            -- with -O0 (which makes Slang pass -Od to DXC; -Xdxc -Od alone is overridden by Slang's default
+            -- -O1) when set. Something the optimizer removed entirely cannot be copied, so deciding from the
+            -- optimized build is sound. Remove this when a pinned DXC keeps one call with its optimizer on.
+            local wave_entries, dxil_policy = {}, ""
+            local dxil_args, dxil_files, dxil_built = {}, {}, false
             if dxil_available then
+                local needs_compile, entry_dxil_hashes = {}, {}
+                local policy_changed = dxil_policy_changed
+                for _, entry in ipairs(entries) do
+                    local dxil = path.join(outdir, #entries == 1 and (name .. ".dxil")
+                                           or format("%s.%s.dxil", name, entry.name))
+                    local rec = recorded_dxil[entry.name]
+                    local reusable = false
+                    if not stale(dxil) and os.mtime(dxil) <= os.time()
+                            and recorded and rec ~= nil and rec.stage == entry.stage then
+                        local current_hash = hash.sha256(dxil)
+                        if current_hash == rec.dxil_hash then
+                            if entry.stage == "compute" then
+                                local uses_waves = dxil_uses_wave_ops(dxil, entry.name)
+                                if uses_waves == (rec.mode == "-O0") then
+                                    wave_entries[entry.name] = uses_waves or nil
+                                    entry_dxil_hashes[entry.name] = current_hash
+                                    reusable = true
+                                end
+                            elseif rec.mode == "default" then
+                                entry_dxil_hashes[entry.name] = current_hash
+                                reusable = true
+                            end
+                        end
+                    end
+                    if not reusable then
+                        needs_compile[entry.name] = true
+                        if recorded then
+                            policy_changed = true
+                        end
+                    end
+                end
+                if policy_changed then
+                    pending = record_text("pending\n" .. policy .. dxil_head, listed)
+                    write_record(record, pending)
+                    os.rm(path.join(outdir, name .. ".d3d12lib"))
+                end
+                -- DXIL needs an entry and stage per output; a failure here is a real error. Each entry's DXIL
+                -- then goes into the shader library, in the order of the reflection.
+                for _, entry in ipairs(entries) do
+                    local dxil = path.join(outdir, #entries == 1 and (name .. ".dxil")
+                                           or format("%s.%s.dxil", name, entry.name))
+                    if needs_compile[entry.name] then
+                        publish({dxil}, function (dxil_out)
+                            local base_dxil = table.join(base, {"-D", "ROJORHI_TARGET_HLSL", "-target", "dxil",
+                                "-profile", "sm_6_6", "-entry", entry.name, "-stage", entry.stage, "-o", dxil_out})
+                            run(slangc, "slangc", table.join(base_dxil, dxc_args))
+                            if entry.stage == "compute" then
+                                local uses_waves = dxil_uses_wave_ops(dxil_out, entry.name)
+                                wave_entries[entry.name] = uses_waves or nil
+                                if uses_waves then
+                                    os.rm(dxil_out)
+                                    run(slangc, "slangc", table.join(base_dxil, {"-O0"}, dxc_args))
+                                    local unopt_waves = dxil_uses_wave_ops(dxil_out, entry.name)
+                                    if unopt_waves ~= uses_waves then
+                                        os.raise("rojorhi.slang: %s: the -O0 DXIL of compute entry '%s' disagrees "
+                                                 .. "with the optimized pass on D3D_SHADER_REQUIRES_WAVE_OPS "
+                                                 .. "(optimized=%s, -O0=%s)",
+                                                 dxil, entry.name, tostring(uses_waves), tostring(unopt_waves))
+                                    end
+                                end
+                            end
+                        end)
+                        entry_dxil_hashes[entry.name] = hash.sha256(dxil)
+                        dxil_built = true
+                    end
+                    table.insert(dxil_args, "--dxil")
+                    table.insert(dxil_args, entry.name .. "=" .. dxil)
+                    table.insert(dxil_files, dxil)
+                end
+                local dxil_lines = {}
+                for _, entry in ipairs(entries) do
+                    local mode = wave_entries[entry.name] and "-O0" or "default"
+                    table.insert(dxil_lines, format("dxil-entry %s %s %s %s\n",
+                                                    entry.name, entry.stage, mode,
+                                                    entry_dxil_hashes[entry.name]))
+                end
+                dxil_policy = table.concat(dxil_lines)
                 local library = path.join(outdir, name .. ".d3d12lib")
                 local inputs = math.max(newest, os.mtime(reflection), os.mtime(spv), os.mtime(tool))
                 for _, dxil in ipairs(dxil_files) do
@@ -802,7 +993,7 @@ rule("rojorhi.slang")
             end
             -- Every compile above raised on failure, so the outputs on disk were all built under this policy, and
             -- the record, which holds the pending text now, is rewritten to list exactly them.
-            local final = record_text(policy, writes)
+            local final = record_text(policy .. dxil_policy, writes)
             if final ~= pending then
                 write_record(record, final)
             end

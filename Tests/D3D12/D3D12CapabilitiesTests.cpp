@@ -153,6 +153,10 @@ TEST_CASE("the limits are the D3D12 column of the reference", "[d3d12]")
     CHECK(limits.maxGroupSharedMemory == 32'768u);
     CHECK(limits.maxMeshTaskGroups == 65'535u);
     CHECK(limits.maxMeshTaskGroupsTotal == 4'194'304u);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+    REQUIRE(SUCCEEDED(DeviceImpl::of(*created).device()->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, static_cast<UINT>(sizeof(options1)))));
+    CHECK(limits.minWaveSize == options1.WaveLaneCountMin);
+    CHECK(limits.maxWaveSize == options1.WaveLaneCountMax);
     destroyDevice(*created);
 }
 
@@ -180,6 +184,7 @@ TEST_CASE("capabilities report the features the device has", "[d3d12]")
     D3D12_FEATURE_DATA_D3D12_OPTIONS4 options4 = {};
     REQUIRE(SUCCEEDED(DeviceImpl::of(*created).device()->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &options4, static_cast<UINT>(sizeof(options4)))));
     CHECK(capabilities.float16 == (options4.Native16BitShaderOpsSupported != FALSE));
+    CHECK(capabilities.waveOps);
     CHECK(capabilities.scopeTimings);
     CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
     destroyDevice(*created);

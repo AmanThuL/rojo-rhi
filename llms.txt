@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.1.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.2.
 
 ## API reference
 
@@ -16,9 +16,9 @@
   and the version macros.
 - [02. Device](docs/spec/02-device.md): The `Device` owns every resource, queue and frame slot
   RojoRHI creates.
-- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies deferred destruction; the
-  device's creation and teardown, its capabilities and the frame calls are in [part
-  1](docs/spec/02-device.md).
+- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies deferred destruction and
+  `Backend`, the enumeration that names a build's backend; the device's creation and teardown, its
+  capabilities and the frame calls are in [part 1](docs/spec/02-device.md).
 - [03. Memory and buffers](docs/spec/03-memory-and-buffers.md): This chapter specifies memory
   classes, buffers, buffer addresses, per-frame data and residency; placement heaps continue in
   [part 2](docs/spec/03-memory-and-buffers-part2.md).
@@ -45,8 +45,9 @@
   parts [2](docs/spec/05-shader-abi-part2.md) and [3](docs/spec/05-shader-abi-part3.md) define the
   module's functions.
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part5.md): This part defines what a shader
-  may do with the 16-bit floating-point type `half`, and the `RojoRHI.slang` function that changes
-  an unsigned 32-bit word of a buffer atomically through an `Addr`.
+  may do with the 16-bit floating-point type `half`, the wave operations a compute entry may use,
+  the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through
+  an `Addr`, and 32-bit integer atomics on group-shared memory.
 - [06. Pipelines](docs/spec/06-pipelines.md): A pipeline holds only the state that at least one
   backend must bake at creation.
 - [06. Pipelines: creation and dynamic state](docs/spec/06-pipelines-part2.md): This part of the
@@ -127,7 +128,8 @@
   [`Device::capabilities`](docs/spec/02-device.md#devicecapabilities),
   [`Device::beginFrame`](docs/spec/02-device.md#devicebeginframe),
   [`Device::endFrame`](docs/spec/02-device.md#deviceendframe)
-- 02. Device (part 2): [`Device::destroy`](docs/spec/02-device-part2.md#devicedestroy)
+- 02. Device (part 2): [`Backend`](docs/spec/02-device-part2.md#backend),
+  [`Device::destroy`](docs/spec/02-device-part2.md#devicedestroy)
 - 03. Memory and buffers: [`Memory`](docs/spec/03-memory-and-buffers.md#memory),
   [`BufferUsage`](docs/spec/03-memory-and-buffers.md#bufferusage),
   [`BufferDesc`](docs/spec/03-memory-and-buffers.md#bufferdesc),
@@ -288,5 +290,5 @@
 
 ## Agent documents
 
-- [Valid usage rules](docs/agents/valid-usage.md): all 333 rules, a page for each family.
+- [Valid usage rules](docs/agents/valid-usage.md): all 334 rules, a page for each family.
 - [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

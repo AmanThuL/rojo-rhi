@@ -7,6 +7,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Base/Assert.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
@@ -418,6 +419,8 @@ namespace rojoRHI {
                 Error{ ErrorCategory::DriverFailure, std::format("the pipeline \"{}\" was not created: {}", record.label, metal4::describe(error)) }
             );
         }
+        const Limits& limits = impl.core.capabilities().limits;
+        const std::string waveWarning = metal4::waveSizeWarning(state->compute->threadExecutionWidth(), limits.minWaveSize, limits.maxWaveSize, record.label);
         record.native = state.get();
         const Pipeline pipeline = impl.core.pool<Pipeline>().allocate(std::move(record));
         if (pipeline.bits == 0)
@@ -430,6 +433,10 @@ namespace rojoRHI {
         {
             // Counted once the pipeline exists, so a refused creation counts no hit.
             core::DeviceCounts::add(impl.core.counts().pipelineCacheHits);
+        }
+        if (!waveWarning.empty())
+        {
+            ROJORHI_LOG_WARN("{}", waveWarning);
         }
         return pipeline;
     }
@@ -450,3 +457,16 @@ namespace rojoRHI {
         DeviceImpl::of(*this).core.destroy(library);
     }
 } // namespace rojoRHI
+
+namespace rojoRHI::metal4 {
+    std::string waveSizeWarning(uint64_t width, uint32_t minWaveSize, uint32_t maxWaveSize, std::string_view label)
+    {
+        if (width >= minWaveSize && width <= maxWaveSize)
+        {
+            return {};
+        }
+        return std::format(
+            "the compute pipeline \"{}\" has threadExecutionWidth {}, outside the reported wave size range {} to {}", label, width, minWaveSize, maxWaveSize
+        );
+    }
+} // namespace rojoRHI::metal4

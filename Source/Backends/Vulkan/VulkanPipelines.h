@@ -75,13 +75,16 @@ namespace rojoRHI::vulkan {
 
     // `core::parseShaderLibrary` with the Vulkan form: the magic `kLibraryMagic`, the required `drawid` line, a
     // `vertexwrites` line, optional unless `kLibraryRequiresVertexWrites`, a `pointsize` line where
-    // `kLibraryRequiresPointSize`, an optional `float16` line, the `spirv` payload line, and each entry's slice checked to
-    // be a SPIR-V module of whole words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of the
-    // entry's name and its stage's execution model (chapter 05 part 4).
+    // `kLibraryRequiresPointSize`, optional `float16` and `waves` lines, the `spirv` payload line, and each entry's slice
+    // checked to be a SPIR-V module of whole words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of
+    // the entry's name and its stage's execution model, is below SPIR-V 1.6 where the `waves` line names the entry, and,
+    // for a compute, task or mesh entry, has a `LocalSize` execution mode matching the entry line's size (chapter 05 part
+    // 4).
     Result<core::LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob);
 
     // One `VkShaderModule` per entry, in the order of `ShaderLibraryRecord::entries`; null for an entry the device cannot
-    // run: one that needs float16 without `Capabilities::float16`, or a task or mesh entry of a `sets` build.
+    // run: one that needs float16 without `Capabilities::float16`, a compute entry that needs a class of wave operation
+    // the device lacks in compute, or a task or mesh entry of a `sets` build.
     struct LibraryPayload
     {
         std::vector<VkShaderModule> modules;

@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in

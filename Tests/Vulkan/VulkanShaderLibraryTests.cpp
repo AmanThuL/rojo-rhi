@@ -30,6 +30,11 @@ namespace {
     // The execution models of SPIR-V 1.6.
     constexpr uint32_t kVertex = 0;
     constexpr uint32_t kGLCompute = 5;
+    constexpr uint32_t kMeshEXT = 5365;
+    constexpr uint32_t kOpExecutionMode = 16;
+    constexpr uint32_t kOpExecutionModeId = 331;
+    constexpr uint32_t kModeLocalSize = 17;
+    constexpr uint32_t kModeLocalSizeId = 38;
 
     void appendWord(std::string& bytes, uint32_t word)
     {
@@ -38,11 +43,28 @@ namespace {
         bytes.append(raw, sizeof(raw));
     }
 
-    // A SPIR-V header, then one `OpEntryPoint` of `model` and `name` for each pair, and nothing else.
-    std::string spirv(std::initializer_list<std::pair<uint32_t, std::string_view>> entryPoints)
+    // An `OpExecutionMode` (or `OpExecutionModeId`) instruction holding `words` after its opcode word.
+    std::string executionMode(std::initializer_list<uint32_t> words, uint32_t opcode = kOpExecutionMode)
     {
         std::string bytes;
-        for (const uint32_t word : { 0x07230203u, 0x00010600u, 0u, 16u, 0u })
+        appendWord(bytes, static_cast<uint32_t>(words.size() + 1) << 16 | opcode);
+        for (const uint32_t word : words)
+        {
+            appendWord(bytes, word);
+        }
+        return bytes;
+    }
+
+    std::string localSize(uint32_t entryId, uint32_t x, uint32_t y, uint32_t z)
+    {
+        return executionMode({ entryId, kModeLocalSize, x, y, z });
+    }
+
+    // A SPIR-V header, then one `OpEntryPoint` of `model` and `name` (id 1) for each pair, then `extra`.
+    std::string spirv(std::initializer_list<std::pair<uint32_t, std::string_view>> entryPoints, std::string_view extra = {}, uint32_t version = 0x00010600u)
+    {
+        std::string bytes;
+        for (const uint32_t word : { 0x07230203u, version, 0u, 16u, 0u })
         {
             appendWord(bytes, word);
         }
@@ -57,6 +79,7 @@ namespace {
             appendWord(bytes, 1);
             bytes += literal;
         }
+        bytes += extra;
         return bytes;
     }
 
@@ -99,8 +122,33 @@ namespace {
         CHECK_THAT(result.error().message, Catch::Matchers::ContainsSubstring(std::string(text)));
     }
 
+    std::vector<std::byte> singleBlobOf(std::string_view entry, std::string_view stage, std::array<uint32_t, 3> size, std::string_view code)
+    {
+#if defined(ROJORHI_VULKAN_SETS)
+        constexpr std::string_view facts = "drawid\nvertexwrites\npointsize\n";
+#else
+        constexpr std::string_view facts = "drawid\n";
+#endif
+        return bytesOf(
+            std::format(
+                "{}\nabi {}\nentry {} {} {} {} {} {}\n{}spirv {}\n{}",
+                vulkan::kLibraryMagic,
+                core::kShaderAbiVersion,
+                entry,
+                stage,
+                size[0],
+                size[1],
+                size[2],
+                code.size(),
+                facts,
+                code.size(),
+                code
+            )
+        );
+    }
+
     const std::string kVertexModule = spirv({ { kVertex, "vsMain" } });
-    const std::string kComputeModule = spirv({ { kGLCompute, "csMain" } });
+    const std::string kComputeModule = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1));
 } // namespace
 
 TEST_CASE("the Vulkan library reader reads entries, stages, sizes, the drawid line and each entry's SPIR-V", "[vulkan]")
@@ -237,12 +285,65 @@ TEST_CASE("a Vulkan library's float16 line names entries of any stage, in each o
     }
 }
 
+TEST_CASE("a Vulkan library's waves line names compute entries, in each order with the other lines, and none needs it", "[vulkan]")
+{
+    const std::string compute = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1), 0x00010500u);
+    const Result<core::LibraryHeader> without = vulkan::parseShaderLibrary(blobOf(kVertexModule, compute));
+    REQUIRE(without.has_value());
+    CHECK(without->entries[0].waveClasses == 0);
+    CHECK(without->entries[1].waveClasses == 0);
+#if defined(ROJORHI_VULKAN_SETS)
+    for (const std::string_view facts : { "drawid vsMain\nwaves csMain:ballot,arithmetic\nvertexwrites\npointsize\nfloat16 csMain\n",
+                                          "drawid vsMain\nvertexwrites\nwaves csMain:ballot,arithmetic\npointsize\nfloat16 csMain\n",
+                                          "drawid vsMain\nvertexwrites\npointsize\nwaves csMain:ballot,arithmetic\nfloat16 csMain\n",
+                                          "drawid vsMain\nvertexwrites\npointsize\nfloat16 csMain\nwaves csMain:ballot,arithmetic\n" })
+#else
+    for (const std::string_view facts : { "drawid vsMain\nwaves csMain:ballot,arithmetic\n",
+                                          "drawid vsMain\nwaves csMain:ballot,arithmetic\nvertexwrites\nfloat16 csMain\n",
+                                          "drawid vsMain\nvertexwrites\nwaves csMain:ballot,arithmetic\nfloat16 csMain\n",
+                                          "drawid vsMain\nvertexwrites\nfloat16 csMain\nwaves csMain:ballot,arithmetic\n" })
+#endif
+    {
+        INFO(facts);
+        const std::vector<std::byte> blob = blobOf(kVertexModule, compute, facts);
+        const Result<core::LibraryHeader> header = vulkan::parseShaderLibrary(blob);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[0].waveClasses == 0);
+        CHECK(header->entries[1].waveClasses == core::kAllWaveClasses);
+        CHECK(header->entries[1].code.data() == blob.data() + blob.size() - compute.size());
+    }
+}
+
+TEST_CASE("a Vulkan library entry with wave operations needs SPIR-V below 1.6, and an entry off the waves line takes 1.6", "[vulkan]")
+{
+    const std::string compute15 = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1), 0x00010500u);
+    const std::string compute16 = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1), 0x00010600u);
+    const std::string compute20 = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1), 0x00020000u);
+    for (const std::string_view classes : { "ballot", "arithmetic", "ballot,arithmetic" })
+    {
+        INFO(classes);
+        const std::string facts = std::format("{}waves csMain:{}\n", kFactLines, classes);
+        checkRefused(
+            blobOf(kVertexModule, compute16, facts),
+            ErrorCategory::DriverFailure,
+            "line 4: gives \"csMain\" a SPIR-V 1.6 module, but an entry with wave operations needs a version below 1.6"
+        );
+        checkRefused(
+            blobOf(kVertexModule, compute20, facts),
+            ErrorCategory::DriverFailure,
+            "line 4: gives \"csMain\" a SPIR-V 2.0 module, but an entry with wave operations needs a version below 1.6"
+        );
+        CHECK(vulkan::parseShaderLibrary(blobOf(kVertexModule, compute15, facts)).has_value());
+    }
+    CHECK(vulkan::parseShaderLibrary(blobOf(kVertexModule, compute16, std::format("{}waves\n", kFactLines))).has_value());
+}
+
 TEST_CASE("an entry whose SPIR-V is not whole words, or does not start with SPIR-V's magic, is DriverFailure naming its line", "[vulkan]")
 {
     checkRefused(
         blobOf(kVertexModule, kComputeModule + "ab"),
         ErrorCategory::DriverFailure,
-        "line 4: gives \"csMain\" 42 bytes, which is not a whole number of SPIR-V words"
+        std::format("line 4: gives \"csMain\" {} bytes, which is not a whole number of SPIR-V words", kComputeModule.size() + 2)
     );
     std::string swapped = kComputeModule;
     swapped[0] = '\x07';
@@ -273,11 +374,71 @@ TEST_CASE("an entry whose module holds no entry point, or two, is DriverFailure"
     );
 }
 
+TEST_CASE("a sized entry whose module's LocalSize matches loads, and absent, mismatched or foreign modes are DriverFailure", "[vulkan]")
+{
+    struct Case
+    {
+        std::string_view name;
+        std::string_view stage;
+        uint32_t model;
+        std::array<uint32_t, 3> size;
+    };
+    const std::array<Case, 2> cases = { {
+        { "csMain", "compute", kGLCompute, { 8, 1, 1 } },
+        { "msMain", "mesh", kMeshEXT, { 3, 2, 1 } },
+    } };
+    for (const Case& entry : cases)
+    {
+        INFO(entry.stage);
+        const std::string sizeText = std::format("{} {} {}", entry.size[0], entry.size[1], entry.size[2]);
+        const std::string absent = std::format("line 3: gives \"{}\" a SPIR-V module with no LocalSize, not {}", entry.name, sizeText);
+
+        const std::string matching = localSize(1, entry.size[0], entry.size[1], entry.size[2]);
+        const std::string other = localSize(1, 4, 1, 1);
+        const std::string mismatch = std::format("line 3: gives \"{}\" a SPIR-V module whose LocalSize is 4 1 1, not {}", entry.name, sizeText);
+
+        const Result<core::LibraryHeader> ok =
+            vulkan::parseShaderLibrary(singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, matching)));
+        REQUIRE(ok.has_value());
+        CHECK(ok->entries[0].size == entry.size);
+
+        checkRefused(singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } })), ErrorCategory::DriverFailure, absent);
+        checkRefused(singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, other)), ErrorCategory::DriverFailure, mismatch);
+        checkRefused(
+            singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, other + matching)), ErrorCategory::DriverFailure, mismatch
+        );
+        checkRefused(
+            singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, matching + other)), ErrorCategory::DriverFailure, mismatch
+        );
+        checkRefused(
+            singleBlobOf(
+                entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, localSize(2, entry.size[0], entry.size[1], entry.size[2]))
+            ),
+            ErrorCategory::DriverFailure,
+            absent
+        );
+        checkRefused(
+            singleBlobOf(
+                entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, executionMode({ 1, kModeLocalSizeId, 2, 3, 4 }, kOpExecutionModeId))
+            ),
+            ErrorCategory::DriverFailure,
+            absent
+        );
+        for (const std::string& shortMode :
+             { executionMode({ 1 }), executionMode({ 1, kModeLocalSize }), executionMode({ 1, kModeLocalSize, entry.size[0], entry.size[1] }) })
+        {
+            checkRefused(
+                singleBlobOf(entry.name, entry.stage, entry.size, spirv({ { entry.model, entry.name } }, shortMode)), ErrorCategory::DriverFailure, absent
+            );
+        }
+    }
+}
+
 TEST_CASE("an entry whose module's last instruction runs past its end is DriverFailure", "[vulkan]")
 {
     std::string truncated = kComputeModule;
     truncated.resize(truncated.size() - 4);
     checkRefused(
-        blobOf(kVertexModule, truncated), ErrorCategory::DriverFailure, "gives \"csMain\" a SPIR-V module whose instruction at word 5 runs past its end"
+        blobOf(kVertexModule, truncated), ErrorCategory::DriverFailure, "gives \"csMain\" a SPIR-V module whose instruction at word 10 runs past its end"
     );
 }

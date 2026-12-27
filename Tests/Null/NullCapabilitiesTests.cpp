@@ -24,6 +24,7 @@ TEST_CASE("the Null device reports every optional feature and the floor name Nul
     CHECK(caps.vertexStageWrites);
     CHECK(caps.indirectDrawCount);
     CHECK(caps.float16);
+    CHECK(caps.waveOps);
     CHECK(caps.conservativeRaster);
     CHECK(caps.scopeTimings);
     CHECK(caps.sdrSwapchainFormat == Format::BGRA8Unorm);
@@ -72,6 +73,8 @@ TEST_CASE("the Null limits are the Floor column of the reference", "[null]")
     CHECK(limits.maxGroupSharedMemory == 32'768);
     CHECK(limits.maxMeshTaskGroups == 65'535);
     CHECK(limits.maxMeshTaskGroupsTotal == 4'194'304);
+    CHECK(limits.minWaveSize == 4);
+    CHECK(limits.maxWaveSize == 128);
     destroyDevice(device);
 }
 

@@ -4,6 +4,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Core/Records.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 
@@ -106,6 +107,16 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK(capabilities.upscalers.empty());
     // Left optional on every floor, so the device reports what it has.
     CHECK(capabilities.float16 == (impl.floor.features.v12.shaderFloat16 == VK_TRUE));
+    const VkPhysicalDeviceVulkan11Properties& v11 = impl.floor.properties.v11;
+    const bool computeSubgroups =
+        (v11.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 && (v11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT) != 0;
+    const bool waveBallot = computeSubgroups && (v11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0;
+    const bool waveArithmetic = computeSubgroups && (v11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0;
+    CHECK(capabilities.waveOps == (waveBallot && waveArithmetic));
+    CHECK(capabilities.limits.minWaveSize == v11.subgroupSize);
+    CHECK(capabilities.limits.maxWaveSize == v11.subgroupSize);
+    CHECK(((impl.core.waveClasses() & core::kWaveBallot) != 0) == waveBallot);
+    CHECK(((impl.core.waveClasses() & core::kWaveArithmetic) != 0) == waveArithmetic);
     const VkPhysicalDeviceLimits& nativeLimits = impl.floor.properties.core.properties.limits;
 #if defined(ROJORHI_VULKAN_SETS)
     // A `sets` device reports what it has of what the Android floor leaves optional.
@@ -127,6 +138,8 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK_FALSE(capabilities.vertexStageWrites);
     CHECK_FALSE(capabilities.indirectDrawCount);
     CHECK_FALSE(capabilities.float16);
+    CHECK_FALSE(capabilities.waveOps);
+    CHECK(impl.core.waveClasses() == 0);
     CHECK_FALSE(capabilities.scopeTimings);
     CHECK(capabilities.limits.maxDrawIndirectCount == 1);
     CHECK_FALSE(created->formatCapabilities(Format::BC1Unorm).sampled);

@@ -440,6 +440,16 @@ namespace rojoRHI::core {
         return m_capabilities;
     }
 
+    uint32_t& DeviceCore::waveClasses()
+    {
+        return m_waveClasses;
+    }
+
+    uint32_t DeviceCore::waveClasses() const
+    {
+        return m_waveClasses;
+    }
+
     void DeviceCore::setFormatCapabilities(Format format, const FormatCapabilities& capabilities)
     {
         ROJORHI_INTERNAL_ASSERT(static_cast<uint32_t>(format) < kFormatCount, "a backend set capabilities for a value that is not a Format");

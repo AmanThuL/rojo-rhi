@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 4
-#define ROJORHI_VERSION_PATCH 1
+#define ROJORHI_VERSION_PATCH 2
 
 namespace rojoRHI {
     // Fundamentals
@@ -1062,9 +1062,19 @@ namespace rojoRHI {
         uint32_t maxGroupSharedMemory = 0; ///< Bytes.
         uint32_t maxMeshTaskGroups = 0;
         uint32_t maxMeshTaskGroupsTotal = 0; ///< Product of the three dimensions.
+        uint32_t minWaveSize = 0;            ///< Smallest wave of a compute pipeline, in lanes. Since 1.4.2.
+        uint32_t maxWaveSize = 0;            ///< Largest wave of a compute pipeline, in lanes. Since 1.4.2.
     };
 
     // Capabilities
+    enum class Backend : uint8_t
+    {
+        Null,
+        Metal4,
+        D3D12,
+        Vulkan,
+    };
+
     struct Capabilities
     {
         std::string_view adapterName;
@@ -1079,12 +1089,15 @@ namespace rojoRHI {
         bool vertexStageWrites = false; ///< A vertex entry may write memory and use Storage views.
         bool indirectDrawCount = false; ///< An indirect draw may read its draw count from the GPU.
         bool float16 = false;           ///< An entry may compute in half.
+        bool waveOps = false;           ///< A compute entry may use the reference's wave operations. Since 1.4.2.
         bool conservativeRaster = false;
         bool scopeTimings = false;                      ///< The device can time the scopes DeviceDesc::scopeTimings asks for.
         bool capture = false;                           ///< Device::beginCapture can start a capture in this process.
         Format sdrSwapchainFormat = Format::BGRA8Unorm; ///< The format to state for ColorSpace::SRGB on this platform. Since 1.4.0.
         std::span<const UpscalerSupport> upscalers;
         Limits limits;
+        Backend backend = Backend::Null; ///< The backend this build was configured with. Since 1.4.2.
+        std::string_view backendName;    ///< For people: "Null", "Metal 4", "D3D12" or "Vulkan". Since 1.4.2.
     };
 
     // Objects

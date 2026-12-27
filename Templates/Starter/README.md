@@ -31,9 +31,9 @@ Mount RojoRHI as a submodule at `RojoRHI/`, check out the release tag, and commi
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.4.1
+git -C RojoRHI checkout v1.4.2
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.4.1"
+git commit -m "Add RojoRHI v1.4.2"
 ```
 
 Then fetch RojoRHI's dependencies, the Slang compiler among them, from inside the submodule. The xmake build in
@@ -107,8 +107,9 @@ It needs:
 - The Android SDK, with platform `android-37.2` and build-tools 37.0.0, named by `ANDROID_HOME` or by
   `sdk.dir` in `Android/local.properties`. Gradle installs neither.
 - CMake 4.4.0 and Ninja, on `PATH` or named by `cmake.dir` in `Android/local.properties`.
-- NDK r30 (30.0.16248370). `xmake setup -P . --android`, run inside `RojoRHI/` on macOS, fetches it
-  to `RojoRHI/ThirdParty/android-ndk`, with the validation layer. Otherwise install it in the SDK.
+- NDK r30 (30.0.16248370). `xmake setup -P . --android`, run inside `RojoRHI/` on macOS or Windows,
+  fetches it to `RojoRHI/ThirdParty/android-ndk`, with the validation layer. Otherwise install it
+  in the SDK.
 
 ```
 gradle -p Android :app:assembleDebug                          # vulkan

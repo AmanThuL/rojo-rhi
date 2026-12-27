@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -58,6 +58,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`DeviceDesc`](02-device.md#devicedesc) | 02 | costly | costly | costly | none |
 | [`createDevice`](02-device.md#createdevice) | 02 | native | native | native | none |
 | [`destroyDevice`](02-device.md#destroydevice) | 02 | native | native | native | none |
+| [`Backend`](02-device-part2.md#backend) | 02 | native | native | native | none |
 | [`Capabilities`](02-device.md#capabilities) | 02 | native | native | native | none |
 | [`Device::capabilities`](02-device.md#devicecapabilities) | 02 | native | native | native | none |
 | [`Device::beginFrame`](02-device.md#devicebeginframe) | 02 | native | native | native | none |
@@ -119,7 +120,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`DepthStencilState`](06-pipelines.md#depthstencilstate) | 06 | cheap | native | native | none |
 | [`PrimitiveClass`](06-pipelines.md#primitiveclass) | 06 | native | native | native | none |
 | [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites`, `float16` |
-| [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | `float16` |
+| [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | `float16`, `waveOps` |
 | [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | costly | native | native | none |
 | [`PipelineCache`](06-pipelines-part2.md#pipelinecache) | 06 | cheap | cheap | native | none |
 | [`Device::pipelineCacheData`](06-pipelines-part2.md#devicepipelinecachedata) | 06 | cheap | cheap | native | none |
@@ -215,4 +216,5 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 because their rules admit the `Sparse` usage only with `placementSparse`; `TextureUsage`, which
 declares the flag and has no such rule, reads `none`. The sparse operations `Device::tileShape`,
 `TileMapping` and `Queue::mapTiles` are gated through the resource's `Sparse` usage, which their
-rules require, rather than by a rule naming the bit.
+rules require, rather than by a rule naming the bit. `ComputePipelineDesc` lists `waveOps`, though
+its rule judges each class of wave operation alone and the bit says that the device has both.

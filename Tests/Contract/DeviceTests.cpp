@@ -134,6 +134,30 @@ TEST_CASE("capabilities never list Auto as an upscaler and name the device", "[c
     destroyDevice(device);
 }
 
+TEST_CASE("capabilities report the configured backend and its name", "[contract]")
+{
+#if defined(ROJORHI_TEST_BACKEND_METAL4)
+    constexpr Backend backend = Backend::Metal4;
+    constexpr std::string_view name = "Metal 4";
+#elif defined(ROJORHI_TEST_BACKEND_D3D12)
+    constexpr Backend backend = Backend::D3D12;
+    constexpr std::string_view name = "D3D12";
+#elif defined(ROJORHI_TEST_BACKEND_VULKAN)
+    constexpr Backend backend = Backend::Vulkan;
+    constexpr std::string_view name = "Vulkan";
+#elif defined(ROJORHI_TEST_BACKEND_NULL)
+    constexpr Backend backend = Backend::Null;
+    constexpr std::string_view name = "Null";
+#else
+#error "the test build defines no ROJORHI_TEST_BACKEND_*"
+#endif
+    Device device = makeDevice();
+    const Capabilities& caps = device.capabilities();
+    CHECK(caps.backend == backend);
+    CHECK(caps.backendName == name);
+    destroyDevice(device);
+}
+
 TEST_CASE("every listed upscaler has a scale range inside (0, 1] and a kind of its own", "[contract]")
 {
     Device device = makeDevice();

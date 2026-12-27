@@ -584,8 +584,8 @@ namespace rojoRHI::vulkan {
 
 #if defined(ROJORHI_VULKAN_SETS)
     // Clears from `query` what a device at the Android floor may lack: each `Optional` feature, the extensions
-    // but presentation's and the BC formats, and lowers each limit of `floorLimits` to the floor's bound. A build with
-    // `rojorhi_vulkan_features=floor` calls it on every device query.
+    // but presentation's, the BC formats and the ballot and arithmetic wave operations, and lowers each limit of
+    // `floorLimits` to the floor's bound. A build with `rojorhi_vulkan_features=floor` calls it on every device query.
     void maskToAndroidFloor(FloorQuery& query);
 #endif
 

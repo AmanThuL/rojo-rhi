@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -38,6 +38,8 @@ struct Limits {
     uint32_t maxGroupSharedMemory;         // bytes of threadgroup (groupshared) memory
     uint32_t maxMeshTaskGroups;            // mesh task groups per dimension
     uint32_t maxMeshTaskGroupsTotal;       // product of the three mesh task dimensions
+    uint32_t minWaveSize;                  // smallest wave of a compute pipeline, in lanes; since 1.4.2
+    uint32_t maxWaveSize;                  // largest wave of a compute pipeline, in lanes; since 1.4.2
 };
 ```
 
@@ -72,6 +74,8 @@ an argument by a limit states the rule with its own identifier; this entry only 
 | `maxGroupSharedMemory` | 32,768 | 32,768, `maxThreadgroupMemoryLength` | 32,768 | `maxComputeSharedMemorySize`; the floor requires at least 32,768 |
 | `maxMeshTaskGroups` | 65,535 | *unverified* | 65,535 per dimension of `DispatchMesh` | `maxMeshWorkGroupCount` or `maxTaskWorkGroupCount` |
 | `maxMeshTaskGroupsTotal` | 4,194,304 | *unverified* | 2^22 total groups of `DispatchMesh` | the smaller of `maxMeshWorkGroupTotalCount` and `maxTaskWorkGroupTotalCount`, each at least 2^22 |
+| `minWaveSize` | device | 4, inferred from Apple's text, not stated by it | `WaveLaneCountMin` of `D3D12_FEATURE_DATA_D3D12_OPTIONS1` | `subgroupSize` of `VkPhysicalDeviceVulkan11Properties`: the backend neither allows a varying size nor requires one, and the shader rule refuses a wave operation in SPIR-V 1.6 or higher |
+| `maxWaveSize` | device | 64, inferred from Apple's text, not stated by it | `WaveLaneCountMax` of `D3D12_FEATURE_DATA_D3D12_OPTIONS1` | `subgroupSize` of `VkPhysicalDeviceVulkan11Properties` |
 
 Notes on the floor:
 
@@ -124,6 +128,10 @@ Notes on the floor:
   that carries the floor's extensions has it (queried 2026-12-02). Vulkan on the Android floor does
   not require that value: a device there without `multiDrawIndirect` reports 1, and one below
   `UINT32_MAX` reports `Capabilities::indirectDrawCount` as `false`.
+- `minWaveSize` and `maxWaveSize` (since 1.4.2) bound the size of a wave of a compute pipeline, in
+  lanes, not how many threads the last wave of a group holds. A program sizes its work by the
+  smallest and assumes no size inside the range. On Metal 4 a compute pipeline whose
+  `threadExecutionWidth` is outside the range is created, with one warning.
 
 #### The Android floor
 
@@ -150,6 +158,7 @@ other field is here:
 | `maxGroupSize` | 128 x 128 x 64 | `maxComputeWorkGroupSize` |
 | `maxGroupSharedMemory` | 16,384 | `maxComputeSharedMemorySize` |
 | `maxMeshTaskGroups`, `maxMeshTaskGroupsTotal` | none | 0: RojoRHI has no mesh shading on Android |
+| `minWaveSize`, `maxWaveSize` | device | the device's `subgroupSize` |
 
 `maxBufferSize` is rounded down because Vulkan may round a buffer's memory up to that alignment: a
 buffer of the reported size still fits one memory object. A larger memory object is `OutOfMemory`,
@@ -162,5 +171,5 @@ the driver's `maxBufferSize`.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Source | `MTL::Device` properties (`maxBufferLength`, `maxArgumentBufferSamplerCount`, `maxThreadsPerThreadgroup`) and the Apple7+ feature set tables | `D3D12_REQ_*` constants, `D3D12_FEATURE_D3D12_OPTIONS19` heap sizes | `VkPhysicalDeviceLimits` and extension properties |
+| Source | `MTL::Device` properties (`maxBufferLength`, `maxArgumentBufferSamplerCount`, `maxThreadsPerThreadgroup`) and the Apple7+ feature set tables | `D3D12_REQ_*` constants, `D3D12_FEATURE_D3D12_OPTIONS1` wave sizes, `D3D12_FEATURE_D3D12_OPTIONS19` heap sizes | `VkPhysicalDeviceLimits`, `VkPhysicalDeviceVulkan11Properties` and extension properties |
 | Cost | cheap: mostly backend table constants | native | native |

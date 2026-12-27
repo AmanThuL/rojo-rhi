@@ -424,11 +424,12 @@ namespace {
         {
             if (lines[i].starts_with("drawid"))
             {
-                // Only a vertexwrites line, a pointsize line and then a float16 line may follow it.
+                // Only a vertexwrites line, a pointsize line, a float16 line and then a waves line may follow it.
                 std::size_t next = i + 1;
                 next += next < lines.size() && lines[next].starts_with("vertexwrites ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("pointsize ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("float16 ") ? 1u : 0u;
+                next += next < lines.size() && lines[next].starts_with("waves ") ? 1u : 0u;
                 REQUIRE(next == lines.size());
                 break;
             }
@@ -584,7 +585,21 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         REQUIRE(lines.size() >= 3);
         CHECK(lines[0] == "rojorhi.null.shaderlibrary");
         CHECK(lines[1] == std::format("abi {}", core::kShaderAbiVersion));
-        // The rule writes the float16 line last, where an entry declares Float16.
+        // The rule writes the waves line last, where a compute entry declares ballot or arithmetic wave operations.
+        std::vector<std::string> waveEntries;
+        if (lines.back().starts_with("waves "))
+        {
+            for (const std::string_view item : splitSpaces(std::string_view(lines.back()).substr(std::string_view("waves ").size())))
+            {
+                const std::size_t colon = item.rfind(':');
+                REQUIRE(colon != std::string_view::npos);
+                const std::string_view classes = item.substr(colon + 1);
+                CHECK((classes == "ballot" || classes == "arithmetic" || classes == "ballot,arithmetic"));
+                waveEntries.emplace_back(item.substr(0, colon));
+            }
+            lines.pop_back();
+        }
+        // The rule writes the float16 line before it, where an entry declares Float16.
         std::vector<std::string> halfEntries;
         if (lines.back().starts_with("float16 "))
         {
@@ -614,6 +629,7 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         REQUIRE(splitSpaces(lines.back()).front() == "drawid");
         std::set<std::string, std::less<>> names;
         std::set<std::string, std::less<>> readers;
+        std::set<std::string, std::less<>> computes;
         for (std::size_t i = 2; i + 1 < lines.size(); ++i)
         {
             INFO(lines[i]);
@@ -629,11 +645,20 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
             {
                 readers.insert(std::string(tokens[1]));
             }
+            if (tokens[2] == "compute")
+            {
+                computes.insert(std::string(tokens[1]));
+            }
         }
         const std::vector<std::string_view> named = splitSpaces(lines.back());
         for (std::size_t i = 1; i < named.size(); ++i)
         {
             CHECK(readers.contains(named[i]));
+        }
+        for (const std::string& entry : waveEntries)
+        {
+            INFO(entry);
+            CHECK(computes.contains(entry));
         }
         for (const std::string& entry : halfEntries)
         {

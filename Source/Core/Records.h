@@ -118,6 +118,12 @@ namespace rojoRHI::core {
         Compute
     };
 
+    // The classes of wave operation that a compute entry may need and a device may lack, as bits (chapter 05). The basic
+    // operations are in neither, since every device has them.
+    constexpr uint32_t kWaveBallot = 1;
+    constexpr uint32_t kWaveArithmetic = 2;
+    constexpr uint32_t kAllWaveClasses = kWaveBallot | kWaveArithmetic;
+
     struct ShaderEntryRecord
     {
         std::string name;
@@ -136,6 +142,9 @@ namespace rojoRHI::core {
         bool writesPointSize = false;
         // The library's `float16` line names the entry (chapter 05 part 4). A library with no line records none.
         bool usesFloat16 = false;
+        // The classes of wave operation (`kWaveBallot`, `kWaveArithmetic`) the library's `waves` line records for the
+        // compute entry (chapter 05 part 4). Zero for any other entry and in a library with no line.
+        uint32_t waveClasses = 0;
     };
 
     struct ShaderLibraryRecord

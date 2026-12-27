@@ -1,7 +1,7 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
@@ -67,7 +67,7 @@ before return. Free-threaded. Destroyed through `Device::destroy` ([device](02-d
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib`; none for an entry the `float16` line names without `Capabilities::float16` or, on the Android floor, for a task or mesh entry |
+| Call | `MTL::Device::newLibrary` from the metallib bytes after the header, each entry checked with `MTL::Library::newFunction` | parses the RojoRHI shader library and keeps each entry's DXIL; no native object | `vkCreateShaderModule` from each entry's SPIR-V module in the `.vklib`; none for an entry the `float16` line names without `Capabilities::float16`, an entry whose wave class the device lacks or, on the Android floor, a task or mesh entry |
 | Cost | native | cheap: blob parsed and copied | native |
 
 ### `BlendState`

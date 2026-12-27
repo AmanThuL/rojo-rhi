@@ -118,7 +118,10 @@ namespace rojoRHI::test {
 
     bool runsOnGpu()
     {
-        return false;
+        // Read at run time: from a constant, MSVC's link-time code generation finds what follows `requireGpu` unreachable
+        // (C4702), which /WX makes an error in a Release build.
+        static const volatile bool gpu = false;
+        return gpu;
     }
 
     bool hostWaitsBlock()

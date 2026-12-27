@@ -228,6 +228,12 @@ namespace rojoRHI::core {
 
         const Capabilities& capabilities() const;
 
+        // The classes of wave operation the device supports in compute, `kWaveBallot` and `kWaveArithmetic`. A backend that
+        // can lack one sets it at creation, and `Capabilities::waveOps` is true only with both.
+        uint32_t& waveClasses();
+
+        uint32_t waveClasses() const;
+
         void setFormatCapabilities(Format format, const FormatCapabilities& capabilities);
 
         void setFormatTable(const FormatTable& table);
@@ -354,6 +360,7 @@ namespace rojoRHI::core {
         SlotAllocator m_samplers;
         RetireHooks m_hooks;
         Capabilities m_capabilities;
+        uint32_t m_waveClasses = kAllWaveClasses;
         FormatTable m_formats;
 #ifndef NDEBUG
         std::atomic<uint64_t> m_unsubmittedLists = 0;

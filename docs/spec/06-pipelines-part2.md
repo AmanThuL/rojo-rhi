@@ -1,7 +1,7 @@
 # 06. Pipelines: creation and dynamic state
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 This part of the pipelines chapter ([pipelines](06-pipelines.md)) defines compute pipelines,
 pipeline creation, the pipeline cache and the dynamic state set on the command list.
@@ -25,6 +25,8 @@ it is not part of the descriptor or of `dispatch`.
 - `VU-rojo-pipeline-0013` `compute` is present.
 - `VU-rojo-pipeline-0033` Where `Capabilities::float16` is false, `compute` does not need
   [16-bit floats](05-shader-abi-part5.md#16-bit-floating-point).
+- `VU-rojo-pipeline-0034` `compute` needs no class of
+  [wave operation](05-shader-abi-part5.md#wave-operations) that the device lacks in compute.
 - `VU-rojo-pipeline-0030` The threadgroup of `compute` is at most `Limits::maxGroupSize` on each
   axis and `Limits::maxThreadsPerGroup` in total ([limits](15-formats-and-limits-part2.md#limits)),
   where its library records a size ([shader ABI](05-shader-abi-part4.md#packaged-shader-libraries)).
@@ -116,7 +118,6 @@ miss at every start, so save when the misses exceed their number.
 - None.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | The `MTL4::PipelineDataSetSerializer` (`CaptureBinaries`) set on the compiler descriptor records every pipeline compiled, hits included; `serializeAsArchiveAndFlushToURL` writes it to a temporary file, read back and removed; flushing empties the serializer, so the device keeps every archive it wrote and the blob is the header and all of them, the newest last | The header, then `ID3D12PipelineLibrary::GetSerializedSize` bytes written by `Serialize`, under the cache's lock; `library 0` when the device has no library | `vkGetPipelineCacheData`, or pipeline binaries |
@@ -283,8 +284,7 @@ On D3D12, dynamic depth-bias values need the pipeline flag
 `D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS` and the `DynamicDepthBiasSupported` cap, which
 `createDevice` checks as part of the floor ([device](02-device.md#createdevice)); NVIDIA's driver
 reports and honours it (an RTX 3080 Ti on driver 621.14), and other vendors' support is unverified.
-Without it, dynamic values would mean hidden pipeline variants, which the zero-variant budget
-forbids.
+Without it, dynamic values would mean hidden variants, against the zero-variant budget.
 
 #### Valid usage
 

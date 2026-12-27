@@ -291,10 +291,13 @@ namespace rojoRHI {
         std::vector<uint32_t> words;
         for (const core::LibraryEntry& entry : header->entries)
         {
-            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize, entry.usesFloat16 });
-            // A module that declares Float16 needs shaderFloat16, so none is made without it: the library's other entries
-            // stay usable, and the core refuses a pipeline that names this one.
-            bool runs = !entry.usesFloat16 || impl.core.capabilities().float16;
+            record.entries.push_back(
+                { entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize, entry.usesFloat16, entry.waveClasses }
+            );
+            // A module that declares Float16 needs shaderFloat16, and a compute module that declares a class of wave
+            // operation needs that class in compute, so none is made without it: the library's other entries stay usable,
+            // and the core refuses a pipeline that names this one.
+            bool runs = (!entry.usesFloat16 || impl.core.capabilities().float16) && (entry.waveClasses & ~impl.core.waveClasses()) == 0;
 #if defined(ROJORHI_VULKAN_SETS)
             // A task or mesh module needs the mesh shading feature, so none is made; with `meshTasks` false the core
             // refuses a mesh pipeline before any looks for one.
@@ -552,8 +555,11 @@ namespace rojoRHI {
 namespace rojoRHI::vulkan {
     namespace {
         constexpr uint32_t kSpirvMagic = 0x07230203;
+        constexpr uint32_t kSpirvVersion16 = 0x00010600;
         constexpr size_t kHeaderWords = 5; // The magic, the version, the generator, the bound and the schema.
         constexpr uint32_t kOpEntryPoint = 15;
+        constexpr uint32_t kOpExecutionMode = 16;
+        constexpr uint32_t kModeLocalSize = 17;
 
         // The execution model of each stage word (SPIR-V 1.6, `ExecutionModel`).
         uint32_t executionModel(core::ShaderStage stage)
@@ -615,9 +621,26 @@ namespace rojoRHI::vulkan {
             {
                 return std::format("gives \"{}\" bytes that do not start with SPIR-V's magic number, 03 02 23 07", entry.name);
             }
+            // From 1.6 on a module's subgroup size may vary with no flag set, and `Limits::minWaveSize` and `maxWaveSize`
+            // both state the device's one size.
+            if (entry.waveClasses != 0)
+            {
+                const uint32_t version = wordAt(code, 1);
+                if (version >= kSpirvVersion16)
+                {
+                    return std::format(
+                        "gives \"{}\" a SPIR-V {}.{} module, but an entry with wave operations needs a version below 1.6",
+                        entry.name,
+                        (version >> 16) & 0xFF,
+                        (version >> 8) & 0xFF
+                    );
+                }
+            }
             uint32_t entryPoints = 0;
             uint32_t model = 0;
+            uint32_t entryId = 0;
             std::string name;
+            std::vector<std::pair<uint32_t, std::array<uint32_t, 3>>> localSizes;
             for (size_t at = kHeaderWords; at < words;)
             {
                 const uint32_t first = wordAt(code, at);
@@ -626,7 +649,8 @@ namespace rojoRHI::vulkan {
                 {
                     return std::format("gives \"{}\" a SPIR-V module whose instruction at word {} runs past its end", entry.name, at);
                 }
-                if ((first & 0xFFFF) == kOpEntryPoint)
+                const uint32_t opcode = first & 0xFFFF;
+                if (opcode == kOpEntryPoint)
                 {
                     // The execution model, the entry point's id, then its name.
                     const std::optional<std::string_view> literal = count > 3 ? literalAt(code, at + 3, at + count) : std::nullopt;
@@ -636,7 +660,13 @@ namespace rojoRHI::vulkan {
                     }
                     ++entryPoints;
                     model = wordAt(code, at + 1);
+                    entryId = wordAt(code, at + 2);
                     name = *literal;
+                }
+                else if (opcode == kOpExecutionMode && count >= 6 && wordAt(code, at + 2) == kModeLocalSize)
+                {
+                    // The entry point's id, the mode, then x, y and z.
+                    localSizes.emplace_back(wordAt(code, at + 1), std::array<uint32_t, 3>{ wordAt(code, at + 3), wordAt(code, at + 4), wordAt(code, at + 5) });
                 }
                 at += count;
             }
@@ -655,6 +685,35 @@ namespace rojoRHI::vulkan {
                     modelName(executionModel(entry.stage))
                 );
             }
+            if (entry.stage == core::ShaderStage::Compute || entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh)
+            {
+                bool found = false;
+                for (const auto& [id, size] : localSizes)
+                {
+                    if (id != entryId)
+                    {
+                        continue;
+                    }
+                    found = true;
+                    if (size != entry.size)
+                    {
+                        return std::format(
+                            "gives \"{}\" a SPIR-V module whose LocalSize is {} {} {}, not {} {} {}",
+                            entry.name,
+                            size[0],
+                            size[1],
+                            size[2],
+                            entry.size[0],
+                            entry.size[1],
+                            entry.size[2]
+                        );
+                    }
+                }
+                if (!found)
+                {
+                    return std::format("gives \"{}\" a SPIR-V module with no LocalSize, not {} {} {}", entry.name, entry.size[0], entry.size[1], entry.size[2]);
+                }
+            }
             return std::nullopt;
         }
 
@@ -666,6 +725,7 @@ namespace rojoRHI::vulkan {
                                                       .requiresVertexWrites = kLibraryRequiresVertexWrites,
                                                       .requiresPointSize = kLibraryRequiresPointSize,
                                                       .takesFloat16 = true,
+                                                      .takesWaves = true,
                                                       .checkEntry = checkSpirv };
     } // namespace
 

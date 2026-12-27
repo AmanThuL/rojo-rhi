@@ -32,7 +32,12 @@ compiler (--dxil NAME=PATH, one for each entry): it starts with `DXBC`, its size
 equals the file's length and its digest at bytes 4 to 19 is not all zero. Its `PSV0` part gives the
 D3D12 draw-identifier fact, the `drawid` line: a vertex, task or mesh entry is named when the part's
 resource bindings, which DXC writes after removing dead code, hold a constant buffer at register 1 of
-space 0, the record `rojoRHI::drawId` reads on D3D12.
+space 0, the record `rojoRHI::drawId` reads on D3D12. For a compute, task or mesh entry, its runtime
+info (`PSVRuntimeInfo2` or later, at least 48 bytes) also gives the entry line's threadgroup size,
+`NumThreadsX`, `NumThreadsY` and `NumThreadsZ` at offsets 36, 40 and 44 of the info; vertex and
+fragment entries stay 0 0 0. Where the `PSV0` part cannot tell the size (no `PSV0` part, a part table
+or runtime info that cannot be parsed, an info shorter than 48 bytes, or a zero in the size), the
+tool warns, naming the file, the entry and why, and keeps the SPIR-V module's size without failing.
 
 Where an output cannot tell a vertex, task or mesh entry's fact, the entry is taken to read the draw
 identifier and the tool warns, naming the file, the entry and why, but does not fail: a shader that
@@ -50,6 +55,7 @@ module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
   drawid [<name> ...]                          the entries that read the draw index, in entry order
   vertexwrites <name> ...                      only where one does: the vertex entries that write, in entry order
   float16 <name> ...                           only where one does: the entries that need float16, in entry order
+  waves <name>:<classes> ...                   only where one does: compute entries needing wave classes, in entry order
   spirv <total>
   <total raw bytes: each entry's SPIR-V module in entry order, then end of file>
 
@@ -57,8 +63,8 @@ Each module holds exactly one OpEntryPoint, with its entry's name, its stage's e
 for a sized stage, its size. An entry is on the `drawid` line when its module's static call tree
 uses a variable decorated `BuiltIn DrawIndex`: chapter 05's library section. A fragment
 or compute entry that uses one fails, since `rojoRHI::drawId` may not be called there. The file's
-module (--spirv) gives the entries' sizes, as for the other libraries, and may hold no entry the
-reflection lacks.
+module (--spirv) gives the entries' sizes, as for Metal 4 and Null (D3D12 reads DXIL's `PSV0`, or
+this module when `PSV0` cannot tell it), and may hold no entry the reflection lacks.
 
 A vertex entry is on the `vertexwrites` line when its module's static call tree writes, or performs
 an atomic on, memory that outlives the invocation, or uses a storage image in any way. That is
@@ -98,6 +104,19 @@ package such an entry. A build that does not ask for a Vulkan library passes --s
 --format vulkan: where that refusal alone would fail the run, no library is written, a warning names SOURCE and
 the run succeeds.
 
+A compute entry is on the `waves` line of a Vulkan library of either binding, or of a Null library, when its module
+declares GroupNonUniformBallot (for `ballot`) or GroupNonUniformArithmetic (for `arithmetic`), as `<name>:<classes>`
+where `<classes>` is `ballot`, `arithmetic` or `ballot,arithmetic` in that order. Entries with only basic, vote,
+shuffle or quad operations, and entries of other stages, are not named. The line is written last, after `float16`,
+and only where it names an entry, so any other such library keeps the bytes it had before the line. Neither a D3D12 nor
+a Metal 4 library carries it.
+
+A Vulkan library of either binding fails on a compute entry that uses any wave operation, a basic one included, and
+whose module is SPIR-V 1.6 or higher: from 1.6 on, Vulkan lets the wave size vary, so the device's wave size limits
+would be wrong. The entry uses one where its module declares a capability of WAVE_CAPABILITIES; Slang names
+GroupNonUniformBallot, for one, without GroupNonUniform. This refusal is not passed over by --skip-refused. Any other module may
+be of any version, and a Null library is not refused.
+
 The Null library (--format null) is text only:
 
   rojorhi.null.shaderlibrary
@@ -108,10 +127,12 @@ The Null library (--format null) is text only:
   vertexwrites <name> ...                      as in the Vulkan library
   pointsize <name> ...                         only where one does: the vertex entries that store a point size
   float16 <name> ...                           as in the Vulkan library
+  waves <name>:<classes> ...                   as in the Vulkan library
 
 It has no payload, and no size for a task or mesh entry; the parser of
-Source/Backends/Null/NullShaderLibrary.cpp reads it. A compute entry's size is the SPIR-V module's, as
-in the other libraries. Its `drawid` line is the Vulkan library's, from the same inputs (--spirv and --spirv-entry, checked alike),
+Source/Backends/Null/NullShaderLibrary.cpp reads it. A compute entry's size comes from the file's
+SPIR-V module (--spirv), so it may differ from a `.d3d12lib`'s. Its `drawid` line is the Vulkan
+library's, from the same inputs (--spirv and --spirv-entry, checked alike),
 since the Null backend compiles no code of its own and SPIR-V compiles on every host.
 With the MSL of the reflection's compile (--msl), whose packaging runs on every host, it also warns of
 each member of a mesh entry's vertex output that a fragment stage cannot read on Metal 4 under the
@@ -159,8 +180,11 @@ DXIL_PART_COUNT_FIELD = 28
 DXIL_PART_OFFSETS = 32
 PSV_PART = b"PSV0"
 SFI0_PART = b"SFI0"  # the shader feature flags, a little-endian uint64
+SFI0_WAVE_OPS = 0x4000  # D3D_SHADER_REQUIRES_WAVE_OPS
 SFI0_NATIVE_LOW_PRECISION = 0x40000
 PSV_RUNTIME_INFO_MIN = 24  # PSVRuntimeInfo0: the stage union and the two wave lane counts; later versions append fields
+PSV_RUNTIME_INFO_2_MIN = 48  # PSVRuntimeInfo2: appends NumThreadsX, NumThreadsY and NumThreadsZ at offsets 36, 40 and 44
+PSV_NUM_THREADS_OFFSET = 36
 PSV_BIND_INFO_MIN = 16  # PSVResourceBindInfo0: type, space, lower bound, upper bound; later versions append fields
 PSV_RESOURCE_CBV = 2  # PSVResourceType::CBV
 DRAW_RECORD_SPACE = 0  # gDrawRecord, the cbuffer at b1 (Shaders/RojoRHI/RojoRHI.slang)
@@ -213,7 +237,14 @@ WRITTEN_POINTER = {
 OP_DECORATE = 71
 OP_CAPABILITY = 17
 CAPABILITY_FLOAT16 = 9
+CAPABILITY_GROUP_NON_UNIFORM_ARITHMETIC = 63
+CAPABILITY_GROUP_NON_UNIFORM_BALLOT = 64
+# Every capability a wave operation declares: GroupNonUniform and, in order, its Vote, Arithmetic, Ballot, Shuffle,
+# ShuffleRelative, Clustered and Quad; then SubgroupBallotKHR, SubgroupVoteKHR, QuadControlKHR,
+# GroupNonUniformPartitionedEXT and GroupNonUniformRotateKHR.
+WAVE_CAPABILITIES = frozenset((*range(61, 69), 4423, 4431, 5087, 5297, 6026))
 CAPABILITY_STORAGE_INPUT_OUTPUT_16 = 4436
+SPIRV_VERSION_1_6 = 0x00010600
 OP_MEMBER_DECORATE = 72
 DECORATION_BUILT_IN = 11
 BUILT_IN_DRAW_INDEX = 4426
@@ -593,6 +624,44 @@ def spirv_float16_entries(entries: list[Entry], modules: dict[str, bytes]) -> li
     return [e.name for e in entries if CAPABILITY_FLOAT16 in declared_capabilities(modules[e.name])]
 
 
+def spirv_wave_entries(entries: list[Entry], modules: dict[str, bytes]) -> list[str]:
+    """The `waves` line's `name:classes` items from SPIR-V, in entry order: each compute entry whose module, compiled
+    alone and already checked by spirv_draw_readers, declares GroupNonUniformBallot or GroupNonUniformArithmetic."""
+    items: list[str] = []
+    for entry in entries:
+        if entry.stage != "compute":
+            continue
+        capabilities = declared_capabilities(modules[entry.name])
+        classes: list[str] = []
+        if CAPABILITY_GROUP_NON_UNIFORM_BALLOT in capabilities:
+            classes.append("ballot")
+        if CAPABILITY_GROUP_NON_UNIFORM_ARITHMETIC in capabilities:
+            classes.append("arithmetic")
+        if classes:
+            items.append(f"{entry.name}:{','.join(classes)}")
+    return items
+
+
+def spirv_uses_wave_ops(spirv: bytes) -> bool:
+    """Whether a SPIR-V module declares any wave capability (GroupNonUniform* and the wave extensions)."""
+    return bool(WAVE_CAPABILITIES & declared_capabilities(spirv))
+
+
+def refuse_wave_spirv_1_6(entries: list[Entry], modules: dict[str, bytes]) -> None:
+    """A Vulkan library fails on a compute entry that uses a wave operation in SPIR-V 1.6 or higher: from 1.6 on, Vulkan
+    lets the wave size vary, so Limits::minWaveSize and Limits::maxWaveSize would be wrong."""
+    for entry in entries:
+        version = read_words(modules[entry.name])[1]
+        if entry.stage != "compute" or version < SPIRV_VERSION_1_6:
+            continue
+        if spirv_uses_wave_ops(modules[entry.name]):
+            major, minor = (version >> 16) & 0xFF, (version >> 8) & 0xFF
+            raise LibraryError(
+                f"compute entry '{entry.name}' uses wave operations in SPIR-V {major}.{minor}: from SPIR-V 1.6 on, "
+                "Vulkan lets the wave size vary, so Limits::minWaveSize and Limits::maxWaveSize would be wrong"
+            )
+
+
 def refuse_16_bit_stage_io(entries: list[Entry], modules: dict[str, bytes]) -> None:
     """A Vulkan library fails on an entry with a 16-bit stage input or output, whose feature no floor enables."""
     for entry in entries:
@@ -660,6 +729,11 @@ def float16_lines(floats: list[str]) -> list[str]:
     return [" ".join(["float16", *floats])] if floats else []
 
 
+def wave_lines(waves: list[str]) -> list[str]:
+    """The `waves` line, or none where no compute entry needs a wave class, as for `float16`."""
+    return [" ".join(["waves", *waves])] if waves else []
+
+
 def package_null(
     abi: int,
     entries: list[Entry],
@@ -667,6 +741,7 @@ def package_null(
     writers: list[str] | None = None,
     sizers: list[str] | None = None,
     floats: list[str] | None = None,
+    waves: list[str] | None = None,
 ) -> bytes:
     lines = [NULL_MAGIC_LINE, f"abi {abi}"]
     # A compute entry's line alone states its size, which the check of the device's limits reads.
@@ -678,6 +753,7 @@ def package_null(
     lines += vertex_writes_lines(writers or [])
     lines += point_size_lines(sizers or [])
     lines += float16_lines(floats or [])
+    lines += wave_lines(waves or [])
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -722,6 +798,8 @@ def package_vulkan(
     else:
         lines += vertex_writes_lines(writers)
     lines += float16_lines(spirv_float16_entries(entries, modules))
+    refuse_wave_spirv_1_6(entries, modules)
+    lines += wave_lines(spirv_wave_entries(entries, modules))
     lines.append(f"spirv {sum(len(modules[e.name]) for e in entries)}")
     # Last, so that a caller who passes this refusal over passes over nothing else.
     refuse_16_bit_stage_io(entries, modules)
@@ -826,6 +904,14 @@ def left_unnamed(source: Path | str, unknown: UnknownFact) -> bool:
     return False
 
 
+def kept_spirv_size(source: Path | str, unknown: UnknownFact, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Warns that `unknown.entry` keeps its SPIR-V threadgroup size, and returns `fallback`."""
+    shown = " ".join(map(str, fallback))
+    print(f"shader_library: warning: {source}: {unknown}, so the threadgroup size of entry '{unknown.entry}' cannot "
+          f"be told and the SPIR-V module's {shown} is kept", file=sys.stderr)  # fmt: skip
+    return fallback
+
+
 def dxil_parts(name: str, data: bytes) -> dict[bytes, bytes]:
     """The parts of a DXIL container that check_dxil accepted, by four-character code. As DXC's own container
     check requires, the first part starts right after the offset table, each next one where the last ended, and the
@@ -856,8 +942,8 @@ def dxil_parts(name: str, data: bytes) -> dict[bytes, bytes]:
     return parts
 
 
-def dxil_reads_draw_record(name: str, data: bytes) -> bool:
-    """Whether the entry's PSV0 resource bindings hold a constant buffer at register 1 of space 0, the draw record."""
+def dxil_psv_info(name: str, data: bytes) -> tuple[bytes, int]:
+    """The PSV0 part of `data` and the byte size of its runtime info, which starts at byte 4 of the part."""
     psv = dxil_parts(name, data).get(PSV_PART)
     if psv is None:
         raise UnknownFact(name, f"the DXIL of entry '{name}' has no PSV0 part")
@@ -869,6 +955,30 @@ def dxil_reads_draw_record(name: str, data: bytes) -> bool:
         raise UnknownFact(
             name, f"{unreadable}: its runtime info of {info} bytes is shorter than {PSV_RUNTIME_INFO_MIN}"
         )
+    if 4 + info > len(psv):
+        raise UnknownFact(name, f"{unreadable}: its runtime info runs past the part")
+    return psv, info
+
+
+def dxil_group_size(name: str, data: bytes) -> tuple[int, int, int]:
+    """The entry's threadgroup size from its PSV0 runtime info (PSVRuntimeInfo2 or later)."""
+    psv, info = dxil_psv_info(name, data)
+    unreadable = f"the PSV0 part of entry '{name}' cannot be parsed"
+    if info < PSV_RUNTIME_INFO_2_MIN:
+        raise UnknownFact(
+            name, f"{unreadable}: its runtime info of {info} bytes is shorter than {PSV_RUNTIME_INFO_2_MIN}"
+        )
+    size = struct.unpack_from("<3I", psv, 4 + PSV_NUM_THREADS_OFFSET)
+    if min(size) < 1:
+        shown = " ".join(map(str, size))
+        raise UnknownFact(name, f"{unreadable}: its threadgroup size {shown} has a zero")
+    return size
+
+
+def dxil_reads_draw_record(name: str, data: bytes) -> bool:
+    """Whether the entry's PSV0 resource bindings hold a constant buffer at register 1 of space 0, the draw record."""
+    psv, info = dxil_psv_info(name, data)
+    unreadable = f"the PSV0 part of entry '{name}' cannot be parsed"
     at = 4 + info
     if at + 4 > len(psv):
         raise UnknownFact(name, f"{unreadable}: its runtime info runs past the part")
@@ -892,21 +1002,60 @@ def dxil_reads_draw_record(name: str, data: bytes) -> bool:
     return False
 
 
-def dxil_uses_low_precision(name: str, data: bytes) -> bool:
-    """Whether the entry's SFI0 feature flags have native low precision, which its 16-bit operations set."""
+def dxil_sfi0_flags(name: str, data: bytes) -> int:
+    """The 64-bit little-endian shader feature flags from the DXIL container's SFI0 part."""
     flags = dxil_parts(name, data).get(SFI0_PART)
     if flags is None:
         raise UnknownFact(name, f"the DXIL of entry '{name}' has no SFI0 part")
     if len(flags) != 8:
         raise UnknownFact(name, f"the SFI0 part of entry '{name}' is {len(flags)} bytes, not 8")
-    return bool(struct.unpack("<Q", flags)[0] & SFI0_NATIVE_LOW_PRECISION)
+    return struct.unpack("<Q", flags)[0]
+
+
+def dxil_uses_low_precision(name: str, data: bytes) -> bool:
+    """Whether the entry's SFI0 feature flags have native low precision, which its 16-bit operations set."""
+    return bool(dxil_sfi0_flags(name, data) & SFI0_NATIVE_LOW_PRECISION)
+
+
+def dxil_uses_wave_ops(name: str, data: bytes) -> bool:
+    """Strictly check a signed DXIL container and report whether SFI0 sets D3D_SHADER_REQUIRES_WAVE_OPS."""
+    check_dxil(name, data)
+    return bool(dxil_sfi0_flags(name, data) & SFI0_WAVE_OPS)
+
+
+def dxil_file_uses_wave_ops(name: str, path: Path) -> bool:
+    """Read a DXIL file strictly and report whether its SFI0 sets D3D_SHADER_REQUIRES_WAVE_OPS."""
+    try:
+        return dxil_uses_wave_ops(name, read_input(path, True))
+    except LibraryError as error:
+        raise LibraryError(f"{path}: {error}") from error
+
+
+# What Tools/metal_wave_entries.py opens before each entry of a file it joins. The entry's function there is named
+# `rojorhiEntry_<entry>`, and its stage attribute holds `host_name("<entry>")`.
+MSL_JOINED_SCOPE = re.compile(r"\bnamespace\s+rojorhiEntry_(\w+)\s*\{")
+
+
+def msl_scope(msl: str, name: str) -> tuple[int, int, str]:
+    """Where the MSL of entry `name` starts and ends in `msl`, and its function's name there: its own namespace in a
+    joined file, and all of `msl` otherwise."""
+    scopes = list(MSL_JOINED_SCOPE.finditer(msl))
+    for index, scope in enumerate(scopes):
+        if scope.group(1) == name:
+            end = scopes[index + 1].start() if index + 1 < len(scopes) else len(msl)
+            return scope.end(), end, f"rojorhiEntry_{name}"
+    return 0, len(msl), name
 
 
 def msl_parameters(msl: str, entry: Entry | Reflected) -> tuple[int, int]:
     """Where the parameter list of a vertex, task or mesh entry's MSL entry function starts and ends in `msl`, which
     has had its comments removed."""
     attribute = MSL_STAGE_ATTRIBUTE[entry.stage]
-    found = re.search(rf"\[\[\s*{attribute}\s*\]\][^;{{}}]*?\b{re.escape(entry.name)}\s*\(", msl)
+    first, last, function = msl_scope(msl, entry.name)
+    pattern = re.compile(
+        rf"\[\[\s*{attribute}\s*(?:,\s*host_name\s*\([^()]*\)\s*)?\]\][^;{{}}]*?\b{re.escape(function)}\s*\("
+    )
+    found = pattern.search(msl, first, last)
     if found is None:
         raise UnknownFact(entry.name, f"the MSL has no [[{attribute}]] function '{entry.name}'")
     depth, at = 1, found.end()
@@ -952,18 +1101,21 @@ def mesh_output_warnings(msl: str, entries: list[Reflected]) -> list[str]:
       fragment side (`TEXCOORD0` as `TEXCOORD`, `TEXCOORD1` as `TEXCOORD_1`).
     Each is a warning, never an error, since such a shader compiles."""
     msl = MSL_COMMENT_OR_STRING.sub(" ", msl)
-    structs = set(re.findall(rf"\bstruct\s+({MSL_IDENTIFIER})\s*\{{", msl))
     warnings: list[str] = []
     for entry in entries:
         if entry.stage != "mesh":
             continue
+        # A joined file declares a struct of one name in several namespaces, so an entry reads its own.
+        first, last, _ = msl_scope(msl, entry.name)
+        unit = msl[first:last]
+        structs = set(re.findall(rf"\bstruct\s+({MSL_IDENTIFIER})\s*\{{", unit))
         try:
             start, end = msl_parameters(msl, entry)
         except UnknownFact as unknown:
             warnings.append(f"{unknown}, so the outputs of mesh entry '{entry.name}' are not checked")
             continue
         output = re.search(rf"\bmetal::mesh\s*<\s*({MSL_IDENTIFIER})", msl[start:end])
-        members = msl_struct_members(msl, output.group(1)) if output else None
+        members = msl_struct_members(unit, output.group(1)) if output else None
         if members is None:
             warnings.append(f"the MSL declares no vertex output struct for mesh entry '{entry.name}', so its outputs "
                             "are not checked")  # fmt: skip
@@ -1085,11 +1237,14 @@ def varying_output_index(node: object) -> int | None:
 def msl_fragment_colors(msl: str, name: str) -> set[int] | None:
     """The `[[color(n)]]` numbers on the return struct of fragment entry `name` in comment-stripped `msl`, or None
     when the function or its return struct is not found."""
+    first, last, function = msl_scope(msl, name)
+    unit = msl[first:last]
     found = re.search(
-        rf"\[\[\s*fragment\s*\]\](?:[^;{{}}()\[]|\[\[[^\]]*\]\])*?\b({MSL_IDENTIFIER})\s+{re.escape(name)}\s*\(",
-        msl,
+        rf"\[\[\s*fragment\s*(?:,\s*host_name\s*\([^()]*\)\s*)?\]\]"
+        rf"(?:[^;{{}}()\[]|\[\[[^\]]*\]\])*?\b({MSL_IDENTIFIER})\s+{re.escape(function)}\s*\(",
+        unit,
     )
-    members = msl_struct_members(msl, found.group(1)) if found else None
+    members = msl_struct_members(unit, found.group(1)) if found else None
     if members is None:
         return None
     return {int(color) for member in members for color in MSL_COLOR.findall(member)}
@@ -1240,8 +1395,9 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
         entries = library_entries(reflected, spirv_entries(read_input(spirv, True)))
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
-    stages = {e.name: e.stage for e in entries}
+    by_name = {e.name: e for e in entries}
     contents: dict[str, bytes] = {}
+    sizes: dict[str, tuple[int, int, int]] = {}
     reading: set[str] = set()
     halved: set[str] = set()
     for name, path in dxil.items():
@@ -1250,20 +1406,28 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
             check_dxil(name, contents[name])
         except LibraryError as error:
             raise LibraryError(f"{path}: {error}") from error
-        if stages.get(name) in DRAW_STAGES:
+        entry = by_name.get(name)
+        if entry is None:
+            continue
+        if entry.stage in SIZED_STAGES:
+            try:
+                sizes[name] = dxil_group_size(name, contents[name])
+            except UnknownFact as unknown:
+                sizes[name] = kept_spirv_size(path, unknown, entry.size)
+        if entry.stage in DRAW_STAGES:
             try:
                 reads = dxil_reads_draw_record(name, contents[name])
             except UnknownFact as unknown:
                 reads = taken_to_read(path, unknown)
             if reads:
                 reading.add(name)
-        if name in stages:
-            try:
-                low = dxil_uses_low_precision(name, contents[name])
-            except UnknownFact as unknown:
-                low = left_unnamed(path, unknown)
-            if low:
-                halved.add(name)
+        try:
+            low = dxil_uses_low_precision(name, contents[name])
+        except UnknownFact as unknown:
+            low = left_unnamed(path, unknown)
+        if low:
+            halved.add(name)
+    entries = [e._replace(size=sizes[e.name]) if e.name in sizes else e for e in entries]
     readers = [e.name for e in entries if e.name in reading]
     try:
         return package_d3d12(abi, entries, contents, readers, [e.name for e in entries if e.name in halved])
@@ -1347,7 +1511,9 @@ def build_null(
         readers = spirv_draw_readers(entries, data, contents, traced)
         writers = spirv_vertex_writers(entries, contents)
         sizers = spirv_point_size_writers(entries, contents, spirv)
-        return package_null(abi, entries, readers, writers, sizers, spirv_float16_entries(entries, contents))
+        floats = spirv_float16_entries(entries, contents)
+        waves = spirv_wave_entries(entries, contents)
+        return package_null(abi, entries, readers, writers, sizers, floats, waves)
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 

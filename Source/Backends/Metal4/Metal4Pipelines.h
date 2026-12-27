@@ -85,6 +85,9 @@ namespace rojoRHI::metal4 {
 
     bool testsDepthOrStencil(const DepthStencilState& state);
 
+    // Returns the warning message when `width` lies outside `[minWaveSize, maxWaveSize]`, or an empty string inside.
+    std::string waveSizeWarning(uint64_t width, uint32_t minWaveSize, uint32_t maxWaveSize, std::string_view label);
+
     // One object per distinct state, so a bind can compare pointers. Free-threaded: creation takes its own mutex.
     class DepthStencilCache
     {

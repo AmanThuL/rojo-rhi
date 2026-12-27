@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
@@ -21,6 +21,14 @@ for vertex and fragment); the rule carries it because no size reaches a metallib
 named `main` fails the build, because MSL renames it. The metallib targets macOS 26.
 `Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks the stamp.
 
+The metallib is compiled from the file's `<name>.metal`. In a file of several entries the pinned
+Slang, 2026.14.1, declares `threads_per_simdgroup`, and likewise `thread_index_in_simdgroup`, on
+the first entry that reads it alone, so a later entry reads a lane count or index that nothing set.
+Where an entry other than a vertex entry, compiled alone, declares one that it lacks in the whole
+file, `<name>.metal` holds instead every entry compiled alone, each in a namespace of its own; the
+reflection stays the whole file's. Metal gives a vertex stage neither value, and in such a file a
+vertex entry reads 0.
+
 A reader takes the header lines up to the `metallib` line and never reads the payload as text. It
 checks in order: the magic, else `ErrorCategory::DriverFailure` (a bare metallib, which starts with
 `MTLB`, lands here); `abi <number>`, else `DriverFailure`; the ABI value, where another value is
@@ -34,8 +42,11 @@ fragment; a byte count other than the bytes that remain (the payload has no trai
 On D3D12 the rule writes `<name>.d3d12lib` in the same form: the magic
 `rojorhi.d3d12.shaderlibrary`, a seventh field on each entry line holding that entry's DXIL byte
 count, and `dxil <total>` in place of the `metallib` line, then each entry's signed DXIL container
-in entry order. A reader also checks that the counts sum to `<total>`, that exactly `<total>` bytes
-remain and that each entry's slice starts with `DXBC`; the writer refuses an unsigned container.
+in entry order. The threadgroup size is the one in the entry's own DXIL (the container's `PSV0`
+part), because a shader may declare other `[numthreads]` under `ROJORHI_TARGET_HLSL`. Where the DXIL
+does not tell it, the writer warns and takes the size of the entry's SPIR-V. A reader also checks
+that the counts sum to `<total>`, that exactly `<total>` bytes remain and that each entry's slice
+starts with `DXBC`; the writer refuses an unsigned container.
 
 For Vulkan the rule writes `<name>.vklib` in the D3D12 form (the
 [Android floor](#vulkan-on-the-android-floor) takes `<name>.sets.vklib`): the magic
@@ -46,19 +57,21 @@ pinned Slang, 2026.14.1, copies the draw index, a stage input the ABI module dec
 variable that only the first entry reading it fills, so a later entry that reads it reads an
 undefined value. A reader also checks that the counts sum to `<total>` and that exactly `<total>`
 bytes remain, that each count is a multiple of four, that each entry's slice starts with the bytes
-`03 02 23 07`, SPIR-V's magic number in little-endian order, and that the slice holds one
+`03 02 23 07`, SPIR-V's magic number in little-endian order, that the slice holds one
 `OpEntryPoint`, with the entry line's name and its stage word's execution model (`Vertex`,
-`Fragment`, `TaskEXT`, `MeshEXT`, `GLCompute`), else `DriverFailure` naming the line: Vulkan leaves
-a pipeline that names any other entry undefined (VUID-VkPipelineShaderStageCreateInfo-pName-00707,
-Vulkan 1.4.368).
+`Fragment`, `TaskEXT`, `MeshEXT`, `GLCompute`), and that for a compute, task or mesh entry it
+holds a `LocalSize` execution mode for that entry point matching the entry line's size
+(`LocalSizeId` counts as absent), else `DriverFailure` naming the line: Vulkan leaves a pipeline
+that names any other entry undefined (VUID-VkPipelineShaderStageCreateInfo-pName-00707, Vulkan
+1.4.368).
 
 On every host the rule writes `<name>.nulllib`, the Null backend's library, text alone: the magic
 `rojorhi.null.shaderlibrary`, `abi <N>` and one `entry <name> <stage>` line per entry point. A
-compute entry's line also states its threadgroup size, `entry <name> compute <x> <y> <z>`, the
-numbers of the other libraries; a task or mesh entry's states none. No stage is a number, so a
-line's last word says whether it states a size, whatever its name holds: `entry a compute 1 2 3` is
-the compute entry `a` with that size. A reader takes `entry <name> compute` without a size, the form
-before 1.4.0, and does not judge that entry under
+compute entry's line also states its threadgroup size, `entry <name> compute <x> <y> <z>`, read
+from the file's SPIR-V module, so it may differ from a `.d3d12lib`'s; a task or mesh entry's states
+none. No stage is a number, so a line's last word says whether it states a size, whatever its name
+holds: `entry a compute 1 2 3` is the compute entry `a` with that size. A reader takes
+`entry <name> compute` without a size, the form before 1.4.0, and does not judge that entry under
 [`VU-rojo-pipeline-0030`](06-pipelines-part2.md#computepipelinedesc) until the library is rebuilt;
 from the next ABI value that form is malformed. A size that is not three canonical numbers of at
 least 1 is `DriverFailure` naming the line. An earlier RojoRHI refuses a line with a size. The line
@@ -150,6 +163,27 @@ the `drawid` line, a second one, an `entry` line after it, and a name on it that
 entry of the library. A `.metal4lib` carries no such line, since every Metal 4 device computes in
 `half`.
 
+A `.vklib` of either floor or a `.nulllib` may carry a `waves <name>:<classes> ...` line, since
+1.4.2: after the `drawid` line, before or after the `vertexwrites`, `pointsize` and `float16` lines,
+and before the payload line where there is one. Each item names a compute entry, in entry order,
+with one space between items, and `<classes>` is `ballot`, `arithmetic` or `ballot,arithmetic`, in
+that order. An entry is named when its SPIR-V module, compiled alone, declares
+`GroupNonUniformBallot` (64) for `ballot` or `GroupNonUniformArithmetic` (63) for `arithmetic`, the
+classes a pipeline may not use where the device lacks them in compute ([wave
+operations](05-shader-abi-part5.md#wave-operations)). An entry with only basic, vote, shuffle or
+quad operations, and an entry of another stage, is not named. The rule writes the line only where it
+names an entry, last of these lines after `float16`, so any other such library holds the bytes it
+held before the line existed, and the line changes no ABI version. An earlier RojoRHI refuses a
+library that has it. Packaging a `.vklib` fails on a compute entry that uses any wave operation, a
+basic one included, in SPIR-V 1.6 or higher, because from 1.6 on Vulkan lets the wave size vary. The
+Vulkan reader refuses a library whose `waves` line names an entry with such a module. A reader takes
+the line with no item, and items in any order. A library without the line names no entry, on the
+Android floor too, so an entry of it that needs a class passes the check; on a Vulkan device without
+that class such an entry is undefined behaviour, which no tier detects. Malformed are a `waves` line
+before the `drawid` line, a second one, an `entry` line after it, an empty item, an item without a
+colon or with other classes, and a name that repeats, is no entry of the library or is not a compute
+entry. A `.d3d12lib` and a `.metal4lib` carry no such line, and their readers refuse it.
+
 ## Precise floating point
 
 A target of the shader rule may name entry files in `slang.precise_files`, each as `add_files`
@@ -169,17 +203,21 @@ The flags keep a multiply followed by an add as two rounded operations; they do 
 identical across targets. No output's time says which flags built it, so the rule records each
 file's policy beside its outputs in `<name>.precision`: the target's full name, the compiler's path
 and version, the `-I` directories in order, the Metal compiler's version with the macOS SDK's and
-the minimum macOS where the Metal toolchain exists, the SHA-256 of `Tools/shader_library.py` and
-`Tools/metal_readonly_buffers.py`, which shape a library's bytes, and the flags. A missing or
-different record removes every output of the file, which are rebuilt and the record rewritten once
-all succeed; until then the record starts `pending`, which matches no policy, so a changed policy,
-or a build that failed partway, never leaves outputs of two policies. The record also lists the
-outputs of the file, each before it is compiled, so the next build of the target removes those of an
-entry or entry file that no longer exists and that no current file writes. It leaves a file of that
-name that is newer than the record, since only another producer can have written one. Each compiler
-writes beside the outputs, in `.partial/`, and its output replaces the old one only when the compile
-succeeds. Two entry files that would write one output name, as `Foo.slang` with an entry `bar`
-beside `Foo.bar.slang` would for DXIL, fail the build before any compile.
+the minimum macOS where the Metal toolchain exists, whether DXIL is built, the SHA-256 of
+`Tools/shader_library.py`, `Tools/metal_readonly_buffers.py` and `Tools/metal_wave_entries.py`,
+which shape a library's bytes, and the flags. A missing or different policy removes every output of
+the file, which are rebuilt and the record rewritten once all succeed; until then the record starts
+`pending`, which matches no policy, so a changed policy, or a build that failed partway, never
+leaves outputs of two policies. Where DXIL is built, the record also holds, for each entry, how its
+DXIL was compiled and that DXIL's SHA-256; an entry that no longer matches its line has its DXIL and
+the `.d3d12lib` rebuilt, and no other output of the file. The record also lists the outputs of the
+file, each before it is compiled, so the next build of the target removes those of an entry or entry
+file that no longer exists and that no current file writes. It leaves a file of that name that is
+newer than the record, since the record cannot tell who wrote it: another producer, or a build
+interrupted between publishing an output and renewing the record. Each compiler writes beside the
+outputs, in `.partial/`, and its output replaces the old one only when the compile succeeds. Two
+entry files that would write one output name, as `Foo.slang` with an entry `bar` beside
+`Foo.bar.slang` would for DXIL, fail the build before any compile.
 
 The `[precision]` conformance case runs `AbiPrecise` on `(1 + 2^-23) * (1 - 2^-23) - 1`, which is 0
 when the product is rounded and -2^-46 when it is fused, and passes on Metal 4. D3D12 builds the

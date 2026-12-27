@@ -57,6 +57,19 @@ namespace rojoRHI::vulkan {
             capabilities.sampleCounts = (ceiling.sampleCounts & native.sampleCounts) | 1u;
             return capabilities;
         }
+
+        // The classes of wave operation a compute entry may use. Without the compute stage or the basic operations, which
+        // every device has, it may use none.
+        uint32_t waveClassesOf(const VkPhysicalDeviceVulkan11Properties& properties)
+        {
+            const VkSubgroupFeatureFlags operations = properties.subgroupSupportedOperations;
+            if ((properties.subgroupSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 || (operations & VK_SUBGROUP_FEATURE_BASIC_BIT) == 0)
+            {
+                return 0;
+            }
+            return ((operations & VK_SUBGROUP_FEATURE_BALLOT_BIT) != 0 ? core::kWaveBallot : 0u) |
+                   ((operations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0 ? core::kWaveArithmetic : 0u);
+        }
     } // namespace
 
     PhysicalDeviceReport queryPhysicalDevice(const InstanceTable& table, VkPhysicalDevice physical)
@@ -163,6 +176,8 @@ namespace rojoRHI::vulkan {
         capabilities.vertexStageWrites = query.features.core.features.vertexPipelineStoresAndAtomics != VK_FALSE;
         capabilities.indirectDrawCount = query.features.v12.drawIndirectCount != VK_FALSE && native.maxDrawIndirectCount == UINT32_MAX;
         capabilities.float16 = query.features.v12.shaderFloat16 != VK_FALSE;
+        impl.core.waveClasses() = waveClassesOf(query.properties.v11);
+        capabilities.waveOps = impl.core.waveClasses() == core::kAllWaveClasses;
         // A scope's two timestamps are written by a queue of the graphics family, where every queue is, into pools reset from
         // the host, and calibrated timestamps make the begin times of different submissions comparable.
         capabilities.scopeTimings = impl.timestamps.frequency(QueueType::Graphics) != 0.0 && query.features.v12.hostQueryReset != VK_FALSE &&
@@ -175,6 +190,8 @@ namespace rojoRHI::vulkan {
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
 #endif
         capabilities.upscalers = {};
+        capabilities.backend = Backend::Vulkan;
+        capabilities.backendName = "Vulkan";
 
         Limits& limits = capabilities.limits;
         limits.maxViews = slots.views;
@@ -221,6 +238,9 @@ namespace rojoRHI::vulkan {
         limits.maxGroupSize[1] = native.maxComputeWorkGroupSize[1];
         limits.maxGroupSize[2] = native.maxComputeWorkGroupSize[2];
         limits.maxGroupSharedMemory = native.maxComputeSharedMemorySize;
+        // No pipeline allows a varying subgroup size or requires one, so every wave has the device's one size.
+        limits.minWaveSize = query.properties.v11.subgroupSize;
+        limits.maxWaveSize = query.properties.v11.subgroupSize;
         if (capabilities.meshTasks)
         {
             limits.maxMeshTaskGroups = std::min(

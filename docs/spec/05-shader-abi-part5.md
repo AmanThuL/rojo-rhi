@@ -1,14 +1,16 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
-This part defines what a shader may do with the 16-bit floating-point type `half`, and the
-`RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through an
-`Addr`. The model, the layout rules and the root block are in
-[part 1](05-shader-abi.md), and the `Addr` accessors in [part 2](05-shader-abi-part2.md). Every
-function lives in namespace `rojoRHI`. Each entry states its requirements as normative prose,
-because no tier can diagnose a shader's use of them.
+This part defines what a shader may do with the 16-bit floating-point type `half`, the wave
+operations a compute entry may use, the `RojoRHI.slang` function that changes an unsigned 32-bit
+word of a buffer atomically through an `Addr`, and 32-bit integer atomics on group-shared memory.
+The model, the layout rules and the root block are in [part 1](05-shader-abi.md), and the `Addr`
+accessors in [part 2](05-shader-abi-part2.md). `atomicAdd` lives in namespace `rojoRHI`; the wave
+operations are the shading language's own and are written without one, and the group-shared atomics
+are Slang's own `Atomic<T>` methods. Each entry states its requirements as normative prose, because
+no tier can diagnose a shader's use of them.
 
 ## 16-bit floating point
 
@@ -38,8 +40,6 @@ others. Pass a `float` or a `uint`.
 `packHalf2x16` and `unpackHalf2x16ToFloat` convert between two `float` values and one `uint`, and
 need no bit. `f32tof16` and `f16tof32` need it on Vulkan, where the module they compile to declares
 the `Float16` capability, and not on D3D12, so a portable program takes the first two.
-Wave operations on 16-bit types are not covered by this reference: the shader build does not refuse
-them, and on Vulkan they need a feature that the backend does not enable.
 
 **On D3D12 a 16-bit integer needs `Capabilities::float16` too, despite the bit's name,** where a
 shader loads or stores it, holds it in group-shared memory, passes it between stages, gives it to a
@@ -55,12 +55,69 @@ pipeline there is *unverified*; the rule is tested on the Null backend with the 
 | Arithmetic | `half` | `half` with DXC's native 16-bit types, which need `Native16BitShaderOpsSupported` | `OpTypeFloat 16` under the `Float16` capability, with the `shaderFloat16` feature |
 | Load and store | `device` pointer (*unverified*) | raw buffer access of 16-bit elements | `PhysicalStorageBuffer` pointer, with the `storageBuffer16BitAccess` feature both floors require |
 
+## Wave operations
+
+Since 1.4.2 a compute entry may use seven of the shading language's wave operations. `T` is a 32-bit
+integer or float, or a vector of them:
+
+| Operation | Class | Takes | Returns |
+|---|---|---|---|
+| `WaveGetLaneCount` | basic | nothing | `uint` |
+| `WaveGetLaneIndex` | basic | nothing | `uint` |
+| `WaveIsFirstLane` | basic | nothing | `bool` |
+| `WaveReadLaneFirst` | ballot | `T` | `T` |
+| `WaveActiveCountBits` | ballot | `bool` | `uint` |
+| `WaveActiveSum` | arithmetic | `T` | `T` |
+| `WavePrefixSum` | arithmetic | `T` | `T` |
+
+The three basic operations need no capability bit.
+[`Capabilities::waveOps`](02-device.md#capabilities) is true where the device has both other
+classes, and a program uses their operations only there. The rule is narrower: a pipeline breaks
+`VU-rojo-pipeline-0034` ([compute](06-pipelines-part2.md#computepipelinedesc)) only where its entry
+needs a class that the device lacks, so a device with one class takes an entry that needs that one,
+which no field reports. `WavePrefixCountBits` is not one of the seven; the portable form is
+`WavePrefixSum` of a `uint` that is 1 or 0.
+
+At a point that every thread of the group reaches by the same path (the entry's start, or a later
+statement outside every branch and loop with no early return before it), every thread of a wave that
+the dispatch runs takes part in the operation, and two operations at such points see the same
+threads. A group barrier does not change this. Participation is not promised inside a branch or loop
+that only some threads take, or after one in which threads returned early. A program that needs an
+operation there keeps the whole group on one path and passes the condition to the operation as a
+value.
+
+No backend promises a relation between a thread's index and its wave or lane. No backend promises
+that a wave is full: it may hold fewer threads than its size. D3D12 does not promise one wave size
+for a whole dispatch. A float sum's rounding depends on the order, which is not promised.
+
+On Vulkan, [`Limits::minWaveSize` and `maxWaveSize`](15-formats-and-limits-part2.md#limits) bound a
+wave only in a library that the shader rule of this version packaged, because that rule refuses a
+compute entry that uses a wave operation at SPIR-V 1.6 or higher. An older library with wave
+operations is loaded unchecked there: rebuild it.
+
+On D3D12 the shader rule compiles a compute entry that uses a wave operation with DXC's optimizer
+off. With it on, DXC (v1.9.2607 and v1.9.2609) copies an operation that stands between two branches
+on one value into both arms of the first, where each arm's threads take part alone. The driver still
+optimizes the entry; the cost is not measured. A library that an earlier rule built is loaded
+unchecked there too: rebuild it.
+
+A required wave size, full waves on request, quad and shuffle operations, stages other than compute,
+16-bit types (which on Vulkan need a feature the backend does not enable) and any other wave
+operation are not part of this version. The shader build refuses them only in a compute entry at
+SPIR-V 1.6 or higher, as it refuses the seven.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Participation | by inference; the specification does not state it | by inference; the specification does not state it | stated, by uniform control flow over the workgroup |
+
 ## Atomics
 
-`atomicAdd` came with API version 1.0 and is the only atomic operation of this version. The
-reference published with 1.1.0 also described six more, a minimum, a maximum, a bitwise and, a
-bitwise or, an exchange and a weak compare-and-exchange, as since 1.1.0. No release has had them:
-the module never defined them, and this version's reference no longer describes them.
+`atomicAdd` came with API version 1.0 and is still the only atomic operation on device memory
+(through an `Addr`). The reference published with 1.1.0 also described six more, a minimum, a
+maximum, a bitwise and, a bitwise or, an exchange and a weak compare-and-exchange, as since 1.1.0.
+No release has had them: the module never defined them, and this version's reference no longer
+describes them.
 
 An atomic operation on a texture is not part of this version either. The shading language's own
 interlocked functions can compile when given an element of an `rwTexture*` form, and what they do
@@ -106,5 +163,50 @@ bytes or value, so it does not bump `ROJORHI_SHADER_ABI_VERSION`.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | `atomic_fetch_add_explicit` through `atomic_uint device*`, `memory_order_relaxed` | `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(index + 1)]`, then `InterlockedAdd` at the byte offset, returning the original uint | `OpAtomicIAdd` through a `PhysicalStorageBuffer` uint pointer, Device scope and relaxed memory semantics; compile-checked oracle |
+| Lowering | `atomic_fetch_add_explicit` through `atomic_uint device*`, `memory_order_relaxed`. The cast from a plain `device` pointer to `atomic_uint device*` is observed to work and is not documented by Apple | `RWByteAddressBuffer` from `ResourceDescriptorHeap[NonUniformResourceIndex(index + 1)]`, then `InterlockedAdd` at the byte offset, returning the original uint | `OpAtomicIAdd` through a `PhysicalStorageBuffer` uint pointer, Device scope and relaxed memory semantics; compile-checked oracle |
 | Cost | native | costly: one raw-UAV descriptor fetch per base, as for store | native |
+
+### Group-shared atomics
+
+Since 1.4.2, 32-bit integer atomics on group-shared memory work on every backend and floor, for
+`Atomic<uint>` and `Atomic<int>` declared `groupshared`, both scalars and array elements. The
+seven read-modify-write operations `add`, `or`, `and`, `xor`, `min`, `max` and `exchange` are
+individually atomic under concurrent access within a threadgroup.
+
+Concurrent read-modify-write operations on one word form a single total order. Each returns the
+word immediately before its own modification, including when `min` or `max` leaves the word
+unchanged. `add` wraps modulo 2^32 in two's-complement arithmetic; `min` and `max` compare signed
+for `int` and unsigned for `uint`.
+
+`load` and `store` are covered only for non-racing accesses in synchronized phases (for example,
+single-writer initialization or post-barrier readback), not for concurrent reads or writes racing
+with another access to the same word. On D3D12, Slang lowers them to ordinary reads and writes.
+
+Initialize every word before use, and synchronize with `GroupMemoryBarrierWithGroupSync` before
+conflicting accesses or before reusing the memory for another phase.
+
+Memory semantics are relaxed with no implicit fence: the read-modify-write operations provide
+atomicity only at their target word and neither order nor publish accesses to any other location.
+Publishing writes to other group-shared locations, or making ordinary group-shared writes visible to
+other threads in the group, requires `GroupMemoryBarrierWithGroupSync`.
+
+`compareExchange` is not covered: on Metal 4 the pinned Slang lowers it to Metal's weak exchange
+and drops whether it stored, so a caller cannot tell a failed exchange from a successful one. It
+compiles, and nothing is refused. For a claim, use `exchange` or `add` and test the value returned.
+
+`Atomic<uint>` and `Atomic<int>` are the only spelling this reference names. `InterlockedAdd` and
+its kin on a plain `groupshared` variable are not covered: they compile, and nothing refuses them.
+64-bit atomics and `Atomic<T>` struct members are not covered.
+
+No binding is added, and `ROJORHI_SHADER_ABI_VERSION` does not move.
+
+#### Valid usage
+
+- None.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Lowering | `threadgroup` `atomic<uint>` and `atomic<int>` with the `atomic_*_explicit` functions, `memory_order_relaxed` | `groupshared` `uint` and `int` with the `Interlocked*` functions, and plain reads and writes for `load` and `store` | `OpAtomic*` on a `Workgroup` pointer, Device scope and relaxed semantics; no feature beyond the floors' own is needed (VUID-StandaloneSpirv-None-04686, Vulkan 1.4.368) |
+| Cost | native | native | native |

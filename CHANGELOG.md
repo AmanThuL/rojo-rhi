@@ -1,5 +1,78 @@
 # Changelog
 
+## 1.4.2 (2026-12-27)
+
+- Interface: adds `enum class Backend`, `Capabilities::backend`, `Capabilities::backendName`,
+  `Capabilities::waveOps`, `Limits::minWaveSize` and `Limits::maxWaveSize`.
+- Shader ABI: unchanged.
+- `Capabilities` gains `backend` and `backendName`, last in the struct. They say which backend the
+  build was configured with: the new `enum class Backend { Null, Metal4, D3D12, Vulkan }`, and
+  "Null", "Metal 4", "D3D12" or "Vulkan". They are for display, logs and bug reports. A program
+  branches on the capability bits and limits, as before.
+- A compute entry may use seven wave operations (`WaveGetLaneCount`, `WaveGetLaneIndex`,
+  `WaveIsFirstLane`, `WaveReadLaneFirst`, `WaveActiveCountBits`, `WaveActiveSum` and
+  `WavePrefixSum`) on 32-bit integer and float scalars and vectors
+  ([chapter 05](docs/spec/05-shader-abi-part5.md#wave-operations)). The three basic operations need
+  no bit; the ballot and arithmetic ones need the new `Capabilities::waveOps` (always true on Metal
+  4, D3D12 and Null; on Vulkan where the device has compute subgroup basic, ballot and arithmetic
+  operations), and a compute pipeline whose entry needs a class the device lacks breaks
+  `VU-rojo-pipeline-0034`. `Limits` appends `minWaveSize` and `maxWaveSize`, bounding a compute
+  pipeline's wave size in lanes. A `.vklib` or `.nulllib` with a compute entry that needs ballot or
+  arithmetic operations carries a new `waves` line, which an earlier RojoRHI refuses: rebuild such
+  libraries with the RojoRHI that loads them. Any other `.vklib` or `.nulllib` keeps its bytes.
+- On Metal 4, in a shader file of several entries, an entry could read a lane count or lane index
+  that nothing had set, because the pinned Slang declares each input only on the first entry that
+  reads it. The shader rule and `Tools/package_shaders.py` now compile such a file's entries alone,
+  each in its own namespace, so each gets its own. Package such a library again; every other
+  `.metal4lib` keeps its shader code.
+- On D3D12 the shader rule compiles each compute entry whose DXIL uses a wave operation with DXC's
+  optimizer off, since DXC v1.9.2607 copies a wave operation between two branches on one value into
+  both arms of the first, where each arm's threads take part alone.
+  Its `.precision` record gains one `dxil-entry` line per entry, so the first build after updating
+  rebuilds every DXIL and `.d3d12lib` once. A `.d3d12lib` an earlier rule built is loaded unchecked:
+  rebuild it.
+- A `.d3d12lib` gives a compute, task or mesh entry the threadgroup size of its own DXIL. Before, a
+  shader with other `[numthreads]` under `ROJORHI_TARGET_HLSL` got the SPIR-V's, so a Debug build
+  checked the wrong compute size. Package such a shader again; this changes no other library's
+  bytes. Where the DXIL does not tell its size, the packager warns and works as before.
+- On Vulkan, `Device::loadShaderLibrary` refuses a library that gives a compute, task or mesh entry
+  another threadgroup size than its module does. RojoRHI's packager never wrote such a library.
+- 32-bit integer atomics on group-shared memory (`groupshared Atomic<uint>` and `Atomic<int>`,
+  scalars and arrays, relaxed order) are now covered on every backend and floor for `add`, `or`,
+  `and`, `xor`, `min`, `max` and `exchange`, with `load` and `store` covered for non-racing
+  synchronized phases; `compareExchange` is not covered
+  ([chapter 05](docs/spec/05-shader-abi-part5.md#group-shared-atomics)); the shader ABI version is
+  unchanged.
+- **How 1.4.2 was measured.** Speed was not measured again for this release: no benchmark run was
+  made for it, and no speed claim is made. Accurate measurement is paused for now. All three
+  backends' timed code changed since 1.4.1, so the figures are those of the nightly comparison on
+  each machine, on 2026-12-27, of the development repository's `f100975f` against that backend's
+  reference binary; that commit holds all of this release's timed changes on every backend. A margin
+  is a fifth of a row's budget, in ns an operation.
+  - **Metal 4**, on an Apple M4 Pro. No row is slower than its margin, and none is inside only by an
+    accepted move. The render pass's three rows were not read: they are set aside, since the Mac
+    mini's processor changes its clock under that workload by far more than their margins.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti. No row is slower than its margin without an
+    accepted move. Two rows are inside only by a slower move accepted earlier: a pipeline switch and
+    draw, at 1,000 operations a list, read +2.12 ns against a margin of 2.00 (up to 3.98 ns was
+    accepted for 1.3.0 on 2026-12-11), and a counted indirect draw, at 1,000 draws, read +2.31 ns a
+    draw against a margin of 1.00 (up to 3.5 ns was accepted for 1.4.1 on 2026-12-26). A render pass
+    at 100 a list read faster than its margin, twice; no gain is claimed. Every judged row was read.
+  - **Vulkan**, on the same GPU. **Two rows were slower than their margins in the night's counted
+    reading:** a dispatch with a root block, at 100 a list, read +4.12 ns against a margin of 3.00,
+    and a 256-byte buffer copy, at 1,000 a list, read +1.50 ns against 1.00, where native code read
+    outside its own bound too. A second reading that night had both inside (+0.88 and −0.01 ns), but
+    it does not count, because another program's build ran on the machine during it. So neither is
+    settled, and no cause was looked for yet. One row is inside only by an accepted move: a render
+    pass at 1,000 a list read +8.09 ns against 7.01 (up to 10.30 ns was accepted for 1.3.0 on
+    2026-12-10). Six rows were not shown, meaning that the night could not read them closely enough
+    to judge: a draw with a root block at 1,000 a list, a pipeline switch and draw at 100, a
+    256-byte upload at 100 and at 1,000, a 256-byte buffer copy at 100, and a counted indirect draw
+    at 100.
+  - On the Windows test machine the references were built with the MSVC compiler 19.52.37029 and
+    this release's code with 19.52.37032, so on D3D12 and Vulkan the compiler's effect and the
+    library's are not separated.
+
 ## 1.4.1 (2026-12-26)
 
 - Interface: adds `Capabilities::float16`, `enum class LatencyBound { Display, Images }` and

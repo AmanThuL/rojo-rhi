@@ -68,6 +68,9 @@ namespace rojoRHI {
             limits.maxGroupSharedMemory = 32'768;
             limits.maxMeshTaskGroups = 65'535;
             limits.maxMeshTaskGroupsTotal = 4'194'304;
+            // The widest range a backend reports, so that a program tested here meets a range.
+            limits.minWaveSize = 4;
+            limits.maxWaveSize = 128;
             return limits;
         }
 
@@ -193,11 +196,14 @@ namespace rojoRHI {
         capabilities.vertexStageWrites = true;
         capabilities.indirectDrawCount = true;
         capabilities.float16 = true;
+        capabilities.waveOps = true;
         capabilities.conservativeRaster = true;
         capabilities.scopeTimings = true;
         capabilities.capture = false;
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
         capabilities.upscalers = kUpscalers;
+        capabilities.backend = Backend::Null;
+        capabilities.backendName = "Null";
         impl->core.setFormatTable(core::formatCeilings());
         impl->core.setTileExtents(core::standardTileExtent);
         impl->core.setArenaSource(createArenaPage);

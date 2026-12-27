@@ -340,11 +340,14 @@ namespace rojoRHI {
             capabilities.vertexStageWrites = true;
             capabilities.indirectDrawCount = true;
             capabilities.float16 = true;
+            capabilities.waveOps = true;             // Every GPU of the floor has the operations.
             capabilities.conservativeRaster = false; // Metal 4 has no conservative rasterization.
             capabilities.scopeTimings = true;
             capabilities.capture = metal4::captureSupported();
             capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
             capabilities.upscalers = metal4::metalUpscalers(impl.device, impl.upscalerSupport);
+            capabilities.backend = Backend::Metal4;
+            capabilities.backendName = "Metal 4";
             impl.core.setFormatTable(metal4::metalFormatTable(impl.device));
         }
     } // namespace

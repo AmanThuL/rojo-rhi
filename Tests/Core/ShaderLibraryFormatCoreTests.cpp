@@ -65,6 +65,10 @@ namespace {
         .magic = "rojorhi.test.shaderlibrary", .backend = "Test", .payload = "code", .requiresDrawId = true, .takesFloat16 = true, .checkEntry = checkTest
     };
 
+    constexpr core::LibraryFormat kWaves{
+        .magic = "rojorhi.test.shaderlibrary", .backend = "Test", .payload = "code", .requiresDrawId = true, .takesWaves = true, .checkEntry = checkTest
+    };
+
     // Two entries of 4 bytes each: `okv1` for a vertex entry and `okc1` for a compute one, then `tail`, then the payload.
     std::vector<std::byte> blobOf(std::string_view tail, std::string_view payload = "okv1okc1")
     {
@@ -288,4 +292,99 @@ TEST_CASE("a malformed float16 line is refused, naming its line", "[core]")
         INFO(tail);
         checkRefused(blobOf(tail), kHalves, ErrorCategory::DriverFailure, message);
     }
+}
+
+TEST_CASE("a form that takes the waves line reads each class form, and another form refuses it", "[core]")
+{
+    const std::array<std::pair<std::string_view, uint32_t>, 3> forms{ {
+        { "ballot", core::kWaveBallot },
+        { "arithmetic", core::kWaveArithmetic },
+        { "ballot,arithmetic", core::kAllWaveClasses },
+    } };
+    for (const auto& [classes, expected] : forms)
+    {
+        INFO(classes);
+        const std::vector<std::byte> blob = blobOf(std::format("drawid\nwaves csMain:{}\n", classes));
+        const Result<core::LibraryHeader> header = core::parseShaderLibrary(blob, kWaves);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[0].waveClasses == 0);
+        CHECK(header->entries[1].waveClasses == expected);
+        CHECK(header->entries[1].code.data() == blob.data() + blob.size() - 4);
+    }
+    for (const std::string_view tail : { "drawid\n", "drawid\nwaves\n" })
+    {
+        INFO(tail);
+        const Result<core::LibraryHeader> none = core::parseShaderLibrary(blobOf(tail), kWaves);
+        REQUIRE(none.has_value());
+        CHECK(none->entries[0].waveClasses == 0);
+        CHECK(none->entries[1].waveClasses == 0);
+    }
+    const std::vector<std::byte> blob = blobOf("drawid\nwaves csMain:ballot\n");
+    checkRefused(blob, kRequired, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+    checkRefused(blob, kHalves, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+}
+
+TEST_CASE("the waves line stands in any order with the other lines, and satisfies none a form requires", "[core]")
+{
+    constexpr core::LibraryFormat kAll{ .magic = "rojorhi.test.shaderlibrary",
+                                        .backend = "Test",
+                                        .payload = "code",
+                                        .requiresDrawId = true,
+                                        .takesVertexWrites = true,
+                                        .requiresVertexWrites = true,
+                                        .requiresPointSize = true,
+                                        .takesFloat16 = true,
+                                        .takesWaves = true,
+                                        .checkEntry = checkTest };
+    for (const std::string_view tail : { "drawid\nwaves csMain:ballot\nvertexwrites vsMain\npointsize vsMain\nfloat16 csMain\n",
+                                         "drawid\nvertexwrites vsMain\nwaves csMain:ballot\npointsize vsMain\nfloat16 csMain\n",
+                                         "drawid\nvertexwrites vsMain\npointsize vsMain\nwaves csMain:ballot\nfloat16 csMain\n",
+                                         "drawid\nvertexwrites vsMain\npointsize vsMain\nfloat16 csMain\nwaves csMain:ballot\n" })
+    {
+        INFO(tail);
+        const Result<core::LibraryHeader> header = core::parseShaderLibrary(blobOf(tail), kAll);
+        REQUIRE(header.has_value());
+        CHECK(header->entries[0].vertexWrites);
+        CHECK(header->entries[0].writesPointSize);
+        CHECK_FALSE(header->entries[0].usesFloat16);
+        CHECK(header->entries[0].waveClasses == 0);
+        CHECK(header->entries[1].usesFloat16);
+        CHECK(header->entries[1].waveClasses == core::kWaveBallot);
+    }
+    checkRefused(
+        blobOf("drawid\nwaves\npointsize\n"), kAll, ErrorCategory::DriverFailure, "line 8: is the `code` line, but no `vertexwrites` line precedes it"
+    );
+}
+
+TEST_CASE("a malformed waves line is refused, naming its line, and leaves entries unchanged", "[core]")
+{
+    const std::array<std::pair<std::string_view, std::string_view>, 12> cases{ {
+        { "waves csMain:ballot\n", "line 5: is a `waves` line, but no `drawid` line precedes it" },
+        { "drawid\nwaves csMain:ballot\nwaves csMain:ballot\n", "line 7: is a second `waves` line, after line 6" },
+        { "drawid\nwaves csMain:ballot\nentry lateMain compute 1 1 1 4\n", "line 7: follows the `drawid` line of line 5" },
+        { "drawid\nwaves csMain:ballot \n", "line 6: the `waves` line has an empty name" },
+        { "drawid\nwaves :ballot\n", "line 6: the `waves` line has an empty name" },
+        { "drawid\nwaves csMain\n", "line 6: the `waves` line names \"csMain\" without its classes" },
+        { "drawid\nwaves csMain:\n",
+          "line 6: the `waves` line gives \"csMain\" the classes \"\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`" },
+        { "drawid\nwaves csMain:arithmetic,ballot\n",
+          "line 6: the `waves` line gives \"csMain\" the classes \"arithmetic,ballot\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`" },
+        { "drawid\nwaves csMain:vote\n",
+          "line 6: the `waves` line gives \"csMain\" the classes \"vote\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`" },
+        { "drawid\nwaves otherMain:ballot\n", "line 6: the `waves` line names \"otherMain\", which is no entry of the library" },
+        { "drawid\nwaves csMain:ballot csMain:arithmetic\n", "line 6: the `waves` line names \"csMain\" twice" },
+        { "drawid\nwaves vsMain:ballot\n", "line 6: the `waves` line names the vertex entry \"vsMain\", which is no compute entry" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(blobOf(tail), kWaves, ErrorCategory::DriverFailure, message);
+    }
+    std::array<core::ShaderEntryRecord, 2> records{ {
+        { .name = "vsMain", .stage = core::ShaderStage::Vertex, .waveClasses = 0 },
+        { .name = "csMain", .stage = core::ShaderStage::Compute, .waveClasses = core::kWaveArithmetic },
+    } };
+    CHECK(core::applyWavesLine(" csMain:ballot vsMain:ballot", records).has_value());
+    CHECK(records[0].waveClasses == 0);
+    CHECK(records[1].waveClasses == core::kWaveArithmetic);
 }

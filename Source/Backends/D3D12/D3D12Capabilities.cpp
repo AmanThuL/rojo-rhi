@@ -106,6 +106,11 @@ namespace rojoRHI::d3d12 {
         {
             return std::unexpected(failure(impl, result, "D3D12_FEATURE_D3D12_OPTIONS"));
         }
+        D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+        if (const HRESULT result = query(device, D3D12_FEATURE_D3D12_OPTIONS1, options1); FAILED(result))
+        {
+            return std::unexpected(failure(impl, result, "D3D12_FEATURE_D3D12_OPTIONS1"));
+        }
         D3D12_FEATURE_DATA_D3D12_OPTIONS3 options3 = {};
         if (const HRESULT result = query(device, D3D12_FEATURE_D3D12_OPTIONS3, options3); FAILED(result))
         {
@@ -169,11 +174,14 @@ namespace rojoRHI::d3d12 {
         capabilities.vertexStageWrites = true;
         capabilities.indirectDrawCount = true;
         capabilities.float16 = options4.Native16BitShaderOpsSupported != FALSE;
+        capabilities.waveOps = true; // Feature level 12_2 requires `WaveOps`.
         capabilities.scopeTimings = true;
         // Tier 1 rasterizes every pixel a triangle touches, overestimating by up to half a pixel; chapter 02 states it.
         capabilities.conservativeRaster = impl.features.conservativeRasterTier >= static_cast<uint32_t>(D3D12_CONSERVATIVE_RASTERIZATION_TIER_1);
         capabilities.upscalers = listUpscalers(impl);
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
+        capabilities.backend = Backend::D3D12;
+        capabilities.backendName = "D3D12";
 
         // A buffer is as large as the adapter's memory, which is shared memory on an adapter with no dedicated memory, and no
         // larger than one resource's virtual address space.
@@ -212,6 +220,8 @@ namespace rojoRHI::d3d12 {
         limits.maxGroupSharedMemory = D3D12_CS_TGSM_REGISTER_COUNT * 4;
         limits.maxMeshTaskGroups = 65'535;
         limits.maxMeshTaskGroupsTotal = 4'194'304;
+        limits.minWaveSize = options1.WaveLaneCountMin;
+        limits.maxWaveSize = options1.WaveLaneCountMax;
 
         const Result<core::FormatTable> table = queryFormatTable(device);
         if (!table)

@@ -1,13 +1,37 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
-This part specifies deferred destruction; the device's creation and teardown, its capabilities and
-the frame calls are in [part 1](02-device.md). Notation and cost classes follow
-[conventions](00-conventions.md).
+This part specifies deferred destruction and `Backend`, the enumeration that names a build's
+backend; the device's creation and teardown, its capabilities and the frame calls are in
+[part 1](02-device.md). Notation and cost classes follow [conventions](00-conventions.md).
 
 ## Entries
+
+### `Backend`
+```cpp
+enum class Backend : uint8_t { Null, Metal4, D3D12, Vulkan };  // since 1.4.2
+```
+The backends a build can be configured with: `Null`, the test-only backend, `Metal4`, `D3D12` and
+`Vulkan`. A build holds exactly one. [`Capabilities`](02-device.md#capabilities) reports it as
+`backend`, and its name as `backendName`: exactly `"Null"`, `"Metal 4"`, `"D3D12"` or `"Vulkan"`,
+the same on every platform. Vulkan is one backend whatever floor the device met; `floorName`
+carries its Vulkan version.
+
+Both fields are for display, logs and bug reports and are not a feature test: a caller branches on
+the capability bits and limits. A later backend appends an enumerator, so a `switch` over a
+`Backend` carries a `default`.
+
+#### Valid usage
+- None.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Value | `Backend::Metal4` | `Backend::D3D12` | `Backend::Vulkan` |
+| Name | `"Metal 4"` | `"D3D12"` | `"Vulkan"` |
+| Cost | native | native | native |
 
 ### `Device::destroy`
 ```cpp

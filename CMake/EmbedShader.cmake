@@ -62,7 +62,8 @@ function(rojorhi_embed_shader name)
         COMMAND "${CMAKE_COMMAND}" -E touch "${shader_HEADER}"
         DEPENDS "${shader_SOURCE}" "${tree}/Shaders/RojoRHI/RojoRHI.slang" ${compiler}
                 "${tree}/Tools/package_shaders.py" "${tree}/Tools/shader_library.py"
-                "${tree}/Tools/metal_readonly_buffers.py" "${tree}/Tools/embed_library.py" ${checker}
+                "${tree}/Tools/metal_readonly_buffers.py" "${tree}/Tools/metal_wave_entries.py"
+                "${tree}/Tools/embed_library.py" ${checker}
         COMMENT "Packaging ${stem}.slang for ${target}"
         VERBATIM)
     add_custom_target(${name} DEPENDS "${shader_HEADER}" "${library}")

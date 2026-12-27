@@ -52,4 +52,18 @@ namespace rojoRHI::test {
     static_assert(sizeof(PreciseRoot) == 16);
     static_assert(offsetof(PreciseRoot, input) == 0);
     static_assert(offsetof(PreciseRoot, output) == 8);
+
+    // Shared by the group-shared atomic entries and the reflection probe.
+    struct alignas(16) SharedAtomicRoot
+    {
+        Addr output;
+        uint32_t pad0;
+        uint32_t pad1;
+    };
+
+    static_assert(alignof(SharedAtomicRoot) == 16);
+    static_assert(sizeof(SharedAtomicRoot) == 16);
+    static_assert(offsetof(SharedAtomicRoot, output) == 0);
+    static_assert(offsetof(SharedAtomicRoot, pad0) == 8);
+    static_assert(offsetof(SharedAtomicRoot, pad1) == 12);
 } // namespace rojoRHI::test

@@ -160,14 +160,14 @@ presents, and it shows the model the rest of the interface follows:
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.4.1, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.4.2, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.4.1
+git -C RojoRHI checkout v1.4.2
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.4.1"
+git commit -m "Add RojoRHI v1.4.2"
 ```
 
 Then fetch RojoRHI's dependencies. `xmake setup` writes them into `ThirdParty/` of the checkout it

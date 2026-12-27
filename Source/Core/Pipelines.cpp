@@ -14,10 +14,22 @@
 #include <array>
 #include <expected>
 #include <format>
+#include <utility>
 #include <vector>
 
 namespace rojoRHI::core {
     namespace {
+        [[maybe_unused]] std::string_view waveClassesName(uint32_t classes)
+        {
+            switch (classes)
+            {
+            case kWaveBallot: return "ballot";
+            case kWaveArithmetic: return "arithmetic";
+            case kAllWaveClasses: return "ballot and arithmetic";
+            default: return "unknown";
+            }
+        }
+
         uint32_t checkEntry(DeviceCore& core, const ShaderEntry& entry, ShaderStage stage)
         {
             if (entry.library.bits == 0)
@@ -52,6 +64,23 @@ namespace rojoRHI::core {
                 "VU-rojo-pipeline-0033",
                 "the compute entry \"{}\" needs float16, which the device does not report",
                 entry.name
+            );
+            // The classes of wave operation the compute entry needs and the device lacks, a lookup only the Debug tier makes.
+            [[maybe_unused]] const auto missingWaves = [&]() -> uint32_t {
+                if (stage != ShaderStage::Compute)
+                {
+                    return 0;
+                }
+                const auto found =
+                    std::ranges::find_if(library->entries, [&](const ShaderEntryRecord& e) { return e.stage == ShaderStage::Compute && e.name == entry.name; });
+                return found != library->entries.end() ? (found->waveClasses & ~core.waveClasses()) : 0u;
+            };
+            ROJORHI_VU(
+                missingWaves() == 0,
+                "VU-rojo-pipeline-0034",
+                "the compute entry \"{}\" needs {} wave operations, which the device lacks in compute",
+                entry.name,
+                waveClassesName(missingWaves())
             );
             return stageBit(stage);
         }
@@ -119,32 +148,77 @@ namespace rojoRHI::core {
 #endif
         }
 
+        std::expected<std::pair<std::string_view, uint32_t>, std::string> plainName(std::string_view item)
+        {
+            if (item.empty())
+            {
+                return std::unexpected("has an empty name");
+            }
+            return std::pair{ item, 1u };
+        }
+
+        std::expected<std::pair<std::string_view, uint32_t>, std::string> waveItem(std::string_view item)
+        {
+            if (item.empty())
+            {
+                return std::unexpected("has an empty name");
+            }
+            const size_t colon = item.rfind(':');
+            if (colon == std::string_view::npos)
+            {
+                return std::unexpected(std::format("names \"{}\" without its classes", item));
+            }
+            const std::string_view name = item.substr(0, colon);
+            if (name.empty())
+            {
+                return std::unexpected("has an empty name");
+            }
+            const std::string_view classes = item.substr(colon + 1);
+            if (classes == "ballot")
+            {
+                return std::pair{ name, kWaveBallot };
+            }
+            if (classes == "arithmetic")
+            {
+                return std::pair{ name, kWaveArithmetic };
+            }
+            if (classes == "ballot,arithmetic")
+            {
+                return std::pair{ name, kAllWaveClasses };
+            }
+            return std::unexpected(std::format("gives \"{}\" the classes \"{}\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`", name, classes));
+        }
+
         // Which of `entries` a header line names, `names` being what follows its first word `word`, or why the line is
-        // malformed; `refuse` says why a named entry cannot stand on it.
-        std::expected<std::vector<bool>, std::string> namedEntries(
+        // malformed; `parse` splits each item into its entry name and nonzero value, and `refuse` says why a named entry
+        // cannot stand on it.
+        std::expected<std::vector<uint32_t>, std::string> namedEntries(
             std::string_view word,
             std::string_view names,
             std::span<const ShaderEntryRecord> entries,
-            std::optional<std::string> (*refuse)(const ShaderEntryRecord&)
+            std::optional<std::string> (*refuse)(const ShaderEntryRecord&),
+            std::expected<std::pair<std::string_view, uint32_t>, std::string> (*parse)(std::string_view) = plainName
         )
         {
-            std::vector<bool> named(entries.size(), false);
+            std::vector<uint32_t> values(entries.size(), 0);
             if (!names.empty() && !names.starts_with(' '))
             {
                 return std::unexpected(std::format("is not `{}` followed by names, each after one space", word));
             }
-            // Each name follows one space, so a space at the end, or two in a row, gives an empty name.
+            // Each item follows one space, so a space at the end, or two in a row, gives an empty item.
             for (bool more = !names.empty(); more;)
             {
                 names.remove_prefix(1);
                 const size_t space = names.find(' ');
-                const std::string_view name = names.substr(0, space);
+                const std::string_view item = names.substr(0, space);
                 more = space != std::string_view::npos;
                 names = more ? names.substr(space) : std::string_view{};
-                if (name.empty())
+                const std::expected<std::pair<std::string_view, uint32_t>, std::string> parsed = parse(item);
+                if (!parsed)
                 {
-                    return std::unexpected("has an empty name");
+                    return std::unexpected(parsed.error());
                 }
+                const auto [name, value] = *parsed;
                 const auto found = std::ranges::find_if(entries, [&](const ShaderEntryRecord& e) { return e.name == name; });
                 if (found == entries.end())
                 {
@@ -155,13 +229,13 @@ namespace rojoRHI::core {
                     return std::unexpected(std::move(*why));
                 }
                 const size_t index = static_cast<size_t>(found - entries.begin());
-                if (named[index])
+                if (values[index] != 0)
                 {
                     return std::unexpected(std::format("names \"{}\" twice", name));
                 }
-                named[index] = true;
+                values[index] = value;
             }
-            return named;
+            return values;
         }
 
         // A header line that names vertex entries: sets `fact` for each it holds and clears it for every other entry.
@@ -169,7 +243,7 @@ namespace rojoRHI::core {
             std::string_view word, std::string_view names, std::span<ShaderEntryRecord> entries, bool ShaderEntryRecord::* fact
         )
         {
-            const std::expected<std::vector<bool>, std::string> named =
+            const std::expected<std::vector<uint32_t>, std::string> named =
                 namedEntries(word, names, entries, [](const ShaderEntryRecord& entry) -> std::optional<std::string> {
                     if (entry.stage == ShaderStage::Vertex)
                     {
@@ -183,7 +257,7 @@ namespace rojoRHI::core {
             }
             for (size_t i = 0; i < entries.size(); ++i)
             {
-                entries[i].*fact = (*named)[i];
+                entries[i].*fact = (*named)[i] != 0;
             }
             return std::nullopt;
         }
@@ -267,7 +341,7 @@ namespace rojoRHI::core {
 
     std::optional<std::string> applyDrawIdLine(std::string_view names, std::span<ShaderEntryRecord> entries)
     {
-        const std::expected<std::vector<bool>, std::string> named =
+        const std::expected<std::vector<uint32_t>, std::string> named =
             namedEntries("drawid", names, entries, [](const ShaderEntryRecord& entry) -> std::optional<std::string> {
                 if (entry.stage != ShaderStage::Fragment && entry.stage != ShaderStage::Compute)
                 {
@@ -281,7 +355,7 @@ namespace rojoRHI::core {
         }
         for (size_t i = 0; i < entries.size(); ++i)
         {
-            entries[i].readsDrawId = (*named)[i];
+            entries[i].readsDrawId = (*named)[i] != 0;
         }
         return std::nullopt;
     }
@@ -298,7 +372,7 @@ namespace rojoRHI::core {
 
     std::optional<std::string> applyFloat16Line(std::string_view names, std::span<ShaderEntryRecord> entries)
     {
-        const std::expected<std::vector<bool>, std::string> named =
+        const std::expected<std::vector<uint32_t>, std::string> named =
             namedEntries("float16", names, entries, [](const ShaderEntryRecord&) -> std::optional<std::string> { return std::nullopt; });
         if (!named)
         {
@@ -306,7 +380,33 @@ namespace rojoRHI::core {
         }
         for (size_t i = 0; i < entries.size(); ++i)
         {
-            entries[i].usesFloat16 = (*named)[i];
+            entries[i].usesFloat16 = (*named)[i] != 0;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<std::string> applyWavesLine(std::string_view items, std::span<ShaderEntryRecord> entries)
+    {
+        const std::expected<std::vector<uint32_t>, std::string> named = namedEntries(
+            "waves",
+            items,
+            entries,
+            [](const ShaderEntryRecord& entry) -> std::optional<std::string> {
+                if (entry.stage == ShaderStage::Compute)
+                {
+                    return std::nullopt;
+                }
+                return std::format("names the {} entry \"{}\", which is no compute entry", stageName(entry.stage), entry.name);
+            },
+            waveItem
+        );
+        if (!named)
+        {
+            return named.error();
+        }
+        for (size_t i = 0; i < entries.size(); ++i)
+        {
+            entries[i].waveClasses = (*named)[i];
         }
         return std::nullopt;
     }

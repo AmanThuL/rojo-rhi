@@ -198,14 +198,20 @@ namespace rojoRHI::core {
             std::string_view word;
             bool taken;
             std::optional<std::string> (*apply)(std::string_view names, std::span<ShaderEntryRecord> entries);
-            bool ShaderEntryRecord::* recorded;
-            bool LibraryEntry::* fact;
+            void (*copy)(LibraryEntry& entry, const ShaderEntryRecord& record);
             size_t line = 0;
         };
         FactLine facts[] = {
-            { "vertexwrites", format.takesVertexWrites, applyVertexWritesLine, &ShaderEntryRecord::vertexWrites, &LibraryEntry::vertexWrites },
-            { "pointsize", format.requiresPointSize, applyPointSizeLine, &ShaderEntryRecord::writesPointSize, &LibraryEntry::writesPointSize },
-            { "float16", format.takesFloat16, applyFloat16Line, &ShaderEntryRecord::usesFloat16, &LibraryEntry::usesFloat16 },
+            { "vertexwrites",
+              format.takesVertexWrites,
+              applyVertexWritesLine,
+              [](LibraryEntry& e, const ShaderEntryRecord& r) { e.vertexWrites = r.vertexWrites; } },
+            { "pointsize",
+              format.requiresPointSize,
+              applyPointSizeLine,
+              [](LibraryEntry& e, const ShaderEntryRecord& r) { e.writesPointSize = r.writesPointSize; } },
+            { "float16", format.takesFloat16, applyFloat16Line, [](LibraryEntry& e, const ShaderEntryRecord& r) { e.usesFloat16 = r.usesFloat16; } },
+            { "waves", format.takesWaves, applyWavesLine, [](LibraryEntry& e, const ShaderEntryRecord& r) { e.waveClasses = r.waveClasses; } },
         };
         const FactLine& vertexWrites = facts[0];
         const FactLine& pointSize = facts[1];
@@ -342,7 +348,7 @@ namespace rojoRHI::core {
                 // Each line sets its own fact and leaves the others'.
                 for (size_t i = 0; i < records.size(); ++i)
                 {
-                    header.entries[i].*(fact->fact) = records[i].*(fact->recorded);
+                    fact->copy(header.entries[i], records[i]);
                 }
                 fact->line = reader.line;
                 continue;

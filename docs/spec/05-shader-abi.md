@@ -1,15 +1,16 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
 accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
 [4](05-shader-abi-part4.md) (packaged libraries, precise floating point, the bindings of Vulkan on
-the Android floor) and [5](05-shader-abi-part5.md) (16-bit floating point and the atomics).
-Notation, cost classes and valid-usage identifiers follow [conventions](00-conventions.md). The
-D3D12 lowerings are verified on WARP and on one GPU.
+the Android floor) and [5](05-shader-abi-part5.md) (16-bit floating point, wave operations and the
+atomics). Notation, cost classes and valid-usage identifiers follow
+[conventions](00-conventions.md). The D3D12 lowerings are verified on WARP and
+on one GPU.
 
 ## Model
 

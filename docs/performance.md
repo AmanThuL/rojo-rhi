@@ -183,7 +183,7 @@ comparison stopped at one of its own session checks, at the submission at 100 a 
 as far as it had run by the project's decision: every judged cell is inside its
 bound but a pipeline switch and draw at 1,000 operations a list, 3.71% (3.98 ns an operation)
 slower in RojoRHI's arm; 1.3.0 is published with it stated by the project's decision, and it is
-tracked for 1.5.0. That workload's budget is 10 ns an operation, and its fifth measurement read
+tracked for 1.4.5. That workload's budget is 10 ns an operation, and its fifth measurement read
 5.78 and 4.69, not settled; 1.3.0 does not read it against the budget. A submission at 100 a list
 and a counted indirect draw at 1,000 a list are not shown. A command list's fixed cost, read from
 lists of one operation, is not shown by that comparison.
@@ -234,7 +234,7 @@ Windows test machine by an unmoved comparison, so the figures below are from its
 measured at the tree 1.2.1 was cut from. 1.3.0's binary was compared with 1.2.1's in four sessions,
 and every judged RojoRHI cell at 100 and 1,000 operations a list is inside its bound. A render
 pass's cost per operation reads 0.64% to 0.97% slower, inside the bound of 1.0% that the project's
-decision set for it before the comparison ran, and it is tracked for 1.5.0. A 256-byte buffer copy
+decision set for it before the comparison ran, and it is tracked for 1.4.5. A 256-byte buffer copy
 at 100 a list is not shown by that comparison, since neither of its RojoRHI cells was resolved; it
 reads inside at 1,000 a list. A command list's fixed cost, read from lists of one operation, is not
 shown by that comparison either.

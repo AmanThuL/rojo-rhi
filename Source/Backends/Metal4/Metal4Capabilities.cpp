@@ -137,6 +137,8 @@ namespace rojoRHI::metal4 {
         limits.maxGroupSharedMemory = static_cast<uint32_t>(device->maxThreadgroupMemoryLength());
         limits.maxMeshTaskGroups = 65'535;         // Floor: the Metal 4 column is unverified.
         limits.maxMeshTaskGroupsTotal = 4'194'304; // Floor: the Metal 4 column is unverified.
+        limits.minWaveSize = 4;                    // Inferred from Apple's text; each compute pipeline is checked against it.
+        limits.maxWaveSize = 64;                   // Inferred from Apple's text; each compute pipeline is checked against it.
         return limits;
     }
 

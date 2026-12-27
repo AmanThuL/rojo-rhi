@@ -132,6 +132,7 @@ namespace rojoRHI {
             { "vertexwrites", core::applyVertexWritesLine },
             { "pointsize", core::applyPointSizeLine },
             { "float16", core::applyFloat16Line },
+            { "waves", core::applyWavesLine },
         };
         for (size_t i = 2; i < lines.size(); ++i)
         {

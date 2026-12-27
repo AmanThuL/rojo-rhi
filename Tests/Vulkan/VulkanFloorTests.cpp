@@ -255,6 +255,10 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     query.extensions.calibratedTimestamps = true;
     query.extensions.calibratedTimestampsExt = true;
     query.extensions.presentation.swapchain = true;
+    query.properties.v11.subgroupSize = 32;
+    query.properties.v11.subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
+    query.properties.v11.subgroupSupportedOperations =
+        VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT;
     const FloorQuery before = query;
     maskToAndroidFloor(query);
 
@@ -284,6 +288,11 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
         const size_t index = static_cast<size_t>(row.format);
         CHECK(query.formatFeatures[index] == (row.name.starts_with("BC") ? 0 : before.formatFeatures[index]));
     }
+    CHECK(
+        query.properties.v11.subgroupSupportedOperations == static_cast<VkSubgroupFeatureFlags>(VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT)
+    );
+    CHECK(query.properties.v11.subgroupSize == before.properties.v11.subgroupSize);
+    CHECK(query.properties.v11.subgroupSupportedStages == before.properties.v11.subgroupSupportedStages);
     // What is left is a device the floor accepts.
     CHECK(checkFloor("Test GPU", query).has_value());
 }

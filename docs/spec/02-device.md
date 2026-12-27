@@ -1,7 +1,7 @@
 # 02. Device
 
 **Status**: Accepted
-**API version**: 1.4.1
+**API version**: 1.4.2
 
 The `Device` owns every resource, queue and frame slot RojoRHI creates. This chapter specifies its
 creation and teardown, the capabilities it reports, the frame calls that pace the CPU against the
@@ -97,17 +97,15 @@ Result<Device> createDevice(const DeviceDesc& desc = {}) noexcept;
 Opens the system's GPU, checks the hardware floor, and creates the queues, the device-wide
 residency or descriptor state, the frame slots and the message routing. It returns
 `ErrorCategory::Unsupported` when `DeviceDesc::validation` is set in a Release build, which
-contains no validation tracker, or when the floor is not met, naming the first missing requirement
-in the message:
+contains no validation tracker, or when the floor is not met, its message naming the first miss:
 
 - Metal 4: macOS 26 or later and a GPU of the Apple7 family (M1) or newer, with read-write texture
   tier 2, BC texture compression, and at least the floor of each limit the device reports
   ([formats and limits, part 2](15-formats-and-limits-part2.md#limits)).
-- D3D12: Windows 11, Agility SDK 1.619 or later, feature level 12_2, Shader Model 6.6
-  with resource binding tier 3, `TypedUAVLoadAdditionalFormats`, enhanced barriers, and
-  `DynamicDepthBiasSupported` for dynamic depth bias ([pipelines](06-pipelines-part2.md)).
-  NVIDIA's driver reports and honours the last (an RTX 3080 Ti on driver 621.14); other vendors'
-  support is unverified.
+- D3D12: Windows 11, Agility SDK 1.619 or later, feature level 12_2, Shader Model 6.6 with resource
+  binding tier 3, `TypedUAVLoadAdditionalFormats`, enhanced barriers, and
+  `DynamicDepthBiasSupported` for dynamic depth bias ([pipelines](06-pipelines-part2.md)). NVIDIA's
+  driver reports and honours the last (RTX 3080 Ti, driver 621.14); other vendors are unverified.
 
 A device is not tied to a thread. Free-threaded; several devices may coexist.
 
@@ -157,18 +155,21 @@ struct Capabilities {
     bool vertexStageWrites = false;              // a vertex entry may write memory and Storage views
     bool indirectDrawCount = false;              // an indirect draw may take a GPU draw count
     bool float16 = false;                        // an entry may compute in half; since 1.4.1
+    bool waveOps = false;                        // a compute entry may use wave ops; since 1.4.2
     bool conservativeRaster = false;             // RasterState conservative rasterization works
     bool scopeTimings = false;                   // the device can time scopes
     bool capture = false;                        // Device::beginCapture can start a capture
     Format sdrSwapchainFormat = Format::BGRA8Unorm;  // the format for ColorSpace::SRGB; since 1.4.0
     std::span<const UpscalerSupport> upscalers;  // each creatable kind and its input scale range
     Limits limits;                               // numeric limits; see formats and limits
+    Backend backend = Backend::Null;             // this build's backend, see part 2; since 1.4.2
+    std::string_view backendName;                // the backend's name, for people; since 1.4.2
 };
 ```
-A device's capabilities are fixed for its lifetime. Every string and span points at device-owned
-storage valid until `destroyDevice`. Each `bool` gates the entries it names, and using a gated
-feature on a device that reports `false` is a valid-usage violation of the owning chapter.
-`uploadInDeviceMemory`, `scopeTimings` and `capture` are informational: they gate nothing.
+A device's capabilities are fixed for its lifetime. The device owns every string and span, valid
+until `destroyDevice`. Each `bool` gates the entries it names, and using a gated feature where it is
+`false` is a valid-usage violation of the owning chapter; the rule of `waveOps` judges each class
+alone. `uploadInDeviceMemory`, `scopeTimings` and `capture` are informational: they gate nothing.
 
 - `adapterName` and `floorName` are for logs and bug reports; a caller branches on typed fields.
   `floorName` names Metal 4's GPU family, and D3D12's feature level and highest shader model.
@@ -178,10 +179,9 @@ feature on a device that reports `false` is a valid-usage violation of the ownin
   false, `Upload` is system memory the GPU reads across the bus.
 - `placementSparse` reports whether reserved resources can be created and their tiles mapped
   ([sparse resources](13-sparse.md)); tile shapes come from `Device::tileShape`.
-- `meshTasks` reports whether mesh and task entries ([pipelines](06-pipelines.md)) and
-  [`CommandList::drawMeshTasks`](07-command-recording-part2.md#commandlistdrawmeshtasks) work. Where
-  it is `false`, both mesh task limits are 0 and `meshTasksIndirect` is `false`. Only Vulkan on the
-  Android floor may lack it.
+- `meshTasks` gates mesh and task entries ([pipelines](06-pipelines.md)) and
+  [`CommandList::drawMeshTasks`](07-command-recording-part2.md#commandlistdrawmeshtasks). If it is
+  `false`, so is `meshTasksIndirect`; both limits are 0. Only Vulkan on Android's floor may lack it.
 - `meshTasksIndirect` reports whether `CommandList::drawMeshTasksIndirect`
   ([GPU-driven rendering](08-gpu-driven.md)) is available.
 - `wireframe` reports whether a pipeline may set `FillMode::Wireframe`
@@ -191,6 +191,9 @@ feature on a device that reports `false` is a valid-usage violation of the ownin
   ([GPU-driven](08-gpu-driven.md)). Only Vulkan on the Android floor may lack either.
 - `float16` reports whether a shader may compute in
   [`half`](05-shader-abi-part5.md#16-bit-floating-point). Vulkan and D3D12 may lack it.
+- `waveOps`, since 1.4.2, reports whether a compute entry may use every
+  [wave operation](05-shader-abi-part5.md#wave-operations) of this reference. Only Vulkan may lack
+  it; there a program keeps to the three basic ones, which need no bit.
 - `conservativeRaster` reports whether a pipeline may enable conservative rasterization
   ([pipelines](06-pipelines.md)). With it, a triangle covers every pixel any part of which it
   touches, and may also cover one up to half a pixel outside it; a device may overestimate less.
@@ -201,17 +204,14 @@ feature on a device that reports `false` is a valid-usage violation of the ownin
 - `capture` reports whether `Device::beginCapture` ([diagnostics](14-diagnostics-part2.md)) can start a
   capture in this process; the call may still return an error, and on a device that reports
   `false` it returns `Unsupported`.
-- `sdrSwapchainFormat`, since 1.4.0, is the format to state for `ColorSpace::SRGB`
-  ([presentation](11-presentation.md#swapchaindesc)) on this device's platform: `RGBA8Unorm` on
-  Vulkan on Android and `BGRA8Unorm` on every other backend and platform, Null on Android included.
-  It is informational and gates nothing: whether a surface takes a format is
-  `Device::createSwapchain`'s answer. A portable program states it and never branches on the
-  platform.
+- `sdrSwapchainFormat`, since 1.4.0, is the format to state for `ColorSpace::SRGB` on this
+  platform ([presentation](11-presentation.md#swapchaindesc)): `RGBA8Unorm` on Vulkan on Android
+  and `BGRA8Unorm` elsewhere, Null on Android included. It is informational and gates nothing:
+  `Device::createSwapchain` answers for a surface. A portable program states it on every platform.
 - `upscalers` lists one `UpscalerSupport` ([upscaling](12-upscaling.md#upscalersupport)) per kind
   other than `Auto` that creation would accept, in the order `Auto` prefers; it may be empty.
-- `limits` holds the `Limits` defined in
-  [formats and limits, part 2](15-formats-and-limits-part2.md#limits). Per-format support is
-  queried through `Device::formatCapabilities` in [formats and limits](15-formats-and-limits.md).
+- `limits` holds the [`Limits`](15-formats-and-limits-part2.md#limits). Per-format support is
+  queried through `Device::formatCapabilities` ([formats](15-formats-and-limits.md)).
 
 #### Valid usage
 - None.
@@ -229,6 +229,7 @@ feature on a device that reports `false` is a valid-usage violation of the ownin
 | `vertexStageWrites` | always true: every GPU of the floor writes from a vertex function | always true: feature level 12_2 has UAVs in every stage | `VkPhysicalDeviceFeatures::vertexPipelineStoresAndAtomics` |
 | `indirectDrawCount` | always true: a backend kernel reads the count | always true: `ExecuteIndirect` takes a count buffer | `VkPhysicalDeviceVulkan12Features::drawIndirectCount` with a `VkPhysicalDeviceLimits::maxDrawIndirectCount` of `UINT32_MAX` |
 | `float16` | always true: `half` is native | `D3D12_FEATURE_D3D12_OPTIONS4::Native16BitShaderOpsSupported`, which governs native 16-bit floats and integers alike | `VkPhysicalDeviceVulkan12Features::shaderFloat16` |
+| `waveOps` | always true | always true: feature level 12_2 requires `WaveOps` | `VkPhysicalDeviceVulkan11Properties`: `subgroupSupportedStages` with compute, and `subgroupSupportedOperations` with basic, ballot and arithmetic |
 | `conservativeRaster` | always false: Metal 4 has no conservative rasterization | `D3D12_FEATURE_D3D12_OPTIONS::ConservativeRasterizationTier` of tier 1 or higher: tier 1 overestimates by up to half a pixel, tiers 2 and 3 by up to 1/256; tier 3 on an RTX 3080 Ti on driver 621.14 | `VK_EXT_conservative_rasterization` with `VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT` |
 | `scopeTimings` | always true: timestamp counter heaps | always true: the direct and compute queues write timestamps; a copy queue may not | the graphics queue family's `timestampValidBits` and `timestampPeriod` above 0, `hostQueryReset`, and `VK_KHR_calibrated_timestamps` or `VK_EXT_calibrated_timestamps` |
 | `capture` | `MTL::CaptureManager::supportsDestination` with `MTL::CaptureDestinationGPUTraceDocument` | `DeviceDesc::enableCapture` and the PIX GPU capturer loaded | reserved: RenderDoc's in-application API loaded |
@@ -240,8 +241,7 @@ feature on a device that reports `false` is a valid-usage violation of the ownin
 ```cpp
 const Capabilities& Device::capabilities() const noexcept;
 ```
-Returns the device's capabilities. The reference stays valid until `destroyDevice`. Free-threaded
-and lock-free.
+Returns the device's capabilities, valid until `destroyDevice`. Free-threaded and lock-free.
 
 #### Valid usage
 - None.

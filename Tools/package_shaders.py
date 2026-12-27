@@ -45,12 +45,21 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NamedTuple
+
+if __package__:
+    from . import shader_library
+else:
+    _tools_dir = str(Path(__file__).resolve().parent)
+    if sys.path[:1] != [_tools_dir]:
+        sys.path.insert(0, _tools_dir)
+    import shader_library  # type: ignore[import-not-found,no-redef]
 
 
 DEFAULT_TARGETS = ("null", "vulkan")
@@ -65,7 +74,10 @@ WITHOUT_VULKAN = (
 SPIRV_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name", "-capability", "spvDescriptorHeapEXT"]
 SPIRV_SETS_FLAGS = ["-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"]
 LIBRARY_TOOL = Path(__file__).resolve().with_name("shader_library.py")
-# The rule runs it on each .metal right after slangc: the .metal kept beside the libraries is the rewritten one,
+# The rule runs it on each .metal right after slangc: a file whose entries would not each get their lane inputs is
+# compiled again, one entry at a time, and joined.
+WAVES_TOOL = Path(__file__).resolve().with_name("metal_wave_entries.py")
+# The rule runs it on each .metal next: the .metal kept beside the libraries is the rewritten one,
 # and a writable [[buffer(N)]] parameter fails here as it fails there.
 READONLY_TOOL = Path(__file__).resolve().with_name("metal_readonly_buffers.py")
 # The rule runs it on each module of the sets lowering right after slangc; a module that fails is not packaged.
@@ -152,9 +164,12 @@ def include_args(module_dir: str, include_dirs: Sequence[str]) -> list[str]:
     return result
 
 
+def msl_flags_argv(slangc: str, base: list[str]) -> list[str]:
+    return [slangc, *base, "-D", "ROJORHI_TARGET_METAL", "-target", "metal", "-warnings-as-errors", "40100"]
+
+
 def msl_argv(slangc: str, base: list[str], reflection: str, msl: str) -> list[str]:
-    return [slangc, *base, "-D", "ROJORHI_TARGET_METAL", "-target", "metal", "-warnings-as-errors", "40100",
-            "-reflection-json", reflection, "-o", msl]  # fmt: skip
+    return [*msl_flags_argv(slangc, base), "-reflection-json", reflection, "-o", msl]
 
 
 def spirv_argv(slangc: str, base: list[str], spv: str, entry: Entry | None = None) -> list[str]:
@@ -168,8 +183,12 @@ def spirv_sets_argv(slangc: str, base: list[str], spv: str, entry: Entry | None 
     return [*head, *selected, *SPIRV_SETS_FLAGS, "-o", spv]
 
 
-def dxil_argv(slangc: str, base: list[str], entry: Entry, dxil: str, precise: bool) -> list[str]:
-    dxc_args = ["-Xdxc", "-Gis"] if precise else []
+def dxil_argv(slangc: str, base: list[str], entry: Entry, dxil: str, precise: bool, wave: bool = False) -> list[str]:
+    # DXC (v1.9.2607) copies wave ops across divergent branches unless compiled with -Od; -O0 makes Slang
+    # pass -Od to DXC (-Xdxc -Od alone is overridden by Slang's default -O1). Remove when a pinned DXC fixes it.
+    dxc_args = ["-O0"] if wave else []
+    if precise:
+        dxc_args += ["-Xdxc", "-Gis"]
     return [slangc, *base, "-D", "ROJORHI_TARGET_HLSL", "-target", "dxil", "-profile", "sm_6_6",
             "-entry", entry.name, "-stage", entry.stage, "-o", dxil, *dxc_args]  # fmt: skip
 
@@ -315,7 +334,7 @@ def check_sources(sources: Sequence[str], precise: Sequence[str], sets: bool = F
 def package_file(source: str, entries: list[Entry], *, slangc: str, module: str, out: Path, includes: list[str],
                  precise: bool, targets: Sequence[str], run: Runner, python: str = sys.executable,
                  tool: str = str(LIBRARY_TOOL), readonly_tool: str = str(READONLY_TOOL),
-                 sets_tool: str = str(SETS_TOOL)) -> None:  # fmt: skip
+                 sets_tool: str = str(SETS_TOOL), waves_tool: str = str(WAVES_TOOL)) -> None:  # fmt: skip
     """Compiles one entry file and packages its libraries, the rule's commands in the rule's order."""
     name = Path(source).stem
     base = [source, *includes, *(["-fp-mode", "precise"] if precise else [])]
@@ -338,6 +357,8 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
     try:
         msl, reflection, spv = output(f"{name}.metal"), output(f"{name}.metal.json"), output(f"{name}.spv")
         slang("slangc", msl_argv(slangc, base, reflection, msl))
+        waves_argv = [python, waves_tool, msl, reflection, "--", *msl_flags_argv(slangc, base)]
+        slang("metal_wave_entries", waves_argv)
         slang("metal_readonly_buffers", [python, readonly_tool, msl])
         slang("slangc", spirv_argv(slangc, base, spv))
         pairs: list[str] = []
@@ -379,8 +400,40 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
         if "d3d12" in targets:
             dxil_pairs: list[str] = []
             for entry in entries:
-                dxil = output(f"{name}.dxil" if len(entries) == 1 else f"{name}.{entry.name}.dxil")
-                slang("slangc", dxil_argv(slangc, base, entry, dxil, precise))
+                dxil_name = f"{name}.dxil" if len(entries) == 1 else f"{name}.{entry.name}.dxil"
+                dxil = output(dxil_name)
+                if entry.stage == "compute":
+                    # Stage each pass in a unique temporary directory inside --out under the ordinary .dxil
+                    # basename so the final path only ever holds the validated output, os.replace stays on the
+                    # same filesystem, and no pre-existing name in --out is touched.
+                    staging_dir = Path(tempfile.mkdtemp(prefix=".rojorhi-dxil-", dir=out))
+                    staged = str(staging_dir / dxil_name)
+                    try:
+                        slang("slangc", dxil_argv(slangc, base, entry, staged, precise))
+                        # Something the optimizer removed entirely cannot be copied, so deciding from the optimized
+                        # build is sound.
+                        try:
+                            uses_waves = shader_library.dxil_file_uses_wave_ops(entry.name, Path(staged))
+                        except shader_library.LibraryError as error:
+                            raise PackageError(str(error)) from error
+                        if uses_waves:
+                            Path(staged).unlink(missing_ok=True)
+                            slang("slangc", dxil_argv(slangc, base, entry, staged, precise, wave=True))
+                            try:
+                                unopt_waves = shader_library.dxil_file_uses_wave_ops(entry.name, Path(staged))
+                            except shader_library.LibraryError as error:
+                                raise PackageError(str(error)) from error
+                            if unopt_waves != uses_waves:
+                                raise PackageError(
+                                    f"{dxil}: the -O0 DXIL of compute entry '{entry.name}' disagrees with the "
+                                    f"optimized pass on D3D_SHADER_REQUIRES_WAVE_OPS "
+                                    f"(optimized={uses_waves}, -O0={unopt_waves})"
+                                )
+                        os.replace(staged, dxil)
+                    finally:
+                        shutil.rmtree(staging_dir, ignore_errors=True)
+                else:
+                    slang("slangc", dxil_argv(slangc, base, entry, dxil, precise))
                 dxil_pairs += ["--dxil", f"{entry.name}={dxil}"]
             library = output(f"{name}.d3d12lib")
             slang("shader_library", library_argv(python, tool, "d3d12", module, reflection, spv, dxil_pairs, library))

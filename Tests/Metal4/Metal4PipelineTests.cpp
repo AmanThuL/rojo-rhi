@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -30,6 +31,60 @@ using namespace rojoRHI;
 
 namespace {
     constexpr std::array<ColorTarget, 1> kColor = { ColorTarget{ .format = Format::RGBA8Unorm } };
+
+    // Guards `gWarnings`; the message callback may run on any thread.
+    std::mutex gMessageMutex;
+    std::vector<std::string> gWarnings;
+
+    void collectWarning(MessageSeverity severity, std::string_view message, void*)
+    {
+        if (severity == MessageSeverity::Warning)
+        {
+            const std::lock_guard lock(gMessageMutex);
+            gWarnings.emplace_back(message);
+        }
+    }
+
+    // Routes messages to `collectWarning` for its scope and clears the callback on every exit, so a failed creation under it cannot
+    // leave the callback set for the next case.
+    class WarningScope
+    {
+      public:
+        WarningScope()
+        {
+            setMessageCallback(collectWarning, nullptr);
+        }
+
+        WarningScope(const WarningScope&) = delete;
+
+        WarningScope& operator=(const WarningScope&) = delete;
+
+        ~WarningScope()
+        {
+            setMessageCallback(nullptr, nullptr);
+        }
+    };
+
+    // Destroys its device on every exit, so a failed assertion does not leak its counter heaps or native state.
+    class DeviceGuard
+    {
+      public:
+        explicit DeviceGuard(Device device) : m_device(device)
+        {
+        }
+
+        DeviceGuard(const DeviceGuard&) = delete;
+
+        DeviceGuard& operator=(const DeviceGuard&) = delete;
+
+        ~DeviceGuard()
+        {
+            destroyDevice(m_device);
+        }
+
+      private:
+        Device m_device;
+    };
 
     ShaderLibrary load(Device& device, std::string_view name)
     {
@@ -496,4 +551,104 @@ TEST_CASE("color targets reach the descriptor with their write masks, blend fact
     desc.colors = targets;
     create(device, desc);
     destroyDevice(device);
+}
+
+TEST_CASE("a compute pipeline wave size inside the reported limits yields no warning, and one outside names the label, width and limits", "[metal4]")
+{
+    CHECK(metal4::waveSizeWarning(4, 4, 64, "test.compute").empty());
+    CHECK(metal4::waveSizeWarning(32, 4, 64, "test.compute").empty());
+    CHECK(metal4::waveSizeWarning(64, 4, 64, "test.compute").empty());
+
+    const std::string below = metal4::waveSizeWarning(2, 4, 64, "test.narrow");
+    CHECK(below == "the compute pipeline \"test.narrow\" has threadExecutionWidth 2, outside the reported wave size range 4 to 64");
+
+    const std::string above = metal4::waveSizeWarning(128, 4, 64, "test.wide");
+    CHECK(above == "the compute pipeline \"test.wide\" has threadExecutionWidth 128, outside the reported wave size range 4 to 64");
+}
+
+TEST_CASE("a Metal 4 device reports waveOps with wave sizes 4 to 64 and creates a compute pipeline with no warning", "[metal4]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const DeviceGuard guard(device);
+    const Capabilities& caps = device.capabilities();
+    CHECK(caps.waveOps);
+    CHECK(caps.limits.minWaveSize == 4);
+    CHECK(caps.limits.maxWaveSize == 64);
+
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
+    {
+        const std::lock_guard lock(gMessageMutex);
+        gWarnings.clear();
+    }
+    Pipeline pipeline{};
+    {
+        const WarningScope scope;
+        pipeline = createCompute(device, library, "csMain");
+    }
+    {
+        const std::lock_guard lock(gMessageMutex);
+        CHECK(gWarnings.empty());
+    }
+    device.destroy(pipeline);
+    device.destroy(library);
+}
+
+TEST_CASE("a compute pipeline whose wave size lies outside the reported limits succeeds with one warning, fresh or from a saved cache", "[metal4]")
+{
+    constexpr std::string_view kLabel = "test.waveWarning";
+
+    for (const bool cached : { false, true })
+    {
+        INFO((cached ? "served from a saved pipeline cache" : "compiled without a pipeline cache"));
+        std::vector<std::byte> blob;
+        if (cached)
+        {
+            Device recorder = test::requireCreated(createDevice({ .pipelineCacheData = true }), "device");
+            const DeviceGuard recorderGuard(recorder);
+            const ShaderLibrary recordedLibrary = test::requireCreated(recorder.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
+            const ComputePipelineDesc desc{ .compute = { recordedLibrary, "csMain" }, .label = kLabel };
+            const Pipeline recorded = test::requireCreated(recorder.createPipeline(desc), "compute pipeline");
+            blob = test::requireCreated(recorder.pipelineCacheData(), "pipeline cache data");
+            recorder.destroy(recorded);
+            recorder.destroy(recordedLibrary);
+        }
+
+        Device device = test::requireCreated(createDevice({ .pipelineCache = blob, .pipelineCacheData = false }), "device");
+        const DeviceGuard guard(device);
+        Limits& limits = DeviceImpl::of(device).core.capabilities().limits;
+        limits.minWaveSize = 1;
+        limits.maxWaveSize = 1;
+
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
+        {
+            const std::lock_guard lock(gMessageMutex);
+            gWarnings.clear();
+        }
+        Pipeline pipeline{};
+        {
+            const WarningScope scope;
+            const ComputePipelineDesc desc{ .compute = { library, "csMain" }, .label = kLabel };
+            pipeline = test::requireCreated(device.createPipeline(desc), "compute pipeline");
+        }
+
+        std::vector<std::string> warnings;
+        {
+            const std::lock_guard lock(gMessageMutex);
+            warnings = gWarnings;
+        }
+        if (cached)
+        {
+            CHECK(device.counters().pipelineCacheHits == 1);
+        }
+        const metal4::PipelineState& state = stateOf(device, pipeline);
+        REQUIRE(state.compute != nullptr);
+        const uint64_t width = state.compute->threadExecutionWidth();
+        REQUIRE(warnings.size() == 1);
+        CHECK_THAT(warnings[0], Catch::Matchers::ContainsSubstring(std::string(kLabel)));
+        CHECK_THAT(warnings[0], Catch::Matchers::ContainsSubstring(std::format("threadExecutionWidth {}, ", width)));
+        CHECK_THAT(warnings[0], Catch::Matchers::ContainsSubstring("range 1 to 1"));
+
+        device.destroy(pipeline);
+        device.destroy(library);
+    }
 }

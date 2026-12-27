@@ -202,6 +202,7 @@ inline constexpr ValidUsageEntry kValidUsageTable[] = {
     {"VU-rojo-pipeline-0031", "On Vulkan on the Android floor, where `vertex` is present and `primitive` is `PrimitiveClass::Point`, the entry that `vertex` names writes a point size.", "", "docs/spec/06-pipelines.md#primitiveclass"},
     {"VU-rojo-pipeline-0032", "Where `Capabilities::float16` is false, no entry it names needs 16-bit floats.", "", "docs/spec/06-pipelines.md#graphicspipelinedesc"},
     {"VU-rojo-pipeline-0033", "Where `Capabilities::float16` is false, `compute` does not need 16-bit floats.", "", "docs/spec/06-pipelines-part2.md#computepipelinedesc"},
+    {"VU-rojo-pipeline-0034", "`compute` needs no class of wave operation that the device lacks in compute.", "", "docs/spec/06-pipelines-part2.md#computepipelinedesc"},
     {"VU-rojo-present-0001", "`nativeSurface` is not null.", "", "docs/spec/11-presentation.md#swapchaindesc"},
     {"VU-rojo-present-0002", "`nativeSurface` is the surface that `windowSystem` names for the compiled backend: for `Platform`, a `CA::MetalLayer*` on Metal 4 and an `HWND` on D3D12 and on Vulkan under Windows, and an `ANativeWindow*` on Vulkan under Android.", "", "docs/spec/11-presentation.md#swapchaindesc"},
     {"VU-rojo-present-0003", "`format` is one of the formats `ColorSpace` lists for `colorSpace`.", "", "docs/spec/11-presentation.md#swapchaindesc"},

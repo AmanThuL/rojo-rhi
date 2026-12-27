@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -448,9 +449,13 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
     const std::map<std::string_view, std::string> writes = { { "AbiVertex", "vertexwrites vertexMain" } };
     // The files with a vertex entry that stores a point size; no other .nulllib has the line.
     const std::map<std::string_view, std::string> sizes = { { "PointFaceOracle", "pointsize pointFaceVertexMain" }, { "Standard", "pointsize vsPointsMain" } };
-    // The files with an entry that declares Float16, their line the last in both forms; no other file has it.
+    // The files with an entry that declares Float16, before any waves line; no other file has it.
     const std::map<std::string_view, std::string> halves = { { "AbiFloat16", "float16 halfMain halfMemoryMain halfBitsMain" },
                                                              { "AbiFloat16Vertex", "float16 halfVertexMain" } };
+    // The files with a compute entry that declares ballot or arithmetic wave operations; no other file has it.
+    const std::map<std::string_view, std::string> waves = { { "WaveArrivalOracle", "waves arrivalMain:ballot,arithmetic" },
+                                                            { "WaveOpsOracle", "waves waveOpsMain:ballot,arithmetic" },
+                                                            { "WaveOracle", "waves firstWaveMain:ballot secondWaveMain:ballot" } };
     for (const std::string_view name : kConformanceShaders)
     {
         const std::filesystem::path directory = "Shaders";
@@ -462,18 +467,26 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         CHECK(lines[1] == "abi 3");
 
         // The entry lines are the Null library's, in its order, each with a threadgroup size and a byte count; the
-        // drawid line follows them, once, the Null library's own, then its vertexwrites line if it has one, and the
-        // spirv line ends the header.
+        // drawid line follows them, once, the Null library's own, then its vertexwrites, float16 and waves lines if it
+        // has them, and the spirv line ends the header.
         std::size_t nullEnd = 0;
         std::vector<std::string> nullLines = headerLines(readFile(directory / (std::string(name) + ".nulllib")), "\n", nullEnd);
         REQUIRE(nullLines.size() >= 4);
         nullLines.erase(nullLines.begin(), nullLines.begin() + 2);
+        const auto waved = waves.find(name);
+        const std::size_t wave = waved != waves.end() ? 1 : 0;
+        if (wave != 0)
+        {
+            CHECK(nullLines.back() == waved->second);
+            CHECK(lines[lines.size() - 2] == waved->second);
+            nullLines.pop_back();
+        }
         const auto halved = halves.find(name);
         const std::size_t half = halved != halves.end() ? 1 : 0;
         if (half != 0)
         {
             CHECK(nullLines.back() == halved->second);
-            CHECK(lines[lines.size() - 2] == halved->second);
+            CHECK(lines[lines.size() - 2 - wave] == halved->second);
             nullLines.pop_back();
         }
         if (const auto sizer = sizes.find(name); sizer != sizes.end())
@@ -486,13 +499,13 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         if (extra != 0)
         {
             CHECK(nullLines.back() == written->second);
-            CHECK(lines[lines.size() - 2 - half] == written->second);
+            CHECK(lines[lines.size() - 2 - wave - half] == written->second);
             nullLines.pop_back();
         }
         const std::string nullDrawId = nullLines.back();
         nullLines.pop_back();
-        REQUIRE(lines.size() == nullLines.size() + 4 + extra + half);
-        CHECK(lines[lines.size() - 2 - extra - half] == nullDrawId);
+        REQUIRE(lines.size() == nullLines.size() + 4 + extra + half + wave);
+        CHECK(lines[lines.size() - 2 - extra - half - wave] == nullDrawId);
         REQUIRE(library.entries.size() == nullLines.size());
         std::size_t total = 0;
         std::string modules;
@@ -513,9 +526,101 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
             modules += readFile(directory / file);
         }
         const auto named = expected.find(name);
-        CHECK(lines[lines.size() - 2 - extra - half] == (named != expected.end() ? named->second : std::string("drawid")));
+        CHECK(lines[lines.size() - 2 - extra - half - wave] == (named != expected.end() ? named->second : std::string("drawid")));
         CHECK(lines.back() == std::format("spirv {}", total));
         CHECK(library.bytes.size() - library.payload == total);
         CHECK(library.bytes.substr(library.payload) == modules);
+    }
+}
+
+TEST_CASE("D3D12 shader records mark only compute wave entries with -O0", "[abi]")
+{
+    if (!kD3D12LibrariesBuilt)
+    {
+        SKIP("the build had no DXC");
+    }
+    const auto isSha256Hex = [](const std::string& text) {
+        return text.size() == 64 && std::all_of(text.begin(), text.end(), [](unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    };
+    const std::filesystem::path directory = "Shaders";
+    const std::map<std::string_view, std::vector<std::string>> waveRecords = {
+        { "WaveArrivalOracle", { "arrivalMain" } },
+        { "WaveBasicOracle", { "waveBasicMain" } },
+        { "WaveOpsOracle", { "waveOpsMain" } },
+        { "WaveOracle", { "firstWaveMain", "secondWaveMain" } },
+        { "WaveRuleProbe", { "firstLaneOnlyMain", "hlslOnlyWaveMain" } },
+    };
+    for (const std::string_view name : kConformanceShaders)
+    {
+        const auto libraryPath = directory / (std::string(name) + ".d3d12lib");
+        INFO(libraryPath.string());
+        REQUIRE(std::filesystem::exists(libraryPath));
+        std::size_t libraryEnd = 0;
+        const std::vector<std::string> libraryLines = headerLines(readFile(libraryPath), "dxil ", libraryEnd);
+        std::map<std::string, std::string> libraryEntries;
+        for (const std::string& line : libraryLines)
+        {
+            if (!line.starts_with("entry "))
+            {
+                continue;
+            }
+            std::istringstream stream(line);
+            std::vector<std::string> fields;
+            for (std::string field; stream >> field;)
+            {
+                fields.push_back(std::move(field));
+            }
+            REQUIRE(fields.size() == 7);
+            const std::string expectedStage = fields[2] == "task" ? "amplification" : fields[2];
+            CHECK(libraryEntries.emplace(fields[1], expectedStage).second);
+        }
+        REQUIRE(!libraryEntries.empty());
+
+        const auto path = directory / (std::string(name) + ".precision");
+        INFO(path.string());
+        REQUIRE(std::filesystem::exists(path));
+        std::size_t end = 0;
+        const std::vector<std::string> lines = headerLines(readFile(path), "\n", end);
+        std::map<std::string, std::string> recordedEntries;
+        std::size_t dxilEntryCount = 0;
+        std::vector<std::string> o0Entries;
+        for (std::string line : lines)
+        {
+            if (line.ends_with('\r'))
+            {
+                line.pop_back();
+            }
+            if (line.starts_with("dxil-entry "))
+            {
+                std::istringstream stream(line);
+                std::vector<std::string> fields;
+                for (std::string field; stream >> field;)
+                {
+                    fields.push_back(std::move(field));
+                }
+                INFO(line);
+                REQUIRE(fields.size() == 5);
+                CHECK(fields[0] == "dxil-entry");
+                CHECK((fields[3] == "-O0" || fields[3] == "default"));
+                CHECK(isSha256Hex(fields[4]));
+                CHECK(recordedEntries.emplace(fields[1], fields[2]).second);
+                if (fields[3] == "-O0")
+                {
+                    CHECK(fields[2] == "compute");
+                    o0Entries.push_back(fields[1]);
+                }
+                ++dxilEntryCount;
+            }
+        }
+        CHECK(dxilEntryCount == libraryEntries.size());
+        CHECK(recordedEntries == libraryEntries);
+        if (const auto expected = waveRecords.find(name); expected != waveRecords.end())
+        {
+            CHECK(o0Entries == expected->second);
+        }
+        else
+        {
+            CHECK(o0Entries.empty());
+        }
     }
 }
