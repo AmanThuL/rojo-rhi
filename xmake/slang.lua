@@ -493,7 +493,8 @@ rule("rojorhi.slang")
         -- The sets lowering binds through one descriptor set, so it takes no heap capability.
         local sets_flags = {"-fvk-use-scalar-layout", "-fvk-use-entrypoint-name"}
         local metal = has_metal and import("metal_compiler", {rootdir = path.join(root, "xmake")})
-        local metallib_policy = metal and metal() or "no"
+        local metal_info = metal and metal.target_info(target:plat(), config.get("appledev"), target:arch())
+        local metallib_policy = metal and metal(metal_info) or "no"
         -- The record names the content of the three scripts that shape a library's bytes, so a changed one rebuilds
         -- each file once, also where a kept output is no older than the script.
         local scripts = format("shader_library.py %s\nmetal_readonly_buffers.py %s\nmetal_wave_entries.py %s\n",
@@ -845,8 +846,12 @@ rule("rojorhi.slang")
                 local lib_built = false
                 if reflection_built or stale(lib) or msl_stale(lib) then
                     publish({lib}, function (lib_out)
-                        run("xcrun", "metal", table.join({"-sdk", "macosx", "metal", "-std=metal4.0",
-                            metal.minimum_flag()}, metal_args, {"-o", lib_out, msl}))
+                        run("xcrun", "metal", table.join({"-sdk", metal_info.sdk, "metal", "-std=metal4.0",
+                            metal_info.min_flag}, metal_args, {"-o", lib_out, msl}))
+                        local ok, message = metal.require_target(lib_out, metal_info)
+                        if not ok then
+                            os.raise("rojorhi.slang: %s", message)
+                        end
                     end)
                     lib_built = true
                 end

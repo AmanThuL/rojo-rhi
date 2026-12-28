@@ -7,12 +7,12 @@ adds a second static library, `RojoRHIMetalCpp`, which `RojoRHI` links for the c
 with a Dear ImGui target can also link [the adapter](#the-imgui-adapter). xmake remains the
 development build: the tests and the examples build only with xmake.
 
-The CMake build compiles four backends. `metal4`, the Metal 4 backend, builds on macOS and is the
-default there. `d3d12` and `vulkan`, the D3D12 and Vulkan backends, build on Windows with MSVC, and
-`vulkan` also cross-builds for [Android](cmake-android.md), with a binding of its own. `null`, the
-GPU-free backend, implements the whole interface and the validation tracker, so a consumer can
-compile against it and run its own checks without a GPU; it is the default off macOS, Windows
-included, as in xmake. A configure for a backend of another platform fails and says so.
+The CMake build compiles four backends. `metal4`, the Metal 4 backend, builds on macOS (the default
+on macOS hosts except for iOS) and, unsupported, on iOS (details).
+`d3d12` and `vulkan` build on Windows with MSVC, and `vulkan` cross-builds for
+[Android](cmake-android.md). `null`, the GPU-free backend, implements the whole interface and
+tracker, so a consumer can compile against it and run its own checks without a GPU; it is the
+default on iOS and off macOS hosts, as in xmake. A configure for another platform fails.
 
 ## Requirements
 
@@ -30,19 +30,18 @@ included, as in xmake. A configure for a backend of another platform fails and s
 
 ### The Metal 4 backend
 
-- macOS with Xcode 26 or later, whose macOS SDK declares the Metal 4 interface, and its AppleClang.
-  A device is created only on macOS 26 or later on Apple silicon, GPU family Apple7 or newer;
-  elsewhere `createDevice` returns `ErrorCategory::Unsupported`. A `CMAKE_OSX_DEPLOYMENT_TARGET`
-  below 26.0 configures with a warning, since an older macOS is not verified.
+- macOS (or, unsupported, iOS) with Xcode 26 or later, whose SDK declares Metal 4, and AppleClang.
+  A device opens only on macOS 26 or later, on Apple silicon (Apple7 or newer); on iOS no device has
+  been opened, and none opens in the iOS simulator. Below 26.0, `CMAKE_OSX_DEPLOYMENT_TARGET` warns
+  (unverified).
 - The Metal toolchain, which compiles the backend's own kernels at build time. Xcode 26 installs it
   as a separate component: `xcrun metal --version` finds it, and `xcodebuild -downloadComponent
   MetalToolchain` installs it. Without it the configure fails and names that command. The configure
   finds `metal` and `metallib` through `xcrun`, once, in the Xcode that `DEVELOPER_DIR` or
-  `xcode-select` selects at that moment and for the SDK `CMAKE_OSX_SYSROOT` names, or `macosx` when
-  it is unset; the build runs those tools with that SDK, so the kernels and the C++ compile with one
-  Xcode, and a toolchain that moves or updates configures again. The kernels target macOS 26,
-  whatever macOS builds them and whatever `CMAKE_OSX_DEPLOYMENT_TARGET` names, and the build fails
-  on a kernel library whose header states another.
+  `xcode-select` selects at that moment and for the SDK `CMAKE_OSX_SYSROOT` names, or `iphoneos` on
+  iOS and `macosx` on macOS; the build runs those tools with that SDK, so kernels and C++ share one
+  Xcode, and a moved toolchain reconfigures. The kernels target OS 26.0, whatever host builds them
+  and whatever `CMAKE_OSX_DEPLOYMENT_TARGET` names, failing on a library targeting another.
 - metal-cpp, Apple's C++ interface to Metal. By default the configure fetches it with
   FetchContent from `https://github.com/apple/metal-cpp.git` at the commit `xmake/setup.lua`
   pins, which needs `git` and the network, and fetches again when that pin changes;
@@ -53,8 +52,8 @@ included, as in xmake. A configure for a backend of another platform fails and s
   command line untyped, CMake makes absolute against the current directory (a `PATH` entry's rule),
   and typed `:STRING` it is resolved as RojoRHI resolves one set in a `CMakeLists.txt`. A checkout
   of another commit is the consumer's choice; the pinned one is the one RojoRHI is tested with.
-- The frameworks Metal, MetalFX, QuartzCore, Foundation and CoreGraphics reach the consumer's link
-  through `RojoRHI::RojoRHI`; nothing else is linked by hand.
+- The frameworks Metal, QuartzCore, Foundation and CoreGraphics (plus MetalFX off the iOS simulator)
+  reach the consumer's link through `RojoRHI::RojoRHI`; nothing else is linked by hand.
 
 The build adds a second static library, `RojoRHIMetalCpp`, which `RojoRHI` links: the one unit that
 defines metal-cpp's Objective-C class and selector tables, of which a binary holds exactly one. A
@@ -189,7 +188,7 @@ name only what differs; `-Wno-missing-field-initializers` on GCC and
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ROJORHI_BACKEND` | `metal4` on a macOS host, `null` elsewhere, as in xmake | The backend compiled into RojoRHI: `null` builds everywhere, `metal4` on macOS, `d3d12` and `vulkan` on Windows with MSVC, and `vulkan` on Android arm64-v8a or x86_64. |
+| `ROJORHI_BACKEND` | `metal4` on macOS hosts (except iOS), `null` elsewhere | The backend compiled into RojoRHI: `null` everywhere, `metal4` on macOS and iOS (iOS unsupported; no Metal 4 device in the simulator), `d3d12` and `vulkan` on Windows with MSVC, and `vulkan` on Android arm64-v8a or x86_64. |
 | `ROJORHI_METAL_CPP_DIR` | empty | A metal-cpp checkout for the `metal4` backend, relative to `CMAKE_SOURCE_DIR` when not absolute; empty fetches the commit `xmake/setup.lua` pins. |
 | `ROJORHI_D3D12_THIRDPARTY_DIR` | empty | The `d3d12` backend's third-party directory, laid out as `xmake setup` lays out `ThirdParty/`, relative to `CMAKE_SOURCE_DIR` when not absolute; empty fetches the pins of `xmake/setup.lua`. |
 | `ROJORHI_D3D12_ADAPTER` | `hardware` | The adapter a `d3d12` build creates its device on: `hardware`, the first high-performance hardware adapter that meets the floor, or `warp`, the software rasterizer, for a machine with no GPU. |

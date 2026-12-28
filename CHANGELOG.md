@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+## 1.5.0 (2026-12-28)
+
+- Interface: unchanged.
+- Shader ABI: unchanged.
+- `ROJORHI_VERSION_*` is 1.5.0. `ROJORHI_SHADER_ABI_VERSION` stays 4, so shader libraries packaged
+  with 1.4.4 still load. The pins of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK
+  (1.619.6) have not moved.
+- The library, the ImGui adapter and the shader packaging build for iOS devices and the iOS
+  simulator (minimum deployment target iOS 26.0), with xmake and CMake, on the Null and Metal 4
+  backends. The default backend for an iOS build is `null`.
+- The Null backend's test suites pass in the iOS 27.3 simulator (iPhone 18 Pro): contract (789 pass,
+  1 skipped), death (700 pass, 1 skipped, 2 fail as expected), ImGui adapter (14 pass, 1 skipped)
+  and ABI (13 pass, 4 skipped).
+- iOS is not a supported platform. Nothing has run on an iOS device. The Metal 4 backend was
+  compiled for iOS, and no Metal 4 device has opened and no GPU work has run there: in the iOS 27.3
+  simulator `createDevice` returns `Unsupported`, naming `GPUFamilyMetal4`, which a test checks, and
+  the ABI cases pass (13 pass, 4 skipped). No presentation on iOS is claimed, and no iOS example
+  exists.
+- On iOS (never run): a Metal 4 swapchain takes `PresentMode::Fifo` and refuses `Mailbox` and
+  `Immediate` with `Unsupported`, since iOS has no display-sync switch; the simulator build has no
+  MetalFX and is built to report no upscaler.
+- No behaviour, interface or build default changes on macOS, Windows, Linux or Android for a program
+  that updates from 1.4.4. A kept macOS CMake build tree rebuilds the Metal 4 kernels once.
+- **How 1.5.0 was measured.** Speed was not measured again for this release, and no speed claim is
+  made. Accurate measurement is paused for now. By the project's list of timed files, 1.5.0 changed
+  timed files: the build files and the Metal 4 backend. The latest nightly comparison, of 2026-12-28
+  at the development repository's `cd2940ca`, is 1.4.4's and holds none of these changes. A
+  comparison of the compiled Release library before and after them found no difference in the code a
+  benchmark times: none on D3D12 and Vulkan, and on Metal 4 one function, swapchain creation, which
+  no benchmark times. So the rows not settled in 1.4.4 stay not settled: Metal 4's submission at 100
+  a list (+6.35 and +6.82 ns against a margin of 3.02), and Vulkan's dispatch and global barrier at
+  1,000 a list (+5.21 and +4.59 ns against 4.52) and 256-byte upload at 100 a list (+2.38 ns against
+  1.00). The Vulkan render pass at 100 and 1,000 a list stays inside only by the move accepted for
+  1.3.0. See 1.4.4's entry for the full account.
+
 ## 1.4.4 (2026-12-28)
 
 - Interface: adds `TextureUsage::Transient` and `Capabilities::memorylessAttachments`.

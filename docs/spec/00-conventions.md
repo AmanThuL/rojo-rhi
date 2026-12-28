@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.4.4
+**API version**: 1.5.0
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -53,7 +53,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.4.4
+**API version**: 1.5.0
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.

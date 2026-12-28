@@ -8,7 +8,7 @@
 -- rojorhi.metal4_kernels compiles each .metal file to <builddir>/rojorhi/Metal4Kernels/<name>.air, links the AIR files into
 -- Metal4Kernels.metallib there, and writes its bytes to <builddir>/rojorhi/Metal4KernelLibrary.h as
 -- `rojoRHI::metal4::kKernelLibrary`. Without a Metal toolchain the build fails: the backend cannot run without its kernels.
--- The kernels target macOS 26, the backend's floor (xmake/metal_compiler.lua). Before the header is written, the library,
+-- The kernels target OS 26, the backend's floor (xmake/metal_compiler.lua). Before the header is written, the library,
 -- linked by this build or kept from an earlier one, must state that target in its own header, or the build fails and
 -- removes it and the record, so the next build compiles every kernel again. The version the header states is that of the
 -- first AIR file, and one command compiles them all.
@@ -79,7 +79,8 @@ rule("rojorhi.metal4_kernels")
 
         -- The record goes first and comes back last, so a build stopped in between starts over.
         local metal = import("metal_compiler", {rootdir = os.scriptdir()})
-        local compiler = metal()
+        local info = metal.target_info(target:plat(), config.get("appledev"), target:arch())
+        local compiler = metal(info)
         local record = path.join(outdir, "Metal4Kernels.compiler")
         local reset = not os.isfile(record) or io.readfile(record) ~= compiler
         if reset then
@@ -105,34 +106,26 @@ rule("rojorhi.metal4_kernels")
                 cprint("${color.build.object}metal %s", source)
                 os.rm(library)
                 staged(air, function (staging)
-                    os.vrunv("xcrun", {"-sdk", "macosx", "metal", "-std=metal4.0", metal.minimum_flag(), "-c", source,
+                    os.vrunv("xcrun", {"-sdk", info.sdk, "metal", "-std=metal4.0", info.min_flag, "-c", source,
                                        "-o", staging})
                 end)
             end
             table.insert(airs, air)
         end
-        -- A metallib starts with `MTLB`, names its target OS at byte 11, 0x81 for macOS, and holds the version of it
-        -- at bytes 12 to 15, major then minor, little-endian; the bytes are counted from 0. Without its record the
-        -- next build compiles every kernel, so a rejected library or AIR file does not stay.
+        -- Without its record the next build compiles every kernel, so a rejected library or AIR file does not stay.
         local function require_floor()
-            local head = io.readfile(library, {encoding = "binary"}):sub(1, 16)
-            local found = "no metallib header"
-            if #head == 16 and head:sub(1, 4) == "MTLB" then
-                local system = head:byte(12) == 0x81 and "macOS" or format("OS 0x%02x", head:byte(12))
-                found = format("%s %d.%d", system, head:byte(13) + 256 * head:byte(14),
-                               head:byte(15) + 256 * head:byte(16))
-            end
-            if found ~= "macOS " .. metal.floor() then
+            local ok, message = metal.require_target(library, info)
+            if not ok then
                 os.rm(record)
                 os.rm(library)
-                os.raise("rojorhi.metal4_kernels: %s targets %s, not %s", library, found, "macOS " .. metal.floor())
+                os.raise("rojorhi.metal4_kernels: %s", message)
             end
         end
         local linked = stale(library, table.join(airs, {list, rulefile}))
         if linked then
             cprint("${color.build.object}metallib %s", library)
             staged(library, function (staging)
-                os.vrunv("xcrun", table.join({"-sdk", "macosx", "metallib"}, airs, {"-o", staging}))
+                os.vrunv("xcrun", table.join({"-sdk", info.sdk, "metallib"}, airs, {"-o", staging}))
             end)
         end
         require_floor()

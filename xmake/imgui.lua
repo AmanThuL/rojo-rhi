@@ -14,6 +14,13 @@ target("RojoRHIDearImGui")
     if is_plat("android") then
         add_cxflags("-fPIC")
     end
+    if is_plat("iphoneos") then
+        local minver = get_config("target_minver")
+        if not minver or minver == "auto" then
+            minver = "26.0"
+        end
+        set_toolchains("xcode", {target_minver = minver})
+    end
     for _, file in ipairs({"imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp"}) do
         add_files(path.join(imgui_dir, file))
     end

@@ -13,6 +13,7 @@
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <TargetConditionals.h>
 
 #include <algorithm>
 #include <array>
@@ -161,9 +162,14 @@ namespace rojoRHI::test {
         return false;
     }
 
-    bool presentModeMayBeRefused(Device, void*, PresentMode)
+    bool presentModeMayBeRefused(Device, void*, PresentMode mode)
     {
+#if TARGET_OS_OSX
+        (void)mode;
         return false;
+#else
+        return mode != PresentMode::Fifo;
+#endif
     }
 
     bool imageCountMayBeRefused(Device, void*, uint32_t)

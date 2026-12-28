@@ -9,12 +9,20 @@ if(NOT ROJORHI_IMGUI_TARGET STREQUAL "" AND TARGET "${ROJORHI_IMGUI_TARGET}")
     # Each backend, and vulkan's sets binding, has a directory of its own, so switching ROJORHI_BACKEND or
     # ROJORHI_VULKAN_BINDING in a build directory always reaches an output that no other configuration wrote.
     rojorhi_shader_target(rojorhi_imgui_target)
+    set(rojorhi_imgui_metal_args "")
     set(rojorhi_imgui_dir "${CMAKE_CURRENT_BINARY_DIR}/rojorhi/ImGui/${rojorhi_imgui_target}")
+    if(ROJORHI_BACKEND STREQUAL "metal4")
+        set(rojorhi_imgui_metal_args METAL_SDK "${rojorhi_metal_sdk_name}" METAL_MIN_VERSION "${rojorhi_metal_floor}")
+        if(NOT rojorhi_metal_sdk_name STREQUAL "macosx")
+            set(rojorhi_imgui_dir "${rojorhi_imgui_dir}-${rojorhi_metal_dir_tag}-${rojorhi_metal_floor}")
+        endif()
+    endif()
     rojorhi_embed_shader(RojoRHIImGuiShaders
         SLANGC "${rojorhi_slangc}"
         SOURCE "${PROJECT_SOURCE_DIR}/Adapters/ImGui/Shaders/ImGui.slang"
         HEADER "${rojorhi_imgui_dir}/ImGuiShaders.h"
-        LIBRARY_DIR "${rojorhi_imgui_dir}/shaders")
+        LIBRARY_DIR "${rojorhi_imgui_dir}/shaders"
+        ${rojorhi_imgui_metal_args})
 
     file(GLOB rojorhi_imgui_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Adapters/ImGui/Source/*.cpp")
     add_library(RojoRHIImGui STATIC ${rojorhi_imgui_sources})

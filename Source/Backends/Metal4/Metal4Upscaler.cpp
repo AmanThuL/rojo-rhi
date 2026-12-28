@@ -7,6 +7,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Base/Assert.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
 #include "Core/HandlePool.h"
@@ -19,13 +20,17 @@
 
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <TargetConditionals.h>
+#if !TARGET_OS_SIMULATOR
 #include <MetalFX/MetalFX.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <mutex>
 #include <shared_mutex>
@@ -37,6 +42,7 @@
 
 namespace rojoRHI {
     namespace {
+#if !TARGET_OS_SIMULATOR
         // Below it, MetalFX's creation aborts on an internal texture of zero extent.
         constexpr uint32_t kMinOutputExtent = 4;
 
@@ -145,11 +151,17 @@ namespace rojoRHI {
             }
             state = {};
         }
+#endif
     } // namespace
 
     namespace metal4 {
         std::span<const UpscalerSupport> metalUpscalers(MTL::Device* device, std::array<UpscalerSupport, 1>& storage)
         {
+#if TARGET_OS_SIMULATOR
+            (void)device;
+            (void)storage;
+            return {};
+#else
             if (!MTLFX::TemporalScalerDescriptor::supportsMetal4FX(device))
             {
                 return {};
@@ -159,10 +171,16 @@ namespace rojoRHI {
             storage[0] =
                 UpscalerSupport{ .kind = UpscalerKind::MetalFX, .minInputScale = 1.0f / maxSupported, .maxInputScale = std::min(1.0f, 1.0f / minSupported) };
             return storage;
+#endif
         }
 
         void retireUpscaler(void* context, core::UpscalerRecord& record)
         {
+#if TARGET_OS_SIMULATOR
+            (void)context;
+            (void)record;
+            ROJORHI_INTERNAL_ASSERT(false, "no upscaler is created without MetalFX");
+#else
             auto* state = static_cast<UpscalerState*>(record.native);
             if (state == nullptr)
             {
@@ -177,6 +195,7 @@ namespace rojoRHI {
             record.native = nullptr;
             // The pool counts the scaler's release; the fence and the mask are the backend's own objects for it.
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, 2);
+#endif
         }
     } // namespace metal4
 
@@ -189,6 +208,9 @@ namespace rojoRHI {
         {
             return std::unexpected(std::move(prepared.error()));
         }
+#if TARGET_OS_SIMULATOR
+        return std::unexpected(Error{ ErrorCategory::Unsupported, "MetalFX is unavailable on the iOS simulator" });
+#else
         core::UpscalerRecord record = std::move(*prepared);
         const metal4::AutoreleasePool pool;
         // MetalFX's creation aborts on a scale beyond the device's maximum and on a tiny output, so both are refused first.
@@ -243,6 +265,7 @@ namespace rojoRHI {
         // The pool counts the scaler; the fence and the mask are the backend's own objects made for it.
         core::DeviceCounts::add(impl.core.counts().nativeCreateCalls, 2);
         return upscaler;
+#endif
     }
 
     void Device::destroy(Upscaler upscaler) noexcept
@@ -260,6 +283,10 @@ namespace rojoRHI {
         CommandListImpl& impl = CommandListImpl::of(*this);
         core::CommandListCore& list = impl.core;
         core::upscale(list, upscaler, params);
+#if TARGET_OS_SIMULATOR
+        ROJORHI_LOG_FATAL("CommandList::upscale is unavailable on the iOS simulator, which has no MetalFX");
+        std::abort();
+#else
         // The payloads are read without a lock: the upscaler and the textures stay live until the frame retires.
         auto* state = static_cast<metal4::UpscalerState*>(list.device->pool<Upscaler>().native(upscaler));
         const auto& textures = list.device->pool<Texture>();
@@ -342,5 +369,6 @@ namespace rojoRHI {
         metal4::BarrierState& barriers = impl.encoders.barriers();
         barriers.owedFence = state->fence;
         barriers.owedFenceStages = metal4::kComputeStages | metal4::kRenderStages;
+#endif
     }
 } // namespace rojoRHI

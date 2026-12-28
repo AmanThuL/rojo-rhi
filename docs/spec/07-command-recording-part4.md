@@ -1,7 +1,7 @@
 # 07. Command recording: render passes
 
 **Status**: Accepted
-**API version**: 1.4.4
+**API version**: 1.5.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 `CommandList::clearTexture`, the calls that begin and end a render pass and, since 1.4.3, a

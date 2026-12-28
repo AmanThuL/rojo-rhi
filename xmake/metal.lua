@@ -1,7 +1,7 @@
 -- Hand-written MSL -> .metallib for the .metal files of a target. A target opts in with
 -- add_rules("rojorhi.metal") plus its own add_files("<dir>/*.metal"); the rule needs no other value.
 --
--- Each source compiles with `xcrun -sdk macosx metal -std=metal4.0`, for macOS 26 or later (xmake/metal_compiler.lua),
+-- Each source compiles with `xcrun -sdk <sdk> metal -std=metal4.0`, for OS 26 or later (xmake/metal_compiler.lua),
 -- into <targetdir>/Shaders/<name>.metallib, beside the libraries rojorhi.slang writes, so a program loads either kind
 -- by name from one directory. Outputs are flat, so two sources sharing a basename fail the build. Without a Metal
 -- toolchain (`xcrun -f metal` fails) the rule prints a notice and compiles nothing, and the build still succeeds; a
@@ -42,8 +42,10 @@ rule("rojorhi.metal")
             return
         end
 
+        import("core.project.config")
         local metal = import("metal_compiler", {rootdir = os.scriptdir()})
-        local compiler = metal()
+        local info = metal.target_info(target:plat(), config.get("appledev"), target:arch())
+        local compiler = metal(info)
         local outdir = path.join(target:targetdir(), "Shaders")
         local partial = path.join(outdir, ".partial")
         os.mkdir(partial)
@@ -57,8 +59,13 @@ rule("rojorhi.metal")
                 -- By the output's own name, which the metallib's bytes depend on.
                 local staging = path.join(partial, path.filename(lib))
                 os.rm(staging)
-                os.runv("xcrun", {"-sdk", "macosx", "metal", "-std=metal4.0", metal.minimum_flag(), "-o", staging,
+                os.runv("xcrun", {"-sdk", info.sdk, "metal", "-std=metal4.0", info.min_flag, "-o", staging,
                                   source})
+                local ok, message = metal.require_target(staging, info)
+                if not ok then
+                    os.tryrm(staging)
+                    os.raise("rojorhi.metal: %s", message)
+                end
                 os.mv(staging, lib)
                 io.writefile(record, compiler)
             end

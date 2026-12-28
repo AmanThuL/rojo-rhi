@@ -16,8 +16,8 @@
 
 // Version
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 4
-#define ROJORHI_VERSION_PATCH 4
+#define ROJORHI_VERSION_MINOR 5
+#define ROJORHI_VERSION_PATCH 0
 
 namespace rojoRHI {
     // Fundamentals

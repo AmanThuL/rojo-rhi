@@ -43,22 +43,36 @@ local has_vulkan = os.isdir(path.join(component_dir, "Source/Backends/Vulkan"))
 -- Vulkan aggregates set sType first and value-initialize the remaining fields before filling them in.
 local vulkan_fileconfig = is_plat("linux", "android") and {cxxflags = "-Wno-missing-field-initializers"} or {}
 
+-- Minimum iOS deployment target for RojoRHI targets when --target_minver is not passed.
+-- Calling set_toolchains per target keeps a consumer's own targets unchanged.
+local function ios_minimum_version()
+    if is_plat("iphoneos") then
+        local minver = get_config("target_minver")
+        if not minver or minver == "auto" then
+            minver = "26.0"
+        end
+        set_toolchains("xcode", {target_minver = minver})
+    end
+end
+
+local ios_simulator = is_plat("iphoneos") and (is_config("appledev", "simulator") or is_arch("x86_64", "i386"))
+
 -- The backend compiled into RojoRHI; one backend per build.
--- The default is metal4 on a macOS host and null elsewhere. Option scope runs before the platform is
--- resolved, so is_plat answers nothing there; is_host does.
+-- The default is metal4 on a macOS host except when targeting iOS, and null elsewhere. It is set only once the
+-- platform is known: xmake first runs an option's scope without one, and would keep a default set then.
 option("rojorhi_backend")
-    if is_host("macosx") then
-        set_default("metal4")
-    else
+    if is_plat("iphoneos") then
         set_default("null")
+    elseif get_config("plat") then
+        set_default(is_host("macosx") and "metal4" or "null")
     end
     set_showmenu(true)
     if has_vulkan then
         set_values("null", "metal4", "d3d12", "vulkan")
-        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only), vulkan (builds on Windows, x86-64 Linux and Android arm64-v8a or x86_64; no device opens on Linux, and on Android only a sets build opens one) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+        set_description("Backend for RojoRHI: metal4 (builds on macOS and iOS only, the default on a macOS host except for iOS), d3d12 (builds on Windows only), vulkan (builds on Windows, x86-64 Linux and Android arm64-v8a or x86_64; no device opens on Linux, and on Android only a sets build opens one) or null (the GPU-free test backend, the default on iOS and off macOS hosts; pass it on a Mac host for other cross-builds)")
     else
         set_values("null", "metal4", "d3d12")
-        set_description("Backend for RojoRHI: metal4 (builds on macOS only, the default there), d3d12 (builds on Windows only) or null (the GPU-free test backend, the default elsewhere; pass it on a Mac host for another platform)")
+        set_description("Backend for RojoRHI: metal4 (builds on macOS and iOS only, the default on a macOS host except for iOS), d3d12 (builds on Windows only) or null (the GPU-free test backend, the default on iOS and off macOS hosts; pass it on a Mac host for other cross-builds)")
     end
 option_end()
 
@@ -296,14 +310,19 @@ rule_end()
 -- The one metal-cpp implementation unit: it emits the Objective-C class and selector tables every
 -- metal-cpp caller links against, so a binary links exactly one copy. The frameworks are public so a
 -- binary linking the backend gets them.
-if is_plat("macosx") then
+if is_plat("macosx", "iphoneos") then
     target("RojoRHIMetalCpp")
         set_kind("static")
         set_default(false)
+        ios_minimum_version()
         release_lto()
         add_files(path.join(component, "Source/Backends/Metal4/MetalCpp/MetalCppImpl.cpp"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
-        add_frameworks("Metal", "MetalFX", "QuartzCore", "Foundation", {public = true})
+        if ios_simulator then
+            add_frameworks("Metal", "QuartzCore", "Foundation", {public = true})
+        else
+            add_frameworks("Metal", "MetalFX", "QuartzCore", "Foundation", {public = true})
+        end
 end
 
 target("RojoRHI")
@@ -314,6 +333,7 @@ target("RojoRHI")
     warn_unreachable()
     quiet_designated_initializers()
     android_position_independent()
+    ios_minimum_version()
     unreachable_after_stubs()
     add_options("rojorhi_backend", "rojorhi_force_validation")
     if has_config("rojorhi_force_validation") then
@@ -328,7 +348,7 @@ target("RojoRHI")
         add_rules("rojorhi.metal4_kernels")
         add_files(path.join(component, "Source/Backends/Metal4/Kernels/*.metal"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
-        if is_plat("macosx") then
+        if is_plat("macosx", "iphoneos") then
             add_deps("RojoRHIMetalCpp")
             add_frameworks("CoreGraphics", {public = true})
         end
@@ -382,7 +402,8 @@ target("RojoRHI")
                       .. "tracker; pass -m debug or --rojorhi_force_validation=n", tostring(get_config("mode"))))
         local backend = get_config("rojorhi_backend")
         if backend == "metal4" then
-            assert(target:is_plat("macosx"), format("rojorhi_backend=metal4 builds on macOS only; this platform is %s, so use null", target:plat()))
+            assert(target:is_plat("macosx", "iphoneos"),
+                   format("rojorhi_backend=metal4 builds on macOS and iOS only; this platform is %s, so use null", target:plat()))
         elseif backend == "d3d12" then
             assert(target:is_plat("windows"), format("rojorhi_backend=d3d12 builds on Windows only; this platform is %s, so use null", target:plat()))
         elseif backend == "vulkan" and target:values("rojorhi.has_vulkan") then
@@ -432,6 +453,7 @@ if imgui_target then
         warn_unreachable()
         quiet_designated_initializers()
         android_position_independent()
+        ios_minimum_version()
         unreachable_after_stubs()
         release_lto()
         set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/rojorhi-imgui")
@@ -451,6 +473,7 @@ target("RojoRHITests")
     set_kind("binary")
     warn_unreachable()
     quiet_designated_initializers()
+    ios_minimum_version()
     set_default(false)
     set_targetdir("$(builddir)/$(plat)/$(arch)/$(mode)/rojorhi-test")
     add_files(path.join(component, "Tests/*.cpp"))
@@ -492,9 +515,9 @@ target("RojoRHITests")
             add_files(path.join(component, "Tests/Conformance", path.filename(file)))
         end
     end
-    -- Libraries an earlier release packaged, which the cases read where the source tree keeps them. An Android device
-    -- has no source tree: the runner pushes Tests/Fixtures beside the binary and runs from there.
-    if is_plat("android") then
+    -- Libraries an earlier release packaged, which the cases read where the source tree keeps them. Android and iOS
+    -- binaries have no host source tree assumption: Fixtures/ sits beside the binary.
+    if is_plat("android", "iphoneos") then
         add_defines('ROJORHI_TEST_FIXTURES="Fixtures"')
     else
         add_defines(format('ROJORHI_TEST_FIXTURES="%s"', path.unix(path.join(component_dir, "Tests/Fixtures"))))
@@ -593,17 +616,22 @@ target("RojoRHITests")
         add_cxflags("/wd4702")
     end
     if is_config("rojorhi_backend", "metal4") then
-        -- Every Metal 4 entry runs under the Metal validation layer, from the test directory. The [capture] cases arm the
-        -- capture manager, so they run in their own entry, with MTL_CAPTURE_ENABLED set.
-        local layer = {MTL_DEBUG_LAYER = "1"}
-        add_tests("contract", {runargs = {"[contract]~[death]~[capture],[metal4]~[death]~[capture]"}, runenvs = layer, realtime_output = true})
-        add_tests("capture", {runargs = {"[capture]"}, runenvs = {MTL_DEBUG_LAYER = "1", MTL_CAPTURE_ENABLED = "1"}, realtime_output = true})
-        -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang.
-        add_tests("death", {runargs = {"[death]"}, runenvs = layer, realtime_output = true, run_timeout = 300000})
-        -- T1 runs its cases in declaration order, the order its files register them in, so a run repeats exactly.
-        add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, runenvs = layer, realtime_output = true})
-        if imgui_target then
-            add_tests("imgui", {runargs = {"[imgui]"}, runenvs = layer, realtime_output = true})
+        if ios_simulator then
+            -- The iOS simulator has no Metal 4 device, so register only entries that open no device.
+            add_tests("nodevice", {runargs = {"-#", "[#Metal4PlatformTests]"}, runenvs = {MTL_DEBUG_LAYER = "1"}, realtime_output = true})
+        else
+            -- Every Metal 4 entry runs under the Metal validation layer, from the test directory. The [capture] cases arm the
+            -- capture manager, so they run in their own entry, with MTL_CAPTURE_ENABLED set.
+            local layer = {MTL_DEBUG_LAYER = "1"}
+            add_tests("contract", {runargs = {"[contract]~[death]~[capture],[metal4]~[death]~[capture]"}, runenvs = layer, realtime_output = true})
+            add_tests("capture", {runargs = {"[capture]"}, runenvs = {MTL_DEBUG_LAYER = "1", MTL_CAPTURE_ENABLED = "1"}, realtime_output = true})
+            -- Each case spawns this executable again, so keep Catch2's summary in the log and bound a hang.
+            add_tests("death", {runargs = {"[death]"}, runenvs = layer, realtime_output = true, run_timeout = 300000})
+            -- T1 runs its cases in declaration order, the order its files register them in, so a run repeats exactly.
+            add_tests("conformance", {runargs = {"[conformance]", "--order", "decl"}, runenvs = layer, realtime_output = true})
+            if imgui_target then
+                add_tests("imgui", {runargs = {"[imgui]"}, runenvs = layer, realtime_output = true})
+            end
         end
     elseif is_config("rojorhi_backend", "d3d12") then
         -- contract runs the shared and [d3d12] cases without the death and capture ones, death runs every death case,
@@ -759,13 +787,32 @@ target("RojoRHITests")
             target:extraconf_set("tests", test, "runargs", args)
         end
     end)
-    -- An Android binary runs on a device, where xmake test cannot start it, so the build writes every test registered
-    -- above into entries.json beside the binary, for the runner to read: its arguments, environment and time limit,
-    -- whether the build enables the validation layer, and the SHA-256 of the binary it was written for. The hook runs
-    -- on every build of the target, after the link and any strip.
-    if is_plat("android") then
+    -- Android and iOS binaries run under a device or simulator runner rather than xmake test, so the build writes
+    -- every test registered above into entries.json beside the binary: its arguments, environment and time limit,
+    -- whether the build enables the validation layer, and the SHA-256 of the binary it was written for. On iOS the
+    -- build also stages Tests/Fixtures into Fixtures/ beside the binary. The hook runs after the link and any strip.
+    if is_plat("iphoneos") then
+        set_values("rojorhi.fixtures_dir", path.join(component_dir, "Tests/Fixtures"))
+    end
+    if is_plat("android", "iphoneos") then
         after_build(function (target)
             import("core.base.json")
+            local fixtures = target:values("rojorhi.fixtures_dir")
+            if type(fixtures) == "table" then
+                fixtures = fixtures[1]
+            end
+            if fixtures then
+                local destination = path.join(target:targetdir(), "Fixtures")
+                assert(path.filename(destination) == "Fixtures", "refusing to remove non-Fixtures directory")
+                os.rm(destination)
+                os.mkdir(destination)
+                for _, file in ipairs(os.files(path.join(fixtures, "**"))) do
+                    local relative = path.relative(file, fixtures)
+                    local dest = path.join(destination, relative)
+                    os.mkdir(path.directory(dest))
+                    os.cp(file, dest)
+                end
+            end
             local entries = {}
             for _, name in ipairs(table.wrap(target:get("tests"))) do
                 local test = target:extraconf("tests", name)

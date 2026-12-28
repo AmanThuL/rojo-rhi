@@ -9,15 +9,17 @@ function(rojorhi_shader_target out_var)
     endif()
 endfunction()
 
-# rojorhi_embed_shader(<name> SLANGC <slangc> SOURCE <entry.slang> HEADER <header> LIBRARY_DIR <dir>) declares the
+# rojorhi_embed_shader(<name> SLANGC <slangc> SOURCE <entry.slang> HEADER <header> LIBRARY_DIR <dir>
+#                      [METAL_SDK <sdk>] [METAL_MIN_VERSION <major.minor>]) declares the
 # custom target <name>, which packages one Slang entry file into the shader library of this build's
 # rojorhi_shader_target, in <dir>, with Tools/package_shaders.py, and embeds that library in <header> as
 # rojoRHI::embedded::k<stem>Library with Tools/embed_library.py, <stem> being the entry file's name without its
-# extension. The library and the header hold the bytes xmake's rojorhi.slang rule writes, so a source that includes
-# the header compiles the same under both builds. SOURCE and HEADER are absolute paths, and a target that includes the
-# header depends on <name>. Needs Python 3.9 or later.
+# extension. On metal4 it checks the generated metallib with CMake/Metal4KernelTarget.cmake before embedding, defaulting
+# to macosx and ROJORHI_METAL_FLOOR (26.0). The library and the header hold the bytes xmake's rojorhi.slang rule writes,
+# so a source that includes the header compiles the same under both builds. SOURCE and HEADER are absolute paths, and a
+# target that includes the header depends on <name>. Needs Python 3.9 or later.
 function(rojorhi_embed_shader name)
-    cmake_parse_arguments(PARSE_ARGV 1 shader "" "SLANGC;SOURCE;HEADER;LIBRARY_DIR" "")
+    cmake_parse_arguments(PARSE_ARGV 1 shader "" "SLANGC;SOURCE;HEADER;LIBRARY_DIR;METAL_SDK;METAL_MIN_VERSION" "")
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     get_filename_component(tree "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     get_filename_component(stem "${shader_SOURCE}" NAME_WE)
@@ -37,6 +39,28 @@ function(rojorhi_embed_shader name)
     endif()
     set(library "${shader_LIBRARY_DIR}/${stem}.${extension}")
     get_filename_component(header_dir "${shader_HEADER}" DIRECTORY)
+    set(metal_args "")
+    set(metal_check "")
+    set(metal_check_command "")
+    if(target STREQUAL "metal4")
+        set(metal_check "${tree}/CMake/Metal4KernelTarget.cmake")
+        include("${metal_check}")
+        set(metal_sdk macosx)
+        if(shader_METAL_SDK)
+            set(metal_sdk "${shader_METAL_SDK}")
+            list(APPEND metal_args --metal-sdk "${shader_METAL_SDK}")
+        endif()
+        set(metal_min_version "${ROJORHI_METAL_FLOOR}")
+        if(shader_METAL_MIN_VERSION)
+            set(metal_min_version "${shader_METAL_MIN_VERSION}")
+            list(APPEND metal_args --metal-min-version "${shader_METAL_MIN_VERSION}")
+        endif()
+        # Keep unrelated .air files in shader_LIBRARY_DIR and remove the packaged library alongside a rejected metallib.
+        set(metal_check_command
+            COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${shader_LIBRARY_DIR}/${stem}.metallib"
+                    "-DFLOOR=${metal_min_version}" "-DSDK=${metal_sdk}"
+                    "-DREMOVE_AIRS=OFF" "-DREMOVE_ALSO=${library}" -P "${metal_check}")
+    endif()
     # slangc loads DXC from beside itself to produce DXIL, so a replaced DXC packages again, as a replaced slangc does.
     set(compiler "${shader_SLANGC}")
     if(ROJORHI_BACKEND STREQUAL "d3d12")
@@ -56,14 +80,15 @@ function(rojorhi_embed_shader name)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_LIBRARY_DIR}" "${header_dir}"
         COMMAND "${Python3_EXECUTABLE}" "${tree}/Tools/package_shaders.py"
                 --slangc "${shader_SLANGC}" --module-dir "${tree}/Shaders/RojoRHI"
-                --target ${target} --out "${shader_LIBRARY_DIR}" "${shader_SOURCE}"
+                --target ${target} ${metal_args} --out "${shader_LIBRARY_DIR}" "${shader_SOURCE}"
+        ${metal_check_command}
         COMMAND "${Python3_EXECUTABLE}" "${tree}/Tools/embed_library.py"
                 --out "${shader_HEADER}" --format ${ROJORHI_BACKEND} --library "${stem}=${library}"
         COMMAND "${CMAKE_COMMAND}" -E touch "${shader_HEADER}"
         DEPENDS "${shader_SOURCE}" "${tree}/Shaders/RojoRHI/RojoRHI.slang" ${compiler}
                 "${tree}/Tools/package_shaders.py" "${tree}/Tools/shader_library.py"
                 "${tree}/Tools/metal_readonly_buffers.py" "${tree}/Tools/metal_wave_entries.py"
-                "${tree}/Tools/embed_library.py" ${checker}
+                "${tree}/Tools/embed_library.py" ${checker} ${metal_check}
         COMMENT "Packaging ${stem}.slang for ${target}"
         VERBATIM)
     add_custom_target(${name} DEPENDS "${shader_HEADER}" "${library}")

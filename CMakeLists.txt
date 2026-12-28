@@ -26,7 +26,14 @@ endforeach()
 project(RojoRHI
         VERSION ${rojorhi_version_MAJOR}.${rojorhi_version_MINOR}.${rojorhi_version_PATCH}
         DESCRIPTION "An address-first rendering hardware interface in dependency-free C++23"
-        LANGUAGES CXX)
+        LANGUAGES NONE)
+
+# Apply the iOS floor after project() loads any toolchain file, without mutating a consumer's cache; an explicit
+# CMAKE_OSX_DEPLOYMENT_TARGET wins.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 26.0)
+endif()
+enable_language(CXX)
 
 # A standalone configure defaults to Debug, as xmake does; a consumer's build type is left alone.
 if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -34,14 +41,14 @@ if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYP
 endif()
 
 # The backend compiled into RojoRHI; one backend per build. The default follows the
-# xmake option: metal4 on a macOS host, null elsewhere.
-if(CMAKE_HOST_APPLE)
+# xmake option: metal4 on a macOS host (except when targeting iOS), null elsewhere.
+if(CMAKE_HOST_APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(rojorhi_default_backend metal4)
 else()
     set(rojorhi_default_backend null)
 endif()
 set(ROJORHI_BACKEND "${rojorhi_default_backend}" CACHE STRING
-    "Backend for RojoRHI: null (the GPU-free test backend), metal4 (macOS), d3d12 (Windows) or vulkan (Windows, or Android arm64-v8a or x86_64)")
+    "Backend for RojoRHI: null (the GPU-free test backend; default on iOS and off macOS hosts), metal4 (macOS and iOS; default on a macOS host except for iOS), d3d12 (Windows) or vulkan (Windows, or Android arm64-v8a or x86_64)")
 set_property(CACHE ROJORHI_BACKEND PROPERTY STRINGS null metal4 d3d12 vulkan)
 
 option(ROJORHI_LTO "Compile RojoRHI with link-time optimization in Release builds" ON)
@@ -83,15 +90,15 @@ set(ROJORHI_SLANGC "" CACHE FILEPATH "The Slang compiler that packages the ImGui
 option(ROJORHI_FETCH_SLANG "Fetch the pinned Slang for the ImGui adapter when no compiler is named or set up" ON)
 
 if(ROJORHI_BACKEND STREQUAL "metal4")
-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-        message(FATAL_ERROR "ROJORHI_BACKEND=metal4 builds on macOS only; this platform is "
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        message(FATAL_ERROR "ROJORHI_BACKEND=metal4 builds on macOS and iOS only; this platform is "
                             "${CMAKE_SYSTEM_NAME}, so use null")
     endif()
-    # The backend creates a device only on macOS 26 or later. An older deployment target
+    # The backend creates a device only on macOS 26 or iOS 26 or later. An older deployment target
     # is the consumer's to choose, so it warns rather than fails.
     if(CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 26.0)
         message(WARNING "RojoRHI: CMAKE_OSX_DEPLOYMENT_TARGET is ${CMAKE_OSX_DEPLOYMENT_TARGET}, below "
-                        "the metal4 backend's floor of macOS 26; an older macOS is not verified")
+                        "the metal4 backend's floor of 26.0; an older OS is not verified")
     endif()
 elseif(ROJORHI_BACKEND STREQUAL "d3d12")
     if(NOT WIN32)
@@ -241,11 +248,18 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     # Each tool is a configure dependency: a toolchain that moves or updates configures again. Without
     # a Metal toolchain the backend has no kernels, so the configure stops here rather than at the
     # first kernel; Xcode 26 installs the toolchain as a separate component.
+    include("${PROJECT_SOURCE_DIR}/CMake/Metal4KernelTarget.cmake")
     if(CMAKE_OSX_SYSROOT)
         set(rojorhi_metal_sdk "${CMAKE_OSX_SYSROOT}")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(rojorhi_metal_sdk iphoneos)
     else()
         set(rojorhi_metal_sdk macosx)
     endif()
+    set(rojorhi_metal_floor "${ROJORHI_METAL_FLOOR}")
+    rojorhi_metal_target("${rojorhi_metal_sdk}" "${rojorhi_metal_floor}"
+        rojorhi_metal_sdk_name rojorhi_metal_os_name rojorhi_metal_os_byte
+        rojorhi_metal_min_flag rojorhi_metal_dir_tag)
     find_program(ROJORHI_XCRUN xcrun)
     set(rojorhi_metal_tools_found FALSE)
     if(ROJORHI_XCRUN)
@@ -309,16 +323,15 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     # AIR targets the build host's macOS. CMAKE_OSX_DEPLOYMENT_TARGET does not reach them: a library for
     # macOS 26 loads on every later macOS, so a consumer's higher target needs nothing else, and a lower
     # one cannot lower the backend's floor. The header step fails on a library that targets another.
-    set(rojorhi_metal_floor 26.0)
     file(GLOB rojorhi_kernels CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Source/Backends/Metal4/Kernels/*.metal")
     list(SORT rojorhi_kernels)
     if(NOT rojorhi_kernels)
         message(FATAL_ERROR "Source/Backends/Metal4/Kernels holds no .metal kernel files")
     endif()
     set(rojorhi_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/rojorhi")
-    # The directory names the floor, so a kept build folder compiles again when it changes, even one configured
-    # afresh, where no record of the old compile command is left.
-    set(rojorhi_kernel_dir "${rojorhi_generated_dir}/Metal4Kernels/macos-${rojorhi_metal_floor}")
+    # The directory names the target OS and floor, so a kept build folder compiles again when either changes, even one
+    # configured afresh, where no record of the old compile command is left.
+    set(rojorhi_kernel_dir "${rojorhi_generated_dir}/Metal4Kernels/${rojorhi_metal_dir_tag}-${rojorhi_metal_floor}")
     set(rojorhi_kernel_airs "")
     foreach(kernel IN LISTS rojorhi_kernels)
         get_filename_component(name "${kernel}" NAME_WE)
@@ -326,7 +339,7 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
         add_custom_command(OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${rojorhi_kernel_dir}"
             COMMAND "${CMAKE_COMMAND}" -E env "SDKROOT=${rojorhi_metal_sdk_path}"
-                    "${rojorhi_metal}" -std=metal4.0 "-mmacosx-version-min=${rojorhi_metal_floor}"
+                    "${rojorhi_metal}" -std=metal4.0 "${rojorhi_metal_min_flag}"
                     -c "${kernel}" -o "${air}"
             DEPENDS "${kernel}"
             COMMENT "metal ${name}.metal"
@@ -340,12 +353,19 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
         DEPENDS ${rojorhi_kernel_airs}
         COMMENT "metallib Metal4Kernels.metallib"
         VERBATIM)
-    set(rojorhi_kernel_header "${rojorhi_generated_dir}/Metal4KernelLibrary.h")
+    # Keep the macOS header path intact; put iOS headers beside their destination-specific metallib so switching
+    # device and simulator in one build tree with --fresh cannot reuse the other destination's header.
+    if(rojorhi_metal_sdk_name STREQUAL "macosx")
+        set(rojorhi_kernel_header_dir "${rojorhi_generated_dir}")
+    else()
+        set(rojorhi_kernel_header_dir "${rojorhi_kernel_dir}")
+    endif()
+    set(rojorhi_kernel_header "${rojorhi_kernel_header_dir}/Metal4KernelLibrary.h")
     set(rojorhi_kernel_script "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelHeader.cmake")
     set(rojorhi_kernel_check "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelTarget.cmake")
     add_custom_command(OUTPUT "${rojorhi_kernel_header}"
         COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DFLOOR=${rojorhi_metal_floor}"
-                -P "${rojorhi_kernel_check}"
+                "-DSDK=${rojorhi_metal_sdk_name}" -P "${rojorhi_kernel_check}"
         COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DHEADER=${rojorhi_kernel_header}"
                 -P "${rojorhi_kernel_script}"
         DEPENDS "${rojorhi_kernel_library}" "${rojorhi_kernel_check}" "${rojorhi_kernel_script}"
@@ -529,12 +549,23 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     set_property(TARGET RojoRHIMetalCpp PROPERTY INCLUDE_DIRECTORIES "")
     target_include_directories(RojoRHIMetalCpp SYSTEM PRIVATE "${rojorhi_metal_cpp_dir}")
     rojorhi_target_settings(RojoRHIMetalCpp)
-    target_link_libraries(RojoRHIMetalCpp
-        PUBLIC "-framework Metal" "-framework MetalFX" "-framework QuartzCore" "-framework Foundation")
+    set(rojorhi_metal_frameworks "-framework Metal" "-framework QuartzCore" "-framework Foundation")
+    if(NOT rojorhi_metal_sdk_name STREQUAL "iphonesimulator")
+        list(APPEND rojorhi_metal_frameworks "-framework MetalFX")
+    endif()
+    if(rojorhi_metal_sdk_name STREQUAL "iphonesimulator")
+        set(rojorhi_metal_configured_sdk 2)
+    elseif(rojorhi_metal_sdk_name STREQUAL "iphoneos")
+        set(rojorhi_metal_configured_sdk 1)
+    else()
+        set(rojorhi_metal_configured_sdk 0)
+    endif()
+    target_compile_definitions(RojoRHIMetalCpp PRIVATE "ROJORHI_METAL_CONFIGURED_SDK=${rojorhi_metal_configured_sdk}")
+    target_link_libraries(RojoRHIMetalCpp PUBLIC ${rojorhi_metal_frameworks})
     list(APPEND rojorhi_targets RojoRHIMetalCpp)
 
     target_include_directories(RojoRHI SYSTEM PRIVATE "${rojorhi_metal_cpp_dir}")
-    target_include_directories(RojoRHI PRIVATE "${rojorhi_generated_dir}")
+    target_include_directories(RojoRHI PRIVATE "${rojorhi_kernel_header_dir}")
     target_link_libraries(RojoRHI PUBLIC RojoRHIMetalCpp "-framework CoreGraphics")
 endif()
 

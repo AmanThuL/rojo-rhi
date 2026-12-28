@@ -1,39 +1,96 @@
-# Fails on a metallib whose header does not state FLOOR as the macOS it targets, naming the library and the
-# target found, after removing the library and every .air file beside it, so the next build compiles them again.
-# The CMake build runs it in script mode on the kernel library before embedding it:
+# Maps a Metal SDK name or path (macosx, iphoneos or iphonesimulator) and floor version to the target properties
+# shared by CMakeLists.txt and this script, and fails on a metallib whose header does not state that OS and floor.
+# In script mode the CMake build runs it on the kernel library and, from EmbedShader.cmake, on a packaged shader's
+# metallib before embedding it:
 #
-#   cmake -DLIBRARY=<Metal4Kernels.metallib> -DFLOOR=<macOS major.minor> -P Metal4KernelTarget.cmake
+#   cmake -DLIBRARY=<Metal4Kernels.metallib> -DFLOOR=<major.minor> [-DSDK=<sdk>]
+#         [-DREMOVE_AIRS=OFF] [-DREMOVE_ALSO=<path>] -P Metal4KernelTarget.cmake
 #
-# A metallib starts with `MTLB`, names its target OS at byte 11, 0x81 for macOS, and holds the version of it at
-# bytes 12 to 15, major then minor, little-endian; the bytes are counted from 0. The link takes the version from
-# its first AIR file, and one command compiles them all.
-cmake_minimum_required(VERSION 3.22.4)
+# A metallib starts with `MTLB`, names its target OS at byte 11 (0x81 macOS, 0x82 iOS, 0x87 iOS simulator), and holds
+# the version of it at bytes 12 to 15, major then minor, little-endian; the bytes are counted from 0. The link takes
+# the version from its first AIR file, and one command compiles them all.
+if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    cmake_minimum_required(VERSION 3.22.4)
+endif()
 
-if(NOT LIBRARY OR NOT FLOOR)
-    message(FATAL_ERROR "Metal4KernelTarget.cmake needs -DLIBRARY=<metallib> and -DFLOOR=<macOS>")
-endif()
-file(READ "${LIBRARY}" head LIMIT 16 HEX)
-set(target "no metallib header")
-# Each byte is two hex digits: 4d544c42 is `MTLB`, byte 11 starts at digit 22 and the version at digit 24.
-string(LENGTH "${head}" length)
-if(length EQUAL 32 AND head MATCHES "^4d544c42")
-    string(SUBSTRING "${head}" 24 2 major_low)
-    string(SUBSTRING "${head}" 26 2 major_high)
-    string(SUBSTRING "${head}" 28 2 minor_low)
-    string(SUBSTRING "${head}" 30 2 minor_high)
-    math(EXPR major "0x${major_high}${major_low}")
-    math(EXPR minor "0x${minor_high}${minor_low}")
-    string(SUBSTRING "${head}" 22 2 system)
-    if(system STREQUAL "81")
-        set(target "macOS ${major}.${minor}")
-    else()
-        set(target "OS 0x${system} ${major}.${minor}")
+set(ROJORHI_METAL_FLOOR 26.0)
+
+function(rojorhi_metal_target sdk floor out_sdk_name out_os_name out_os_byte out_min_flag out_dir_tag)
+    # Resolve existing paths and match the SDK basename so a parent folder naming another SDK cannot override it.
+    set(sdk_name_input "${sdk}")
+    if(EXISTS "${sdk}")
+        get_filename_component(sdk_resolved "${sdk}" REALPATH)
+        get_filename_component(sdk_name_input "${sdk_resolved}" NAME)
+    elseif(sdk MATCHES "[/\\]")
+        get_filename_component(sdk_name_input "${sdk}" NAME)
     endif()
-endif()
-if(NOT target STREQUAL "macOS ${FLOOR}")
-    # Left in place, the files are newer than their sources, so no build would compile them again.
-    get_filename_component(directory "${LIBRARY}" DIRECTORY)
-    file(GLOB airs "${directory}/*.air")
-    file(REMOVE "${LIBRARY}" ${airs})
-    message(FATAL_ERROR "${LIBRARY} targets ${target}, not macOS ${FLOOR}")
+    string(TOLOWER "${sdk_name_input}" sdk_lower)
+    if(sdk_lower MATCHES "^iphonesimulator([0-9]+(\\.[0-9]+)*)?(\\.sdk)?$")
+        set(sdk_name iphonesimulator)
+        set(os_name "iOS simulator")
+        set(os_byte 87)
+        set(min_flag "-mios-simulator-version-min=${floor}")
+        set(dir_tag ios-simulator)
+    elseif(sdk_lower MATCHES "^iphoneos([0-9]+(\\.[0-9]+)*)?(\\.sdk)?$")
+        set(sdk_name iphoneos)
+        set(os_name "iOS")
+        set(os_byte 82)
+        set(min_flag "-miphoneos-version-min=${floor}")
+        set(dir_tag ios)
+    elseif(sdk_lower MATCHES "^macosx([0-9]+(\\.[0-9]+)*)?(\\.sdk)?$")
+        set(sdk_name macosx)
+        set(os_name "macOS")
+        set(os_byte 81)
+        set(min_flag "-mmacosx-version-min=${floor}")
+        set(dir_tag macos)
+    else()
+        message(FATAL_ERROR "Unsupported Metal SDK '${sdk}'; expected macosx, iphoneos or iphonesimulator")
+    endif()
+    set(${out_sdk_name} "${sdk_name}" PARENT_SCOPE)
+    set(${out_os_name} "${os_name}" PARENT_SCOPE)
+    set(${out_os_byte} "${os_byte}" PARENT_SCOPE)
+    set(${out_min_flag} "${min_flag}" PARENT_SCOPE)
+    set(${out_dir_tag} "${dir_tag}" PARENT_SCOPE)
+endfunction()
+
+if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    if(NOT LIBRARY OR NOT FLOOR)
+        message(FATAL_ERROR "Metal4KernelTarget.cmake needs -DLIBRARY=<metallib> and -DFLOOR=<major.minor>")
+    endif()
+    if(NOT SDK)
+        set(SDK macosx)
+    endif()
+    rojorhi_metal_target("${SDK}" "${FLOOR}" expected_sdk expected_name expected_byte expected_min_flag expected_dir)
+    file(READ "${LIBRARY}" head LIMIT 16 HEX)
+    set(target "no metallib header")
+    # Each byte is two hex digits: 4d544c42 is `MTLB`, byte 11 starts at digit 22 and the version at digit 24.
+    string(LENGTH "${head}" length)
+    if(length EQUAL 32 AND head MATCHES "^4d544c42")
+        string(SUBSTRING "${head}" 24 2 major_low)
+        string(SUBSTRING "${head}" 26 2 major_high)
+        string(SUBSTRING "${head}" 28 2 minor_low)
+        string(SUBSTRING "${head}" 30 2 minor_high)
+        math(EXPR major "0x${major_high}${major_low}")
+        math(EXPR minor "0x${minor_high}${minor_low}")
+        string(SUBSTRING "${head}" 22 2 system)
+        if(system STREQUAL "${expected_byte}")
+            set(target "${expected_name} ${major}.${minor}")
+        else()
+            set(target "OS 0x${system} ${major}.${minor}")
+        endif()
+    endif()
+    if(NOT target STREQUAL "${expected_name} ${FLOOR}")
+        # Left in place, the files are newer than their sources, so no build would compile them again.
+        set(remove_files "${LIBRARY}")
+        if(NOT DEFINED REMOVE_AIRS OR REMOVE_AIRS)
+            get_filename_component(directory "${LIBRARY}" DIRECTORY)
+            file(GLOB airs "${directory}/*.air")
+            list(APPEND remove_files ${airs})
+        endif()
+        if(DEFINED REMOVE_ALSO AND NOT REMOVE_ALSO STREQUAL "")
+            list(APPEND remove_files "${REMOVE_ALSO}")
+        endif()
+        file(REMOVE ${remove_files})
+        message(FATAL_ERROR "${LIBRARY} targets ${target}, not ${expected_name} ${FLOOR}")
+    endif()
 endif()

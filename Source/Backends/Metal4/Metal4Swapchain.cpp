@@ -18,6 +18,7 @@
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <TargetConditionals.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -30,6 +31,7 @@
 #include <mutex>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -50,6 +52,19 @@ namespace rojoRHI {
             return nullptr;
         }
 
+#if !TARGET_OS_OSX
+        std::string_view presentModeName(PresentMode mode)
+        {
+            switch (mode)
+            {
+            case PresentMode::Fifo: return "Fifo";
+            case PresentMode::Mailbox: return "Mailbox";
+            case PresentMode::Immediate: return "Immediate";
+            }
+            return "unknown";
+        }
+#endif
+
         // metal-cpp does not wrap `wantsExtendedDynamicRangeContent`, so it is set through the Objective-C runtime.
         void setWantsExtendedDynamicRange(CA::MetalLayer* layer, bool wants)
         {
@@ -67,7 +82,9 @@ namespace rojoRHI {
             // A display without EDR tone-maps the extended spaces, so every space is accepted on every Mac.
             setWantsExtendedDynamicRange(layer, desc.colorSpace != ColorSpace::SRGB);
             layer->setMaximumDrawableCount(desc.imageCount);
+#if TARGET_OS_OSX
             layer->setDisplaySyncEnabled(desc.mode == PresentMode::Fifo);
+#endif
             layer->setFramebufferOnly(true);
             // Without the timeout, nextDrawable could block for as long as every drawable is held.
             layer->setAllowsNextDrawableTimeout(true);
@@ -190,10 +207,16 @@ namespace rojoRHI {
         }
         // The core checks the surface before anything reads it as a layer; the extent comes from the layer afterwards.
         // The core admits RGBA8Unorm for SRGB, but Apple's CAMetalLayer.pixelFormat page does not list it for a layer, so no
-        // creation of it is attempted and `nativeCreateCalls` counts none.
-        const bool listed = desc.format != Format::RGBA8Unorm;
+        // creation of it is attempted and `nativeCreateCalls` counts none. iOS has no display-sync control, so modes other
+        // than Fifo are refused the same way.
+#if TARGET_OS_OSX
+        constexpr bool modeListed = true;
+#else
+        const bool modeListed = desc.mode == PresentMode::Fifo;
+#endif
+        const bool listed = desc.format != Format::RGBA8Unorm && modeListed;
         core::SwapchainCore state = core::prepareSwapchain(impl.core, desc, {}, listed);
-        if (!listed)
+        if (desc.format == Format::RGBA8Unorm)
         {
             // Registering checks VU-rojo-present-0006: the surface of a live swapchain is misuse, not a refusal.
             impl.core.addSwapchain(state);
@@ -203,6 +226,19 @@ namespace rojoRHI {
                        "Apple does not list RGBA8Unorm among a CAMetalLayer's formats; state Capabilities::sdrSwapchainFormat, BGRA8Unorm" }
             );
         }
+#if !TARGET_OS_OSX
+        if (!modeListed)
+        {
+            // Registering checks VU-rojo-present-0006: the surface of a live swapchain is misuse, not a refusal.
+            impl.core.addSwapchain(state);
+            impl.core.removeSwapchain(state);
+            return std::unexpected(
+                Error{
+                    ErrorCategory::Unsupported,
+                    std::format("PresentMode::{} is unavailable on iOS, which has no display-sync control; use PresentMode::Fifo", presentModeName(desc.mode)) }
+            );
+        }
+#endif
         const metal4::AutoreleasePool pool;
         // A color space Core Graphics cannot make fails the creation before the core's state or the layer changes, and before
         // the swapchain is allocated. The core's check has already counted the creation in `nativeCreateCalls`, which stays:

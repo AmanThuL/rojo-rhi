@@ -2,6 +2,9 @@
 /// @file Metal4UpscalerTests.cpp
 /// @brief Tests the Metal 4 MetalFX upscaler: capability, creation, an upscale's native calls and fence, and retirement.
 //----------------------------------------------------------------------------------------------------------------------
+#include <TargetConditionals.h>
+#if !TARGET_OS_SIMULATOR
+
 #include <rojoRHI/RHI.h>
 
 #include "Core/Counters.h"
@@ -578,3 +581,5 @@ TEST_CASE("a content extent below the scaler's range is raised to the smallest i
     submitAndWait(kit);
     kit.kit.destroyDevice();
 }
+
+#endif

@@ -64,7 +64,16 @@ else:
 
 DEFAULT_TARGETS = ("null", "vulkan")
 TARGETS = ("null", "vulkan", "d3d12", "metal4", "vulkan-sets")
-METAL_FLAGS = ["-sdk", "macosx", "metal", "-std=metal4.0", "-mmacosx-version-min=26.0"]
+DEFAULT_METAL_SDK = "macosx"
+DEFAULT_METAL_MIN_VERSION = "26.0"
+METAL_MIN_FLAGS = {
+    "macosx": "-mmacosx-version-min",
+    "iphoneos": "-miphoneos-version-min",
+    "iphonesimulator": "-mios-simulator-version-min",
+}
+METAL_SDKS = tuple(METAL_MIN_FLAGS)
+METAL_MIN_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
+METAL_FLAGS = ["-sdk", DEFAULT_METAL_SDK, "metal", "-std=metal4.0", f"-mmacosx-version-min={DEFAULT_METAL_MIN_VERSION}"]
 METAL_PRECISE_FLAGS = ["-fno-fast-math", "-ffp-contract=off"]
 # shader_library.py's REFUSED_STATUS: a Vulkan library it refuses for a 16-bit stage input or output.
 REFUSED_STATUS = 3
@@ -204,8 +213,18 @@ def library_argv(python: str, tool: str, library_format: str, module: str, refle
     return [*head, *(["--msl", msl] if msl else []), *pairs, "--out", out]
 
 
-def metallib_argv(msl: str, metallib: str, precise: bool) -> list[str]:
-    return ["xcrun", *METAL_FLAGS, *(METAL_PRECISE_FLAGS if precise else []), "-o", metallib, msl]
+def metal_flags(sdk: str = DEFAULT_METAL_SDK, min_version: str = DEFAULT_METAL_MIN_VERSION) -> list[str]:
+    if sdk not in METAL_MIN_FLAGS:
+        raise PackageError(f"--metal-sdk '{sdk}' is not one of {', '.join(METAL_SDKS)}")
+    if not METAL_MIN_VERSION.fullmatch(min_version):
+        raise PackageError(f"--metal-min-version '{min_version}' is not a version such as 26.0")
+    return ["-sdk", sdk, "metal", "-std=metal4.0", f"{METAL_MIN_FLAGS[sdk]}={min_version}"]
+
+
+def metallib_argv(msl: str, metallib: str, precise: bool, *, metal_sdk: str = DEFAULT_METAL_SDK,
+                  metal_min_version: str = DEFAULT_METAL_MIN_VERSION) -> list[str]:  # fmt: skip
+    return ["xcrun", *metal_flags(metal_sdk, metal_min_version), *(METAL_PRECISE_FLAGS if precise else []),
+            "-o", metallib, msl]  # fmt: skip
 
 
 def metal4_library_argv(python: str, tool: str, module: str, reflection: str, spv: str, msl: str,
@@ -334,7 +353,9 @@ def check_sources(sources: Sequence[str], precise: Sequence[str], sets: bool = F
 def package_file(source: str, entries: list[Entry], *, slangc: str, module: str, out: Path, includes: list[str],
                  precise: bool, targets: Sequence[str], run: Runner, python: str = sys.executable,
                  tool: str = str(LIBRARY_TOOL), readonly_tool: str = str(READONLY_TOOL),
-                 sets_tool: str = str(SETS_TOOL), waves_tool: str = str(WAVES_TOOL)) -> None:  # fmt: skip
+                 sets_tool: str = str(SETS_TOOL), waves_tool: str = str(WAVES_TOOL),
+                 metal_sdk: str = DEFAULT_METAL_SDK,
+                 metal_min_version: str = DEFAULT_METAL_MIN_VERSION) -> None:  # fmt: skip
     """Compiles one entry file and packages its libraries, the rule's commands in the rule's order."""
     name = Path(source).stem
     base = [source, *includes, *(["-fp-mode", "precise"] if precise else [])]
@@ -395,7 +416,8 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
             # Keep the rule's name, <name>.metallib: the Metal compiler derives the metallib's UUID from its
             # inputs, the output's basename included, so another name changes the bytes and breaks the identity.
             metallib, library = output(f"{name}.metallib"), output(f"{name}.metal4lib")
-            slang("metal", metallib_argv(msl, metallib, precise))
+            slang("metal", metallib_argv(msl, metallib, precise, metal_sdk=metal_sdk,
+                                         metal_min_version=metal_min_version))  # fmt: skip
             slang("shader_library", metal4_library_argv(python, tool, module, reflection, spv, msl, metallib, library))
         if "d3d12" in targets:
             dxil_pairs: list[str] = []
@@ -444,7 +466,9 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
 
 
 def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: Sequence[str], targets: Sequence[str],
-            out: Path, sources: Sequence[str], run: Runner = run_process) -> None:  # fmt: skip
+            out: Path, sources: Sequence[str], run: Runner = run_process, *,
+            metal_sdk: str = DEFAULT_METAL_SDK,
+            metal_min_version: str = DEFAULT_METAL_MIN_VERSION) -> None:  # fmt: skip
     module = str(Path(module_dir) / "RojoRHI.slang")
     if sys.platform == "win32":
         # Under NoDefaultCurrentDirectoryInExePath, Windows searches for a name without a backslash, such as
@@ -464,6 +488,7 @@ def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: 
     sources = sorted(sources)
     entries_of = check_sources(sources, precise, "vulkan-sets" in targets)
     if "metal4" in targets:  # the rule's probe order: Metal first, so a refused host runs and writes nothing
+        metal_flags(metal_sdk, metal_min_version)
         check_metal(run)
     if "d3d12" in targets:
         check_dxil(run, slangc)
@@ -471,7 +496,8 @@ def package(slangc: str, module_dir: str, include_dirs: Sequence[str], precise: 
     includes = include_args(module_dir, include_dirs)
     for source in sources:
         package_file(source, entries_of[source], slangc=slangc, module=module, out=out, includes=includes,
-                     precise=Path(source).stem in precise, targets=targets, run=run)  # fmt: skip
+                     precise=Path(source).stem in precise, targets=targets, run=run,
+                     metal_sdk=metal_sdk, metal_min_version=metal_min_version)  # fmt: skip
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -486,16 +512,28 @@ def main(argv: list[str] | None = None) -> int:
         "Android's binding and a test configuration elsewhere; with vulkan, as by default, an entry that a Vulkan "
         "library refuses fails the run",
     )  # fmt: skip
+    parser.add_argument(
+        "--metal-sdk", default=DEFAULT_METAL_SDK, metavar="{macosx,iphoneos,iphonesimulator}",
+        help=f"Metal SDK for --target metal4 (default: {DEFAULT_METAL_SDK})",
+    )
+    parser.add_argument(
+        "--metal-min-version", default=DEFAULT_METAL_MIN_VERSION, metavar="MAJOR.MINOR",
+        help=f"minimum OS version for --target metal4 (default: {DEFAULT_METAL_MIN_VERSION})",
+    )
     parser.add_argument("--out", required=True, type=Path, help="directory to write to")
     parser.add_argument("entries", nargs="+", metavar="ENTRY.slang", help="entry files")
     args = parser.parse_args(argv)
     for target in args.target:
         if target not in TARGETS:
             parser.error(f"--target '{target}' is not one of {', '.join(TARGETS)}")
+    if args.metal_sdk not in METAL_SDKS:
+        parser.error(f"--metal-sdk '{args.metal_sdk}' is not one of {', '.join(METAL_SDKS)}")
+    if not METAL_MIN_VERSION.fullmatch(args.metal_min_version):
+        parser.error(f"--metal-min-version '{args.metal_min_version}' is not a version such as 26.0")
     targets = tuple(dict.fromkeys(args.target)) or DEFAULT_TARGETS
     try:
         package(args.slangc, args.module_dir, args.include_dirs, args.precise, targets, args.out, args.entries,
-                run_process)  # fmt: skip
+                run_process, metal_sdk=args.metal_sdk, metal_min_version=args.metal_min_version)  # fmt: skip
     except (PackageError, OSError) as error:
         print(f"package_shaders: {error}", file=sys.stderr)
         return 1

@@ -21,6 +21,7 @@
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <TargetConditionals.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 
@@ -38,6 +39,8 @@ namespace {
     {
         const metal4::AutoreleasePool pool;
         CA::MetalLayer* layer = CA::MetalLayer::layer()->retain();
+        // iOS assigns the default Metal device to a new layer, unlike macOS; clear it so refusal tests see no binding.
+        layer->setDevice(nullptr);
         layer->setDrawableSize(CGSize{ width, height });
         return layer;
     }
@@ -146,6 +149,26 @@ TEST_CASE("each color space with every image count and present mode configures t
         {
             for (const uint32_t imageCount : { 2u, 3u })
             {
+#if !TARGET_OS_OSX
+                if (mode != PresentMode::Fifo)
+                {
+                    const Counters before = device.counters();
+                    const Result<Swapchain> refused = device.createSwapchain(
+                        SwapchainDesc{ .nativeSurface = layer,
+                                       .format = space.format,
+                                       .colorSpace = space.colorSpace,
+                                       .imageCount = imageCount,
+                                       .mode = mode,
+                                       .maxLatency = 1 }
+                    );
+                    REQUIRE_FALSE(refused.has_value());
+                    CHECK(refused.error().category == ErrorCategory::Unsupported);
+                    CHECK(refused.error().message.contains(mode == PresentMode::Mailbox ? "Mailbox" : "Immediate"));
+                    CHECK(device.counters().cpuAllocations == before.cpuAllocations);
+                    CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls);
+                    continue;
+                }
+#endif
                 const Swapchain swapchain = test::requireCreated(
                     device.createSwapchain(
                         SwapchainDesc{ .nativeSurface = layer,
@@ -163,7 +186,9 @@ TEST_CASE("each color space with every image count and present mode configures t
                 CHECK(wantsExtendedDynamicRange(layer) == space.extendedDynamicRange);
                 CHECK(layer->framebufferOnly());
                 CHECK(layer->maximumDrawableCount() == imageCount);
+#if TARGET_OS_OSX
                 CHECK(layer->displaySyncEnabled() == (mode == PresentMode::Fifo));
+#endif
                 device.destroy(swapchain);
             }
         }

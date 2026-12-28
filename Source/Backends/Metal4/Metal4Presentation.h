@@ -9,8 +9,11 @@
 #include "Core/Records.h"
 
 #include <Metal/Metal.hpp>
-#include <MetalFX/MetalFX.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <TargetConditionals.h>
+#if !TARGET_OS_SIMULATOR
+#include <MetalFX/MetalFX.hpp>
+#endif
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -120,7 +123,9 @@ namespace rojoRHI::metal4 {
     // Each pointer is one retained reference, released by `retireUpscaler`.
     struct UpscalerState
     {
+#if !TARGET_OS_SIMULATOR
         MTL4FX::TemporalScaler* scaler = nullptr;
+#endif
         MTL::Fence* fence = nullptr;  // Updated by an upscale's carrier encoder and by MetalFX's encoders.
         MTL::Texture* mask = nullptr; // Zeros of the input extent, bound when `UpscaleParams::reactive` is null; in the device set.
         Extent2D input = {};          // The content of an upscale that names none.
