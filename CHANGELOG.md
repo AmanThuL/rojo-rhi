@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.4.4 (2026-12-28)
+
+- Interface: adds `TextureUsage::Transient` and `Capabilities::memorylessAttachments`.
+- Shader ABI: unchanged.
+- `TextureUsage::Transient` marks a single-mip `Tex2D` attachment whose contents exist only inside
+  render passes ([chapter 04, part 3](docs/spec/04-textures-and-heaps-part3.md#transient-textures)).
+  Every backend accepts it with the same rules; combining it with `AttachmentRead` stays behind
+  `Capabilities::colorAttachmentRead`. A pass loads it with `Clear` or `DontCare` and stores it with
+  `DontCare`; it cannot be copied, cleared outside a pass, viewed, sampled or used as a resolve
+  target. It is dedicated and cannot be placed or queried for placement requirements. On Vulkan,
+  both floors report `Capabilities::memorylessAttachments` true where an eligible lazily allocated
+  type exists (excluding protected and AMD debug types) and try a dedicated unmapped allocation
+  there, falling back on absence or `OutOfMemory` to ordinary `Memory::Gpu` storage (block or
+  dedicated); Metal 4 and D3D12 report `false` and allocate ordinary `Memory::Gpu` storage, and Null
+  reports `false` and keeps only the texture record. No device has run the lazily allocated path,
+  and no phone has run these changes, so no saving of memory, bandwidth or time is shown.
+- On Vulkan, the Android-floor (`sets`) build now enables `VK_KHR_unified_image_layouts` (and its
+  feature, as reported) when the device lists it, matching the desktop build; image layouts remain
+  unchanged. Textures with an sRGB or linear partner now set `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`
+  and a two-format list only when created with `Sampled` or `Storage` usage, leaving attachment
+  textures without `Sampled` or `Storage` immutable; copies between sRGB and linear partners and
+  valid partner views work as before, with each format's capabilities still applying.
+- A new guide, [tile-based GPUs](docs/guides/tile-based-gpus.md), covers pass structure, load and
+  store actions, resolving and reading in the pass, and `TextureUsage::Transient`.
+- **How 1.4.4 was measured.** Speed was not measured again for this release: no benchmark run was
+  made for it, and no speed claim is made. Accurate measurement is paused for now. All three
+  backends' timed code changed since 1.4.3, so the figures are those of the nightly comparison on
+  each machine, on 2026-12-28, of the development repository's `cd2940ca` against that backend's
+  reference binary; that commit holds all of this release's timed changes, and 1.4.3's, on every
+  backend. A margin is a fifth of a row's budget, in ns an operation. Where a row was read more than
+  once, the figure is the last reading that could be judged, unless it says otherwise.
+  - **Metal 4**, on an Apple M4 Pro. **One row was slower than its margin twice:** the submission at
+    100 a list read +6.35 and +6.82 ns against a margin of 3.02. Native code, with no RojoRHI in it,
+    read slower too, and in the second reading what is left beyond native code's move, +2.40 ns, is
+    inside the margin. A direct comparison of 1.4.3 with this release found no clear slowdown. So it
+    is not settled. No other row is slower than its margin, and none is inside only by an accepted
+    move. The render pass's three rows were not read: they are set aside, since the Mac test
+    machine's processor changes its clock under that workload by far more than their margins.
+  - **D3D12**, on an NVIDIA GeForce RTX 3080 Ti. No row is slower than its margin, none is inside
+    only by an accepted move, and every judged row was read. A render pass at 1,000 a list read
+    faster than its margin, twice; no gain is claimed.
+  - **Vulkan**, on the same GPU. **One row was slower than its margin twice:** a dispatch and a
+    global barrier, at 1,000 a list, read +5.21 and +4.59 ns against a margin of 4.52. A direct
+    comparison of 1.4.3 with this release found no clear slowdown. So it is not settled. Another row
+    was slower than its margin in its one counted reading that could be judged: a 256-byte upload at
+    100 a list, +2.38 ns against 1.00, where native code read outside its own bound too; it is not
+    settled. Two rows are inside only by a slower move accepted for 1.3.0 on 2026-12-10: a render
+    pass at 100 a list read +15.25 ns against a margin of 7.63 (up to 10.62 ns was accepted), and at
+    1,000 a list +14.35 ns against 7.01 (up to 10.30 ns was accepted); the margin is counted on top
+    of the accepted move. A dispatch with a root block at 100 a list read outside its margin in each
+    of four readings, three faster, the last two among them, and one slower; nothing is claimed from
+    it. One row was not shown: a pipeline switch and draw at 100 a list.
+  - On the Windows test machine the references were built with the MSVC compiler 19.52.37029 and
+    this release's code with 19.52.37032, so on D3D12 and Vulkan the compiler's effect and the
+    library's are not separated.
+
 ## 1.4.3 (2026-12-27)
 
 - Interface: adds `TextureUsage::AttachmentRead`, `ColorAttachment::readInPass`,

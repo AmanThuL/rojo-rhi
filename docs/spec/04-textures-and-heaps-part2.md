@@ -1,17 +1,19 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
-This part specifies samplers and caller-owned index ranges; textures, views and the view heap are
-in [part 1](04-textures-and-heaps.md). On Metal 4 a slot is an entry of the backend's ID table, as
-stated there. Every `Device` function here is free-threaded and may lock internally. Writes to
+This part specifies samplers and caller-owned index ranges; textures are in
+[part 1](04-textures-and-heaps.md), and views, the view heap and transient textures are in
+[part 3](04-textures-and-heaps-part3.md). On Metal 4 a slot is an entry of the backend's ID table,
+as stated there. Every `Device` function here is free-threaded and may lock internally. Writes to
 distinct slots, of one range or of different ranges, may run concurrently; two writes to the same
 slot, or a write racing the release of its range, may not.
 
 ## Heap index management
 
-The default is RHI-assigned slots: [`Device::createView`](04-textures-and-heaps.md#devicecreateview)
+The default is RHI-assigned slots:
+[`Device::createView`](04-textures-and-heaps-part3.md#devicecreateview)
 and [`Device::createSampler`](#devicecreatesampler) allocate a slot, and
 [`Device::destroy`](02-device-part2.md#devicedestroy) releases it through the same deferred path as any
 resource, so a slot is never reused while unretired work may read it.
@@ -191,8 +193,9 @@ invisible to the CPU, and RojoRHI takes no per-slot lock.
 #### Valid usage
 - `VU-rojo-texture-0033` `range.kind` is `Views` and `index` is less than `range.count`.
 - `VU-rojo-texture-0034` `desc` satisfies the
-  [`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc) rules for `texture`, and `texture`
-  outlives the slot as [`Device::createView`](04-textures-and-heaps.md#devicecreateview) requires.
+  [`TextureViewDesc`](04-textures-and-heaps-part3.md#textureviewdesc) rules for `texture`, and
+  `texture` outlives the slot as
+  [`Device::createView`](04-textures-and-heaps-part3.md#devicecreateview) requires.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

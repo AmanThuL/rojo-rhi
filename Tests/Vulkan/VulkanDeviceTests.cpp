@@ -5,14 +5,13 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Records.h"
+#include "TestSeams.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 
 #include <catch2/catch_test_macros.hpp>
 
-#if defined(ROJORHI_VULKAN_SETS)
 #include <algorithm>
-#endif
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -257,4 +256,78 @@ TEST_CASE("the Vulkan debug messenger skips formatting and emission for a droppe
 
     CHECK(formatCalls == 0);
     CHECK(sinkCalls == 0);
+}
+
+TEST_CASE("a Vulkan device enables VK_KHR_unified_image_layouts when listed and allowed by its floor mode", "[vulkan]")
+{
+#if defined(NDEBUG)
+    SKIP("VkDeviceCreateInfo capture seam is compiled in Debug builds only");
+#else
+    struct CapturedDeviceCreate
+    {
+        bool called = false;
+        uint32_t unifiedExtensionCount = 0;
+        uint32_t unifiedStructCount = 0;
+        VkBool32 unifiedFeature = VK_FALSE;
+    };
+    CapturedDeviceCreate captured;
+    Result<Device> created;
+    {
+        const vulkan::CaptureDeviceCreateInfo capture(
+            [](const VkDeviceCreateInfo& info, void* context) {
+                auto& out = *static_cast<CapturedDeviceCreate*>(context);
+                out.called = true;
+                for (uint32_t i = 0; i < info.enabledExtensionCount; ++i)
+                {
+                    if (std::string_view(info.ppEnabledExtensionNames[i]) == VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME)
+                    {
+                        ++out.unifiedExtensionCount;
+                    }
+                }
+                for (auto* item = static_cast<const VkBaseInStructure*>(info.pNext); item != nullptr; item = item->pNext)
+                {
+                    if (item->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR)
+                    {
+                        ++out.unifiedStructCount;
+                        out.unifiedFeature = reinterpret_cast<const VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR*>(item)->unifiedImageLayouts;
+                    }
+                }
+            },
+            &captured
+        );
+        created = createDevice();
+    }
+    REQUIRE(created.has_value());
+    REQUIRE(captured.called);
+    const DeviceImpl& impl = DeviceImpl::of(*created);
+
+#if defined(ROJORHI_VULKAN_FEATURES_FLOOR)
+    CHECK_FALSE(impl.floor.extensions.unifiedImageLayouts);
+    CHECK(impl.floor.features.unifiedImageLayouts.unifiedImageLayouts == VK_FALSE);
+    CHECK(captured.unifiedExtensionCount == 0u);
+    CHECK(captured.unifiedStructCount == 0u);
+    CHECK(captured.unifiedFeature == VK_FALSE);
+#else
+    const Result<std::vector<VkExtensionProperties>> advertised =
+        vulkan::enumerate<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties", [&](uint32_t* count, VkExtensionProperties* data) {
+            return impl.vki.vkEnumerateDeviceExtensionProperties(impl.physical, nullptr, count, data);
+        });
+    REQUIRE(advertised.has_value());
+    const bool advertisedUnified = vulkan::extensionSet(*advertised).unifiedImageLayouts;
+    VkBool32 reportedUnified = VK_FALSE;
+    if (advertisedUnified)
+    {
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR };
+        VkPhysicalDeviceFeatures2 queried{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &unified };
+        impl.vki.vkGetPhysicalDeviceFeatures2(impl.physical, &queried);
+        reportedUnified = unified.unifiedImageLayouts;
+    }
+    CHECK(impl.floor.extensions.unifiedImageLayouts == advertisedUnified);
+    CHECK(impl.floor.features.unifiedImageLayouts.unifiedImageLayouts == reportedUnified);
+    CHECK(captured.unifiedExtensionCount == (advertisedUnified ? 1u : 0u));
+    CHECK(captured.unifiedStructCount == (advertisedUnified ? 1u : 0u));
+    CHECK(captured.unifiedFeature == reportedUnified);
+#endif
+    destroyDevice(*created);
+#endif
 }

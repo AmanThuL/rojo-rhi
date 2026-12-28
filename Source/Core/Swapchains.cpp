@@ -166,7 +166,7 @@ namespace rojoRHI::core {
             std::abort();
         }
         // Every acquire hands out an image with undefined contents, whose first barrier starts from Undefined (chapter 11).
-        trackTexture(core, image.texture, swapchain.label, 1, 1, Layout::Undefined, true, Heap{}, 0, 0, false);
+        trackTexture(core, image.texture, swapchain.label, 1, 1, Layout::Undefined, true, Heap{}, 0, 0, false, false);
         image.state = ImageState::Acquired;
         swapchain.acquired = index;
         swapchain.acquiredFrame = core.frameNumber();

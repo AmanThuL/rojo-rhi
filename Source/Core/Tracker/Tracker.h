@@ -51,7 +51,8 @@ namespace rojoRHI::core {
             Heap heap,
             uint64_t heapOffset,
             uint64_t heapSize,
-            bool sparse
+            bool sparse,
+            bool transient = false
         );
 
         void removeTexture(Texture texture);
@@ -157,7 +158,7 @@ namespace rojoRHI::core {
         // A covered event on another queue hands the subresource over (VU-rojo-sync-0025) unless it left it `Undefined`.
         // An event with no queue is held by the queue of the latest use or barrier since.
         // A Copy list's first use or barrier sets a created `Undefined` subresource to `General` unless the texture is placed,
-        // sparse or an acquired swapchain image (`newOnCopy`).
+        // sparse, transient or an acquired swapchain image (`newOnCopy`).
         struct LayoutEvent
         {
             Layout layout = Layout::Undefined;
@@ -174,6 +175,7 @@ namespace rojoRHI::core {
             std::vector<LayoutEvent> layouts; // At `mip * layers + layer`.
             std::vector<UnitHazards> hazards; // Indexed as `layouts`.
             bool acquired = false;            // A swapchain image with no barrier replayed since its acquire.
+            bool transient = false;           // Never found in General on a Copy list.
             Heap heap = {};
             uint64_t heapOffset = 0;
             uint64_t heapSize = 0;
@@ -261,7 +263,7 @@ namespace rojoRHI::core {
         static std::optional<QueueType> holderOf(const LayoutEvent& event);
 
         // A Copy list finds the subresource in `General` (09 `Layout`) when its creation left it `Undefined`, nothing reached it
-        // since, and the texture is neither placed, sparse nor an acquired swapchain image.
+        // since, and the texture is neither placed, sparse, transient nor an acquired swapchain image.
         static bool newOnCopy(const TextureState& texture, const LayoutEvent& event);
 
         // Its own component is reached only through fences.
@@ -437,7 +439,8 @@ namespace rojoRHI::core {
         Heap heap,
         uint64_t heapOffset,
         uint64_t heapSize,
-        bool sparse
+        bool sparse,
+        bool transient
     );
 
     void forgetTextureChecked(DeviceCore& core, Texture texture);
@@ -521,11 +524,12 @@ namespace rojoRHI::core {
         [[maybe_unused]] Heap heap,
         [[maybe_unused]] uint64_t heapOffset,
         [[maybe_unused]] uint64_t heapSize,
-        [[maybe_unused]] bool sparse
+        [[maybe_unused]] bool sparse,
+        [[maybe_unused]] bool transient = false
     )
     {
 #ifndef NDEBUG
-        trackTextureChecked(core, texture, label, mips, layers, initial, acquired, heap, heapOffset, heapSize, sparse);
+        trackTextureChecked(core, texture, label, mips, layers, initial, acquired, heap, heapOffset, heapSize, sparse, transient);
 #endif
     }
 

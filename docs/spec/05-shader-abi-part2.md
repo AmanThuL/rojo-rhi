@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -177,7 +177,7 @@ undefined, and no layer reports it.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but under the pinned Slang, 2026.14.1, `Load`, the `sample` subscript and `GetDimensions` on them lower to MSL the Metal compiler rejects, which is a build error and never a wrong read; [`rojoRHI::readSample`](#rojorhireadsample) and [`rojoRHI::multisampleSize`](#rojorhimultisamplesize) are the portable forms | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc)) | the resource heap, indexed by the view index at the image descriptor's stride; on the Android floor, the descriptor set's sampled-image array (storage-image array for `rwTexture*`), indexed by the view index |
+| Lowering | 8-byte resource ID read from the ID table at `buffer(1)`, through a Slang `__intrinsic_asm` over an argument-buffer table; `texture2DMS` and `texture2DMSArray` compile, but under the pinned Slang, 2026.14.1, `Load`, the `sample` subscript and `GetDimensions` on them lower to MSL the Metal compiler rejects, which is a build error and never a wrong read; [`rojoRHI::readSample`](#rojorhireadsample) and [`rojoRHI::multisampleSize`](#rojorhimultisamplesize) are the portable forms | `ResourceDescriptorHeap[view]`; a `Tex1D` or `Tex2D` view of a layer other than 0, and a `Cube` view of a cube other than the first, is a native array view there, read only through the array function ([`TextureViewDesc`](04-textures-and-heaps-part3.md#textureviewdesc)) | the resource heap, indexed by the view index at the image descriptor's stride; on the Android floor, the descriptor set's sampled-image array (storage-image array for `rwTexture*`), indexed by the view index |
 | Cost | cheap: one extra 8-byte load, measured at about 3% for `read` and 7.5% for `sample` in a fetch-only kernel | native | native |
 
 ### `rojoRHI::readSample`

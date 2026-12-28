@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 4
-#define ROJORHI_VERSION_PATCH 3
+#define ROJORHI_VERSION_PATCH 4
 
 namespace rojoRHI {
     // Fundamentals
@@ -290,6 +290,7 @@ namespace rojoRHI {
         DepthStencil = 1u << 3,
         Sparse = 1u << 4,         ///< No memory until tiles are mapped.
         AttachmentRead = 1u << 5, ///< A fragment reads it as a color attachment of its pass. Since 1.4.3.
+        Transient = 1u << 6,      ///< Lives only inside render passes. Since 1.4.4.
     };
 
     constexpr TextureUsage operator|(TextureUsage a, TextureUsage b) noexcept
@@ -1100,8 +1101,9 @@ namespace rojoRHI {
         bool colorAttachmentRead = false;               ///< A fragment may read a color attachment of its pass. Since 1.4.3.
         std::span<const UpscalerSupport> upscalers;
         Limits limits;
-        Backend backend = Backend::Null; ///< The backend this build was configured with. Since 1.4.2.
-        std::string_view backendName;    ///< For people: "Null", "Metal 4", "D3D12" or "Vulkan". Since 1.4.2.
+        Backend backend = Backend::Null;    ///< The backend this build was configured with. Since 1.4.2.
+        std::string_view backendName;       ///< For people: "Null", "Metal 4", "D3D12" or "Vulkan". Since 1.4.2.
+        bool memorylessAttachments = false; ///< Asks for memory the device may leave unbacked. Since 1.4.4.
     };
 
     // Objects

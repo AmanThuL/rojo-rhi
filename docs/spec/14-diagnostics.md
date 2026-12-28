@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -157,7 +157,7 @@ are backend-neutral, so the measurement methodology scores them on every backend
 | `nativeSubmitCalls` | Native queue calls: submission, presentation, tile mapping, fence signals and waits |
 | `nativeHostCalls` | Other native calls on the CPU: residency commits, fence queries, timestamp reads |
 | `cpuAllocations` | CPU heap allocations RojoRHI makes |
-| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages; on Vulkan, `VkDeviceMemory` objects, which suballocated buffers and textures share. A swapchain's images are not counted: the window system creates them. |
+| `gpuAllocations` | Native memory objects created: buffers, textures, heaps and frame-arena pages; on Vulkan, `VkDeviceMemory` objects, which suballocated buffers and textures share. A swapchain's images are not counted: the window system creates them. A `Transient` texture counts its native memory object like any other texture (on Vulkan, one `VkDeviceMemory` object for a dedicated lazy allocation or dedicated `Gpu` fallback, or the block created for a suballocated fallback); `Counters` reports no texture byte count, and Vulkan's budget-headroom check uses `VkMemoryRequirements::size` for dedicated allocations, the block size for a new block, and none when reusing a block. |
 | `frameDataUploads` | `CommandList::uploadFrameData` calls |
 | `frameArenaBytes` | Bytes those calls copied, excluding alignment padding |
 | `frameArenaGrowths` | Frame-arena growth events |

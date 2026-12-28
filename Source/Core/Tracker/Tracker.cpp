@@ -69,7 +69,8 @@ namespace rojoRHI::core {
         Heap heap,
         uint64_t heapOffset,
         uint64_t heapSize,
-        bool sparse
+        bool sparse,
+        bool transient
     )
     {
         const size_t subresources = static_cast<size_t>(mips) * layers;
@@ -79,6 +80,7 @@ namespace rojoRHI::core {
                             .layouts = std::vector<LayoutEvent>(subresources, LayoutEvent{ .layout = initial }),
                             .hazards = std::vector<UnitHazards>(subresources),
                             .acquired = acquired,
+                            .transient = transient,
                             .heap = heap,
                             .heapOffset = heapOffset,
                             .heapSize = heapSize };

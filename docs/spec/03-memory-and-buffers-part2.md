@@ -1,7 +1,7 @@
 # 03. Memory and buffers (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part specifies placement heaps; memory classes, buffers, addresses, per-frame data and
 residency are in [part 1](03-memory-and-buffers.md). Placement serves transient aliasing, whose
@@ -60,10 +60,12 @@ nothing and returns the same value for equal descriptors on one device.
 A descriptor that satisfies these rules can still be one the device cannot create, such as a
 format it does not support for that texture type. Creation returns an error for it, and this call
 returns a size and an alignment of 0. A caller tests for a size of 0 before it uses the alignment.
+Since 1.4.4, a `Transient` texture is dedicated only and has no placement requirements.
 #### Valid usage
 - `VU-rojo-heap-0002` `desc` satisfies the rules of its descriptor
   ([`BufferDesc`](03-memory-and-buffers.md#bufferdesc) or
   [`TextureDesc`](04-textures-and-heaps.md#texturedesc)), and its usage does not contain `Sparse`.
+- `VU-rojo-heap-0007` For a `TextureDesc`, `desc.usage` does not contain `Transient`.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
@@ -81,7 +83,10 @@ Passed to [`Device::createBuffer`](03-memory-and-buffers.md#devicecreatebuffer) 
 [`Device::createTexture`](04-textures-and-heaps.md#devicecreatetexture). For the rules below,
 `req` is [`Device::placementRequirements`](#deviceplacementrequirements) of the descriptor being
 created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` of
-[`Device::destroy`](02-device-part2.md#devicedestroy) requires.
+[`Device::destroy`](02-device-part2.md#devicedestroy) requires. Since 1.4.4, a `Transient` texture
+is dedicated only; a renderer that aliases attachments in a heap reads
+[`Capabilities::memorylessAttachments`](02-device.md#capabilities) before choosing `Transient` and
+keeps its heap where that bit is `false`.
 #### Valid usage
 - `VU-rojo-heap-0003` When `heap` is not null, `offset` plus `req.size` is at most the heap's size.
 - `VU-rojo-heap-0004` When `heap` is not null and `req.size` is not 0, `offset` is a multiple of
@@ -89,6 +94,7 @@ created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` o
 - `VU-rojo-heap-0005` When `heap` is not null, the resource's memory class equals the heap's; a
   texture is placed only in a `Memory::Gpu` heap.
 - `VU-rojo-heap-0006` When `heap` is not null, the resource is not created with `Sparse` usage.
+- `VU-rojo-heap-0008` When `heap` is not null, a texture is not created with `Transient` usage.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

@@ -385,6 +385,9 @@ namespace rojoRHI {
             info.pQueueCreateInfos = &queues;
             info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
             info.ppEnabledExtensionNames = extensions.data();
+#if !defined(NDEBUG)
+            vulkan::CaptureDeviceCreateInfo::notify(info);
+#endif
             if (const VkResult result = impl.vki.vkCreateDevice(impl.physical, &info, nullptr, &impl.device); result != VK_SUCCESS)
             {
                 impl.device = VK_NULL_HANDLE;
@@ -447,6 +450,11 @@ namespace rojoRHI {
             }
             VkPhysicalDeviceMemoryProperties memory = {};
             impl.vki.vkGetPhysicalDeviceMemoryProperties(impl.physical, &memory);
+            if (const uint32_t lazyType = vulkan::forcedLazyMemoryType();
+                lazyType < memory.memoryTypeCount && (memory.memoryTypes[lazyType].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0)
+            {
+                memory.memoryTypes[lazyType].propertyFlags |= VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
+            }
 #if defined(ROJORHI_VULKAN_SETS)
             // Each live memory object may take a slot of the block table, so the suballocator's refusal covers a full one.
             const uint32_t maxAllocations = std::min(impl.floor.properties.core.properties.limits.maxMemoryAllocationCount, vulkan::BlockTable::kCapacity);
@@ -691,6 +699,8 @@ namespace rojoRHI {
     namespace vulkan {
         namespace {
             std::atomic<uint32_t> g_smallBarSeams = 0;
+            constexpr uint32_t kNoForcedLazyMemoryType = UINT32_MAX;
+            std::atomic<uint32_t> g_forcedLazyMemoryType = kNoForcedLazyMemoryType;
             std::atomic<uint32_t> g_sharedQueueSeams = 0;
             constinit std::atomic<uint32_t> g_graphicsQueueCountLimit = UINT32_MAX;
             std::atomic<uint32_t> g_addressReadSeams = 0;
@@ -734,6 +744,23 @@ namespace rojoRHI {
         bool smallBarForced()
         {
             return g_smallBarSeams.load(std::memory_order_relaxed) > 0;
+        }
+
+        ForceLazyMemoryType::ForceLazyMemoryType(uint32_t typeIndex)
+        {
+            ROJORHI_INTERNAL_ASSERT(typeIndex != kNoForcedLazyMemoryType, "ForceLazyMemoryType needs a memory type index");
+            [[maybe_unused]] const uint32_t previous = g_forcedLazyMemoryType.exchange(typeIndex, std::memory_order_relaxed);
+            ROJORHI_INTERNAL_ASSERT(previous == kNoForcedLazyMemoryType, "ForceLazyMemoryType does not support nesting");
+        }
+
+        ForceLazyMemoryType::~ForceLazyMemoryType()
+        {
+            g_forcedLazyMemoryType.store(kNoForcedLazyMemoryType, std::memory_order_relaxed);
+        }
+
+        uint32_t forcedLazyMemoryType()
+        {
+            return g_forcedLazyMemoryType.load(std::memory_order_relaxed);
         }
 
         ForceSharedQueues::ForceSharedQueues()
@@ -900,6 +927,32 @@ namespace rojoRHI {
             }
             return false;
         }
+
+#if !defined(NDEBUG)
+        namespace {
+            thread_local const CaptureDeviceCreateInfo* g_deviceCreateCapture = nullptr;
+        } // namespace
+
+        CaptureDeviceCreateInfo::CaptureDeviceCreateInfo(DeviceCreateInfoCallback callback, void* context) noexcept
+            : m_callback(callback), m_context(context), m_previous(g_deviceCreateCapture)
+        {
+            g_deviceCreateCapture = this;
+        }
+
+        CaptureDeviceCreateInfo::~CaptureDeviceCreateInfo()
+        {
+            ROJORHI_INTERNAL_ASSERT(g_deviceCreateCapture == this, "CaptureDeviceCreateInfo must unwind in LIFO order");
+            g_deviceCreateCapture = m_previous;
+        }
+
+        void CaptureDeviceCreateInfo::notify(const VkDeviceCreateInfo& info)
+        {
+            if (g_deviceCreateCapture != nullptr && g_deviceCreateCapture->m_callback != nullptr)
+            {
+                g_deviceCreateCapture->m_callback(info, g_deviceCreateCapture->m_context);
+            }
+        }
+#endif
     } // namespace vulkan
 
     void destroyDevice(Device device) noexcept

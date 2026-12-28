@@ -20,7 +20,7 @@ namespace rojoRHI::vulkan {
         // The sample counts of a 2D optimal-tiling attachment of `format`, as `FormatCapabilities::sampleCounts` sets
         // them: Vulkan's VkSampleCountFlagBits use the same bit for each count. Vulkan answers for the usages it is asked
         // about, so the query carries every usage a multisampled texture of the format may have: the attachment, copies,
-        // which every texture allows, and sampling where the format is sampled. Storage never is (VU-rojo-texture-0008).
+        // which every non-Transient texture allows, and sampling where the format is sampled. Storage never is (VU-rojo-texture-0008).
         Result<uint32_t> attachmentSampleCounts(const InstanceTable& table, VkPhysicalDevice physical, VkFormat format, bool depth, bool sampled)
         {
             VkPhysicalDeviceImageFormatInfo2 info{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2 };
@@ -191,6 +191,7 @@ namespace rojoRHI::vulkan {
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
 #endif
         capabilities.colorAttachmentRead = slots.colorAttachmentRead;
+        capabilities.memorylessAttachments = vulkan::hasMemorylessAttachments(impl.memory.properties());
         capabilities.upscalers = {};
         capabilities.backend = Backend::Vulkan;
         capabilities.backendName = "Vulkan";

@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -33,6 +33,9 @@ has timed them, and on Android nothing has run for such a pass.
 gates `TextureDesc`, for `TextureUsage::AttachmentRead`, and `GraphicsPipelineDesc`, for a fragment
 entry that reads a color attachment, and through that usage `Layout::AttachmentRead`,
 `ColorAttachment::readInPass`, `CommandList::colorReadBarrier` and `rojoRHI::readColorAttachment`.
+`Capabilities::memorylessAttachments`, since 1.4.4, is informational and gates nothing;
+`TextureUsage::Transient` is core (combining it with `AttachmentRead` stays behind
+`Capabilities::colorAttachmentRead`).
 
 Read the table for its `costly` and `impossible` cells: they are the places where the design pays
 for one interface over three APIs, by emulating, tracking or giving an entry up on a backend. Every
@@ -92,9 +95,9 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`TextureData`](04-textures-and-heaps.md#texturedata) | 04 | native | cheap | cheap | none |
 | [`SubresourceRange`](04-textures-and-heaps.md#subresourcerange) | 04 | native | native | native | none |
 | [`Device::createTexture`](04-textures-and-heaps.md#devicecreatetexture) | 04 | native | native | native | none |
-| [`TextureViewDesc`](04-textures-and-heaps.md#textureviewdesc) | 04 | native | native | native | none |
-| [`Device::createView`](04-textures-and-heaps.md#devicecreateview) | 04 | cheap | native | native | none |
-| [`ViewIndex`](04-textures-and-heaps.md#viewindex) | 04 | cheap | native | native | none |
+| [`TextureViewDesc`](04-textures-and-heaps-part3.md#textureviewdesc) | 04 | native | native | native | none |
+| [`Device::createView`](04-textures-and-heaps-part3.md#devicecreateview) | 04 | cheap | native | native | none |
+| [`ViewIndex`](04-textures-and-heaps-part3.md#viewindex) | 04 | cheap | native | native | none |
 | [`SamplerDesc`](04-textures-and-heaps-part2.md#samplerdesc) | 04 | native | native | native | none |
 | [`SamplerIndex`](04-textures-and-heaps-part2.md#samplerindex) | 04 | cheap | native | native | none |
 | [`Device::createSampler`](04-textures-and-heaps-part2.md#devicecreatesampler) | 04 | cheap | native | native | none |
@@ -168,7 +171,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`CommandList::copyTexture`](07-command-recording-part3.md#commandlistcopytexture) | 07 | native | native | cheap | none |
 | [`CommandList::fillBuffer`](07-command-recording-part3.md#commandlistfillbuffer) | 07 | cheap | costly | native | none |
 | [`ClearValue`](07-command-recording-part3.md#clearvalue) | 07 | native | native | native | none |
-| [`CommandList::clearTexture`](07-command-recording-part3.md#commandlistcleartexture) | 07 | costly | costly | native | none |
+| [`CommandList::clearTexture`](07-command-recording-part4.md#commandlistcleartexture) | 07 | costly | costly | native | none |
 | [`DrawIndirectArgs`](08-gpu-driven.md#drawindirectargs) | 08 | cheap | native | cheap | none |
 | [`DrawIndexedIndirectArgs`](08-gpu-driven.md#drawindexedindirectargs) | 08 | cheap | native | cheap | none |
 | [`DrawMeshTasksIndirectArgs`](08-gpu-driven.md#drawmeshtasksindirectargs) | 08 | cheap | native | cheap | none |

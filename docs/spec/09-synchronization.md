@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -215,11 +215,12 @@ is in and the one it moves to; RojoRHI never infers either. A new texture starts
 ([`Device::createTexture`](04-textures-and-heaps.md#devicecreatetexture)). Depth and stencil
 share one layout. A `QueueType::Copy` list, which takes no layout barrier (`VU-rojo-sync-0026`),
 finds a new texture in `General` instead: a subresource of a texture created without initial data,
-neither placed nor `Sparse`, that no use or barrier submitted before has reached since its creation
-is in `General` for the first use or barrier a Copy list records on it, in queue submission order,
-and stays in `General` after it, so the copy queue fills a new texture with no barrier on another
-queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list discards it from
-`Undefined` before a Copy list uses it
+neither placed, `Sparse` nor `Transient`, that no use or barrier submitted before has reached
+since its creation is in `General` for the first use or barrier a Copy list records on it, in queue
+submission order, and stays in `General` after it, so the copy queue fills a new texture with no
+barrier on another queue first. No Copy list uses a `Transient` texture (`VU-rojo-sync-0029`,
+`VU-rojo-cmd-0092` to `0094`). A placed or `Sparse` texture is not in `General`: a `Graphics` or
+`Compute` list discards it from `Undefined` before a Copy list uses it
 ([first use of aliased memory](09-synchronization-part2.md#first-use-of-aliased-memory)).
 
 - `Undefined`: contents are undefined. Valid only as the layout before a barrier, which discards
@@ -279,7 +280,7 @@ queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Undefined` | ignored | `D3D12_BARRIER_LAYOUT_UNDEFINED` | `VK_IMAGE_LAYOUT_UNDEFINED` |
+| `Undefined` | ignored | `D3D12_BARRIER_LAYOUT_UNDEFINED` | `VK_IMAGE_LAYOUT_UNDEFINED`; a `Transient` texture stays here until its first barrier, skipping the transition to `GENERAL` |
 | `General` | ignored | `LAYOUT_COMMON`; on a `Copy` list, whose queue takes no layout barrier, every texture barrier, which keeps `General` on both sides (`VU-rojo-sync-0026`), lowers to a global barrier with its stages and accesses | `GENERAL` |
 | `ShaderRead` | ignored | `LAYOUT_SHADER_RESOURCE`, valid on direct and compute queues | `GENERAL` |
 | `ShaderWrite` | ignored | `LAYOUT_UNORDERED_ACCESS`, valid on direct and compute queues | `GENERAL` |

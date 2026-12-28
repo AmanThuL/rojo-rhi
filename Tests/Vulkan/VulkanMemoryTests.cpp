@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -24,6 +25,8 @@ namespace {
     constexpr VkMemoryPropertyFlags CACHED = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     constexpr VkMemoryPropertyFlags LAZY = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
     constexpr VkMemoryPropertyFlags PROTECTED = VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    constexpr VkMemoryPropertyFlags AMD_COHERENT = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    constexpr VkMemoryPropertyFlags AMD_UNCACHED = VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
     constexpr uint32_t kAll = ~0u;
 
     struct Heap
@@ -123,7 +126,10 @@ namespace {
         uint64_t next = 1;
         std::vector<std::pair<VkDeviceMemory, NativeRequest>> live;
         std::vector<uint64_t> headroom = std::vector<uint64_t>(VK_MAX_MEMORY_HEAPS, UINT64_MAX);
-        std::set<uint32_t> failing; // Types whose allocations fail with OutOfMemory.
+        std::set<uint32_t> failing;                   // Types whose allocations fail with `failCategory`.
+        std::map<uint32_t, ErrorCategory> failByType; // Per-type failure overrides, checked before `failing`.
+        ErrorCategory failCategory = ErrorCategory::OutOfMemory;
+        std::vector<uint32_t> attempts;
         uint64_t allocations = 0;
 
         NativeMemory native()
@@ -132,9 +138,14 @@ namespace {
             memory.context = this;
             memory.allocate = [](void* context, const NativeRequest& request) -> Result<NativeAllocation> {
                 auto& self = *static_cast<FakeNative*>(context);
+                self.attempts.push_back(request.type);
+                if (const auto it = self.failByType.find(request.type); it != self.failByType.end())
+                {
+                    return std::unexpected(Error{ it->second, "fake" });
+                }
                 if (self.failing.contains(request.type))
                 {
-                    return std::unexpected(Error{ ErrorCategory::OutOfMemory, "fake" });
+                    return std::unexpected(Error{ self.failCategory, "fake" });
                 }
                 const auto handle = reinterpret_cast<VkDeviceMemory>(self.next++);
                 self.live.emplace_back(handle, request);
@@ -395,4 +406,198 @@ TEST_CASE("an allocation larger than every heap, or past the live-allocation lim
     allocator.free(*third);
     allocator.destroyAll();
     CHECK(fake.live.empty());
+}
+
+TEST_CASE("hasMemorylessAttachments and Transient type choice share the same predicate and exclude ordinary uses", "[vulkan]")
+{
+    const auto checkOrdinaryExcludes = [](const VkPhysicalDeviceMemoryProperties& properties, uint32_t lazyType) {
+        for (const MemoryUse use : { MemoryUse::Gpu, MemoryUse::Upload, MemoryUse::Readback, MemoryUse::ArenaPage, MemoryUse::DescriptorHeap })
+        {
+            for (const uint32_t type : chooseMemoryTypes(properties, use, kAll, false))
+            {
+                CHECK(type != lazyType);
+            }
+        }
+    };
+
+    // Recorded devices without lazily allocated memory report false and choose no transient type.
+    for (const VkPhysicalDeviceMemoryProperties& properties : { rebarOn(), rebarOff(), kosmicKrisp(), xclipse940() })
+    {
+        CHECK_FALSE(hasMemorylessAttachments(properties));
+        CHECK(chooseMemoryTypes(properties, MemoryUse::Transient, kAll, false).empty());
+    }
+
+    // MoltenVK exposes a device-local lazily allocated type that only Transient may pick.
+    const VkPhysicalDeviceMemoryProperties mvk = moltenVk();
+    CHECK(hasMemorylessAttachments(mvk));
+    CHECK(chooseMemoryTypes(mvk, MemoryUse::Transient, kAll, false) == std::vector<uint32_t>{ 2 });
+    checkOrdinaryExcludes(mvk, 2);
+
+    // Device-local lazy comes before non-device-local lazy even when the lazy-only heap is larger; larger heap wins within a step.
+    const VkPhysicalDeviceMemoryProperties mixed = memory(
+        { { uint64_t{ 1 } << 30, true }, { uint64_t{ 2 } << 30, true }, { uint64_t{ 4 } << 30, false } },
+        { { DL, 0 }, { LAZY, 2 }, { DL | LAZY, 0 }, { DL | LAZY, 1 }, { DL | LAZY | PROTECTED, 1 }, { LAZY | AMD_COHERENT, 2 }, { LAZY | AMD_UNCACHED, 2 } }
+    );
+    CHECK(hasMemorylessAttachments(mixed));
+    CHECK(chooseMemoryTypes(mixed, MemoryUse::Transient, kAll, false) == std::vector<uint32_t>{ 3, 2, 1 });
+    CHECK(chooseMemoryTypes(mixed, MemoryUse::Transient, 1u << 1, false) == std::vector<uint32_t>{ 1 });
+    CHECK(chooseMemoryTypes(mixed, MemoryUse::Transient, 1u << 0, false).empty());
+    for (const uint32_t lazyType : { 1u, 2u, 3u, 4u, 5u, 6u })
+    {
+        checkOrdinaryExcludes(mixed, lazyType);
+    }
+
+    // A device whose only lazy types are protected or AMD debug types reports false and picks none.
+    const VkPhysicalDeviceMemoryProperties excluded = memory(
+        { { uint64_t{ 1 } << 30, true } }, { { DL, 0 }, { DL | LAZY | PROTECTED, 0 }, { DL | LAZY | AMD_COHERENT, 0 }, { DL | LAZY | AMD_UNCACHED, 0 } }
+    );
+    CHECK_FALSE(hasMemorylessAttachments(excluded));
+    CHECK(chooseMemoryTypes(excluded, MemoryUse::Transient, kAll, false).empty());
+
+    // A device with only a non-device-local lazy type reports true and picks it.
+    const VkPhysicalDeviceMemoryProperties lazyOnly = memory({ { uint64_t{ 1 } << 30, true }, { uint64_t{ 1 } << 30, false } }, { { DL, 0 }, { LAZY, 1 } });
+    CHECK(hasMemorylessAttachments(lazyOnly));
+    CHECK(chooseMemoryTypes(lazyOnly, MemoryUse::Transient, kAll, false) == std::vector<uint32_t>{ 1 });
+    checkOrdinaryExcludes(lazyOnly, 1);
+}
+
+TEST_CASE("Transient memory allocates dedicated unmapped lazy memory and falls back to Gpu when unavailable or out of memory", "[vulkan]")
+{
+    const auto fakeImage = reinterpret_cast<VkImage>(uintptr_t{ 0x100 });
+    const auto imageRequest = [&](uint64_t size, uint32_t bits = kAll, bool dedicated = false) {
+        return MemoryRequest{
+            .use = MemoryUse::Transient,
+            .kind = BlockKind::Image,
+            .requirements = { size, 4096, bits },
+            .dedicated = dedicated,
+            .dedicatedImage = fakeImage,
+            .label = "test.transient",
+        };
+    };
+
+    // Device-local lazy takes a dedicated, unmapped allocation even when the driver does not ask for one.
+    {
+        const VkPhysicalDeviceMemoryProperties profile =
+            memory({ { uint64_t{ 1 } << 30, true }, { uint64_t{ 1 } << 30, false } }, { { DL, 0 }, { DL | LAZY | HV, 0 }, { LAZY, 1 } });
+        FakeNative fake;
+        MemoryAllocator allocator;
+        allocator.create(profile, fake.native(), false);
+
+        Result<MemoryRange> range = allocator.allocate(imageRequest(65'536));
+        REQUIRE(range.has_value());
+        CHECK(range->type == 1);
+        CHECK(range->block == nullptr);
+        CHECK(range->offset == 0);
+        CHECK(range->host == nullptr);
+        REQUIRE(fake.live.size() == 1);
+        CHECK(fake.live.front().second.dedicatedImage == fakeImage);
+        CHECK(fake.live.front().second.dedicatedBuffer == VK_NULL_HANDLE);
+        CHECK_FALSE(fake.live.front().second.deviceAddress);
+        CHECK_FALSE(fake.live.front().second.map);
+
+        // Budget headroom steers from device-local lazy to lazy-only when the first heap lacks room.
+        fake.headroom[0] = 0;
+        Result<MemoryRange> steered = allocator.allocate(imageRequest(65'536));
+        REQUIRE(steered.has_value());
+        CHECK(steered->type == 2);
+        CHECK(steered->block == nullptr);
+
+        // Budget alone never refuses when no lazy heap has headroom.
+        fake.headroom[1] = 0;
+        Result<MemoryRange> overBudget = allocator.allocate(imageRequest(65'536));
+        REQUIRE(overBudget.has_value());
+        CHECK(overBudget->type == 1);
+
+        // When every lazy type fails with OutOfMemory, fallback uses Gpu and keeps the caller's dedicated flag.
+        fake.failing = { 1, 2 };
+        Result<MemoryRange> fallback = allocator.allocate(imageRequest(65'536, kAll, false));
+        REQUIRE(fallback.has_value());
+        CHECK(fallback->type == 0);
+        CHECK(fallback->block != nullptr);
+
+        Result<MemoryRange> fallbackDedicated = allocator.allocate(imageRequest(65'536, kAll, true));
+        REQUIRE(fallbackDedicated.has_value());
+        CHECK(fallbackDedicated->type == 0);
+        CHECK(fallbackDedicated->block == nullptr);
+
+        // A non-OOM failure propagates instead of falling back to Gpu.
+        fake.failCategory = ErrorCategory::DriverFailure;
+        const Result<MemoryRange> lost = allocator.allocate(imageRequest(65'536));
+        REQUIRE_FALSE(lost.has_value());
+        CHECK(lost.error().category == ErrorCategory::DriverFailure);
+
+        // A non-OOM failure on the first lazy type stops the walk immediately instead of being hidden by a later OOM.
+        fake.failing.clear();
+        fake.failCategory = ErrorCategory::OutOfMemory;
+        fake.headroom[0] = UINT64_MAX;
+        fake.headroom[1] = UINT64_MAX;
+        fake.failByType = { { 1, ErrorCategory::DriverFailure }, { 2, ErrorCategory::OutOfMemory } };
+        fake.attempts.clear();
+        const Result<MemoryRange> firstLost = allocator.allocate(imageRequest(65'536));
+        REQUIRE_FALSE(firstLost.has_value());
+        CHECK(firstLost.error().category == ErrorCategory::DriverFailure);
+        CHECK(fake.attempts == std::vector<uint32_t>{ 1 });
+
+        // An OOM on the first lazy type moves on to the second lazy type and succeeds there.
+        fake.failByType = { { 1, ErrorCategory::OutOfMemory } };
+        fake.attempts.clear();
+        Result<MemoryRange> secondLazy = allocator.allocate(imageRequest(65'536));
+        REQUIRE(secondLazy.has_value());
+        CHECK(secondLazy->type == 2);
+        CHECK(secondLazy->block == nullptr);
+        CHECK(secondLazy->offset == 0);
+        CHECK(secondLazy->host == nullptr);
+        CHECK(fake.attempts == std::vector<uint32_t>{ 1, 2 });
+        CHECK(fake.live.back().second.dedicatedImage == fakeImage);
+        fake.failByType.clear();
+
+        allocator.free(*secondLazy);
+        allocator.free(*fallbackDedicated);
+        allocator.free(*fallback);
+        allocator.free(*overBudget);
+        allocator.free(*steered);
+        allocator.free(*range);
+        allocator.destroyAll();
+        CHECK(fake.live.empty());
+    }
+
+    // No lazy type in memoryTypeBits, or no lazy type at all, falls back directly to Gpu.
+    {
+        FakeNative fake;
+        MemoryAllocator allocator;
+        allocator.create(moltenVk(), fake.native(), false);
+        Result<MemoryRange> masked = allocator.allocate(imageRequest(4096, ~(1u << 2), false));
+        REQUIRE(masked.has_value());
+        CHECK(masked->type == 0);
+        CHECK(masked->block != nullptr);
+        allocator.free(*masked);
+        allocator.destroyAll();
+        CHECK(fake.live.empty());
+    }
+
+    // A request larger than the lazy heap, or hitting maxMemoryAllocationCount, falls back to Gpu before calling the driver.
+    {
+        const VkPhysicalDeviceMemoryProperties smallLazy = memory({ { uint64_t{ 64 } << 20, true }, { 4096, true } }, { { DL, 0 }, { DL | LAZY, 1 } });
+        FakeNative fake;
+        MemoryAllocator allocator;
+        allocator.create(smallLazy, fake.native(), false, 1);
+
+        Result<MemoryRange> tooBig = allocator.allocate(imageRequest(8192));
+        REQUIRE(tooBig.has_value());
+        CHECK(tooBig->type == 0);
+        CHECK(tooBig->block != nullptr);
+        CHECK(fake.allocations == 1);
+
+        // With the one allowed live memory object held by the image block, a second transient image suballocates in it.
+        Result<MemoryRange> limitFallback = allocator.allocate(imageRequest(4096));
+        REQUIRE(limitFallback.has_value());
+        CHECK(limitFallback->type == 0);
+        CHECK(limitFallback->block == tooBig->block);
+        CHECK(fake.allocations == 1);
+
+        allocator.free(*limitFallback);
+        allocator.free(*tooBig);
+        allocator.destroyAll();
+        CHECK(fake.live.empty());
+    }
 }

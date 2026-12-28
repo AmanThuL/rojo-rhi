@@ -10,6 +10,10 @@
 
 #include <cstdint>
 
+#if !defined(NDEBUG)
+struct VkDeviceCreateInfo;
+#endif
+
 // Not part of RojoRHI's interface: no public header declares these, and nothing under Include/, Examples/ or Adapters/
 // may include this file. Only the backend's own cases and its test support reach it, so one device
 // runs the paths of another. The test machine's RTX 3080 Ti keeps resizable BAR on, and its graphics family has queues to spare.
@@ -30,6 +34,22 @@ namespace rojoRHI::vulkan {
 
     // Whether a `ForceSmallBar` is alive; read once by `createDevice`.
     bool smallBarForced();
+
+    // While one lives, a device created marks memory type `typeIndex` (when in range and not host-visible) with
+    // VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT in its own copy of the memory properties, so a device without such a type
+    // drives the transient dedicated-allocation path without invalid API arguments. Nesting is unsupported.
+    class ForceLazyMemoryType
+    {
+      public:
+        explicit ForceLazyMemoryType(uint32_t typeIndex);
+        ~ForceLazyMemoryType();
+
+        ForceLazyMemoryType(const ForceLazyMemoryType&) = delete;
+        ForceLazyMemoryType& operator=(const ForceLazyMemoryType&) = delete;
+    };
+
+    // The forced lazy memory type index, or UINT32_MAX when none is active; read once by `createDevice`.
+    uint32_t forcedLazyMemoryType();
 
     // While one is alive, a device created puts every `QueueType` and `rojorhi.upload` on the graphics queue, as a device
     // whose only family has one queue must. The queues share one submission lock and each keeps its own fence and
@@ -171,6 +191,29 @@ namespace rojoRHI::vulkan {
 
     // Whether a `HideKhrSwapchainMaintenance` is alive; read once by `createDevice`.
     bool khrSwapchainMaintenanceHidden();
+
+#if !defined(NDEBUG)
+    // While one lives on this thread, `createDevice` reports the exact `VkDeviceCreateInfo` passed to
+    // `vkCreateDevice`. Nesting restores the outer hook.
+    using DeviceCreateInfoCallback = void (*)(const VkDeviceCreateInfo& info, void* context);
+
+    class CaptureDeviceCreateInfo
+    {
+      public:
+        CaptureDeviceCreateInfo(DeviceCreateInfoCallback callback, void* context) noexcept;
+        ~CaptureDeviceCreateInfo();
+
+        CaptureDeviceCreateInfo(const CaptureDeviceCreateInfo&) = delete;
+        CaptureDeviceCreateInfo& operator=(const CaptureDeviceCreateInfo&) = delete;
+
+        static void notify(const VkDeviceCreateInfo& info);
+
+      private:
+        DeviceCreateInfoCallback m_callback;
+        void* m_context;
+        const CaptureDeviceCreateInfo* m_previous;
+    };
+#endif
 
 #if defined(_WIN32) || defined(__ANDROID__)
     // Runs on the submitting thread just before it takes the spare submit lock for a Compute acquire handoff.

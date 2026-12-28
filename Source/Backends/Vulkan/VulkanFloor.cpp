@@ -357,8 +357,8 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, maintenance6, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, indexTypeUint8, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, dynamicRenderingLocalRead, Optional),
-            ROJORHI_VULKAN_FEATURE(unifiedImageLayouts, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR, unifiedImageLayouts, Optional),
 #endif
+            ROJORHI_VULKAN_FEATURE(unifiedImageLayouts, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR, unifiedImageLayouts, Optional),
         };
 #undef ROJORHI_VULKAN_BEYOND_ANDROID
 #undef ROJORHI_VULKAN_CORE_FEATURE
@@ -552,7 +552,8 @@ namespace rojoRHI::vulkan {
     std::vector<const char*> enabledExtensions(const ExtensionSet& present)
     {
 #if defined(ROJORHI_VULKAN_SETS)
-        // The floor names no extension. Calibrated timestamps and dynamic rendering local read are enabled where present.
+        // The floor names no extension. Calibrated timestamps, dynamic rendering local read and unified image layouts are
+        // enabled where present.
         std::vector<const char*> names;
         if (present.calibratedTimestamps || present.calibratedTimestampsExt)
         {
@@ -569,11 +570,11 @@ namespace rojoRHI::vulkan {
                                            VK_EXT_MESH_SHADER_EXTENSION_NAME };
         // The floor requires one of the two spellings, so one of them is always enabled: KHR where present.
         names.push_back(present.calibratedTimestamps ? VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME : VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+#endif
         if (present.unifiedImageLayouts)
         {
             names.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
         }
-#endif
         if (present.memoryBudget)
         {
             names.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
@@ -601,8 +602,8 @@ namespace rojoRHI::vulkan {
         append(tail, meshShader, extensions.meshShader);
         append(tail, accelerationStructure, extensions.accelerationStructure);
         append(tail, rayQuery, extensions.rayQuery);
-        append(tail, unifiedImageLayouts, extensions.unifiedImageLayouts);
 #endif
+        append(tail, unifiedImageLayouts, extensions.unifiedImageLayouts);
         *tail = nullptr;
     }
 

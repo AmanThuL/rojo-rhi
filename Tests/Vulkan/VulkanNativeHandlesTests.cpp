@@ -44,6 +44,16 @@ TEST_CASE("Vulkan native resource lookups return the live objects and reject des
         ),
         "texture"
     );
+    const Texture renderTarget = test::requireCreated(
+        device.createTexture(
+            { .type = TextureType::Tex2D,
+              .format = Format::RGBA8Unorm,
+              .extent = { 4, 4, 1 },
+              .usage = TextureUsage::RenderTarget,
+              .label = "test.renderTarget" }
+        ),
+        "render target"
+    );
     const Heap heap = test::requireCreated(device.createHeap({ .size = 65'536, .label = "test.heap" }), "heap");
 
     vulkan::NativeBufferInfo bufferInfo;
@@ -58,7 +68,13 @@ TEST_CASE("Vulkan native resource lookups return the live objects and reject des
     CHECK(nativeTexture != VK_NULL_HANDLE);
     CHECK(nativeTexture == static_cast<const vulkan::NativeTexture*>(impl.core.pool<Texture>().native(texture))->image);
     CHECK(textureInfo.image.format == VK_FORMAT_R8G8B8A8_UNORM);
+    CHECK(textureInfo.image.flags == VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT);
     CHECK(textureInfo.attachmentViewCount == 0);
+
+    vulkan::NativeTextureInfo targetInfo{};
+    CHECK(vulkan::nativeTexture(device, renderTarget, &targetInfo) != VK_NULL_HANDLE);
+    CHECK(targetInfo.image.format == VK_FORMAT_R8G8B8A8_UNORM);
+    CHECK(targetInfo.image.flags == 0u);
 
     const VkDeviceMemory nativeHeap = vulkan::nativeHeap(device, heap);
     CHECK(nativeHeap != VK_NULL_HANDLE);
@@ -77,9 +93,11 @@ TEST_CASE("Vulkan native resource lookups return the live objects and reject des
     }
 
     device.destroy(buffer);
+    device.destroy(renderTarget);
     device.destroy(texture);
     device.destroy(heap);
     CHECK(vulkan::nativeBuffer(device, buffer) == VK_NULL_HANDLE);
+    CHECK(vulkan::nativeTexture(device, renderTarget) == VK_NULL_HANDLE);
     CHECK(vulkan::nativeTexture(device, texture) == VK_NULL_HANDLE);
     CHECK(vulkan::nativeHeap(device, heap) == VK_NULL_HANDLE);
     CHECK(vulkan::nativeBuffer(device, {}) == VK_NULL_HANDLE);

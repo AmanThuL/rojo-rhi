@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -117,14 +117,15 @@ format has a native equivalent on all three APIs; none is emulated.
 **Families.** Two formats share a family when they hold the same bits and differ only in the
 transfer function applied on access. A view may reinterpret a texture only within its family; the
 rule and its identifier belong to `TextureViewDesc` in
-[textures and heaps](04-textures-and-heaps.md). Metal 4 views an sRGB texture as its linear partner
-and the reverse without a creation flag, which saved 36 microseconds of one composed frame (median
-of eight paired processes, M3 Max); the backend sets `MTL::TextureUsagePixelFormatView` only for the
-stencil plane view of a `Sampled` `D32FloatS8` texture, the one reinterpretation Metal's validation
-layer rejects without it. Vulkan needs `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, and the D3D12 backend
-creates the resource with a castable-format list or the family's typeless format
-(`R8G8B8A8_TYPELESS`, `BC1_TYPELESS`, `BC3_TYPELESS`, `BC7_TYPELESS`). The backend chooses this at
-creation; the caller states nothing extra.
+[textures and heaps](04-textures-and-heaps-part3.md#textureviewdesc). Metal 4 views an sRGB texture
+as its linear partner and the reverse without a creation flag, which saved 36 microseconds of one
+composed frame (median of eight paired processes, M3 Max); the backend sets
+`MTL::TextureUsagePixelFormatView` only for the stencil plane view of a `Sampled` `D32FloatS8`
+texture, the one reinterpretation Metal's validation layer rejects without it. Vulkan needs
+`VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, and the D3D12 backend creates the resource with a
+castable-format list or the family's typeless format (`R8G8B8A8_TYPELESS`, `BC1_TYPELESS`,
+`BC3_TYPELESS`, `BC7_TYPELESS`). The backend chooses this at creation; the caller states nothing
+extra.
 
 **sRGB formats.** A format named `_sRGB` decodes to linear values when sampled; `RGBA8Unorm_sRGB`,
 the one that is an attachment, encodes on attachment writes and blends in linear space. Shader
@@ -155,7 +156,8 @@ a sampled depth texture typeless and views it per aspect:
 
 Stencil values are sampled through a stencil-aspect view: `X32_Stencil8` on Metal 4, a view with
 `VK_IMAGE_ASPECT_STENCIL_BIT` on Vulkan and the stencil shader view above on D3D12; the view
-itself belongs to [textures and heaps](04-textures-and-heaps.md). The caller sees one format.
+itself belongs to [textures and heaps](04-textures-and-heaps-part3.md#textureviewdesc). The caller
+sees one format.
 
 **Numeric classes and unsigned-integer formats.** Every format has a numeric class, which is the
 class of the value a shader reads from it or writes to it. The `Uint` formats are the unsigned

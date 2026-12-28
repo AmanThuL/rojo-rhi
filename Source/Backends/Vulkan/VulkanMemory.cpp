@@ -33,15 +33,23 @@ namespace rojoRHI::vulkan {
         constexpr VkMemoryPropertyFlags kHostVisible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
         constexpr VkMemoryPropertyFlags kHostCoherent = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         constexpr VkMemoryPropertyFlags kHostCached = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        constexpr VkMemoryPropertyFlags kLazilyAllocated = VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT;
         constexpr VkMemoryPropertyFlags kCoherentHost = kHostVisible | kHostCoherent;
-        // Protected memory needs protected queues, lazily allocated memory backs only transient attachments, and AMD's
-        // device-coherent types are slower and meant for debugging.
-        constexpr VkMemoryPropertyFlags kNeverChosen = VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT |
-                                                       VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
+        // Protected memory needs protected queues, and AMD's device-coherent types are slower and meant for debugging.
+        constexpr VkMemoryPropertyFlags kNeverChosenTransient =
+            VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
+        // Lazily allocated memory backs only transient attachments.
+        constexpr VkMemoryPropertyFlags kNeverChosen = kNeverChosenTransient | kLazilyAllocated;
 
         bool has(VkMemoryPropertyFlags flags, VkMemoryPropertyFlags wanted)
         {
             return (flags & wanted) == wanted;
+        }
+
+        // Shared by capability reporting and transient memory choice so both exclude protected and AMD debug types.
+        bool isChosenLazyType(VkMemoryPropertyFlags flags)
+        {
+            return has(flags, kLazilyAllocated) && (flags & kNeverChosenTransient) == 0;
         }
 
         uint64_t alignUp(uint64_t value, uint64_t alignment)
@@ -66,13 +74,19 @@ namespace rojoRHI::vulkan {
 
         // One step of a use's order: the types `accepts` takes, larger heaps first, then lower indices.
         template<typename Accepts>
-        void appendStep(const VkPhysicalDeviceMemoryProperties& properties, uint32_t memoryTypeBits, std::vector<uint32_t>& chosen, Accepts&& accepts)
+        void appendStep(
+            const VkPhysicalDeviceMemoryProperties& properties,
+            uint32_t memoryTypeBits,
+            std::vector<uint32_t>& chosen,
+            Accepts&& accepts,
+            VkMemoryPropertyFlags neverChosen = kNeverChosen
+        )
         {
             std::vector<uint32_t> step;
             for (uint32_t type = 0; type < properties.memoryTypeCount; ++type)
             {
                 const VkMemoryPropertyFlags flags = properties.memoryTypes[type].propertyFlags;
-                if ((memoryTypeBits & (1u << type)) == 0 || (flags & kNeverChosen) != 0 || std::ranges::find(chosen, type) != chosen.end() ||
+                if ((memoryTypeBits & (1u << type)) == 0 || (flags & neverChosen) != 0 || std::ranges::find(chosen, type) != chosen.end() ||
                     !accepts(type, flags))
                 {
                     continue;
@@ -110,6 +124,7 @@ namespace rojoRHI::vulkan {
             case MemoryUse::Readback: return "Readback";
             case MemoryUse::ArenaPage: return "frame-arena";
             case MemoryUse::DescriptorHeap: return "descriptor-heap";
+            case MemoryUse::Transient: return "Transient";
             }
             return "Gpu";
         }
@@ -152,6 +167,18 @@ namespace rojoRHI::vulkan {
         return false;
     }
 
+    bool hasMemorylessAttachments(const VkPhysicalDeviceMemoryProperties& properties)
+    {
+        for (uint32_t type = 0; type < properties.memoryTypeCount; ++type)
+        {
+            if (isChosenLazyType(properties.memoryTypes[type].propertyFlags))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::vector<uint32_t> chooseMemoryTypes(const VkPhysicalDeviceMemoryProperties& properties, MemoryUse use, uint32_t memoryTypeBits, bool smallBar)
     {
         std::vector<uint32_t> chosen;
@@ -178,6 +205,18 @@ namespace rojoRHI::vulkan {
         case MemoryUse::DescriptorHeap:
             appendStep(properties, memoryTypeBits, chosen, [](uint32_t, VkMemoryPropertyFlags flags) { return has(flags, kDeviceLocal | kCoherentHost); });
             appendUpload(properties, memoryTypeBits, smallBar, chosen);
+            break;
+        case MemoryUse::Transient:
+            appendStep(
+                properties,
+                memoryTypeBits,
+                chosen,
+                [](uint32_t, VkMemoryPropertyFlags flags) { return isChosenLazyType(flags) && has(flags, kDeviceLocal); },
+                kNeverChosenTransient
+            );
+            appendStep(
+                properties, memoryTypeBits, chosen, [](uint32_t, VkMemoryPropertyFlags flags) { return isChosenLazyType(flags); }, kNeverChosenTransient
+            );
             break;
         }
         return chosen;
@@ -322,18 +361,24 @@ namespace rojoRHI::vulkan {
         return ordered;
     }
 
-    Result<NativeAllocation> MemoryAllocator::allocateNative(const std::vector<uint32_t>& types, NativeRequest request, uint32_t& chosen)
+    Result<NativeAllocation> MemoryAllocator::allocateNative(
+        const std::vector<uint32_t>& types, NativeRequest request, uint32_t& chosen, bool allowMap, bool stopOnNonOom
+    )
     {
         std::optional<Error> failure;
         for (const uint32_t type : byHeadroom(types, request.size))
         {
             request.type = type;
-            request.map = hostVisible(m_properties, type);
+            request.map = allowMap && hostVisible(m_properties, type);
             Result<NativeAllocation> allocated = allocateOne(request);
             if (allocated)
             {
                 chosen = type;
                 return allocated;
+            }
+            if (stopOnNonOom && allocated.error().category != ErrorCategory::OutOfMemory)
+            {
+                return std::unexpected(std::move(allocated.error()));
             }
             failure = std::move(allocated.error());
         }
@@ -343,11 +388,37 @@ namespace rojoRHI::vulkan {
     Result<MemoryRange> MemoryAllocator::allocate(const MemoryRequest& request)
     {
         const std::vector<uint32_t> types = chooseMemoryTypes(m_properties, request.use, request.requirements.memoryTypeBits, m_smallBar);
+        const uint64_t size = request.requirements.size;
+        if (request.use == MemoryUse::Transient)
+        {
+            ROJORHI_INTERNAL_ASSERT(request.kind == BlockKind::Image, "transient memory backs only images");
+            if (!types.empty())
+            {
+                uint32_t type = 0;
+                const NativeRequest native{
+                    .size = size,
+                    .dedicatedImage = request.dedicatedImage,
+                    .deviceAddress = false,
+                    .label = request.label,
+                };
+                Result<NativeAllocation> allocated = allocateNative(types, native, type, false, true);
+                if (allocated)
+                {
+                    return MemoryRange{ allocated->memory, 0, size, allocated->host, type, nullptr };
+                }
+                if (allocated.error().category != ErrorCategory::OutOfMemory)
+                {
+                    return std::unexpected(std::move(allocated.error()));
+                }
+            }
+            MemoryRequest fallback = request;
+            fallback.use = MemoryUse::Gpu;
+            return allocate(fallback);
+        }
         if (types.empty())
         {
             return std::unexpected(noType(request.use, request.requirements.memoryTypeBits, request.label));
         }
-        const uint64_t size = request.requirements.size;
         const uint64_t alignment = std::max<uint64_t>(request.requirements.alignment, 1);
         const bool deviceAddress = request.kind == BlockKind::Buffer;
         if (request.dedicated)

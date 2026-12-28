@@ -255,6 +255,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     query.extensions.calibratedTimestamps = true;
     query.extensions.calibratedTimestampsExt = true;
     query.extensions.dynamicRenderingLocalRead = true;
+    query.extensions.unifiedImageLayouts = true;
     query.extensions.presentation.swapchain = true;
     query.properties.v11.subgroupSize = 32;
     query.properties.v11.subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -281,6 +282,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
                                                   "multiDrawIndirect",
                                                   "shaderFloat16",
                                                   "textureCompressionBC",
+                                                  "unifiedImageLayouts",
                                                   "vertexPipelineStoresAndAtomics" }
     );
     CHECK_FALSE(query.extensions.memoryBudget);
@@ -288,7 +290,18 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     CHECK_FALSE(query.extensions.calibratedTimestamps);
     CHECK_FALSE(query.extensions.calibratedTimestampsExt);
     CHECK_FALSE(query.extensions.dynamicRenderingLocalRead);
+    CHECK_FALSE(query.extensions.unifiedImageLayouts);
     CHECK(query.extensions.presentation.swapchain);
+    CHECK(std::ranges::none_of(enabledExtensions(query.extensions), [](const char* name) {
+        return std::string_view(name) == VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
+    }));
+    FeatureChain maskedFeatures;
+    maskedFeatures.link(query.extensions);
+    for (auto* item = static_cast<const VkBaseInStructure*>(maskedFeatures.core.pNext); item != nullptr; item = item->pNext)
+    {
+        CHECK(item->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR);
+    }
+    maskedFeatures.unlink();
     for (const FormatGuarantee& row : formatGuarantees())
     {
         INFO(row.name);
@@ -793,7 +806,7 @@ TEST_CASE("a sets build enables no forbidden extension and chains no forbidden s
     }
     const ExtensionSet all = extensionSet(advertised);
     const std::vector<const char*> enabled = enabledExtensions(all);
-    CHECK(enabled.size() == 3); // calibrated timestamps, the memory budget and the unrestricted depth range
+    CHECK(enabled.size() == 4); // calibrated timestamps, unified image layouts, the memory budget and the unrestricted depth range
     for (const char* extension : enabled)
     {
         CAPTURE(extension);
@@ -813,7 +826,8 @@ TEST_CASE("a sets build enables no forbidden extension and chains no forbidden s
     CHECK(
         chained(features.core.pNext) == std::vector{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
                                                      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-                                                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES }
+                                                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                                                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR }
     );
     features.unlink();
     PropertyChain properties;
@@ -1169,6 +1183,65 @@ TEST_CASE("the optional extensions are enabled where the device has them and nev
     CHECK(std::string_view(khr[4]) == VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
 }
 #endif
+
+TEST_CASE("VK_KHR_unified_image_layouts is enabled and chained only when listed, keeping the feature as reported", "[vulkan]")
+{
+    const auto named = [](const char* name) {
+        VkExtensionProperties properties = {};
+        std::ranges::copy(std::string_view(name), properties.extensionName);
+        return properties;
+    };
+    const auto hasExtension = [](const std::vector<const char*>& enabled) {
+        return std::ranges::any_of(enabled, [](const char* name) { return std::string_view(name) == VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME; });
+    };
+    const auto hasFeatureStruct = [](const ExtensionSet& extensions) {
+        FeatureChain features;
+        features.link(extensions);
+        bool found = false;
+        for (auto* item = static_cast<const VkBaseInStructure*>(features.core.pNext); item != nullptr; item = item->pNext)
+        {
+            found |= item->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR;
+        }
+        features.unlink();
+        return found;
+    };
+    const auto featureRow = std::ranges::find(floorFeatures(), "VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR::unifiedImageLayouts", &FloorFeature::name);
+    REQUIRE(featureRow != floorFeatures().end());
+    CHECK(featureRow->need == FeatureNeed::Optional);
+
+    const ExtensionSet advertised = extensionSet(std::array{ named(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME) });
+    CHECK(advertised.unifiedImageLayouts);
+
+    // Listed and feature reported true.
+    {
+        FloorQuery query = passingQuery();
+        query.extensions.unifiedImageLayouts = true;
+        featureRow->set(query.features, VK_TRUE);
+        CHECK(checkFloor("Test GPU", query).has_value());
+        CHECK(hasExtension(enabledExtensions(query.extensions)));
+        CHECK(hasFeatureStruct(query.extensions));
+        CHECK(featureRow->get(query.features) == VK_TRUE);
+    }
+    // Listed, feature reported false: the device meets the floor and the feature stays false.
+    {
+        FloorQuery query = passingQuery();
+        query.extensions.unifiedImageLayouts = true;
+        featureRow->set(query.features, VK_FALSE);
+        CHECK(checkFloor("Test GPU", query).has_value());
+        CHECK(hasExtension(enabledExtensions(query.extensions)));
+        CHECK(hasFeatureStruct(query.extensions));
+        CHECK(featureRow->get(query.features) == VK_FALSE);
+    }
+    // Absent: neither the extension nor its feature structure is enabled or chained.
+    {
+        FloorQuery query = passingQuery();
+        query.extensions.unifiedImageLayouts = false;
+        featureRow->set(query.features, VK_FALSE);
+        CHECK(checkFloor("Test GPU", query).has_value());
+        CHECK_FALSE(hasExtension(enabledExtensions(query.extensions)));
+        CHECK_FALSE(hasFeatureStruct(query.extensions));
+    }
+}
 
 #if defined(ROJORHI_VULKAN_SETS)
 namespace {

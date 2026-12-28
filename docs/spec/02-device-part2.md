@@ -1,7 +1,7 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part specifies `Backend`, the enumeration that names a build's backend, the frame calls and
 deferred destruction; the device's creation and teardown, its capabilities and the frame model are

@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -11,9 +11,9 @@ parameters ([fundamentals](01-fundamentals.md) names them); a Debug-tier check m
 reads. Metal 4 columns
 describe the implemented backend, D3D12 and Vulkan columns the backends
 [conventions](00-conventions.md) describes. This chapter continues in [draws, dispatches and
-scopes](07-command-recording-part2.md), [copies and clears](07-command-recording-part3.md) and
-[render passes](07-command-recording-part4.md), which holds `beginRenderPass`, `endRenderPass` and
-a fragment's read of a color attachment of its own pass.
+scopes](07-command-recording-part2.md), [copies and fills](07-command-recording-part3.md) and
+[render passes and clears](07-command-recording-part4.md), which holds `clearTexture`,
+`beginRenderPass`, `endRenderPass` and a fragment's read of a color attachment of its own pass.
 
 **Only render passes have scope.** Compute and copy commands are valid anywhere outside a render
 pass; there is no `beginComputePass` or `beginCopyPass`. D3D12 and Vulkan have no encoders such
@@ -174,6 +174,9 @@ mip 0 and layer 0. 3D textures are not attachments in 0.1.0. `readInPass` lets f
 pass read the attachment at their own pixel
 ([render passes](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)); false is
 the behaviour before 1.4.3, and a pass none of whose attachments sets it is recorded as before.
+For a [`Transient`](04-textures-and-heaps-part3.md#transient-textures) `texture`, the defaults of
+`load` (`Load`) and `store` (`Store`) are invalid; it may be a resolve source or a `readInPass`
+target, never a resolve target.
 
 #### Valid usage
 
@@ -197,6 +200,9 @@ the behaviour before 1.4.3, and a pass none of whose attachments sets it is reco
   ([formats](15-formats-and-limits.md#format)): it is not an unsigned-integer format.
 - `VU-rojo-cmd-0081` At `beginRenderPass`, the subresource of an attachment with `readInPass` is in
   `Layout::AttachmentRead`. Checked by the validation tracker.
+- `VU-rojo-cmd-0089` When `texture` was created with `TextureUsage::Transient`, `load` is
+  `LoadOp::Clear` or `LoadOp::DontCare`, and `store` is `StoreOp::DontCare`.
+- `VU-rojo-cmd-0090` A non-null `resolve` was not created with `TextureUsage::Transient`.
 
 #### Mapping
 
@@ -205,6 +211,7 @@ the behaviour before 1.4.3, and a pass none of whose attachments sets it is reco
 | Call | `MTL::RenderPassColorAttachmentDescriptor` (`setLevel`, `setSlice`, `setResolveTexture`) | `D3D12_RENDER_PASS_RENDER_TARGET_DESC` with a CPU render-target view | `VkRenderingAttachmentInfo`, resolve mode average |
 | Resolve layout | layouts ignored | resolve target moved to `RESOLVE_DEST` and back by backend barriers | `COLOR_ATTACHMENT_OPTIMAL` |
 | `readInPass` | nothing: the attachment is declared as before | unavailable: no texture has the usage | the attachment's `imageLayout` is `VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ`; the one image view carries the color attachment and the input attachment usage |
+| `Transient` | `Clear` or `DontCare` and `DontCare` (or resolve); allocates ordinary `Memory::Gpu` storage | same | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
 | Cost | native | cheap: backend-cached view per subresource and the resolve barriers | cheap: backend-cached image view per subresource |
 
 ### `DepthAttachment`
@@ -220,7 +227,10 @@ struct DepthAttachment {
 
 The depth and stencil attachment of a render pass; a null `texture` means none. `load`, `store`
 and `clearDepth` govern depth; the stencil fields govern stencil and are ignored for formats
-without one. Depth resolve and read-only depth attachments are not part of 0.1.0.
+without one. Depth resolve and read-only depth attachments are not part of 0.1.0. For a
+[`Transient`](04-textures-and-heaps-part3.md#transient-textures) `texture`, the defaults of `load`
+and `store` are invalid, and `stencilLoad` and `stencilStore` are checked only when the format has
+a stencil plane (`Format::D32FloatS8`).
 
 #### Valid usage
 
@@ -229,12 +239,17 @@ without one. Depth resolve and read-only depth attachments are not part of 0.1.0
 - `VU-rojo-cmd-0009` `clearDepth` lies in `[0, 1]`.
 - `VU-rojo-cmd-0010` At `beginRenderPass`, the subresource is in `Layout::DepthStencilWrite`.
   Checked by the validation tracker.
+- `VU-rojo-cmd-0091` When `texture` is not null and was created with `TextureUsage::Transient`,
+  `load` is `LoadOp::Clear` or `LoadOp::DontCare`, `store` is `StoreOp::DontCare`, and, when the
+  format of `texture` has a stencil plane (`Format::D32FloatS8`), `stencilLoad` is `LoadOp::Clear`
+  or `LoadOp::DontCare` and `stencilStore` is `StoreOp::DontCare`.
 
 #### Mapping
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL::RenderPassDepthAttachmentDescriptor` and `MTL::RenderPassStencilAttachmentDescriptor` | `D3D12_RENDER_PASS_DEPTH_STENCIL_DESC` with a CPU depth-stencil view | `VkRenderingAttachmentInfo` for depth and for stencil |
+| `Transient` | `Clear` or `DontCare` and `DontCare`; allocates ordinary `Memory::Gpu` storage | same | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
 | Cost | native | cheap: backend-cached view per subresource | cheap: backend-cached image view per subresource |
 
 ### `RenderPassDesc`

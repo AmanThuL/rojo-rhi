@@ -1,7 +1,7 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
@@ -124,6 +124,9 @@ A memory dependency and layout transition for a range of one texture.
   `LAYOUT_SHADER_RESOURCE`, which a texture created without `Sampled` cannot take.
 - `VU-rojo-sync-0028` When `newLayout` is `AttachmentRead`, the texture's usage has
   `TextureUsage::AttachmentRead`.
+- `VU-rojo-sync-0029` For a `Transient` texture, the barrier is recorded on a `Graphics` list,
+  `oldLayout` is `Undefined`, `ColorAttachment`, `DepthStencilWrite` or `AttachmentRead`, and
+  `newLayout` is `ColorAttachment`, `DepthStencilWrite` or `AttachmentRead`.
 - `VU-rojo-sync-0016` `srcAccess` is permitted by `oldLayout`, or is `None` when `oldLayout` is
   `Undefined`, and `dstAccess` is permitted by `newLayout`.
 - `VU-rojo-sync-0017` The first use of a placed texture whose memory overlaps a resource used
@@ -161,6 +164,14 @@ dependency. On D3D12 the texture barrier has `AccessBefore` `D3D12_BARRIER_ACCES
 `SyncBefore` stages, which does not wait for those writes on NVIDIA's driver (an RTX 3080 Ti on
 driver 621.14 let the work after the discard overtake them), so the same `Barrier` call carries a
 global barrier from the write accesses the source stages perform to the barrier's destination.
+
+A `Transient` texture's `newLayout` still matches its usage (`VU-rojo-sync-0015`, `0027`, `0028`),
+never `Undefined` (`0014`) or `Present` (`0005`), and `oldLayout` matches its layout (`0013`).
+After a pass ends it stays in that attachment layout with undefined contents; reusing it needs a
+barrier (`0021`, `0024`) from that layout or `Undefined`, or a global barrier if the layout holds,
+unless a fence orders the passes (changing the layout still needs a texture barrier).
+Using `Undefined` as `oldLayout` discards the contents, names `Access::None` (`0016`), and still
+orders the earlier pass through `srcStage` (`0024`), widening `srcAccessMask` on Vulkan.
 
 A barrier cannot say that its sources lie in an earlier submission. D3D12 has ordered such sources
 already, since an `ExecuteCommandLists` call completes as a full sync, and hand-written code may
@@ -277,7 +288,8 @@ belongs to the caller's graph. The first use of a placed texture is a barrier fr
 initializes compression metadata. The first use of a placed buffer is a global barrier
 (`VU-rojo-sync-0009`). Either barrier's source covers the last use of the resource that held the
 memory before. A placed texture's first use is therefore not on a Copy list, which cannot discard
-(`VU-rojo-sync-0026`) and finds only a texture that is neither placed nor `Sparse` in `General`
+(`VU-rojo-sync-0026`) and finds only a texture that is neither placed, `Sparse` nor `Transient` in
+`General`
 before its first event ([`Layout`](09-synchronization.md#layout)): a Graphics or Compute list
 discards it, and a fence orders that barrier before the Copy list. Otherwise the Copy list's use
 breaks `VU-rojo-sync-0017` when another resource used the memory, and `VU-rojo-sync-0006` when

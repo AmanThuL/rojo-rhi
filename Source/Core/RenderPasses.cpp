@@ -102,6 +102,12 @@ namespace rojoRHI::core {
                 // Every color attachment has RenderTarget usage (VU-rojo-cmd-0005).
                 checkClearUint(texture->format, attachment.clearUint, true, "beginRenderPass");
             }
+            ROJORHI_VU(
+                !hasUsage(texture->usage, TextureUsage::Transient) ||
+                    ((attachment.load == LoadOp::Clear || attachment.load == LoadOp::DontCare) && attachment.store == StoreOp::DontCare),
+                "VU-rojo-cmd-0089",
+                "a Transient color attachment must use LoadOp::Clear or DontCare and StoreOp::DontCare"
+            );
             summary.note(extentAt(*texture, attachment.mip), texture->samples, false);
             summary.subresources.push_back({ attachment.texture.bits, attachment.mip, attachment.layer });
             summary.colorBytes += formatLayout(texture->format).blockBytes;
@@ -118,6 +124,7 @@ namespace rojoRHI::core {
                 "a resolve target must be a single-sample RenderTarget texture of the attachment's format and extent, and the attachment must be multisampled"
             );
             ROJORHI_VU(core.formatCapabilities(resolve->format).resolve, "VU-rojo-format-0003", "the device cannot resolve the format of the resolve target");
+            ROJORHI_VU(!hasUsage(resolve->usage, TextureUsage::Transient), "VU-rojo-cmd-0090", "a resolve target must not be created with Transient usage");
             summary.note(extentAt(*resolve, 0), resolve->samples, true);
             summary.subresources.push_back({ attachment.resolve.bits, 0, 0 });
             return texture->format;
@@ -136,6 +143,16 @@ namespace rojoRHI::core {
             );
             ROJORHI_VU(
                 attachment.clearDepth >= 0.0f && attachment.clearDepth <= 1.0f, "VU-rojo-cmd-0009", "clearDepth {} is outside [0, 1]", attachment.clearDepth
+            );
+            [[maybe_unused]] const bool depthOpsOk =
+                (attachment.load == LoadOp::Clear || attachment.load == LoadOp::DontCare) && attachment.store == StoreOp::DontCare;
+            [[maybe_unused]] const bool stencilOpsOk =
+                !hasStencilPlane(texture->format) ||
+                ((attachment.stencilLoad == LoadOp::Clear || attachment.stencilLoad == LoadOp::DontCare) && attachment.stencilStore == StoreOp::DontCare);
+            ROJORHI_VU(
+                !hasUsage(texture->usage, TextureUsage::Transient) || (depthOpsOk && stencilOpsOk),
+                "VU-rojo-cmd-0091",
+                "a Transient depth attachment must use Clear or DontCare load and DontCare store on depth and, for D32FloatS8, on stencil"
             );
             summary.note(extentAt(*texture, attachment.mip), texture->samples, false);
             summary.subresources.push_back({ attachment.texture.bits, attachment.mip, attachment.layer });

@@ -268,6 +268,9 @@ namespace rojoRHI::core {
             from->label,
             from->size
         );
+        ROJORHI_VU(
+            !hasUsage(to->usage, TextureUsage::Transient), "VU-rojo-cmd-0092", "copyBufferToTexture: the destination texture \"{}\" is Transient", to->label
+        );
         logUse(list, bufferUse(src, layout.offset, *end - layout.offset, Stage::Copy, Access::CopyRead));
         logUse(list, regionUse(dst, region, Access::CopyWrite, kCopyDestination, UseRule::Cmd0067));
 #endif
@@ -302,6 +305,9 @@ namespace rojoRHI::core {
             end ? std::to_string(*end) : std::string("beyond 2^64"),
             to->label,
             to->size
+        );
+        ROJORHI_VU(
+            !hasUsage(from->usage, TextureUsage::Transient), "VU-rojo-cmd-0093", "copyTextureToBuffer: the source texture \"{}\" is Transient", from->label
         );
         logUse(list, regionUse(src, region, Access::CopyRead, kCopySource, UseRule::Cmd0069));
         logUse(list, bufferUse(dst, layout.offset, *end - layout.offset, Stage::Copy, Access::CopyWrite));
@@ -346,6 +352,13 @@ namespace rojoRHI::core {
             "VU-rojo-cmd-0055",
             "copyTexture within the texture \"{}\" names regions that share a subresource",
             from->label
+        );
+        ROJORHI_VU(
+            !hasUsage(from->usage, TextureUsage::Transient) && !hasUsage(to->usage, TextureUsage::Transient),
+            "VU-rojo-cmd-0094",
+            "copyTexture: neither source \"{}\" nor destination \"{}\" may be Transient",
+            from->label,
+            to->label
         );
         logUse(list, regionUse(src, srcRegion, Access::CopyRead, kCopySource, UseRule::Cmd0054));
         logUse(list, regionUse(dst, dstRegion, Access::CopyWrite, kCopyDestination, UseRule::Cmd0054));
@@ -408,6 +421,7 @@ namespace rojoRHI::core {
                 limit
             );
         }
+        ROJORHI_VU(!hasUsage(target->usage, TextureUsage::Transient), "VU-rojo-cmd-0095", "clearTexture: the texture \"{}\" is Transient", target->label);
         logUse(list, textureUse(texture, range, Stage::Copy, Access::CopyWrite, kClearDestination, UseRule::Cmd0072));
 #endif
     }

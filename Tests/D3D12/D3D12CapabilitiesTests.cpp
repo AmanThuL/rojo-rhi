@@ -186,6 +186,7 @@ TEST_CASE("capabilities report the features the device has", "[d3d12]")
     CHECK(capabilities.float16 == (options4.Native16BitShaderOpsSupported != FALSE));
     CHECK(capabilities.waveOps);
     CHECK_FALSE(capabilities.colorAttachmentRead);
+    CHECK_FALSE(capabilities.memorylessAttachments);
     CHECK(capabilities.scopeTimings);
     CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
     destroyDevice(*created);

@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.3.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.4.
 
 ## API reference
 
@@ -29,8 +29,13 @@
 - [04. Textures and heaps](docs/spec/04-textures-and-heaps.md): This chapter specifies textures,
   texture views and the global view heap.
 - [04. Textures and heaps (part 2)](docs/spec/04-textures-and-heaps-part2.md): This part specifies
-  samplers and caller-owned index ranges; textures, views and the view heap are in [part
-  1](docs/spec/04-textures-and-heaps.md).
+  samplers and caller-owned index ranges; textures are in [part
+  1](docs/spec/04-textures-and-heaps.md), and views, the view heap and transient textures are in
+  [part 3](docs/spec/04-textures-and-heaps-part3.md).
+- [04. Textures and heaps: views and transient textures](docs/spec/04-textures-and-heaps-part3.md):
+  This part of the textures-and-heaps chapter ([textures and
+  heaps](docs/spec/04-textures-and-heaps.md)) specifies texture views, `Device::createView`,
+  `ViewIndex` and transient attachments.
 - [05. Shader ABI](docs/spec/05-shader-abi.md): This chapter defines how a shader reaches data: the
   root block, the `RojoRHI.slang` module and the layout rules shared by C++ and Slang.
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part2.md): This part defines the
@@ -73,11 +78,13 @@
   dispatches, and debug scopes.
 - [07. Command recording: copies and clears](docs/spec/07-command-recording-part3.md): This part of
   the command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines
-  copies, fills and clears.
+  copies, fills and `ClearValue`; `CommandList::clearTexture` is in [part
+  4](docs/spec/07-command-recording-part4.md#commandlistcleartexture).
 - [07. Command recording: render passes](docs/spec/07-command-recording-part4.md): This part of the
-  command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines the
-  calls that begin and end a render pass and, since 1.4.3, a fragment's read of a color attachment
-  in the pass that writes it, with the barrier that orders the read.
+  command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines
+  `CommandList::clearTexture`, the calls that begin and end a render pass and, since 1.4.3, a
+  fragment's read of a color attachment in the pass that writes it, with the barrier that orders the
+  read.
 - [08. GPU-driven rendering](docs/spec/08-gpu-driven.md): GPU-driven work reads its arguments from
   GPU memory when it executes.
 - [09. Synchronization](docs/spec/09-synchronization.md): Barriers are explicit and batched.
@@ -163,10 +170,7 @@
   [`TextureDesc`](docs/spec/04-textures-and-heaps.md#texturedesc),
   [`TextureData`](docs/spec/04-textures-and-heaps.md#texturedata),
   [`SubresourceRange`](docs/spec/04-textures-and-heaps.md#subresourcerange),
-  [`Device::createTexture`](docs/spec/04-textures-and-heaps.md#devicecreatetexture),
-  [`TextureViewDesc`](docs/spec/04-textures-and-heaps.md#textureviewdesc),
-  [`Device::createView`](docs/spec/04-textures-and-heaps.md#devicecreateview),
-  [`ViewIndex`](docs/spec/04-textures-and-heaps.md#viewindex)
+  [`Device::createTexture`](docs/spec/04-textures-and-heaps.md#devicecreatetexture)
 - 04. Textures and heaps (part 2):
   [`SamplerDesc`](docs/spec/04-textures-and-heaps-part2.md#samplerdesc),
   [`SamplerIndex`](docs/spec/04-textures-and-heaps-part2.md#samplerindex),
@@ -177,6 +181,10 @@
   [`Device::reserveSamplers`](docs/spec/04-textures-and-heaps-part2.md#devicereservesamplers),
   [`Device::writeSampler`](docs/spec/04-textures-and-heaps-part2.md#devicewritesampler),
   [`Device::release`](docs/spec/04-textures-and-heaps-part2.md#devicerelease)
+- 04. Textures and heaps: views and transient textures:
+  [`TextureViewDesc`](docs/spec/04-textures-and-heaps-part3.md#textureviewdesc),
+  [`Device::createView`](docs/spec/04-textures-and-heaps-part3.md#devicecreateview),
+  [`ViewIndex`](docs/spec/04-textures-and-heaps-part3.md#viewindex)
 - 05. Shader ABI: [`CommandList::setRoot`](docs/spec/05-shader-abi.md#commandlistsetroot),
   [`CommandList::pushRoot`](docs/spec/05-shader-abi.md#commandlistpushroot),
   [`rojoRHI::root`](docs/spec/05-shader-abi.md#rojorhiroot),
@@ -244,9 +252,9 @@
   [`CommandList::copyTextureToBuffer`](docs/spec/07-command-recording-part3.md#commandlistcopytexturetobuffer),
   [`CommandList::copyTexture`](docs/spec/07-command-recording-part3.md#commandlistcopytexture),
   [`CommandList::fillBuffer`](docs/spec/07-command-recording-part3.md#commandlistfillbuffer),
-  [`ClearValue`](docs/spec/07-command-recording-part3.md#clearvalue),
-  [`CommandList::clearTexture`](docs/spec/07-command-recording-part3.md#commandlistcleartexture)
+  [`ClearValue`](docs/spec/07-command-recording-part3.md#clearvalue)
 - 07. Command recording: render passes:
+  [`CommandList::clearTexture`](docs/spec/07-command-recording-part4.md#commandlistcleartexture),
   [`CommandList::beginRenderPass`](docs/spec/07-command-recording-part4.md#commandlistbeginrenderpass),
   [`CommandList::endRenderPass`](docs/spec/07-command-recording-part4.md#commandlistendrenderpass),
   [`CommandList::colorReadBarrier`](docs/spec/07-command-recording-part4.md#commandlistcolorreadbarrier)
@@ -310,5 +318,5 @@
 
 ## Agent documents
 
-- [Valid usage rules](docs/agents/valid-usage.md): all 351 rules, a page for each family.
+- [Valid usage rules](docs/agents/valid-usage.md): all 363 rules, a page for each family.
 - [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

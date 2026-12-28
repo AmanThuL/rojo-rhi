@@ -251,6 +251,7 @@ namespace rojoRHI::core {
             heap.label
         );
         ROJORHI_VU(!resource.sparse, "VU-rojo-heap-0006", "a Sparse resource is placed in the heap \"{}\"", heap.label);
+        ROJORHI_VU(!resource.transient, "VU-rojo-heap-0008", "a Transient texture is placed in the heap \"{}\"", heap.label);
     }
 
     void addPlacedResource(DeviceCore& core, Heap heap)

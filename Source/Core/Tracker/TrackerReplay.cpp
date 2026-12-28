@@ -337,7 +337,7 @@ namespace rojoRHI::core {
     {
         // An aliasing event has a queue and initial data leaves ShaderRead, so this is a creation nothing has reached since.
         return event.layout == Layout::Undefined && !event.queue.has_value() && !event.lastUse.has_value() && texture.heap.bits == 0 &&
-               texture.tileUses.empty() && !texture.acquired;
+               texture.tileUses.empty() && !texture.acquired && !texture.transient;
     }
 
     Clock Tracker::orderedBefore(QueueType queue) const
@@ -1361,12 +1361,13 @@ namespace rojoRHI::core {
         Heap heap,
         uint64_t heapOffset,
         uint64_t heapSize,
-        bool sparse
+        bool sparse,
+        bool transient
     )
     {
         if (core.validation())
         {
-            core.tracker().addTexture(texture, label, mips, layers, initial, acquired, heap, heapOffset, heapSize, sparse);
+            core.tracker().addTexture(texture, label, mips, layers, initial, acquired, heap, heapOffset, heapSize, sparse, transient);
         }
     }
 

@@ -195,6 +195,16 @@ namespace rojoRHI::core {
             }
         }
 
+        [[maybe_unused]] bool transientNewLayout(Layout layout)
+        {
+            return layout == Layout::ColorAttachment || layout == Layout::DepthStencilWrite || layout == Layout::AttachmentRead;
+        }
+
+        [[maybe_unused]] bool transientOldLayout(Layout layout)
+        {
+            return layout == Layout::Undefined || transientNewLayout(layout);
+        }
+
         // `base` was checked to lie inside `total`.
         [[maybe_unused]] uint64_t resolved(uint32_t base, uint32_t count, uint32_t total)
         {
@@ -292,6 +302,18 @@ namespace rojoRHI::core {
                 "VU-rojo-sync-0028",
                 "a barrier moves the texture \"{}\" to AttachmentRead, but it was created without the AttachmentRead usage that layout needs",
                 record->label
+            );
+            ROJORHI_VU(
+                (record->usage & TextureUsage::Transient) == TextureUsage::None ||
+                    (list.type == QueueType::Graphics && transientOldLayout(entry.oldLayout) && transientNewLayout(entry.newLayout)),
+                "VU-rojo-sync-0029",
+                "a barrier of the Transient texture \"{}\" on the list \"{}\" of queue type {} must be on a Graphics list from Undefined, ColorAttachment, "
+                "DepthStencilWrite or AttachmentRead to ColorAttachment, DepthStencilWrite or AttachmentRead, not from layout {} to {}",
+                record->label,
+                list.label,
+                static_cast<int>(list.type),
+                static_cast<int>(entry.oldLayout),
+                static_cast<int>(entry.newLayout)
             );
             ROJORHI_VU(
                 (entry.srcAccess & ~accessesOf(entry.oldLayout)) == Access::None && (entry.dstAccess & ~accessesOf(entry.newLayout)) == Access::None,

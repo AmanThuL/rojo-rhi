@@ -333,18 +333,25 @@ namespace rojoRHI {
         ImageCreateDesc imageCreateDesc(const TextureDesc& desc)
         {
             ImageCreateDesc out;
+            const bool transient = hasUsage(desc.usage, TextureUsage::Transient);
             VkImageCreateFlags flags = 0;
             if (desc.type == TextureType::Cube || desc.type == TextureType::CubeArray)
             {
                 flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
             }
-            if (const Format partner = core::srgbCounterpart(desc.format); partner != Format::Undefined)
+            // Only sampled and storage views reinterpret between sRGB partners; attachment views and copies use the image format.
+            if (hasUsage(desc.usage, TextureUsage::Sampled) || hasUsage(desc.usage, TextureUsage::Storage))
             {
-                flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-                out.viewFormats = { nativeFormat(desc.format), nativeFormat(partner) };
-                out.hasFormatList = true;
+                if (const Format partner = core::srgbCounterpart(desc.format); partner != Format::Undefined)
+                {
+                    flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+                    out.viewFormats = { nativeFormat(desc.format), nativeFormat(partner) };
+                    out.hasFormatList = true;
+                }
             }
-            VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            // Transient images allow only attachment usages, never transfers or format reinterpretation.
+            VkImageUsageFlags usage = transient ? VkImageUsageFlags{ VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT }
+                                                : VkImageUsageFlags{ VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT };
             if (hasUsage(desc.usage, TextureUsage::Sampled))
             {
                 usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -564,7 +571,7 @@ namespace rojoRHI {
             else
             {
                 const MemoryRequest request{
-                    .use = MemoryUse::Gpu,
+                    .use = hasUsage(record.usage, TextureUsage::Transient) ? MemoryUse::Transient : MemoryUse::Gpu,
                     .kind = BlockKind::Image,
                     .requirements = requirements.memory,
                     .dedicated = requirements.dedicated,
@@ -647,10 +654,10 @@ namespace rojoRHI {
                 return std::unexpected(std::move(uploaded.result.error()));
             }
         }
-        else if (!placed && !hasUsage(desc.usage, TextureUsage::Sparse))
+        else if (!placed && !hasUsage(desc.usage, TextureUsage::Sparse) && !hasUsage(desc.usage, TextureUsage::Transient))
         {
-            // Chapter 04: a dedicated non-sparse texture without initial data starts in GENERAL so a Copy list finds it
-            // there without a barrier on another queue first; a barrier from Undefined still discards it.
+            // Chapter 04: a dedicated non-sparse, non-transient texture without initial data starts in GENERAL so a Copy
+            // list finds it there without a barrier on another queue first; a barrier from Undefined still discards it.
             if (vulkan::StagerWaitOutcome transitioned = impl.stager.transitionImage(impl, *native, VK_IMAGE_LAYOUT_GENERAL); !transitioned.result)
             {
                 if (transitioned.safeToFree)

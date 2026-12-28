@@ -1,13 +1,51 @@
 # 07. Command recording: render passes
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
-the calls that begin and end a render pass and, since 1.4.3, a fragment's read of a color attachment
-in the pass that writes it, with the barrier that orders the read. The attachments and
-`RenderPassDesc` are in [part 1](07-command-recording.md#colorattachment), and draws in
-[part 2](07-command-recording-part2.md).
+`CommandList::clearTexture`, the calls that begin and end a render pass and, since 1.4.3, a
+fragment's read of a color attachment in the pass that writes it, with the barrier that orders the
+read. The attachments and `RenderPassDesc` are in [part 1](07-command-recording.md#colorattachment),
+and draws in [part 2](07-command-recording-part2.md).
+
+### `CommandList::clearTexture`
+
+```cpp
+void CommandList::clearTexture(Texture texture, const SubresourceRange& range,
+                               const ClearValue& value) noexcept;
+```
+
+Clears every subresource in `range` ([textures and heaps](04-textures-and-heaps.md)) outside a
+render pass; inside one, clearing is a load operation (`LoadOp::Clear`). Like a copy, a clear is a
+copy-stage write; its subresources are in `Layout::CopyDst`, and the backend performs whatever
+native transitions its clear needs and returns them to `CopyDst`. A texture in `General` is moved to
+`CopyDst` by a barrier first. On a `Compute` list, `VU-rojo-cmd-0061` already bars a `Transient`
+texture because it has no `Storage` usage; `VU-rojo-cmd-0095` bars it on every list.
+
+#### Valid usage
+
+- `VU-rojo-cmd-0060` Recorded outside a render pass on a `Graphics` or `Compute` list.
+- `VU-rojo-cmd-0061` `texture` was created with `RenderTarget`, `DepthStencil` or `Storage` usage;
+  on a `Compute` list, with `Storage` and neither of the others.
+- `VU-rojo-cmd-0062` Retired in 0.1.0: `range` lies within `texture`, and its subresources are in
+  `Layout::CopyDst` or `Layout::General`. The range is `VU-rojo-texture-0016`, `0017` and `0041`
+  ([textures and heaps](04-textures-and-heaps.md)); the layouts are `VU-rojo-cmd-0070`.
+- `VU-rojo-cmd-0070` Retired in 0.1.0: The subresources of `range` are in `Layout::CopyDst` or
+  `Layout::General`. `VU-rojo-cmd-0072` narrows it to `Layout::CopyDst`.
+- `VU-rojo-cmd-0072` The subresources of `range` are in `Layout::CopyDst`. Checked by the
+  validation tracker.
+- `VU-rojo-cmd-0073` When `texture` has neither `RenderTarget` nor `DepthStencil` usage, the mips
+  of `range`, added to those such clears recorded earlier in the frame on any list, are at most
+  `Limits::maxStorageClearsPerFrame` ([limits](15-formats-and-limits-part2.md#limits)).
+- `VU-rojo-cmd-0095` `texture` was not created with `TextureUsage::Transient`.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view (`ClearUnorderedAccessViewUint` for an unsigned-integer format), one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `GENERAL` |
+| Cost | costly: one render encoder per mip and layer, per depth plane for a 3D texture, closing the compute encoder; or one dispatch per mip on the compute encoder | costly: two hidden transitions per call and two transient descriptors per mip of a Storage texture, within `Limits::maxStorageClearsPerFrame` | native |
 
 ### `CommandList::beginRenderPass`
 
@@ -85,8 +123,8 @@ read this way, nor is a swapchain image, whose usage is `TextureUsage::RenderTar
 rasterization, and on Vulkan overlapping
 primitives would race. A pixel that `LoadOp::DontCare` left unwritten reads as an undefined value.
 On Metal 4 the read needs no stored contents: an attachment with `StoreOp::DontCare` is read
-within its pass, and so was a memoryless attachment in native code, a storage mode this interface
-does not offer.
+within its pass, and so was a memoryless attachment in native code (Metal 4 keeps allocating private
+storage in 1.4.4, even for `TextureUsage::Transient`).
 
 Where the bit is false, as on D3D12, a renderer splits the pass: the reading draws go into a pass
 of their own that samples the color texture through a `Sampled` view in `Layout::ShaderRead`, and a

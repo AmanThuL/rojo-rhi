@@ -90,6 +90,35 @@ TEST_CASE("a copy on a validating device logs each endpoint with its stage, acce
 #endif
 }
 
+TEST_CASE("a Transient texture starts in Undefined and stays in its attachment layout after a pass", "[core]")
+{
+#ifdef NDEBUG
+    SKIP("the tracker exists only in a Debug build");
+#else
+    PassKit kit(QueueType::Graphics, true);
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm,
+                         .extent = { 16, 16, 1 },
+                         .usage = TextureUsage::RenderTarget | TextureUsage::Transient,
+                         .label = "test.transient" }
+        ),
+        "transient texture"
+    );
+    CHECK(core::coreOf(kit.device).tracker().layoutOf(target, 0, 0) == Layout::Undefined);
+    move(kit.list, target, Layout::Undefined, Layout::ColorAttachment);
+    const std::array<ColorAttachment, 1> colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .store = StoreOp::DontCare } };
+    kit.list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = "test.transient.pass" });
+    kit.list.endRenderPass();
+    kit.list.end();
+    kit.device.queue(QueueType::Graphics).submit(std::array{ kit.list });
+    CHECK(core::coreOf(kit.device).tracker().layoutOf(target, 0, 0) == Layout::ColorAttachment);
+    kit.device.endFrame();
+    kit.device.destroy(target);
+    kit.destroyDevice();
+#endif
+}
+
 TEST_CASE("a clear on a validating device logs its range in CopyDst alone under its rule", "[core]")
 {
 #ifdef NDEBUG

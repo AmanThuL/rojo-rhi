@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -117,11 +117,12 @@ Notes on the floor:
   records an entry's shared bytes.
 - `maxStorageClearsPerFrame` counts the mips that `CommandList::clearTexture` clears on textures
   with neither `RenderTarget` nor `DepthStencil` usage, over every list of one frame
-  ([command recording](07-command-recording-part3.md)). D3D12 clears them through
-  `ClearUnorderedAccessViewFloat`, which needs a shader-visible descriptor and its CPU twin per
-  mip, from a ring of 1,024 per frame slot that the device reserves beside the views; the contract
-  case "clearTexture accepts maxStorageClearsPerFrame storage mips in each of two frames" verifies
-  it. `UINT32_MAX` means no bound: the backend clears without a descriptor, as Metal 4 does.
+  ([command recording](07-command-recording-part4.md#commandlistcleartexture)). D3D12 clears them
+  through `ClearUnorderedAccessViewFloat`, which needs a shader-visible descriptor and its CPU twin
+  per mip, from a ring of 1,024 per frame slot that the device reserves beside the views; the
+  contract case "clearTexture accepts maxStorageClearsPerFrame storage mips in each of two frames"
+  verifies it. `UINT32_MAX` means no bound: the backend clears without a descriptor, as Metal 4
+  does.
 - The portable `maxDrawIndirectCount` floor of 65,535 is the minimum Vulkan guarantees with
   `multiDrawIndirect`. Metal 4 reports the 65,536 records
   a prototype verified for its kernel-encoded

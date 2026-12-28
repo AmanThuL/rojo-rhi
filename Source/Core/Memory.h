@@ -52,6 +52,7 @@ namespace rojoRHI::core {
         Memory memory = Memory::Gpu; // Always Gpu for a texture.
         bool texture = false;
         bool sparse = false;
+        bool transient = false;
     };
 
     HeapRecord prepareHeap(const HeapDesc& desc);

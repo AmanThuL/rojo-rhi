@@ -1,10 +1,12 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.4.3
+**API version**: 1.4.4
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
-copies, fills and clears. All are recorded outside render passes; on Metal 4 copies and fills
+copies, fills and `ClearValue`; `CommandList::clearTexture` is in
+[part 4](07-command-recording-part4.md#commandlistcleartexture). All are recorded outside render
+passes; on Metal 4 copies and fills
 record on the lazily opened compute encoder. For barriers a copy reads and writes with the copy
 stage and copy accesses, and `fillBuffer` and `clearTexture` count as copy writes, a cleared
 texture being in `Layout::CopyDst` ([synchronization](09-synchronization.md)); copies are not
@@ -126,6 +128,7 @@ Copies texel data laid out by `layout` in `src` into `region` of `dst`.
 - `VU-rojo-cmd-0066` `dst` has one sample.
 - `VU-rojo-cmd-0067` The region's subresources are in `Layout::CopyDst` or `Layout::General`.
   Checked by the validation tracker.
+- `VU-rojo-cmd-0092` `dst` was not created with `TextureUsage::Transient`.
 
 #### Mapping
 
@@ -156,6 +159,7 @@ Copies `region` of `src` into `dst`, laid out by `layout`.
 - `VU-rojo-cmd-0068` `src` has one sample.
 - `VU-rojo-cmd-0069` The region's subresources are in `Layout::CopySrc` or `Layout::General`.
   Checked by the validation tracker.
+- `VU-rojo-cmd-0093` `src` was not created with `TextureUsage::Transient`.
 
 #### Mapping
 
@@ -184,6 +188,7 @@ copy-compatible: the stored bits move unchanged.
   destination subresources in `Layout::CopyDst` or `Layout::General`. Checked by the validation
   tracker.
 - `VU-rojo-cmd-0055` When `src` and `dst` are the same texture, the regions share no subresource.
+- `VU-rojo-cmd-0094` Neither `src` nor `dst` was created with `TextureUsage::Transient`.
 
 #### Mapping
 
@@ -261,39 +266,3 @@ A target that needs a value for "nothing" reserves one within the bound, 0 for o
 |---|---|---|---|
 | Call | `MTL::ClearColor`, clear depth and clear stencil of the attachment descriptors | `ColorRGBA`, `Depth`, `Stencil` arguments; `Values` of `ClearUnorderedAccessViewUint` for an unsigned-integer storage texture | `VkClearColorValue` (`float32`, or `uint32` for an unsigned-integer format), `VkClearDepthStencilValue` |
 | Cost | native | native | native |
-
-### `CommandList::clearTexture`
-
-```cpp
-void CommandList::clearTexture(Texture texture, const SubresourceRange& range,
-                               const ClearValue& value) noexcept;
-```
-
-Clears every subresource in `range` ([textures and heaps](04-textures-and-heaps.md)) outside a
-render pass; inside one, clearing is a load operation (`LoadOp::Clear`). Like a copy, a clear is a
-copy-stage write; its subresources are in `Layout::CopyDst`, and the backend performs whatever
-native transitions its clear needs and returns them to `CopyDst`. A texture in `General` is moved to
-`CopyDst` by a barrier first.
-
-#### Valid usage
-
-- `VU-rojo-cmd-0060` Recorded outside a render pass on a `Graphics` or `Compute` list.
-- `VU-rojo-cmd-0061` `texture` was created with `RenderTarget`, `DepthStencil` or `Storage` usage;
-  on a `Compute` list, with `Storage` and neither of the others.
-- `VU-rojo-cmd-0062` Retired in 0.1.0: `range` lies within `texture`, and its subresources are in
-  `Layout::CopyDst` or `Layout::General`. The range is `VU-rojo-texture-0016`, `0017` and `0041`
-  ([textures and heaps](04-textures-and-heaps.md)); the layouts are `VU-rojo-cmd-0070`.
-- `VU-rojo-cmd-0070` Retired in 0.1.0: The subresources of `range` are in `Layout::CopyDst` or
-  `Layout::General`. `VU-rojo-cmd-0072` narrows it to `Layout::CopyDst`.
-- `VU-rojo-cmd-0072` The subresources of `range` are in `Layout::CopyDst`. Checked by the
-  validation tracker.
-- `VU-rojo-cmd-0073` When `texture` has neither `RenderTarget` nor `DepthStencil` usage, the mips
-  of `range`, added to those such clears recorded earlier in the frame on any list, are at most
-  `Limits::maxStorageClearsPerFrame` ([limits](15-formats-and-limits-part2.md#limits)).
-
-#### Mapping
-
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Call | layouts ignored; per mip and layer, and per depth plane of each mip of a 3D texture, a render encoder from `MTL4::CommandBuffer::renderCommandEncoder` with `MTL::LoadActionClear` and `MTL::StoreActionStore`, or for `Storage`-only textures one dispatch of the backend's clear kernel per mip | one barrier from `COPY_DEST` into `RENDER_TARGET`, `DEPTH_STENCIL_WRITE` or `UNORDERED_ACCESS` over the range, `ClearRenderTargetView` or `ClearDepthStencilView` per mip and layer (per depth slice of a 3D texture) or `ClearUnorderedAccessViewFloat` per mip through a transient view (`ClearUnorderedAccessViewUint` for an unsigned-integer format), one barrier back | `vkCmdClearColorImage` or `vkCmdClearDepthStencilImage` in `GENERAL` |
-| Cost | costly: one render encoder per mip and layer, per depth plane for a 3D texture, closing the compute encoder; or one dispatch per mip on the compute encoder | costly: two hidden transitions per call and two transient descriptors per mip of a Storage texture, within `Limits::maxStorageClearsPerFrame` | native |

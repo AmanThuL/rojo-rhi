@@ -892,6 +892,331 @@ TEST_CASE("imageCreateDesc maps TextureDesc types, usages, samples and mutable s
     );
 }
 
+TEST_CASE("imageCreateDesc drops transfers and mutable sRGB lists for Transient textures", "[vulkan]")
+{
+    const TextureDesc colorDesc{
+        .type = TextureType::Tex2D,
+        .format = Format::RGBA8Unorm,
+        .extent = { 16, 16, 1 },
+        .usage = TextureUsage::RenderTarget | TextureUsage::Transient,
+    };
+    vulkan::ImageCreateDesc color = vulkan::imageCreateDesc(colorDesc);
+    color.link();
+    CHECK(color.info.flags == 0u);
+    CHECK_FALSE(color.hasFormatList);
+    CHECK(color.info.pNext == nullptr);
+    CHECK(color.info.usage == (VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
+    const VkPhysicalDeviceImageFormatInfo2 colorInfo = vulkan::imageFormatInfo(color);
+    CHECK(colorInfo.usage == color.info.usage);
+    CHECK(colorInfo.flags == 0u);
+    CHECK(colorInfo.pNext == nullptr);
+
+    const vulkan::ImageCreateDesc depth = vulkan::imageCreateDesc(
+        TextureDesc{ .type = TextureType::Tex2D,
+                     .format = Format::D32FloatS8,
+                     .extent = { 16, 16, 1 },
+                     .samples = 4,
+                     .usage = TextureUsage::DepthStencil | TextureUsage::Transient }
+    );
+    CHECK(depth.info.flags == 0u);
+    CHECK_FALSE(depth.hasFormatList);
+    CHECK(depth.info.samples == VK_SAMPLE_COUNT_4_BIT);
+    CHECK(depth.info.usage == (VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
+
+    const vulkan::ImageCreateDesc localRead = vulkan::imageCreateDesc(
+        TextureDesc{ .type = TextureType::Tex2D,
+                     .format = Format::RGBA16Float,
+                     .extent = { 16, 16, 1 },
+                     .usage = TextureUsage::RenderTarget | TextureUsage::AttachmentRead | TextureUsage::Transient }
+    );
+    CHECK(localRead.info.flags == 0u);
+    CHECK_FALSE(localRead.hasFormatList);
+    CHECK(localRead.info.usage == (VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT));
+}
+
+TEST_CASE("imageCreateDesc sets MUTABLE_FORMAT and a format list only for Sampled or Storage textures with an sRGB partner", "[vulkan]")
+{
+    const auto checkMutable = [](Format format, TextureUsage usage, VkFormat self, VkFormat partner) {
+        CAPTURE(static_cast<uint32_t>(format), static_cast<uint32_t>(usage));
+        vulkan::ImageCreateDesc desc = vulkan::imageCreateDesc(TextureDesc{ .format = format, .extent = { 16, 16, 1 }, .usage = usage });
+        desc.link();
+        CHECK((desc.info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0);
+        CHECK(desc.hasFormatList);
+        CHECK(desc.viewFormats[0] == self);
+        CHECK(desc.viewFormats[1] == partner);
+        CHECK(desc.formatList.viewFormatCount == 2u);
+        CHECK(desc.formatList.pViewFormats == desc.viewFormats.data());
+        CHECK(desc.info.pNext == &desc.formatList);
+        const VkPhysicalDeviceImageFormatInfo2 info = vulkan::imageFormatInfo(desc);
+        CHECK((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0);
+        CHECK(info.pNext == &desc.formatList);
+    };
+    const auto checkImmutable = [](Format format, TextureUsage usage) {
+        CAPTURE(static_cast<uint32_t>(format), static_cast<uint32_t>(usage));
+        vulkan::ImageCreateDesc desc = vulkan::imageCreateDesc(TextureDesc{ .format = format, .extent = { 16, 16, 1 }, .usage = usage });
+        desc.link();
+        CHECK((desc.info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0);
+        CHECK_FALSE(desc.hasFormatList);
+        CHECK(desc.info.pNext == nullptr);
+        const VkPhysicalDeviceImageFormatInfo2 info = vulkan::imageFormatInfo(desc);
+        CHECK((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0);
+        CHECK(info.pNext == nullptr);
+    };
+
+    // RenderTarget only (and with AttachmentRead) cannot have partner-format views.
+    checkImmutable(Format::RGBA8Unorm, TextureUsage::RenderTarget);
+    checkImmutable(Format::RGBA8Unorm_sRGB, TextureUsage::RenderTarget);
+    checkImmutable(Format::RGBA8Unorm, TextureUsage::RenderTarget | TextureUsage::AttachmentRead);
+
+    // Sampled and Storage textures with an sRGB partner keep MUTABLE_FORMAT and the two-format list.
+    checkMutable(Format::RGBA8Unorm, TextureUsage::RenderTarget | TextureUsage::Sampled, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB);
+    checkMutable(Format::RGBA8Unorm, TextureUsage::Storage, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB);
+    checkMutable(Format::RGBA8Unorm, TextureUsage::Sampled, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB);
+    checkMutable(Format::RGBA8Unorm_sRGB, TextureUsage::Sampled, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM);
+    checkMutable(Format::BC1Unorm, TextureUsage::Sampled, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK);
+
+    // Formats without an sRGB partner stay immutable even when Sampled or Storage.
+    checkImmutable(Format::BGRA8Unorm, TextureUsage::Sampled);
+    checkImmutable(Format::RGBA16Float, TextureUsage::Sampled);
+    checkImmutable(Format::RGBA16Float, TextureUsage::Storage);
+    checkImmutable(Format::R8Unorm, TextureUsage::Sampled | TextureUsage::Storage);
+    checkImmutable(Format::D32Float, TextureUsage::Sampled);
+    checkImmutable(Format::D32FloatS8, TextureUsage::Sampled);
+}
+
+TEST_CASE("copyTexture moves bytes unchanged between immutable sRGB and linear RenderTarget-only textures", "[vulkan]")
+{
+    Device device = makeDevice();
+    MessageCollection messages;
+    const Texture linear = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.copy.linear" }
+        ),
+        "linear render target"
+    );
+    const Texture srgb = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm_sRGB, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.copy.srgb" }
+        ),
+        "srgb render target"
+    );
+    const Texture srgbDst = test::requireCreated(
+        device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm_sRGB, .extent = { 4, 4, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.copy.srgbDst" }
+        ),
+        "srgb destination render target"
+    );
+    constexpr uint32_t kWidth = 4;
+    constexpr uint32_t kHeight = 4;
+    constexpr uint32_t kRowPitch = 256;
+    constexpr uint64_t kBufferBytes = uint64_t{ kRowPitch } * kHeight;
+    constexpr std::array<uint8_t, 4> kTexel{ 0x12, 0x34, 0x56, 0x78 };
+    constexpr std::array<uint8_t, 4> kOtherTexel{ 0x9A, 0xBC, 0xDE, 0xF0 };
+    const auto fillBytes = [](const std::array<uint8_t, 4>& texel) {
+        std::vector<std::byte> bytes(kBufferBytes);
+        for (uint32_t row = 0; row < kHeight; ++row)
+        {
+            for (uint32_t x = 0; x < kWidth; ++x)
+            {
+                std::memcpy(bytes.data() + uint64_t{ row } * kRowPitch + uint64_t{ x } * 4, texel.data(), texel.size());
+            }
+        }
+        return bytes;
+    };
+    const Buffer upload = test::requireCreated(
+        device.createBuffer({ .size = kBufferBytes, .memory = Memory::Upload, .label = "test.copy.upload" }, fillBytes(kTexel)), "upload buffer"
+    );
+    const Buffer uploadOther = test::requireCreated(
+        device.createBuffer({ .size = kBufferBytes, .memory = Memory::Upload, .label = "test.copy.uploadOther" }, fillBytes(kOtherTexel)),
+        "sentinel upload buffer"
+    );
+    const Buffer readback =
+        test::requireCreated(device.createBuffer({ .size = kBufferBytes, .memory = Memory::Readback, .label = "test.copy.readback" }), "readback buffer");
+    const Buffer readbackRoundTrip = test::requireCreated(
+        device.createBuffer({ .size = kBufferBytes, .memory = Memory::Readback, .label = "test.copy.readbackRoundTrip" }), "round-trip readback buffer"
+    );
+    const Fence fence = test::requireCreated(device.createFence(0, "test.copy.fence"), "copy fence");
+    const TextureRegion region{ .mip = 0, .layer = 0, .layers = 1, .extent = { kWidth, kHeight, 1 } };
+    const BufferTextureLayout layout{ .offset = 0, .rowPitch = kRowPitch, .rowsPerImage = 0 };
+
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.copy.srgbPair");
+    const std::array<TextureBarrier, 3> toCopyDst{
+        TextureBarrier{ .texture = srgb,
+                        .srcStage = Stage::None,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::CopyDst },
+        TextureBarrier{ .texture = linear,
+                        .srcStage = Stage::None,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::CopyDst },
+        TextureBarrier{ .texture = srgbDst,
+                        .srcStage = Stage::None,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::CopyDst },
+    };
+    list.barrier({}, {}, toCopyDst);
+    list.copyBufferToTexture(upload, layout, srgb, region);
+    list.copyBufferToTexture(uploadOther, layout, linear, region);
+    list.copyBufferToTexture(uploadOther, layout, srgbDst, region);
+
+    const std::array<TextureBarrier, 2> beforeSrgbToLinear{
+        TextureBarrier{ .texture = srgb,
+                        .srcStage = Stage::Copy,
+                        .srcAccess = Access::CopyWrite,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyRead,
+                        .oldLayout = Layout::CopyDst,
+                        .newLayout = Layout::CopySrc },
+        TextureBarrier{ .texture = linear,
+                        .srcStage = Stage::Copy,
+                        .srcAccess = Access::CopyWrite,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyWrite,
+                        .oldLayout = Layout::CopyDst,
+                        .newLayout = Layout::CopyDst },
+    };
+    list.barrier({}, {}, beforeSrgbToLinear);
+    list.copyTexture(srgb, region, linear, region);
+
+    const std::array<TextureBarrier, 2> beforeLinearToSrgb{
+        TextureBarrier{ .texture = linear,
+                        .srcStage = Stage::Copy,
+                        .srcAccess = Access::CopyWrite,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyRead,
+                        .oldLayout = Layout::CopyDst,
+                        .newLayout = Layout::CopySrc },
+        TextureBarrier{ .texture = srgbDst,
+                        .srcStage = Stage::Copy,
+                        .srcAccess = Access::CopyWrite,
+                        .dstStage = Stage::Copy,
+                        .dstAccess = Access::CopyWrite,
+                        .oldLayout = Layout::CopyDst,
+                        .newLayout = Layout::CopyDst },
+    };
+    list.barrier({}, {}, beforeLinearToSrgb);
+    list.copyTextureToBuffer(linear, region, readback, layout);
+    list.copyTexture(linear, region, srgbDst, region);
+
+    const std::array<TextureBarrier, 1> srgbDstToSrc{ TextureBarrier{ .texture = srgbDst,
+                                                                      .srcStage = Stage::Copy,
+                                                                      .srcAccess = Access::CopyWrite,
+                                                                      .dstStage = Stage::Copy,
+                                                                      .dstAccess = Access::CopyRead,
+                                                                      .oldLayout = Layout::CopyDst,
+                                                                      .newLayout = Layout::CopySrc } };
+    list.barrier({}, {}, srgbDstToSrc);
+    list.copyTextureToBuffer(srgbDst, region, readbackRoundTrip, layout);
+    list.end();
+
+    const std::array<CommandList, 1> lists{ list };
+    const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+    device.queue(QueueType::Graphics).submit(lists, {}, signal);
+    REQUIRE(device.wait(signal[0], UINT64_MAX));
+    device.endFrame();
+
+    const auto checkBytes = [&](Buffer buffer) {
+        const std::byte* mapped = device.cpuPointer(buffer);
+        REQUIRE(mapped != nullptr);
+        for (uint32_t row = 0; row < kHeight; ++row)
+        {
+            for (uint32_t x = 0; x < kWidth; ++x)
+            {
+                CAPTURE(row, x);
+                CHECK(std::memcmp(mapped + uint64_t{ row } * kRowPitch + uint64_t{ x } * 4, kTexel.data(), kTexel.size()) == 0);
+            }
+        }
+    };
+    checkBytes(readback);
+    checkBytes(readbackRoundTrip);
+
+    device.destroy(fence);
+    device.destroy(readbackRoundTrip);
+    device.destroy(readback);
+    device.destroy(uploadOther);
+    device.destroy(upload);
+    device.destroy(srgbDst);
+    device.destroy(srgb);
+    device.destroy(linear);
+    destroyDevice(device);
+    CHECK(messages.count() == 0u);
+}
+
+TEST_CASE("a barrier from Undefined after a pass widens write access for color, depth and AttachmentRead without aliasing barriers", "[vulkan]")
+{
+    vulkan::NativeTexture image;
+    image.image = reinterpret_cast<VkImage>(0x2002);
+    image.placed = false;
+
+    vulkan::ListNative batch;
+    image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    vulkan::appendTextureBarrier(
+        TextureBarrier{ .srcStage = Stage::ColorAttachment,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::ColorAttachment,
+                        .dstAccess = Access::ColorAttachmentWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::ColorAttachment },
+        image,
+        batch
+    );
+    CHECK(batch.aliasing.empty());
+    REQUIRE(batch.images.size() == 1);
+    CHECK(batch.images[0].srcStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+    CHECK(batch.images[0].srcAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    CHECK(batch.images[0].dstStageMask == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT);
+    CHECK(batch.images[0].dstAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    CHECK(batch.images[0].oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+    CHECK(batch.images[0].newLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    batch.images.clear();
+    image.aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    vulkan::appendTextureBarrier(
+        TextureBarrier{ .srcStage = Stage::DepthStencil,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::DepthStencil,
+                        .dstAccess = Access::DepthStencilWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::DepthStencilWrite },
+        image,
+        batch
+    );
+    CHECK(batch.aliasing.empty());
+    REQUIRE(batch.images.size() == 1);
+    CHECK(batch.images[0].srcStageMask == (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT));
+    CHECK(batch.images[0].srcAccessMask == VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    CHECK(batch.images[0].subresourceRange.aspectMask == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT));
+
+    batch.images.clear();
+    image.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    vulkan::appendTextureBarrier(
+        TextureBarrier{ .srcStage = Stage::ColorAttachment,
+                        .srcAccess = Access::None,
+                        .dstStage = Stage::ColorAttachment,
+                        .dstAccess = Access::ColorAttachmentWrite,
+                        .oldLayout = Layout::Undefined,
+                        .newLayout = Layout::AttachmentRead },
+        image,
+        batch
+    );
+    CHECK(batch.aliasing.empty());
+    REQUIRE(batch.images.size() == 1);
+    CHECK(batch.images[0].srcAccessMask == VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    CHECK((batch.images[0].dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    CHECK((batch.images[0].dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) != 0);
+    CHECK(batch.images[0].newLayout == VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ);
+}
+
 TEST_CASE("memoryImageCopy converts row pitch and rows per image to texels for uncompressed and BC1 formats", "[vulkan]")
 {
     constexpr VkDeviceAddress kBase = 0x1000'0000ull;

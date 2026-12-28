@@ -32,7 +32,8 @@
 namespace rojoRHI::vulkan {
     // What a placement is for. A frame-arena page is `Upload` memory that prefers the BAR type even where the BAR heap is
     // small, since its pages are few and written every frame; a descriptor heap is placed as a page is, since the device
-    // has two and the GPU reads them at every dispatch and draw.
+    // has two and the GPU reads them at every dispatch and draw. `Transient` backs only transient images with dedicated
+    // lazily allocated memory and falls back to `Gpu` when none is accepted or allocation fails for want of memory.
     enum class MemoryUse : uint8_t
     {
         Gpu,
@@ -40,6 +41,7 @@ namespace rojoRHI::vulkan {
         Readback,
         ArenaPage,
         DescriptorHeap,
+        Transient,
     };
 
     // Buffers and optimal images never share a block, so `bufferImageGranularity` never applies inside one.
@@ -56,10 +58,14 @@ namespace rojoRHI::vulkan {
     // A BAR window on a smaller heap, 224 MiB without resizable BAR, does not count.
     bool uploadInDeviceMemory(const VkPhysicalDeviceMemoryProperties& properties);
 
+    // Whether the device exposes a lazily allocated memory type that transient attachments may choose.
+    bool hasMemorylessAttachments(const VkPhysicalDeviceMemoryProperties& properties);
+
     // The memory types `use` may take within `memoryTypeBits`, most preferred first; empty when none. Only coherent
     // types are chosen for host-visible uses, since the interface has no flush or invalidate hook, and no type is
-    // protected, lazily allocated or AMD device-coherent. `smallBar` places `Upload` as on a device whose BAR window is
-    // small, whatever `uploadInDeviceMemory` says: system memory first, the BAR type last.
+    // protected or AMD device-coherent; lazily allocated types are returned only for `Transient`. `smallBar` places
+    // `Upload` as on a device whose BAR window is small, whatever `uploadInDeviceMemory` says: system memory first, the
+    // BAR type last.
     //
     // | Use | Order |
     // |---|---|
@@ -67,6 +73,7 @@ namespace rojoRHI::vulkan {
     // | Upload | the coherent BAR type on the largest device-local heap (unless `smallBar`), then coherent host-visible types not device-local, uncached first,
     // then any coherent host-visible type | | Readback | coherent and cached, then coherent; not device-local first within each | | ArenaPage | any coherent
     // `DEVICE_LOCAL \| HOST_VISIBLE` type, then as `Upload` | | DescriptorHeap | as `ArenaPage` |
+    // | Transient | `DEVICE_LOCAL \| LAZILY_ALLOCATED`, then `LAZILY_ALLOCATED` |
     //
     // Within a step, types on larger heaps come first, then lower type indices.
     std::vector<uint32_t> chooseMemoryTypes(const VkPhysicalDeviceMemoryProperties& properties, MemoryUse use, uint32_t memoryTypeBits, bool smallBar);
@@ -174,6 +181,9 @@ namespace rojoRHI::vulkan {
         // `maxAllocations` is the device's `maxMemoryAllocationCount`: no more memory objects are ever alive at once.
         void create(const VkPhysicalDeviceMemoryProperties& properties, const NativeMemory& native, bool smallBar, uint32_t maxAllocations = UINT32_MAX);
 
+        // `Transient` tries a dedicated, unmapped lazily allocated allocation first (stopping on errors other than
+        // `OutOfMemory`) and falls back to `Gpu` (keeping `request.dedicated`) when no lazy type is accepted or the
+        // lazy allocation fails with `OutOfMemory`.
         Result<MemoryRange> allocate(const MemoryRequest& request);
 
         // One allocation of `size` bytes of the first type `use` takes within `memoryTypeBits`, never shared.
@@ -206,7 +216,9 @@ namespace rojoRHI::vulkan {
 
         // The first of `types` whose heap can take `size` bytes, else the first.
         std::vector<uint32_t> byHeadroom(const std::vector<uint32_t>& types, uint64_t size) const;
-        Result<NativeAllocation> allocateNative(const std::vector<uint32_t>& types, NativeRequest request, uint32_t& chosen);
+        Result<NativeAllocation> allocateNative(
+            const std::vector<uint32_t>& types, NativeRequest request, uint32_t& chosen, bool allowMap = true, bool stopOnNonOom = false
+        );
         // One native allocation, refused with `OutOfMemory` and no native call when it is larger than its type's heap or
         // every one of `maxAllocations` is alive; the live count is reserved before the call and returned on failure.
         Result<NativeAllocation> allocateOne(const NativeRequest& request);
@@ -315,7 +327,8 @@ namespace rojoRHI::vulkan {
 
     VkClearColorValue colorClearValue(Format format, const ClearColor& color, const ClearColorUint& colorUint);
 
-    // Maps `desc` to an unlinked `VkImageCreateInfo` (with `MUTABLE_FORMAT` and a two-format list for sRGB pairs).
+    // Maps `desc` to an unlinked `VkImageCreateInfo` (with `MUTABLE_FORMAT` and a two-format list for sRGB pairs with
+    // `Sampled` or `Storage` usage; transient images carry `TRANSIENT_ATTACHMENT` and no transfer usages).
     ImageCreateDesc imageCreateDesc(const TextureDesc& desc);
 
     // Builds the `VkPhysicalDeviceImageFormatInfo2` matching a linked `ImageCreateDesc`.

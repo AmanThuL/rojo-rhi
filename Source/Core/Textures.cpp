@@ -357,6 +357,21 @@ namespace rojoRHI::core {
             "VU-rojo-texture-0047",
             "AttachmentRead is set but the device reports no colorAttachmentRead"
         );
+        [[maybe_unused]] constexpr uint32_t kTransientAllowed =
+            static_cast<uint32_t>(TextureUsage::Transient | TextureUsage::RenderTarget | TextureUsage::DepthStencil | TextureUsage::AttachmentRead);
+        ROJORHI_VU(
+            !hasUsage(desc.usage, TextureUsage::Transient) || (hasUsage(desc.usage, TextureUsage::RenderTarget | TextureUsage::DepthStencil) &&
+                                                               (static_cast<uint32_t>(desc.usage) & ~kTransientAllowed) == 0),
+            "VU-rojo-texture-0048",
+            "Transient requires RenderTarget or DepthStencil and allows no other usage bit except AttachmentRead"
+        );
+        ROJORHI_VU(
+            !hasUsage(desc.usage, TextureUsage::Transient) || (desc.type == TextureType::Tex2D && desc.mips == 1),
+            "VU-rojo-texture-0049",
+            "a Transient texture must be Tex2D with 1 mip, not type {} with {} mips",
+            static_cast<int>(desc.type),
+            desc.mips
+        );
         ROJORHI_VU(
             (!hasUsage(desc.usage, TextureUsage::Sampled) || formatCaps.sampled) && (!hasUsage(desc.usage, TextureUsage::Sparse) || formatCaps.sparse),
             "VU-rojo-format-0003",
@@ -376,6 +391,7 @@ namespace rojoRHI::core {
         checkTextureDesc(core, desc);
         checkLabel(desc.label);
         ROJORHI_VU(!hasUsage(desc.usage, TextureUsage::Sparse), "VU-rojo-heap-0002", "placement requirements are requested for a Sparse texture");
+        ROJORHI_VU(!hasUsage(desc.usage, TextureUsage::Transient), "VU-rojo-heap-0007", "placement requirements are requested for a Transient texture");
     }
 
     std::string checkTextureCreation(
@@ -411,7 +427,7 @@ namespace rojoRHI::core {
                 checkedHeap(core, placement.heap),
                 placement,
                 PlacementRequirements{ .size = 0, .alignment = 1 },
-                PlacedResource{ Memory::Gpu, true, hasUsage(desc.usage, TextureUsage::Sparse) }
+                PlacedResource{ Memory::Gpu, true, hasUsage(desc.usage, TextureUsage::Sparse), hasUsage(desc.usage, TextureUsage::Transient) }
             );
         }
 #endif
@@ -419,7 +435,7 @@ namespace rojoRHI::core {
     }
 
     TextureRecord prepareCheckedTexture(
-        DeviceCore& core,
+        [[maybe_unused]] DeviceCore& core,
         const TextureDesc& desc,
         std::span<const TextureData> initial,
         const Placement& placement,
@@ -444,12 +460,17 @@ namespace rojoRHI::core {
         {
             record.initialBytes += data.bytes.size();
         }
+#ifndef NDEBUG
         if (placement.heap.bits != 0)
         {
             checkPlacement(
-                checkedHeap(core, placement.heap), placement, requirements, PlacedResource{ Memory::Gpu, true, hasUsage(desc.usage, TextureUsage::Sparse) }
+                checkedHeap(core, placement.heap),
+                placement,
+                requirements,
+                PlacedResource{ Memory::Gpu, true, hasUsage(desc.usage, TextureUsage::Sparse), hasUsage(desc.usage, TextureUsage::Transient) }
             );
         }
+#endif
         return record;
     }
 
@@ -476,6 +497,7 @@ namespace rojoRHI::core {
         const uint32_t mips = record.mips;
         const uint32_t layers = record.layers;
         const Layout initial = record.initialData ? Layout::ShaderRead : Layout::Undefined;
+        const bool transient = hasUsage(record.usage, TextureUsage::Transient);
 #endif
         const Texture texture = core.pool<Texture>().allocate(std::move(record));
         if (texture.bits == 0)
@@ -495,7 +517,7 @@ namespace rojoRHI::core {
             core.aliasing().addSparse();
         }
 #ifndef NDEBUG
-        trackTexture(core, texture, label, mips, layers, initial, false, heap, heapOffset, heapSize, sparse);
+        trackTexture(core, texture, label, mips, layers, initial, false, heap, heapOffset, heapSize, sparse, transient);
 #endif
         return texture;
     }
