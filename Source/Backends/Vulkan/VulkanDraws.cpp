@@ -246,6 +246,24 @@ namespace rojoRHI {
             core::noteNativeCall(list.core);
             bound = payload->pipeline;
         }
+#if defined(ROJORHI_VULKAN_SETS)
+        if (payload->readsColorAttachment && !list.native.passColorReadSetBound && list.native.passColorReadSet != VK_NULL_HANDLE)
+        {
+            DeviceImpl& impl = vulkan::deviceOf(list);
+            impl.vkd.vkCmdBindDescriptorSets(
+                list.native.commands,
+                VK_PIPELINE_BIND_POINT_GRAPHICS,
+                impl.globalSet.colorReadPipelineLayout,
+                vulkan::kColorReadSetNumber,
+                1,
+                &list.native.passColorReadSet,
+                0,
+                nullptr
+            );
+            core::noteNativeCall(list.core);
+            list.native.passColorReadSetBound = true;
+        }
+#endif
         if (payload->defaultTopology != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM)
         {
             // Even binding the same pipeline resets a topology that the caller may have changed.

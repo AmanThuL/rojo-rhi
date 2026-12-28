@@ -7,6 +7,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Core/Counters.h"
 #include "Core/DeviceCore.h"
 #include "Core/Fences.h"
 #include "Core/Memory.h"
@@ -41,6 +42,17 @@ namespace rojoRHI {
         DeviceImpl& device = *queue.device;
         core::DeviceCore& core = device.core;
         core::submitLists(core, queue.type, lists);
+#if defined(ROJORHI_VULKAN_SETS)
+        uint64_t descriptorWrites = 0;
+        for (const CommandList list : lists)
+        {
+            descriptorWrites += CommandListImpl::of(list).native.descriptorWrites;
+        }
+        if (descriptorWrites != 0)
+        {
+            core::DeviceCounts::add(core.counts().descriptorWrites, descriptorWrites);
+        }
+#endif
         VkPipelineStageFlags2 swapchainBarrierStages = 0;
 #if defined(ROJORHI_VULKAN_PRESENTS)
         if (queue.type == QueueType::Compute)

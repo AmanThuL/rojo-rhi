@@ -17,12 +17,11 @@
 
 namespace rojoRHI {
     namespace {
-        VkRenderingAttachmentInfo colorAttachmentOf(DeviceImpl& impl, const ColorAttachment& color)
+        VkRenderingAttachmentInfo colorAttachmentOf(DeviceImpl& impl, const vulkan::NativeTexture& texture, const ColorAttachment& color)
         {
-            const auto& texture = *vulkan::texturePayload(impl.core, color.texture);
             VkRenderingAttachmentInfo attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
             attachment.imageView = vulkan::attachmentView(texture, color.mip, color.layer);
-            attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.imageLayout = color.readInPass ? VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             attachment.loadOp = vulkan::loadOpOf(color.load);
             attachment.storeOp = vulkan::storeOpOf(color.store);
             if (color.load == LoadOp::Clear)
@@ -48,9 +47,30 @@ namespace rojoRHI {
 
         DeviceImpl& impl = vulkan::deviceOf(list);
         std::array<VkRenderingAttachmentInfo, vulkan::kMaxColorAttachments> colors;
+#if defined(ROJORHI_VULKAN_SETS)
+        std::array<VkDescriptorImageInfo, vulkan::kMaxColorReadAttachments> colorReadImages{};
+        std::array<uint32_t, vulkan::kMaxColorReadAttachments> colorReadBindings{};
+        uint32_t colorReadCount = 0;
+#else
+        std::array<uint32_t, vulkan::kMaxColorReadAttachments> colorReadIndices{};
+        bool hasReadInPass = false;
+#endif
         for (size_t i = 0; i < desc.colors.size(); ++i)
         {
-            colors[i] = colorAttachmentOf(impl, desc.colors[i]);
+            const ColorAttachment& color = desc.colors[i];
+            const auto& texture = *vulkan::texturePayload(impl.core, color.texture);
+            colors[i] = colorAttachmentOf(impl, texture, color);
+            if (color.readInPass && i < vulkan::kMaxColorReadAttachments)
+            {
+#if defined(ROJORHI_VULKAN_SETS)
+                colorReadImages[colorReadCount] = VkDescriptorImageInfo{ VK_NULL_HANDLE, colors[i].imageView, VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ };
+                colorReadBindings[colorReadCount] = static_cast<uint32_t>(i);
+                ++colorReadCount;
+#else
+                colorReadIndices[i] = vulkan::colorReadSlot(texture, color.mip, color.layer);
+                hasReadInPass = true;
+#endif
+            }
         }
         VkRenderingInfo info{ VK_STRUCTURE_TYPE_RENDERING_INFO };
         info.renderArea = vulkan::rectOf(desc.area);
@@ -80,6 +100,38 @@ namespace rojoRHI {
         impl.vkd.vkCmdBeginRendering(commands, &info);
         core::noteNativeCall(list.core);
         ++list.core.counts.encodersOpened;
+#if defined(ROJORHI_VULKAN_SETS)
+        if (colorReadCount != 0)
+        {
+            // One set per reading pass from the list's own pools; no lock, bound once on the first reading pipeline.
+            const VkDescriptorSet set = list.native.colorReadSets.allocate(list);
+            std::array<VkWriteDescriptorSet, vulkan::kMaxColorReadAttachments> writes{};
+            for (uint32_t k = 0; k < colorReadCount; ++k)
+            {
+                writes[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[k].dstSet = set;
+                writes[k].dstBinding = colorReadBindings[k];
+                writes[k].dstArrayElement = 0;
+                writes[k].descriptorCount = 1;
+                writes[k].descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+                writes[k].pImageInfo = &colorReadImages[k];
+            }
+            impl.vkd.vkUpdateDescriptorSets(impl.device, colorReadCount, writes.data(), 0, nullptr);
+            list.native.descriptorWrites += colorReadCount;
+            list.native.passColorReadSet = set;
+            list.native.passColorReadSetBound = false;
+        }
+#else
+        if (hasReadInPass)
+        {
+            // Draws write only bytes 0 to 19, so the four slot indices at bytes 20 to 35 survive the whole pass.
+            VkPushDataInfoEXT push{ VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT };
+            push.offset = vulkan::kPushColorReadOffset;
+            push.data = { colorReadIndices.data(), sizeof(colorReadIndices) };
+            impl.vkd.vkCmdPushDataEXT(commands, &push);
+            core::noteNativeCall(list.core);
+        }
+#endif
 
         constexpr std::array<float, 4> zeros = {};
         impl.vkd.vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
@@ -98,7 +150,34 @@ namespace rojoRHI {
         core::noteNativeCall(list.core);
         // A pass unbinds the pipeline, including the compute binding from before the pass.
         list.native.bound = {};
+#if defined(ROJORHI_VULKAN_SETS)
+        if (list.native.passColorReadSet != VK_NULL_HANDLE)
+        {
+            list.native.passColorReadSet = VK_NULL_HANDLE;
+            list.native.passColorReadSetBound = false;
+        }
+#endif
         vulkan::endNativeScope(list);
+    }
+
+    void CommandList::colorReadBarrier() noexcept
+    {
+        CommandListImpl& list = CommandListImpl::of(*this);
+        core::colorReadBarrier(list.core);
+        constexpr VkPipelineStageFlags2 kStages = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        constexpr VkAccessFlags2 kAccesses = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
+        VkMemoryBarrier2 memory{ VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
+        memory.srcStageMask = kStages;
+        memory.srcAccessMask = kAccesses;
+        memory.dstStageMask = kStages;
+        memory.dstAccessMask = kAccesses;
+        VkDependencyInfo dependency{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+        dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &memory;
+        vulkan::deviceOf(list).vkd.vkCmdPipelineBarrier2(list.native.commands, &dependency);
+        core::noteNativeCall(list.core);
+        ++list.core.counts.nativeBarriers;
     }
 
     void CommandList::setViewport(const Viewport& viewport) noexcept

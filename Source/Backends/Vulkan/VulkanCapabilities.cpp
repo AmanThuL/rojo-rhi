@@ -139,10 +139,11 @@ namespace rojoRHI::vulkan {
         const VkPhysicalDeviceProperties& properties = query.properties.core.properties;
         const VkPhysicalDeviceLimits& native = properties.limits;
         const VkPhysicalDeviceMeshShaderPropertiesEXT& mesh = query.properties.meshShader;
+        const bool localRead = hasLocalRead(query);
 #if defined(ROJORHI_VULKAN_SETS)
-        const HeapSlots slots = setSlots(query.properties);
+        const HeapSlots slots = setSlots(query.properties, localRead);
 #else
-        const HeapSlots slots = heapSlots(query.properties.descriptorHeap);
+        const HeapSlots slots = heapSlots(query.properties.descriptorHeap, localRead);
 #endif
 
         impl.adapterName = properties.deviceName;
@@ -189,6 +190,7 @@ namespace rojoRHI::vulkan {
 #else
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
 #endif
+        capabilities.colorAttachmentRead = slots.colorAttachmentRead;
         capabilities.upscalers = {};
         capabilities.backend = Backend::Vulkan;
         capabilities.backendName = "Vulkan";

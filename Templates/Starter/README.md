@@ -31,9 +31,9 @@ Mount RojoRHI as a submodule at `RojoRHI/`, check out the release tag, and commi
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.4.2
+git -C RojoRHI checkout v1.4.3
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.4.2"
+git commit -m "Add RojoRHI v1.4.3"
 ```
 
 Then fetch RojoRHI's dependencies, the Slang compiler among them, from inside the submodule. The xmake build in

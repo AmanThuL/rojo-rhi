@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md). Placement is
@@ -55,6 +55,7 @@ enum class TextureUsage : uint32_t {
     RenderTarget = 1u << 2,   // color attachment
     DepthStencil = 1u << 3,   // depth-stencil attachment
     Sparse       = 1u << 4,   // reserved: no backing memory until tiles are mapped
+    AttachmentRead = 1u << 5, // a fragment reads it as a color attachment of its pass; since 1.4.3
 };
 constexpr TextureUsage operator|(TextureUsage, TextureUsage) noexcept;
 constexpr TextureUsage operator&(TextureUsage, TextureUsage) noexcept;
@@ -64,12 +65,22 @@ mapped through [sparse resources](13-sparse.md). Sparse support is reported by
 [`Device::capabilities`](02-device.md#devicecapabilities): on Metal 4 it is
 `MTL::Device::supportsPlacementSparse()`, guaranteed on Apple8 and every Apple7 Mac but not on
 every Apple7 GPU.
+
+A fragment may read a texture with `AttachmentRead`, at its own pixel, while the texture is a color
+attachment of the open pass
+([command recording](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)). On
+Vulkan's desktop floor the backend writes one descriptor for each view such a texture can attach,
+one a mip and layer, when the texture is created, and frees them when it retires. They come from a
+range of 4,096 slots of the resource heap that is the feature's own, outside `Limits::maxViews`,
+and no `Limits` field reports it: `Device::createTexture` returns `ErrorCategory::OutOfMemory` when
+the range cannot hold a texture's descriptors. Metal 4 and Vulkan on the Android floor write
+nothing at creation.
 #### Valid usage
 - None.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Flags | `MTL::TextureUsageShaderRead`, `MTL::TextureUsageShaderWrite`, `MTL::TextureUsageRenderTarget` | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`, `ALLOW_RENDER_TARGET`, `ALLOW_DEPTH_STENCIL`; `DENY_SHADER_RESOURCE` for a depth texture without `Sampled` | `VK_IMAGE_USAGE_SAMPLED_BIT`, `STORAGE_BIT`, `COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, always `TRANSFER_SRC_BIT` and `TRANSFER_DST_BIT` |
+| Flags | `MTL::TextureUsageShaderRead`, `MTL::TextureUsageShaderWrite`, `MTL::TextureUsageRenderTarget`; none for `AttachmentRead` | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`, `ALLOW_RENDER_TARGET`, `ALLOW_DEPTH_STENCIL`; `DENY_SHADER_RESOURCE` for a depth texture without `Sampled`; `AttachmentRead` is unavailable | `VK_IMAGE_USAGE_SAMPLED_BIT`, `STORAGE_BIT`, `COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, `INPUT_ATTACHMENT_BIT` for `AttachmentRead`, always `TRANSFER_SRC_BIT` and `TRANSFER_DST_BIT` |
 | Cost | native | native | native |
 
 ### `TextureDesc`
@@ -79,7 +90,7 @@ struct TextureDesc {
     Format format = Format::Undefined;
     Extent3D extent;                         // texels of mip 0
     uint32_t mips = 1, layers = 1, samples = 1;
-    TextureUsage usage = TextureUsage::None; // Sampled | Storage | RenderTarget | DepthStencil | Sparse
+    TextureUsage usage = TextureUsage::None; // one or more TextureUsage bits
     std::string_view label;                  // empty: a rojorhi.-prefixed default
 };
 ```
@@ -112,6 +123,9 @@ faces.
   resources.
 - `VU-rojo-texture-0039` `layers` is at most `Limits::maxTextureLayers`; for cube types each face
   counts as a layer.
+- `VU-rojo-texture-0046` `usage` contains `AttachmentRead` only together with `RenderTarget`.
+- `VU-rojo-texture-0047` `usage` contains `AttachmentRead` only where
+  `Capabilities::colorAttachmentRead` is true.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|

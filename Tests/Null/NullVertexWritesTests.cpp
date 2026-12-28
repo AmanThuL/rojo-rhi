@@ -89,6 +89,19 @@ TEST_CASE("an indirect draw with no count records on a device without indirectDr
     kit.finish();
 }
 
+TEST_CASE("a Null library refuses noposition as an unknown line", "[null]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    for (const std::string_view tail : { "noposition vsMain\n", "drawid\nnoposition vsMain\n", "drawid\ncolorreads fsMain 1\nnoposition vsMain\n" })
+    {
+        INFO(tail);
+        const Result<ShaderLibrary> loaded = device.loadShaderLibrary(library(tail), "null.noposition");
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(loaded.error().category == ErrorCategory::DriverFailure);
+    }
+    destroyDevice(device);
+}
+
 TEST_CASE("a malformed vertexwrites line is a DriverFailure naming its line", "[null]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");

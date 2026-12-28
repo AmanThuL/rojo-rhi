@@ -192,6 +192,7 @@ namespace rojoRHI::core {
         std::vector<uint64_t> bytes;
         std::vector<size_t> lines;
         size_t drawIdLine = 0;
+        size_t colorReadsLine = 0;
         // The lines that record a fact of the entries they name, each at most once, after the `drawid` line.
         struct FactLine
         {
@@ -296,6 +297,44 @@ namespace rojoRHI::core {
                     offset += static_cast<size_t>(bytes[i]);
                 }
                 return header;
+            }
+            if (isKeywordLine(*line, "colorreads"))
+            {
+                if (header.entries.empty())
+                {
+                    return malformed(format, reader.line, "is a `colorreads` line before any `entry` line");
+                }
+                std::vector<ShaderEntryRecord> records;
+                records.reserve(header.entries.size());
+                for (const LibraryEntry& e : header.entries)
+                {
+                    records.push_back({ .name = e.name, .stage = e.stage, .colorReads = e.colorReads });
+                }
+                if (const std::optional<std::string> why = applyColorReadsLine(line->substr(10), records))
+                {
+                    return malformed(format, reader.line, std::format("the `colorreads` line {}", *why));
+                }
+                for (size_t i = 0; i < records.size(); ++i)
+                {
+                    header.entries[i].colorReads = records[i].colorReads;
+                }
+                if (colorReadsLine == 0)
+                {
+                    colorReadsLine = reader.line;
+                }
+                continue;
+            }
+            if (colorReadsLine != 0)
+            {
+                return malformed(
+                    format,
+                    reader.line,
+                    std::format(
+                        "follows the `colorreads` line of line {}, where only another `colorreads` line or the `{}` line may stand",
+                        colorReadsLine,
+                        format.payload
+                    )
+                );
             }
             if (*line == "drawid" || line->starts_with("drawid "))
             {

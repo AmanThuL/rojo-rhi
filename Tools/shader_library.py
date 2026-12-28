@@ -6,6 +6,8 @@ The Metal 4 library (--format metal4, the default) is a text header followed by 
   rojorhi.metal4.shaderlibrary
   abi <N>
   entry <name> <stage> <x> <y> <z>        one line per entry point, in reflection order
+  noposition <name>                        one line per vertex entry that returns nothing, in entry order
+  colorreads <name> <mask>                 one line per reading fragment entry, in entry order
   metallib <bytes>
   <bytes raw metallib bytes, then end of file>
 
@@ -14,7 +16,9 @@ the SPIR-V module of the same shader, whose `LocalSize` execution mode the compi
 compute entry must agree with the size the reflection reports. The ABI number comes from the shader
 ABI module. The MSL of that compile (--msl) gives the Metal draw-identifier fact: a vertex, task or
 mesh entry may read the draw identifier when its entry function takes a `[[buffer(3)]]` parameter, the
-record `rojoRHI::drawId` reads on Metal.
+record `rojoRHI::drawId` reads on Metal. It also gives the Metal `noposition` lines: a vertex entry
+is named when its Metal function returns `void`, so it outputs no position (comments, strings and
+preprocessor directives do not count). A missing vertex entry fails the build.
 
 The D3D12 library (--format d3d12) has the same header with a seventh field on each entry line, the
 byte count of that entry's DXIL, and a closing `dxil` line:
@@ -24,6 +28,7 @@ byte count of that entry's DXIL, and a closing `dxil` line:
   entry <name> <stage> <x> <y> <z> <bytes>     one line per entry point, in reflection order
   drawid [<name> ...]                          the entries that may read the draw identifier, in entry order
   float16 <name> ...                           only where one does: the entries that need float16, in entry order
+  colorreads <name> <mask>                     one line per reading fragment entry, in entry order
   dxil <total>
   <total raw bytes: each entry's DXIL container in entry order, then end of file>
 
@@ -44,7 +49,9 @@ identifier and the tool warns, naming the file, the entry and why, but does not 
 builds at 1.0 builds at 1.1, and naming an entry costs only the saving. That is a DXIL
 container whose parts do not follow its offset table back to back to its end, as DXC lays them out, or
 without a `PSV0` part, or with one that cannot be parsed or whose runtime info is shorter than
-`PSVRuntimeInfo0`; or an MSL without that entry's function, or whose parameter list does not close.
+`PSVRuntimeInfo0`; or, for a `.metal4lib`, an MSL without a task or mesh entry's function, or whose
+parameter list for a vertex, task or mesh entry does not close (a missing vertex entry fails earlier,
+during `noposition` detection).
 
 The Vulkan library (--format vulkan) has the D3D12 header, a `drawid` line and each entry's SPIR-V
 module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
@@ -56,6 +63,7 @@ module, compiled alone (--spirv-entry NAME=PATH, one for each entry):
   vertexwrites <name> ...                      only where one does: the vertex entries that write, in entry order
   float16 <name> ...                           only where one does: the entries that need float16, in entry order
   waves <name>:<classes> ...                   only where one does: compute entries needing wave classes, in entry order
+  colorreads <name> <mask>                     one line per reading fragment entry, in entry order
   spirv <total>
   <total raw bytes: each entry's SPIR-V module in entry order, then end of file>
 
@@ -128,6 +136,7 @@ The Null library (--format null) is text only:
   pointsize <name> ...                         only where one does: the vertex entries that store a point size
   float16 <name> ...                           as in the Vulkan library
   waves <name>:<classes> ...                   as in the Vulkan library
+  colorreads <name> <mask>                     one line per reading fragment entry, in entry order
 
 It has no payload, and no size for a task or mesh entry; the parser of
 Source/Backends/Null/NullShaderLibrary.cpp reads it. A compute entry's size comes from the file's
@@ -141,6 +150,18 @@ member or semantic and the fix: a member of struct type; any other member with n
 none of MSL's mesh built-ins, as Slang writes a struct that a fragment entry in the same compile also
 takes as its input; and a user semantic that ends in a digit. It does not fail: such a shader builds
 at 1.0, and a minor release keeps it building.
+
+Every format accepts the MSL of the reflection's compile (--msl), and a shader with a fragment entry requires
+it. For each fragment entry, the tool reads the `[[color(i)]]` inputs from the entry's MSL parameter list (and
+from any struct parameter's members, never from the return struct) after removing comments and string literals.
+Entries with at least one input get a `colorreads <name> <mask>` line, in entry order, after every other header
+line and before the payload line (at the end of a Null library), where `<mask>` is the decimal bitmask of the
+indices (1 to 15). An entry that reads none gets no line, so any other library keeps the bytes it had before.
+Unlike the draw-identifier fact, a missing fragment function, an unclosed parameter list, a color index that is
+not a plain decimal number from 0 to 3, or a parameter struct that is not declared in the MSL fails the build
+with a LibraryError naming the entry. For Vulkan and vulkan-sets, every `InputAttachmentIndex` that an entry's
+own SPIR-V module decorates must be present in that entry's mask (the mask may hold more), or the build fails
+naming the entry and the index.
 
 When packaging a Vulkan library (--format vulkan or --format vulkan-sets) or a Metal 4 library
 (--format metal4), the tool also reads each fragment entry's `SV_TARGET` outputs from the Slang
@@ -247,6 +268,9 @@ CAPABILITY_STORAGE_INPUT_OUTPUT_16 = 4436
 SPIRV_VERSION_1_6 = 0x00010600
 OP_MEMBER_DECORATE = 72
 DECORATION_BUILT_IN = 11
+DECORATION_BINDING = 33
+DECORATION_DESCRIPTOR_SET = 34
+DECORATION_INPUT_ATTACHMENT_INDEX = 43
 BUILT_IN_DRAW_INDEX = 4426
 BUILT_IN_POINT_SIZE = 1
 OUTPUT_CLASS = 3
@@ -704,11 +728,39 @@ def library_entries(
     return entries
 
 
-def package(abi: int, entries: list[Entry], metallib: bytes) -> bytes:
+def color_read_lines(entries: list[Entry], color_reads: dict[str, int]) -> list[str]:
+    """One `colorreads <name> <mask>` line per fragment entry reading a color attachment, in entry order."""
+    lines: list[str] = []
+    for entry in entries:
+        if entry.stage != "fragment":
+            continue
+        mask = color_reads.get(entry.name, 0)
+        if mask:
+            if type(mask) is not int or mask < 0 or mask > 15:
+                raise LibraryError(f"fragment entry '{entry.name}' has colorreads mask {mask}, outside 1 to 15")
+            lines.append(f"colorreads {entry.name} {mask}")
+    return lines
+
+
+def no_position_lines(entries: list[Entry], no_position: set[str] | list[str]) -> list[str]:
+    """One `noposition <name>` line per vertex entry that returns nothing, in entry order."""
+    named = set(no_position)
+    return [f"noposition {entry.name}" for entry in entries if entry.stage == "vertex" and entry.name in named]
+
+
+def package(
+    abi: int,
+    entries: list[Entry],
+    metallib: bytes,
+    color_reads: dict[str, int] | None = None,
+    no_position: set[str] | list[str] | None = None,
+) -> bytes:
     if not metallib.startswith(METALLIB_MAGIC):
         raise LibraryError("the metallib payload is not a metallib: it does not start with MTLB")
     lines = [MAGIC_LINE, f"abi {abi}"]
     lines += [f"entry {e.name} {e.stage} {e.size[0]} {e.size[1]} {e.size[2]}" for e in entries]
+    lines += no_position_lines(entries, no_position or ())
+    lines += color_read_lines(entries, color_reads or {})
     lines.append(f"metallib {len(metallib)}")
     return ("\n".join(lines) + "\n").encode("ascii") + metallib
 
@@ -742,6 +794,7 @@ def package_null(
     sizers: list[str] | None = None,
     floats: list[str] | None = None,
     waves: list[str] | None = None,
+    color_reads: dict[str, int] | None = None,
 ) -> bytes:
     lines = [NULL_MAGIC_LINE, f"abi {abi}"]
     # A compute entry's line alone states its size, which the check of the device's limits reads.
@@ -754,6 +807,7 @@ def package_null(
     lines += point_size_lines(sizers or [])
     lines += float16_lines(floats or [])
     lines += wave_lines(waves or [])
+    lines += color_read_lines(entries, color_reads or {})
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -782,6 +836,7 @@ def package_vulkan(
     traced: dict[str, set[str]] | None = None,
     magic: str = VULKAN_MAGIC_LINE,
     source: Path | str = "SPIR-V",
+    color_reads: dict[str, int] | None = None,
 ) -> bytes:
     """The Vulkan library under `magic`; `traced` is spirv_draw_readers', and a warning names `source`."""
     readers = spirv_draw_readers(entries, spirv, modules, traced)
@@ -800,6 +855,9 @@ def package_vulkan(
     lines += float16_lines(spirv_float16_entries(entries, modules))
     refuse_wave_spirv_1_6(entries, modules)
     lines += wave_lines(spirv_wave_entries(entries, modules))
+    reads = color_reads or {}
+    check_spirv_color_reads(entries, modules, reads)
+    lines += color_read_lines(entries, reads)
     lines.append(f"spirv {sum(len(modules[e.name]) for e in entries)}")
     # Last, so that a caller who passes this refusal over passes over nothing else.
     refuse_16_bit_stage_io(entries, modules)
@@ -1169,7 +1227,12 @@ def msl_draw_readers(msl: str, entries: list[Entry], source: Path | str) -> list
 
 
 def package_d3d12(
-    abi: int, entries: list[Entry], dxil: dict[str, bytes], readers: list[str], floats: list[str] | None = None
+    abi: int,
+    entries: list[Entry],
+    dxil: dict[str, bytes],
+    readers: list[str],
+    floats: list[str] | None = None,
+    color_reads: dict[str, int] | None = None,
 ) -> bytes:
     names = [e.name for e in entries]
     missing = [n for n in names if n not in dxil]
@@ -1186,6 +1249,7 @@ def package_d3d12(
     ]
     lines.append(" ".join(["drawid"] + readers))
     lines += float16_lines(floats or [])
+    lines += color_read_lines(entries, color_reads or {})
     lines.append(f"dxil {sum(len(dxil[n]) for n in names)}")
     return ("\n".join(lines) + "\n").encode("ascii") + b"".join(dxil[n] for n in names)
 
@@ -1201,6 +1265,238 @@ def read_input(path: Path, binary: bool) -> bytes | str:
 TARGET_FIX = ("return the targets as direct members of one struct, in order from SV_Target0 with none skipped, or "
               "each with [[vk::location(n)]] beside its SV_Target<n>")  # fmt: skip
 MSL_COLOR = re.compile(r"\[\[\s*color\s*\(\s*(\d+)\s*\)\s*\]\]")
+MSL_COLOR_ATTR = re.compile(r"\[\[\s*color\b(?:\s*\(([^)]*)\))?\s*([^\]]*)\]\]")
+MSL_COLOR_INDEX = re.compile(r"0|[1-9][0-9]*")
+MSL_LINE_DIRECTIVE = re.compile(r"(?m)^[ \t]*#(?:\\\r?\n|[^\r\n])*")
+MSL_PARAM_QUALIFIERS = frozenset({"const", "volatile", "struct", "thread", "device", "constant", "threadgroup"})
+MSL_BUILTIN_TYPE = re.compile(
+    r"^(?:metal::)?(?:"
+    r"void|bool|sampler"
+    r"|(?:packed_)?(?:bool|char|uchar|short|ushort|int|uint|long|ulong|half|float|bfloat)(?:[234](?:x[234])?)?"
+    r"|(?:u?int(?:8|16|32|64)|size|ptrdiff)_t"
+    r")$"
+)
+
+
+def msl_fragment_parameters(msl: str, name: str) -> tuple[int, int]:
+    """Where fragment entry `name`'s parameter list starts and ends in comment-stripped `msl`."""
+    first, last, function = msl_scope(msl, name)
+    pattern = re.compile(
+        rf"\[\[\s*fragment\s*(?:,\s*host_name\s*\([^()]*\)\s*)?\]\]"
+        rf"(?:[^;{{}}()\[]|\[\[[^\]]*\]\])*?\b{re.escape(function)}\s*\("
+    )
+    found = pattern.search(msl, first, last)
+    if found is None:
+        raise LibraryError(f"the MSL has no [[fragment]] function '{name}'")
+    depth, at = 1, found.end()
+    while depth and at < last:
+        depth += {"(": 1, ")": -1}.get(msl[at], 0)
+        at += 1
+    if depth:
+        raise LibraryError(f"the MSL function '{name}' has an unclosed parameter list")
+    return found.end(), at - 1
+
+
+def split_msl_parameters(params: str) -> list[str]:
+    """Split an MSL parameter list on top-level commas, respecting (), <> and []."""
+    parts: list[str] = []
+    start = 0
+    parens = angles = brackets = 0
+    for index, char in enumerate(params):
+        if char == "(":
+            parens += 1
+        elif char == ")":
+            parens -= 1
+        elif char == "<":
+            angles += 1
+        elif char == ">":
+            if angles:
+                angles -= 1
+        elif char == "[":
+            brackets += 1
+        elif char == "]":
+            brackets -= 1
+        elif char == "," and parens == 0 and angles == 0 and brackets == 0:
+            parts.append(params[start:index])
+            start = index + 1
+    parts.append(params[start:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def msl_color_attr_mask(text: str, entry_name: str) -> int:
+    """Bitmask of valid [[color(i)]] (0 to 3) attributes in `text`; fails on any invalid index."""
+    mask = 0
+    for match in MSL_COLOR_ATTR.finditer(text):
+        raw, trailing = match.group(1), match.group(2)
+        if trailing.strip() or raw is None:
+            raise LibraryError(f"fragment entry '{entry_name}' has an invalid color attribute '{match.group(0)}'")
+        index_text = raw.strip()
+        if not MSL_COLOR_INDEX.fullmatch(index_text):
+            raise LibraryError(
+                f"fragment entry '{entry_name}' has color attribute index '{index_text}', which is not a plain "
+                "number from 0 to 3"
+            )
+        index = int(index_text)
+        if index > 3:
+            raise LibraryError(f"fragment entry '{entry_name}' has color attribute index {index}, which is above 3")
+        mask |= 1 << index
+    return mask
+
+
+def msl_parameter_struct_type(param: str, entry_name: str) -> str | None:
+    """Struct type name of an MSL value parameter, or None for pointers, references, templates and built-ins."""
+    cleaned = re.sub(r"\[\[[^\]]*\]\]", " ", param.split("=", 1)[0])
+    if "*" in cleaned or "&" in cleaned or "<" in cleaned:
+        return None
+    tokens = [token for token in cleaned.split() if token not in MSL_PARAM_QUALIFIERS]
+    if not tokens:
+        raise LibraryError(f"fragment entry '{entry_name}' has an unrecognized value parameter '{param}'")
+    if len(tokens) == 1 and tokens[0] == "void":
+        return None
+    type_name = tokens[0]
+    if len(tokens) > 2 or (len(tokens) == 2 and not re.fullmatch(MSL_IDENTIFIER, tokens[1])):
+        raise LibraryError(f"fragment entry '{entry_name}' has an unrecognized value parameter '{param}'")
+    if MSL_BUILTIN_TYPE.fullmatch(type_name):
+        return None
+    if not re.fullmatch(MSL_IDENTIFIER, type_name):
+        raise LibraryError(f"fragment entry '{entry_name}' has an unrecognized value parameter '{param}'")
+    return type_name
+
+
+def strip_msl(msl: str) -> str:
+    """Remove comments, string literals and preprocessor directives, keeping line boundaries."""
+    stripped = MSL_COMMENT_OR_STRING.sub(" ", msl)
+    return MSL_LINE_DIRECTIVE.sub(lambda match: "\n" * match.group(0).count("\n"), stripped)
+
+
+def msl_vertex_no_position(msl: str, entries: list[Entry]) -> set[str]:
+    """Vertex entries whose Metal function in `msl` returns `void`, so it outputs no position."""
+    stripped = strip_msl(msl)
+    joined = {scope.group(1) for scope in MSL_JOINED_SCOPE.finditer(stripped)}
+    no_position: set[str] = set()
+    for entry in entries:
+        if entry.stage != "vertex":
+            continue
+        if joined and entry.name not in joined:
+            raise LibraryError(f"the MSL has no namespace for vertex entry '{entry.name}'")
+        first, last, function = msl_scope(stripped, entry.name)
+        pattern = re.compile(
+            rf"\[\[\s*vertex\s*(?:,\s*host_name\s*\([^()]*\)\s*)?\]\]"
+            rf"((?:[^;{{}}()\[]|\[\[[^\]]*\]\])*?)\b{re.escape(function)}\s*\("
+        )
+        found = pattern.search(stripped, first, last)
+        if found is None:
+            raise LibraryError(f"the MSL has no [[vertex]] function '{entry.name}'")
+        if re.sub(r"\[\[[^\]]*\]\]", " ", found.group(1)).strip() == "void":
+            no_position.add(entry.name)
+    return no_position
+
+
+def msl_color_reads(msl: str, entries: list[Entry]) -> dict[str, int]:
+    """Map each fragment entry reading at least one [[color(i)]] input in `msl` to its bitmask (1 to 15)."""
+    stripped = strip_msl(msl)
+    reads: dict[str, int] = {}
+    for entry in entries:
+        if entry.stage != "fragment":
+            continue
+        first, last, _ = msl_scope(stripped, entry.name)
+        unit = stripped[first:last]
+        start, end = msl_fragment_parameters(stripped, entry.name)
+        mask = 0
+        for param in split_msl_parameters(stripped[start:end]):
+            mask |= msl_color_attr_mask(param, entry.name)
+            struct_name = msl_parameter_struct_type(param, entry.name)
+            if struct_name is None:
+                continue
+            members = msl_struct_members(unit, struct_name)
+            if members is None:
+                raise LibraryError(
+                    f"fragment entry '{entry.name}' takes parameter struct '{struct_name}', which is not declared "
+                    "in the MSL"
+                )
+            for member in members:
+                mask |= msl_color_attr_mask(member, entry.name)
+        if mask:
+            reads[entry.name] = mask
+    return reads
+
+
+def read_msl_text(path: Path) -> str:
+    """Read an MSL file, replacing non-UTF-8 bytes that Slang may copy into #line directives."""
+    try:
+        return path.read_bytes().decode("utf-8", errors="replace")
+    except OSError as error:
+        raise LibraryError(f"{path}: cannot read: {error}") from error
+
+
+def fragment_color_reads(entries: list[Entry], msl: Path | None, msl_text: str | None = None) -> dict[str, int]:
+    """Read `colorreads` masks for fragment entries from `msl_text` or `msl`; fail if fragment entries lack --msl."""
+    first_fragment = next((entry.name for entry in entries if entry.stage == "fragment"), None)
+    if first_fragment is None:
+        return {}
+    if msl_text is None:
+        if msl is None:
+            raise LibraryError(f"fragment entry '{first_fragment}' requires --msl to determine its colorreads lines")
+        msl_text = read_msl_text(msl)
+    try:
+        return msl_color_reads(msl_text, entries)
+    except LibraryError as error:
+        raise LibraryError(f"{msl}: {error}" if msl is not None else str(error)) from error
+
+
+def spirv_input_attachments(
+    spirv: bytes, entry_name: str
+) -> tuple[list[tuple[int | None, int]], dict[int, set[int]], dict[int, set[int]]]:
+    """Every InputAttachmentIndex decoration in `spirv` with each variable's DescriptorSet and Binding values."""
+    attachments: list[tuple[int | None, int]] = []
+    sets: dict[int, set[int]] = {}
+    bindings: dict[int, set[int]] = {}
+    for at, opcode, operands in instructions(read_words(spirv)):
+        if opcode == OP_DECORATE and len(operands) >= 2:
+            decoration = operands[1]
+            if decoration == DECORATION_INPUT_ATTACHMENT_INDEX:
+                if len(operands) < 3:
+                    raise LibraryError(
+                        f"entry '{entry_name}' has an InputAttachmentIndex decoration at word {at} without an index"
+                    )
+                attachments.append((operands[0], operands[2]))
+            elif decoration == DECORATION_DESCRIPTOR_SET and len(operands) >= 3:
+                sets.setdefault(operands[0], set()).add(operands[2])
+            elif decoration == DECORATION_BINDING and len(operands) >= 3:
+                bindings.setdefault(operands[0], set()).add(operands[2])
+        elif opcode == OP_MEMBER_DECORATE and len(operands) >= 3 and operands[2] == DECORATION_INPUT_ATTACHMENT_INDEX:
+            if len(operands) < 4:
+                raise LibraryError(
+                    f"entry '{entry_name}' has a member InputAttachmentIndex decoration at word {at} without an index"
+                )
+            attachments.append((None, operands[3]))
+    return attachments, sets, bindings
+
+
+def format_decoration(values: set[int]) -> str:
+    return ", ".join(str(value) for value in sorted(values)) if values else "none"
+
+
+def check_spirv_color_reads(entries: list[Entry], modules: dict[str, bytes], color_reads: dict[str, int]) -> None:
+    """Fail if any entry's SPIR-V module decorates an InputAttachmentIndex absent from its colorreads mask or not at
+    DescriptorSet 1 with Binding equal to the index."""
+    for entry in entries:
+        mask = color_reads.get(entry.name, 0) if entry.stage == "fragment" else 0
+        attachments, sets, bindings = spirv_input_attachments(modules[entry.name], entry.name)
+        for variable, index in sorted(attachments, key=lambda item: (item[1], -1 if item[0] is None else item[0])):
+            if index >= 4 or not (mask & (1 << index)):
+                raise LibraryError(
+                    f"{entry.stage} entry '{entry.name}' declares SPIR-V InputAttachmentIndex {index}, which is not "
+                    f"in its colorreads mask {mask}"
+                )
+            variable_sets = sets.get(variable, set()) if variable is not None else set()
+            variable_bindings = bindings.get(variable, set()) if variable is not None else set()
+            if variable_sets != {1} or variable_bindings != {index}:
+                raise LibraryError(
+                    f"{entry.stage} entry '{entry.name}' declares SPIR-V InputAttachmentIndex {index} at "
+                    f"DescriptorSet {format_decoration(variable_sets)} and Binding "
+                    f"{format_decoration(variable_bindings)}; expected DescriptorSet 1 and Binding {index}"
+                )
 
 
 class FragmentTarget(NamedTuple):
@@ -1373,16 +1669,21 @@ def build(module: Path, reflection: Path, spirv: Path, msl: Path, metallib: Path
         msl_text = read_input(msl, False)
     except LibraryError as error:
         raise LibraryError(f"{msl}: {error}") from error
-    msl_draw_readers(msl_text, entries, msl)
     try:
-        packaged = package(abi, entries, read_input(metallib, True))
+        no_position = msl_vertex_no_position(msl_text, entries)
+    except LibraryError as error:
+        raise LibraryError(f"{msl}: {error}") from error
+    msl_draw_readers(msl_text, entries, msl)
+    color_reads = fragment_color_reads(entries, msl, msl_text)
+    try:
+        packaged = package(abi, entries, read_input(metallib, True), color_reads, no_position)
     except LibraryError as error:
         raise LibraryError(f"{metallib}: {error}") from error
     warn_fragment_targets(reflection_data, reflection, "metal4", msl_text)
     return packaged
 
 
-def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Path]) -> bytes:
+def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Path], msl: Path | None = None) -> bytes:
     try:
         abi = abi_version(read_input(module, False))
     except LibraryError as error:
@@ -1395,6 +1696,7 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
         entries = library_entries(reflected, spirv_entries(read_input(spirv, True)))
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
+    color_reads = fragment_color_reads(entries, msl)
     by_name = {e.name: e for e in entries}
     contents: dict[str, bytes] = {}
     sizes: dict[str, tuple[int, int, int]] = {}
@@ -1430,13 +1732,18 @@ def build_d3d12(module: Path, reflection: Path, spirv: Path, dxil: dict[str, Pat
     entries = [e._replace(size=sizes[e.name]) if e.name in sizes else e for e in entries]
     readers = [e.name for e in entries if e.name in reading]
     try:
-        return package_d3d12(abi, entries, contents, readers, [e.name for e in entries if e.name in halved])
+        return package_d3d12(abi, entries, contents, readers, [e.name for e in entries if e.name in halved], color_reads)
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
 
 def build_vulkan(
-    module: Path, reflection: Path, spirv: Path, modules: dict[str, Path], magic: str = VULKAN_MAGIC_LINE
+    module: Path,
+    reflection: Path,
+    spirv: Path,
+    modules: dict[str, Path],
+    magic: str = VULKAN_MAGIC_LINE,
+    msl: Path | None = None,
 ) -> bytes:
     try:
         abi = abi_version(read_input(module, False))
@@ -1448,8 +1755,9 @@ def build_vulkan(
     except (ValueError, LibraryError) as error:
         raise LibraryError(f"{reflection}: {error}") from error
     entries, data, contents, traced = spirv_inputs(reflected, spirv, modules)
+    color_reads = fragment_color_reads(entries, msl)
     try:
-        packaged = package_vulkan(abi, entries, data, contents, traced, magic, spirv)
+        packaged = package_vulkan(abi, entries, data, contents, traced, magic, spirv, color_reads)
     except StageIoError as error:
         raise StageIoError(error.refusal, spirv) from error
     except LibraryError as error:
@@ -1496,24 +1804,29 @@ def build_null(
         reflected = reflected_entries(json.loads(read_input(reflection, False)))
     except (ValueError, LibraryError) as error:
         raise LibraryError(f"{reflection}: {error}") from error
+    msl_text: str | None = None
+    has_fragments = any(entry.stage == "fragment" for entry in reflected)
     if msl is not None:
-        # The check only warns, so an MSL it cannot read is a warning too: Slang copies a source's #line bytes into
-        # the MSL as they are, and they need not be UTF-8.
+        # The check only warns, so an MSL it cannot read is a warning too unless a fragment entry needs it for
+        # colorreads: Slang copies a source's #line bytes into the MSL as they are, and they need not be UTF-8.
         try:
-            text = msl.read_bytes().decode("utf-8", errors="replace")
-            warnings = mesh_output_warnings(text, reflected)
+            msl_text = msl.read_bytes().decode("utf-8", errors="replace")
+            warnings = mesh_output_warnings(msl_text, reflected)
         except OSError as error:
+            if has_fragments:
+                raise LibraryError(f"{msl}: cannot read: {error}") from error
             warnings = [f"cannot read the MSL ({error}), so no mesh output is checked"]
         for warning in warnings:
             print(f"shader_library: warning: {msl}: {warning}", file=sys.stderr)
     entries, data, contents, traced = spirv_inputs(reflected, spirv, modules)
+    color_reads = fragment_color_reads(entries, msl, msl_text)
     try:
         readers = spirv_draw_readers(entries, data, contents, traced)
         writers = spirv_vertex_writers(entries, contents)
         sizers = spirv_point_size_writers(entries, contents, spirv)
         floats = spirv_float16_entries(entries, contents)
         waves = spirv_wave_entries(entries, contents)
-        return package_null(abi, entries, readers, writers, sizers, floats, waves)
+        return package_null(abi, entries, readers, writers, sizers, floats, waves, color_reads)
     except LibraryError as error:
         raise LibraryError(f"{spirv}: {error}") from error
 
@@ -1542,7 +1855,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reflection", required=True, type=Path, help="-reflection-json of the MSL compile")
     parser.add_argument("--spirv", type=Path, help="SPIR-V compile of the same shader")
     parser.add_argument("--format", choices=("metal4", "d3d12", "vulkan", "vulkan-sets", "null"), default="metal4", help="library to write")
-    parser.add_argument("--msl", type=Path, help="MSL of the reflection's compile (metal4; null, for its mesh outputs)")
+    parser.add_argument(
+        "--msl", type=Path, help="MSL of the reflection's compile (required for metal4 and shaders with fragment entries)"
+    )
     parser.add_argument("--metallib", type=Path, help="metallib of the same shader (metal4)")
     parser.add_argument(
         "--dxil", action="append", default=[], type=entry_file_argument, metavar="NAME=PATH",
@@ -1569,8 +1884,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--format null takes --spirv-entry NAME=PATH and no --metallib or --dxil")
     if args.format == "metal4" and (args.metallib is None or args.msl is None or args.dxil):
         parser.error("--format metal4 takes --msl and --metallib and no --dxil")
-    if args.format not in ("metal4", "null") and args.msl is not None:
-        parser.error(f"--format {args.format} takes no --msl")
     if args.format == "d3d12" and (args.metallib is not None or not args.dxil):
         parser.error("--format d3d12 takes --dxil NAME=PATH and no --metallib")
     if args.format in ("vulkan", "vulkan-sets") and (args.metallib is not None or args.dxil or not args.spirv_entry):
@@ -1582,14 +1895,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.format == "null":
             data = build_null(args.module, args.reflection, args.spirv, modules, args.msl)
         elif args.format == "vulkan":
-            data = build_vulkan(args.module, args.reflection, args.spirv, modules)
+            data = build_vulkan(args.module, args.reflection, args.spirv, modules, msl=args.msl)
         elif args.format == "vulkan-sets":
-            data = build_vulkan(args.module, args.reflection, args.spirv, modules, VULKAN_SETS_MAGIC_LINE)
+            data = build_vulkan(args.module, args.reflection, args.spirv, modules, VULKAN_SETS_MAGIC_LINE, args.msl)
         elif args.format == "d3d12":
             dxil = dict(args.dxil)
             if len(dxil) != len(args.dxil):
                 raise LibraryError("--dxil names an entry twice")
-            data = build_d3d12(args.module, args.reflection, args.spirv, dxil)
+            data = build_d3d12(args.module, args.reflection, args.spirv, dxil, args.msl)
         else:
             data = build(args.module, args.reflection, args.spirv, args.msl, args.metallib)
         write_atomically(args.out, data)

@@ -349,6 +349,7 @@ namespace rojoRHI::test {
         case Layout::DepthStencilRead: return Access::ShaderRead;
         case Layout::ShaderWrite: return Access::ShaderRead | Access::ShaderWrite;
         case Layout::ColorAttachment: return Access::ColorAttachmentRead | Access::ColorAttachmentWrite | Access::Resolve;
+        case Layout::AttachmentRead: return Access::ColorAttachmentRead | Access::ColorAttachmentWrite;
         case Layout::DepthStencilWrite: return Access::DepthStencilRead | Access::DepthStencilWrite;
         case Layout::CopySrc: return Access::CopyRead;
         case Layout::CopyDst: return Access::CopyWrite;

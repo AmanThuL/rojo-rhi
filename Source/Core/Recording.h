@@ -35,8 +35,12 @@ namespace rojoRHI::core {
         Format depthFormat = Format::Undefined; // `Undefined` for none.
         uint32_t samples = 1;                   // Of every attachment except a resolve target.
         Rect2D area;
-        bool viewportSet = false; // Since the pass began.
-        bool scissorSet = false;  // Since the pass began.
+        bool viewportSet = false;         // Since the pass began.
+        bool scissorSet = false;          // Since the pass began.
+        uint32_t readInPassMask = 0;      // Bit `i` is set when color attachment `i` has `readInPass`.
+        uint32_t writtenSinceBarrier = 0; // Bit `i` is set when a draw since the last colorReadBarrier can write attachment `i`; validating devices only.
+        uint32_t readSinceBarrier = 0;    // Bit `i` is set when a draw since the last colorReadBarrier reads attachment `i`; validating devices only.
+        bool hadColorReadBarrier = false; // Whether the open pass has recorded a colorReadBarrier; validating devices only.
     };
 
     struct BoundPipeline
@@ -46,7 +50,9 @@ namespace rojoRHI::core {
         uint32_t stages = 0;                                 // Bit `1 << ShaderStage` per stage the pipeline has.
         PrimitiveClass primitive = PrimitiveClass::Triangle; // Of a vertex pipeline.
         bool depthBias = false;
-        uint32_t blendMask = 0; // Bit `i` is set when color target `i` blends.
+        uint32_t blendMask = 0;   // Bit `i` is set when color target `i` blends.
+        uint32_t colorReads = 0;  // Bit `i` is set when the fragment entry reads color attachment `i`.
+        uint32_t colorWrites = 0; // Bit `i` is set when color target `i`'s writeMask is not `None`.
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil operation is not `Keep`.
     };
@@ -255,6 +261,9 @@ namespace rojoRHI::core {
 
     // Unbinds the pipeline.
     void endPass(CommandListCore& list);
+
+    // Orders color attachment writes against fragment reads inside the open render pass.
+    void colorReadBarrier(CommandListCore& list);
 
     // An empty label records `rojorhi.scope.unnamed`.
     void beginScope(CommandListCore& list, std::string_view label);

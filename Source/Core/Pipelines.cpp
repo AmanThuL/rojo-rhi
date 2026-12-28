@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <expected>
 #include <format>
 #include <utility>
@@ -115,9 +116,21 @@ namespace rojoRHI::core {
             });
         }
 
+        // Only the Debug-tier checks and the tracker read the mask of color attachments the fragment entry reads.
+        [[maybe_unused]] uint32_t fragmentColorReads(DeviceCore& core, const ShaderEntry& entry)
+        {
+            if (entry.library.bits == 0)
+            {
+                return 0;
+            }
+            const ShaderLibraryRecord* library = core.pool<ShaderLibrary>().checked(entry.library, false);
+            const auto found =
+                std::ranges::find_if(library->entries, [&](const ShaderEntryRecord& e) { return e.stage == ShaderStage::Fragment && e.name == entry.name; });
+            return found != library->entries.end() ? found->colorReads : 0;
+        }
+
         // Only the check of a compute pipeline's threadgroup reads it, so only the Debug tier does. The entry is one the
-        // library holds, as `checkEntry` requires. An entry whose library records no size holds zeros, which are within
-        // every limit, so the check does not judge it.
+        // library holds, as `checkEntry` requires.
         [[maybe_unused]] std::array<uint32_t, 3> computeGroupSize(DeviceCore& core, const ShaderEntry& entry)
         {
             const ShaderLibraryRecord* library = core.pool<ShaderLibrary>().checked(entry.library, false);
@@ -187,6 +200,29 @@ namespace rojoRHI::core {
                 return std::pair{ name, kAllWaveClasses };
             }
             return std::unexpected(std::format("gives \"{}\" the classes \"{}\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`", name, classes));
+        }
+
+        // Canonical decimal integer from 1 to 15: digits only, no leading zero.
+        std::optional<uint32_t> colorReadMask(std::string_view text)
+        {
+            if (text.empty() || text.front() == '0')
+            {
+                return std::nullopt;
+            }
+            uint32_t value = 0;
+            for (const char c : text)
+            {
+                if (c < '0' || c > '9')
+                {
+                    return std::nullopt;
+                }
+                value = value * 10 + static_cast<uint32_t>(c - '0');
+                if (value > 15)
+                {
+                    return std::nullopt;
+                }
+            }
+            return value;
         }
 
         // Which of `entries` a header line names, `names` being what follows its first word `word`, or why the line is
@@ -411,6 +447,46 @@ namespace rojoRHI::core {
         return std::nullopt;
     }
 
+    std::optional<std::string> applyColorReadsLine(std::string_view rest, std::span<ShaderEntryRecord> entries)
+    {
+        if (!rest.starts_with(' '))
+        {
+            return std::string("is not `colorreads <name> <mask>`");
+        }
+        rest.remove_prefix(1);
+        const size_t space = rest.find(' ');
+        if (space == std::string_view::npos)
+        {
+            return std::string("is not `colorreads <name> <mask>`");
+        }
+        const std::string_view name = rest.substr(0, space);
+        if (name.empty())
+        {
+            return std::string("has an empty name");
+        }
+        const std::string_view maskText = rest.substr(space + 1);
+        const std::optional<uint32_t> mask = colorReadMask(maskText);
+        if (!mask)
+        {
+            return std::format("gives \"{}\" the mask \"{}\", which is not a canonical number from 1 to 15", name, maskText);
+        }
+        const auto found = std::ranges::find_if(entries, [&](const ShaderEntryRecord& e) { return e.name == name; });
+        if (found == entries.end())
+        {
+            return std::format("names \"{}\", which is no entry of the library", name);
+        }
+        if (found->stage != ShaderStage::Fragment)
+        {
+            return std::format("names the {} entry \"{}\", which is no fragment entry", stageName(found->stage), name);
+        }
+        if (found->colorReads != 0)
+        {
+            return std::format("names \"{}\" twice", name);
+        }
+        found->colorReads = *mask;
+        return std::nullopt;
+    }
+
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc)
     {
         const ScopedNanoseconds timer(core.counts().pipelineCompileNanoseconds);
@@ -435,6 +511,15 @@ namespace rojoRHI::core {
         record.stages |= checkEntry(core, desc.task, ShaderStage::Task);
         record.stages |= checkEntry(core, desc.mesh, ShaderStage::Mesh);
         record.stages |= checkEntry(core, desc.fragment, ShaderStage::Fragment);
+#ifndef NDEBUG
+        record.colorReads = fragmentColorReads(core, desc.fragment);
+        ROJORHI_VU(
+            record.colorReads == 0 || core.capabilities().colorAttachmentRead,
+            "VU-rojo-pipeline-0035",
+            "the fragment entry \"{}\" reads a color attachment, but the device reports no colorAttachmentRead",
+            desc.fragment.name
+        );
+#endif
         ROJORHI_VU(
             core.capabilities().vertexStageWrites || !vertexEntryHas(core, desc.vertex, &ShaderEntryRecord::vertexWrites),
             "VU-rojo-pipeline-0029",
@@ -464,12 +549,37 @@ namespace rojoRHI::core {
             "conservative rasterization is requested for a vertex pipeline whose primitive class is not Triangle"
         );
         checkColors(core, desc.colors, desc.samples);
+#ifndef NDEBUG
+        for (uint32_t mask = record.colorReads; mask != 0; mask &= mask - 1)
+        {
+            const uint32_t index = static_cast<uint32_t>(std::countr_zero(mask));
+            ROJORHI_VU(
+                index < desc.colors.size() && !isUnsignedInteger(desc.colors[index].format),
+                "VU-rojo-pipeline-0036",
+                "the fragment entry \"{}\" reads color attachment {}, which is absent or not of a float-class format",
+                desc.fragment.name,
+                index
+            );
+            ROJORHI_VU(
+                desc.colors[index].writeMask == ColorWriteMask::None,
+                "VU-rojo-pipeline-0037",
+                "the fragment entry \"{}\" reads color attachment {}, whose writeMask is {:#x} instead of None",
+                desc.fragment.name,
+                index,
+                static_cast<uint32_t>(desc.colors[index].writeMask)
+            );
+        }
+#endif
         checkDepth(core, desc);
         record.primitive = desc.primitive;
         record.colors.reserve(desc.colors.size());
         for (const ColorTarget& target : desc.colors)
         {
-            record.blendMask |= target.blend.enable ? uint32_t{ 1 } << record.colors.size() : 0;
+            const uint32_t bit = uint32_t{ 1 } << record.colors.size();
+            record.blendMask |= target.blend.enable ? bit : 0;
+#ifndef NDEBUG
+            record.colorWrites |= target.writeMask != ColorWriteMask::None ? bit : 0;
+#endif
             record.colors.push_back(target.format);
         }
         const DepthStencilState& stencil = desc.depthStencil;

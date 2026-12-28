@@ -345,6 +345,7 @@ namespace rojoRHI {
             capabilities.scopeTimings = true;
             capabilities.capture = metal4::captureSupported();
             capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
+            capabilities.colorAttachmentRead = true; // Programmable blending is in every GPU family from Apple2, below the floor.
             capabilities.upscalers = metal4::metalUpscalers(impl.device, impl.upscalerSupport);
             capabilities.backend = Backend::Metal4;
             capabilities.backendName = "Metal 4";

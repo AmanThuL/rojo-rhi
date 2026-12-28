@@ -14,6 +14,7 @@
 #include "VulkanRecording.h"
 #include "VulkanResources.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <format>
@@ -92,7 +93,7 @@ namespace rojoRHI::vulkan {
 
     Result<void> createGlobalSet(DeviceImpl& impl, GlobalSet& global)
     {
-        const HeapSlots slots = setSlots(impl.floor.properties);
+        const HeapSlots slots = setSlots(impl.floor.properties, hasLocalRead(impl.floor));
         const auto binding = [](uint32_t number, VkDescriptorType type, uint32_t count) {
             return VkDescriptorSetLayoutBinding{ number, type, count, kShaderStages, nullptr };
         };
@@ -128,10 +129,12 @@ namespace rojoRHI::vulkan {
         }
 
         core::DeviceCounts& counts = impl.core.counts();
-        if (const VkResult result = impl.vkd.vkCreateDescriptorSetLayout(impl.device, &layout, nullptr, &global.setLayout); result != VK_SUCCESS)
+        VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+        if (const VkResult result = impl.vkd.vkCreateDescriptorSetLayout(impl.device, &layout, nullptr, &setLayout); result != VK_SUCCESS)
         {
             return std::unexpected(failure(result, "vkCreateDescriptorSetLayout of the global set"));
         }
+        global.setLayout = setLayout;
         core::DeviceCounts::add(counts.nativeCreateCalls);
 
         const std::array sizes{
@@ -144,20 +147,24 @@ namespace rojoRHI::vulkan {
         pool.maxSets = 1;
         pool.poolSizeCount = static_cast<uint32_t>(sizes.size());
         pool.pPoolSizes = sizes.data();
-        if (const VkResult result = impl.vkd.vkCreateDescriptorPool(impl.device, &pool, nullptr, &global.pool); result != VK_SUCCESS)
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+        if (const VkResult result = impl.vkd.vkCreateDescriptorPool(impl.device, &pool, nullptr, &descriptorPool); result != VK_SUCCESS)
         {
             return std::unexpected(failure(result, "vkCreateDescriptorPool of the global set"));
         }
+        global.pool = descriptorPool;
         core::DeviceCounts::add(counts.nativeCreateCalls);
 
         VkDescriptorSetAllocateInfo allocation{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
         allocation.descriptorPool = global.pool;
         allocation.descriptorSetCount = 1;
         allocation.pSetLayouts = &global.setLayout;
-        if (const VkResult result = impl.vkd.vkAllocateDescriptorSets(impl.device, &allocation, &global.set); result != VK_SUCCESS)
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        if (const VkResult result = impl.vkd.vkAllocateDescriptorSets(impl.device, &allocation, &set); result != VK_SUCCESS)
         {
             return std::unexpected(failure(result, "vkAllocateDescriptorSets of the global set"));
         }
+        global.set = set;
 
         static_assert(kSetNumber == 0, "the pipeline layout has the one set");
         const VkPushConstantRange push{ kShaderStages, 0, kPushBytes };
@@ -166,11 +173,46 @@ namespace rojoRHI::vulkan {
         pipeline.pSetLayouts = &global.setLayout;
         pipeline.pushConstantRangeCount = 1;
         pipeline.pPushConstantRanges = &push;
-        if (const VkResult result = impl.vkd.vkCreatePipelineLayout(impl.device, &pipeline, nullptr, &global.pipelineLayout); result != VK_SUCCESS)
+        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+        if (const VkResult result = impl.vkd.vkCreatePipelineLayout(impl.device, &pipeline, nullptr, &pipelineLayout); result != VK_SUCCESS)
         {
             return std::unexpected(failure(result, "vkCreatePipelineLayout of the global set"));
         }
+        global.pipelineLayout = pipelineLayout;
         core::DeviceCounts::add(counts.nativeCreateCalls);
+
+        if (slots.colorAttachmentRead)
+        {
+            std::array<VkDescriptorSetLayoutBinding, kMaxColorReadAttachments> readBindings{};
+            for (uint32_t i = 0; i < kMaxColorReadAttachments; ++i)
+            {
+                readBindings[i] = { i, VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr };
+            }
+            VkDescriptorSetLayoutCreateInfo readLayout{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+            readLayout.bindingCount = static_cast<uint32_t>(readBindings.size());
+            readLayout.pBindings = readBindings.data();
+            VkDescriptorSetLayout colorReadSetLayout = VK_NULL_HANDLE;
+            if (const VkResult result = impl.vkd.vkCreateDescriptorSetLayout(impl.device, &readLayout, nullptr, &colorReadSetLayout); result != VK_SUCCESS)
+            {
+                return std::unexpected(failure(result, "vkCreateDescriptorSetLayout of the color-read set"));
+            }
+            global.colorReadSetLayout = colorReadSetLayout;
+            core::DeviceCounts::add(counts.nativeCreateCalls);
+
+            const std::array<VkDescriptorSetLayout, 2> readSetLayouts{ global.setLayout, global.colorReadSetLayout };
+            VkPipelineLayoutCreateInfo readPipeline{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+            readPipeline.setLayoutCount = static_cast<uint32_t>(readSetLayouts.size());
+            readPipeline.pSetLayouts = readSetLayouts.data();
+            readPipeline.pushConstantRangeCount = 1;
+            readPipeline.pPushConstantRanges = &push;
+            VkPipelineLayout colorReadPipelineLayout = VK_NULL_HANDLE;
+            if (const VkResult result = impl.vkd.vkCreatePipelineLayout(impl.device, &readPipeline, nullptr, &colorReadPipelineLayout); result != VK_SUCCESS)
+            {
+                return std::unexpected(failure(result, "vkCreatePipelineLayout of the color-read set"));
+            }
+            global.colorReadPipelineLayout = colorReadPipelineLayout;
+            core::DeviceCounts::add(counts.nativeCreateCalls);
+        }
 
         if (impl.vki.vkSetDebugUtilsObjectNameEXT != nullptr)
         {
@@ -178,12 +220,30 @@ namespace rojoRHI::vulkan {
             setName(impl.vki, impl.device, VK_OBJECT_TYPE_DESCRIPTOR_POOL, handleBits(global.pool), "rojorhi.descriptor-pool");
             setName(impl.vki, impl.device, VK_OBJECT_TYPE_DESCRIPTOR_SET, handleBits(global.set), "rojorhi.descriptor-set");
             setName(impl.vki, impl.device, VK_OBJECT_TYPE_PIPELINE_LAYOUT, handleBits(global.pipelineLayout), "rojorhi.pipeline-layout");
+            if (global.colorReadSetLayout != VK_NULL_HANDLE)
+            {
+                setName(impl.vki, impl.device, VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, handleBits(global.colorReadSetLayout), "rojorhi.color-read-set-layout");
+            }
+            if (global.colorReadPipelineLayout != VK_NULL_HANDLE)
+            {
+                setName(
+                    impl.vki, impl.device, VK_OBJECT_TYPE_PIPELINE_LAYOUT, handleBits(global.colorReadPipelineLayout), "rojorhi.color-read-pipeline-layout"
+                );
+            }
         }
         return {};
     }
 
     void destroyGlobalSet(DeviceImpl& impl, GlobalSet& global)
     {
+        if (global.colorReadPipelineLayout != VK_NULL_HANDLE)
+        {
+            impl.vkd.vkDestroyPipelineLayout(impl.device, global.colorReadPipelineLayout, nullptr);
+        }
+        if (global.colorReadSetLayout != VK_NULL_HANDLE)
+        {
+            impl.vkd.vkDestroyDescriptorSetLayout(impl.device, global.colorReadSetLayout, nullptr);
+        }
         if (global.pipelineLayout != VK_NULL_HANDLE)
         {
             impl.vkd.vkDestroyPipelineLayout(impl.device, global.pipelineLayout, nullptr);
@@ -197,10 +257,93 @@ namespace rojoRHI::vulkan {
         {
             impl.vkd.vkDestroyDescriptorSetLayout(impl.device, global.setLayout, nullptr);
         }
+        global.colorReadPipelineLayout = VK_NULL_HANDLE;
+        global.colorReadSetLayout = VK_NULL_HANDLE;
         global.pipelineLayout = VK_NULL_HANDLE;
         global.pool = VK_NULL_HANDLE;
         global.set = VK_NULL_HANDLE;
         global.setLayout = VK_NULL_HANDLE;
+    }
+
+    VkDescriptorSet ListColorReadSets::allocate(CommandListImpl& list)
+    {
+        DeviceImpl& impl = deviceOf(list);
+        const auto ensurePool = [&] {
+            if (poolIndex < pools.size())
+            {
+                return;
+            }
+            const VkDescriptorPoolSize poolSize{ VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, kSetsPerPool * kMaxColorReadAttachments };
+            VkDescriptorPoolCreateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+            info.maxSets = kSetsPerPool;
+            info.poolSizeCount = 1;
+            info.pPoolSizes = &poolSize;
+            VkDescriptorPool pool = VK_NULL_HANDLE;
+            requireSuccess(
+                impl.vkd.vkCreateDescriptorPool(impl.device, &info, nullptr, &pool), "vkCreateDescriptorPool for color-read sets of {}", list.native.name
+            );
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            if (impl.vki.vkSetDebugUtilsObjectNameEXT != nullptr)
+            {
+                setName(
+                    impl.vki, impl.device, VK_OBJECT_TYPE_DESCRIPTOR_POOL, handleBits(pool), std::format("{}.color-read.{}", list.native.name, pools.size())
+                );
+            }
+            pools.push_back(pool);
+        };
+        if (usedInPool >= kSetsPerPool)
+        {
+            ++poolIndex;
+            usedInPool = 0;
+        }
+        ensurePool();
+        VkDescriptorSetAllocateInfo info{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+        info.descriptorPool = pools[poolIndex];
+        info.descriptorSetCount = 1;
+        info.pSetLayouts = &impl.globalSet.colorReadSetLayout;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        VkResult result = impl.vkd.vkAllocateDescriptorSets(impl.device, &info, &set);
+        if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL)
+        {
+            ++poolIndex;
+            usedInPool = 0;
+            ensurePool();
+            info.descriptorPool = pools[poolIndex];
+            result = impl.vkd.vkAllocateDescriptorSets(impl.device, &info, &set);
+        }
+        requireSuccess(result, "vkAllocateDescriptorSets for color-read sets of {}", list.native.name);
+        ++usedInPool;
+        used = true;
+        return set;
+    }
+
+    void ListColorReadSets::reset(DeviceImpl& impl)
+    {
+        if (!used)
+        {
+            return;
+        }
+        const size_t touched = std::min(size_t{ poolIndex } + (usedInPool > 0 ? 1 : 0), pools.size());
+        for (size_t i = 0; i < touched; ++i)
+        {
+            requireSuccess(impl.vkd.vkResetDescriptorPool(impl.device, pools[i], 0), "vkResetDescriptorPool at the reuse of a frame slot");
+            core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
+        }
+        poolIndex = 0;
+        usedInPool = 0;
+        used = false;
+    }
+
+    void ListColorReadSets::destroy(DeviceImpl& impl)
+    {
+        for (const VkDescriptorPool pool : pools)
+        {
+            impl.vkd.vkDestroyDescriptorPool(impl.device, pool, nullptr);
+        }
+        pools.clear();
+        poolIndex = 0;
+        usedInPool = 0;
+        used = false;
     }
 
     void bindGlobalSet(DeviceImpl& impl, CommandListImpl& list, QueueType type)

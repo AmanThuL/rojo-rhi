@@ -289,4 +289,10 @@ namespace rojoRHI {
         }
         d3d12::endNativeScope(list);
     }
+
+    void CommandList::colorReadBarrier() noexcept
+    {
+        // Capabilities::colorAttachmentRead is false on D3D12, so no pass has a readInPass attachment.
+        core::colorReadBarrier(CommandListImpl::of(*this).core);
+    }
 } // namespace rojoRHI

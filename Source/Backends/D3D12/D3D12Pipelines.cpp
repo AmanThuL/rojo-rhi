@@ -173,7 +173,17 @@ namespace rojoRHI {
         auto payload = std::make_unique<d3d12::LibraryPayload>();
         for (const d3d12::LibraryEntry& entry : header->entries)
         {
-            record.entries.push_back({ entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize, entry.usesFloat16 });
+            record.entries.push_back(
+                { .name = entry.name,
+                  .stage = entry.stage,
+                  .readsDrawId = entry.readsDrawId,
+                  .vertexWrites = entry.vertexWrites,
+                  .groupSize = entry.size,
+                  .writesPointSize = entry.writesPointSize,
+                  .usesFloat16 = entry.usesFloat16,
+                  .waveClasses = entry.waveClasses,
+                  .colorReads = entry.colorReads }
+            );
             payload->ranges.emplace_back(payload->dxil.size(), entry.code.size());
             payload->dxil.insert(payload->dxil.end(), entry.code.begin(), entry.code.end());
         }

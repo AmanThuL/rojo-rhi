@@ -383,11 +383,11 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
                 sets_pairs += ["--spirv-entry", f"{entry.name}={module_file}"]
         if "vulkan" in targets:
             library = output(f"{name}.vklib")
-            slang("shader_library", library_argv(python, tool, "vulkan", module, reflection, spv, pairs, library))
+            slang("shader_library", library_argv(python, tool, "vulkan", module, reflection, spv, pairs, library, msl))
         if "vulkan-sets" in targets:
             library = output(f"{name}.sets.vklib")
             slang("shader_library",
-                  library_argv(python, tool, "vulkan-sets", module, reflection, sets_spv, sets_pairs, library))
+                  library_argv(python, tool, "vulkan-sets", module, reflection, sets_spv, sets_pairs, library, msl))
         if "null" in targets:
             library = output(f"{name}.nulllib")
             slang("shader_library", library_argv(python, tool, "null", module, reflection, spv, pairs, library, msl))
@@ -436,7 +436,8 @@ def package_file(source: str, entries: list[Entry], *, slangc: str, module: str,
                     slang("slangc", dxil_argv(slangc, base, entry, dxil, precise))
                 dxil_pairs += ["--dxil", f"{entry.name}={dxil}"]
             library = output(f"{name}.d3d12lib")
-            slang("shader_library", library_argv(python, tool, "d3d12", module, reflection, spv, dxil_pairs, library))
+            slang("shader_library",
+                  library_argv(python, tool, "d3d12", module, reflection, spv, dxil_pairs, library, msl))
     except BaseException:
         clear()
         raise

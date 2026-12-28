@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
 by heap index and mark divergent indices. The model, the layout rules and the root block are in
@@ -192,7 +192,7 @@ Reads sample `sample` of the texel at `coord` of a multisampled texture, in laye
 array form. It is the portable read of one sample: under the pinned Slang, `Load` and the `sample`
 subscript on these types do not build for Metal, as [`rojoRHI::texture`](#rojorhitexture)'s mapping
 says. Neither it nor `multisampleSize` adds a binding or changes a built-in, so
-`ROJORHI_SHADER_ABI_VERSION` stays at 3.
+neither moved `ROJORHI_SHADER_ABI_VERSION`.
 
 Requirements: `texture` was returned by `rojoRHI::texture2DMS` or `rojoRHI::texture2DMSArray` and
 meets that function's requirements; `coord` is inside the view's extent, `layer` is below its layer

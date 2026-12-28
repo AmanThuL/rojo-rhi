@@ -154,7 +154,7 @@ namespace rojoRHI {
         void appendTextureBarrier(const TextureBarrier& barrier, const NativeTexture& texture, ListNative& batch)
         {
             VkPipelineStageFlags2 srcStage = stagesOf(barrier.srcStage);
-            const VkPipelineStageFlags2 dstStage = stagesOf(barrier.dstStage);
+            VkPipelineStageFlags2 dstStage = stagesOf(barrier.dstStage);
             if (texture.swapchainImage)
             {
                 if ((batch.familyFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
@@ -174,7 +174,13 @@ namespace rojoRHI {
             }
             const bool discard = barrier.oldLayout == Layout::Undefined;
             const VkAccessFlags2 srcAccess = discard ? writeAccessesOf(barrier.srcStage) : accessesOf(barrier.srcAccess);
-            const VkAccessFlags2 dstAccess = accessesOf(barrier.dstAccess);
+            VkAccessFlags2 dstAccess = accessesOf(barrier.dstAccess);
+            if (barrier.newLayout == Layout::AttachmentRead)
+            {
+                // ColorAttachmentRead does not include input attachment reads, so any barrier into AttachmentRead adds them.
+                dstStage |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                dstAccess |= VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
+            }
             if (discard && texture.placed && srcAccess != VK_ACCESS_2_NONE && std::ranges::none_of(batch.aliasing, [&](const VkMemoryBarrier2& existing) {
                     return existing.srcStageMask == srcStage && existing.srcAccessMask == srcAccess;
                 }))
@@ -201,6 +207,22 @@ namespace rojoRHI {
                                        .image = texture.image,
                                        .subresourceRange = subresourceRange(texture.aspect, barrier.range) }
             );
+        }
+
+        VkMemoryBarrier2 globalBarrierOf(const GlobalBarrier& global, bool colorAttachmentRead)
+        {
+            VkPipelineStageFlags2 dstStage = stagesOf(global.dstStage);
+            VkAccessFlags2 dstAccess = accessesOf(global.dstAccess);
+            if (colorAttachmentRead && has(global.dstStage, Stage::ColorAttachment) && has(global.dstAccess, Access::ColorAttachmentRead))
+            {
+                dstStage |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+                dstAccess |= VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT;
+            }
+            return VkMemoryBarrier2{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                     .srcStageMask = stagesOf(global.srcStage),
+                                     .srcAccessMask = accessesOf(global.srcAccess),
+                                     .dstStageMask = dstStage,
+                                     .dstAccessMask = dstAccess };
         }
     } // namespace vulkan
 
@@ -297,15 +319,10 @@ namespace rojoRHI {
         native.aliasing.clear();
         native.buffers.clear();
         native.images.clear();
+        const bool colorAttachmentRead = list.core.device->capabilities().colorAttachmentRead;
         for (const GlobalBarrier& global : globals)
         {
-            native.globals.push_back(
-                VkMemoryBarrier2{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-                                  .srcStageMask = vulkan::stagesOf(global.srcStage),
-                                  .srcAccessMask = vulkan::accessesOf(global.srcAccess),
-                                  .dstStageMask = vulkan::stagesOf(global.dstStage),
-                                  .dstAccessMask = vulkan::accessesOf(global.dstAccess) }
-            );
+            native.globals.push_back(vulkan::globalBarrierOf(global, colorAttachmentRead));
         }
         // Every buffer and texture is `EXCLUSIVE` in the one family every queue is in, so no barrier transfers ownership.
         for (const BufferBarrier& buffer : buffers)

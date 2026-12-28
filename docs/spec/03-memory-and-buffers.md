@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -242,7 +242,8 @@ one copy, and returns the address. The arena grows when exhausted, and each grow
 page cannot meet within [`Limits::maxBufferSize`](15-formats-and-limits-part2.md#limits) or, for an
 upload of at most `Limits::maxAddrOffset` bytes, without putting part of it beyond its address's
 reach (`VU-rojo-buffer-0011`). The address is valid only within the frame that produced it, and its
-memory is recycled when [`Device::beginFrame`](02-device.md#devicebeginframe) reuses the frame slot.
+memory is recycled when [`Device::beginFrame`](02-device-part2.md#devicebeginframe) reuses the
+frame slot.
 Binding a root block is a separate call ([`CommandList::setRoot`](05-shader-abi.md)), so a root may
 point at persistent data that is never re-uploaded; the default alignment satisfies the root-block
 placement rule.

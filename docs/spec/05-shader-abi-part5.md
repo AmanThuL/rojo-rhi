@@ -1,22 +1,23 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This part defines what a shader may do with the 16-bit floating-point type `half`, the wave
 operations a compute entry may use, the `RojoRHI.slang` function that changes an unsigned 32-bit
-word of a buffer atomically through an `Addr`, and 32-bit integer atomics on group-shared memory.
-The model, the layout rules and the root block are in [part 1](05-shader-abi.md), and the `Addr`
-accessors in [part 2](05-shader-abi-part2.md). `atomicAdd` lives in namespace `rojoRHI`; the wave
-operations are the shading language's own and are written without one, and the group-shared atomics
-are Slang's own `Atomic<T>` methods. Each entry states its requirements as normative prose, because
-no tier can diagnose a shader's use of them.
+word of a buffer atomically through an `Addr`, 32-bit integer atomics on group-shared memory, and
+the function that reads a color attachment of the open render pass. The model, the layout rules and
+the root block are in [part 1](05-shader-abi.md), and the `Addr` accessors in [part
+2](05-shader-abi-part2.md). `atomicAdd` and `readColorAttachment` live in namespace `rojoRHI`; the
+wave operations are the shading language's own and are written without one, and the group-shared
+atomics are Slang's own `Atomic<T>` methods. Each entry states its requirements as normative prose,
+because no tier can diagnose a shader's use of them.
 
 ## 16-bit floating point
 
 Since 1.4.1 a shader may compute in Slang's `half` and its vectors and matrices, on a device whose
 [`Capabilities::float16`](02-device.md#capabilities) is true. A pipeline with an entry that does is
-otherwise a valid-usage violation ([graphics](06-pipelines.md#graphicspipelinedesc),
+otherwise a valid-usage violation ([graphics](06-pipelines-part3.md#graphicspipelinedesc),
 [compute](06-pipelines-part2.md#computepipelinedesc)). A program that also runs without the bit
 compiles its shaders a second time with `float` in place of `half`, by a macro of its own.
 
@@ -210,3 +211,86 @@ No binding is added, and `ROJORHI_SHADER_ABI_VERSION` does not move.
 |---|---|---|---|
 | Lowering | `threadgroup` `atomic<uint>` and `atomic<int>` with the `atomic_*_explicit` functions, `memory_order_relaxed` | `groupshared` `uint` and `int` with the `Interlocked*` functions, and plain reads and writes for `load` and `store` | `OpAtomic*` on a `Workgroup` pointer, Device scope and relaxed semantics; no feature beyond the floors' own is needed (VUID-StandaloneSpirv-None-04686, Vulkan 1.4.368) |
 | Cost | native | native | native |
+
+## Color attachment reads
+
+### The `colorreads` line
+
+Since 1.4.3 a library of every kind, a `.metal4lib` included, carries one `colorreads <name> <mask>`
+line for each fragment entry that reads a color attachment of its pass
+([`rojoRHI::readColorAttachment`](#rojorhireadcolorattachment)), after every
+other header line and before its payload line, at the end of a `.nulllib`. Bit `i` of `<mask>` is
+set when the entry reads attachment `i`, so the mask is a canonical decimal number from 1 to 15, and
+an entry without a line reads none. The rule reads the mask from the Metal Shading Language that
+the compiler writes for the entry on every host: bit `i` is set where the fragment function takes
+a `[[color(i)]]` input. So one entry has one mask in every container, and a call counts as a read
+whether or not its result is used: Metal 4 needs the attachment for such a call, and the SPIR-V
+form drops it, so on Vulkan the mask may name an attachment that the module does not read. Whether
+a call that can never run counts is the compiler's to say, and the line records its answer. A
+`.d3d12lib` carries the line too, though the compiled stub keeps no trace of the read, so that a
+pipeline from such an entry breaks `VU-rojo-pipeline-0035` there. The line is how
+`createPipeline` and the checks of a draw learn what a fragment entry reads
+([pipelines](06-pipelines-part3.md#graphicspipelinedesc),
+[render passes](07-command-recording-part4.md#commandlistcolorreadbarrier)), on Metal 4 too, where
+a missing `colorReadBarrier` still draws the right pixels. Malformed, and
+`ErrorCategory::DriverFailure` naming the line, are a `colorreads` line whose name repeats, is no
+entry of the library or is not a fragment entry, a mask outside 1 to 15, and a header line other
+than `colorreads` or the payload line after it. The line came with ABI value 4, so a reader of an
+earlier release never meets it: that reader refuses the library first, with `ShaderAbiMismatch`.
+
+### `rojoRHI::readColorAttachment`
+
+```slang
+// Index: a compile-time constant below 4; fragment stage only; since 1.4.3
+float4 readColorAttachment<let Index : uint>();
+```
+
+Returns what color attachment `Index` of the open render pass holds at the fragment's own pixel:
+what the pass's load or clear and its earlier draws wrote there, in the order
+[`CommandList::colorReadBarrier`](07-command-recording-part4.md#commandlistcolorreadbarrier)
+states. `Index` is the attachment's index in `RenderPassDesc::colors`, with no remapping, and the
+module refuses an index of 4 or above at compile time. The function takes no coordinate, because a
+fragment reads no pixel but its own. A shader calls it as `rojoRHI::readColorAttachment<0>()`.
+
+The value is converted as a sampled read of the format converts it: the color channels of an sRGB
+format are linear, and a channel the format lacks reads as 0 for green and blue and as 1 for alpha.
+A shader may rely on this, and a conformance case checks it for every format a pass may read. It
+passes on Metal 4 (Apple M4 Pro) and on Vulkan (NVIDIA GeForce RTX 3080 Ti, driver 621.14, under the
+validation layer, with the desktop bindings and with the Android floor's); no other GPU and no phone
+has run it. The Metal Shading Language Specification does not state the value of a missing channel,
+so on Metal 4 the rule rests on that run.
+
+Requirements: the calling entry is a fragment entry, and a call from another stage is undefined
+(Slang refuses it for vertex and compute entries on Metal and SPIR-V; *unverified* on HLSL, where
+the stub does not refuse by itself). The pass, the pipeline and the texture
+meet the rules of
+[render passes](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass), which the
+Debug tier checks from the library's `colorreads` line
+([part 4](05-shader-abi-part4.md#packaged-shader-libraries)): the attachment has `readInPass` and a
+float-class format, and the entry's pipeline writes no channel of it, so a draw never reads an
+attachment it writes. A pixel that `LoadOp::DontCare` left unwritten, and that no draw has written
+since, reads as an undefined value.
+
+The function is inlined into the fragment entry. The module marks it `[ForceInline]`, and a
+consumer's own helper that calls it carries `[ForceInline]` too: on Metal the read is an input of
+the fragment function, and Slang refuses a helper that is not inlined when it writes MSL while
+taking it for SPIR-V, so only the MSL half of a build reports it. Under HLSL the
+function is a stub that returns zero. It is not a compile error there, because the shader rule
+emits HLSL for every entry file on every host, so an error would break the build of every file
+that calls the function, on every host. D3D12 reports `Capabilities::colorAttachmentRead` false,
+so no valid program creates a pipeline from such an entry there
+([`VU-rojo-pipeline-0035`](06-pipelines-part3.md#graphicspipelinedesc)).
+
+The function adds bindings on Vulkan, which moved `ROJORHI_SHADER_ABI_VERSION` to 4
+([part 1](05-shader-abi.md#rojorhi_shader_abi_version)).
+
+#### Valid usage
+
+- None.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Lowering | a `[[color(Index)]]` input of the fragment function, "the input value read from a color attachment" (Metal Shading Language Specification, 5.2.3.4); the entry need not declare an output for that attachment | a stub that returns zero; the read is unavailable | `OpImageRead` of the module's `SubpassInput<float4>` for that index, an input attachment at set 1, binding `Index`, with input attachment index `Index` ([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)); a module holds only the indices its entry reads |
+| Cost | native | impossible | native |

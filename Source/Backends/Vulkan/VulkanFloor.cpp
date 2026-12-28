@@ -41,6 +41,11 @@ namespace rojoRHI::vulkan {
         // few enough to leave the views nearly all of a pool's total.
         constexpr uint32_t kMaxViewSlots = 1'048'576;
         constexpr uint32_t kMaxSamplerSlots = 4'096;
+#if defined(ROJORHI_VULKAN_SETS)
+        constexpr uint32_t kAndroidMinViewSlots = 65'536;
+#else
+        constexpr uint32_t kDesktopMinViewSlots = 996'926;
+#endif
 
         uint32_t atMost(uint64_t value, uint32_t cap)
         {
@@ -77,7 +82,7 @@ namespace rojoRHI::vulkan {
             // Each setter moves the one limit its test lowers; the others bound the count too (`setSlots`).
             FloorLimit{
                 kViewSlotsRow,
-                65'536,
+                kAndroidMinViewSlots,
                 false,
                 [](const FloorQuery& query) -> uint64_t { return setSlots(query.properties).views; },
                 [](FloorQuery& query, uint64_t value) { query.properties.v12.maxDescriptorSetUpdateAfterBindSampledImages = static_cast<uint32_t>(value); } },
@@ -89,7 +94,7 @@ namespace rojoRHI::vulkan {
                 [](FloorQuery& query, uint64_t value) { query.properties.v12.maxDescriptorSetUpdateAfterBindSamplers = static_cast<uint32_t>(value); } },
 #else
             FloorLimit{ "the resource heap's view slots (Limits::maxViews)",
-                        996'926,
+                        kDesktopMinViewSlots,
                         false,
                         [](const FloorQuery& query) -> uint64_t { return heapSlots(query.properties.descriptorHeap).views; },
                         [](FloorQuery& query, uint64_t value) {
@@ -345,10 +350,13 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, subgroupSizeControl, Enabled),
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, computeFullSubgroups, Enabled),
             ROJORHI_VULKAN_FEATURE(v13, VkPhysicalDeviceVulkan13Features, pipelineCreationCacheControl, Enabled),
-#if !defined(ROJORHI_VULKAN_SETS)
+#if defined(ROJORHI_VULKAN_SETS)
+            ROJORHI_VULKAN_FEATURE(dynamicRenderingLocalRead, VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR, dynamicRenderingLocalRead, Optional),
+#else
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, maintenance5, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, maintenance6, Enabled),
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, indexTypeUint8, Enabled),
+            ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, dynamicRenderingLocalRead, Optional),
             ROJORHI_VULKAN_FEATURE(unifiedImageLayouts, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR, unifiedImageLayouts, Optional),
 #endif
         };
@@ -527,6 +535,7 @@ namespace rojoRHI::vulkan {
             set.accelerationStructure |= name == VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
             set.rayQuery |= name == VK_KHR_RAY_QUERY_EXTENSION_NAME;
             set.unifiedImageLayouts |= name == VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
+            set.dynamicRenderingLocalRead |= name == VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME;
             set.memoryBudget |= name == VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
             set.depthRangeUnrestricted |= name == VK_EXT_DEPTH_RANGE_UNRESTRICTED_EXTENSION_NAME;
             set.calibratedTimestamps |= name == VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
@@ -543,11 +552,15 @@ namespace rojoRHI::vulkan {
     std::vector<const char*> enabledExtensions(const ExtensionSet& present)
     {
 #if defined(ROJORHI_VULKAN_SETS)
-        // The floor names no extension. Calibrated timestamps are enabled where present: only `setSubmitTiming` needs them.
+        // The floor names no extension. Calibrated timestamps and dynamic rendering local read are enabled where present.
         std::vector<const char*> names;
         if (present.calibratedTimestamps || present.calibratedTimestampsExt)
         {
             names.push_back(present.calibratedTimestamps ? VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME : VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+        }
+        if (present.dynamicRenderingLocalRead)
+        {
+            names.push_back(VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
         }
 #else
         std::vector<const char*> names = { VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME,
@@ -579,7 +592,7 @@ namespace rojoRHI::vulkan {
         append(tail, v12, true);
         append(tail, v13, true);
 #if defined(ROJORHI_VULKAN_SETS)
-        static_cast<void>(extensions); // No structure of Vulkan 1.4 or of an extension.
+        append(tail, dynamicRenderingLocalRead, extensions.dynamicRenderingLocalRead);
 #else
         append(tail, v14, true);
         append(tail, descriptorHeap, extensions.descriptorHeap);
@@ -606,7 +619,8 @@ namespace rojoRHI::vulkan {
                              &meshShader.pNext,
                              &accelerationStructure.pNext,
                              &rayQuery.pNext,
-                             &unifiedImageLayouts.pNext })
+                             &unifiedImageLayouts.pNext,
+                             &dynamicRenderingLocalRead.pNext })
         {
             *next = nullptr;
         }
@@ -674,7 +688,7 @@ namespace rojoRHI::vulkan {
         return capabilities;
     }
 
-    HeapSlots heapSlots(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap)
+    HeapSlots heapSlots(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap, bool localRead)
     {
         const uint64_t viewStride = roundUp(heap.imageDescriptorSize, heap.imageDescriptorAlignment);
         const uint64_t samplerStride = roundUp(heap.samplerDescriptorSize, heap.samplerDescriptorAlignment);
@@ -694,7 +708,24 @@ namespace rojoRHI::vulkan {
         };
         HeapSlots slots;
         const VkDeviceSize viewAlignment = std::max(heap.imageDescriptorAlignment, heap.bufferDescriptorAlignment);
-        slots.views = atMost(fit(heap.maxResourceHeapSize, heap.minResourceHeapReservedRange, viewStride, viewAlignment), kMaxViewSlots);
+        const uint64_t totalViews = fit(heap.maxResourceHeapSize, heap.minResourceHeapReservedRange, viewStride, viewAlignment);
+        slots.views = atMost(totalViews, kMaxViewSlots);
+#if !defined(ROJORHI_VULKAN_SETS)
+        if (localRead && totalViews >= uint64_t{ kDesktopMinViewSlots } + kColorReadSlots && heap.maxPushDataSize >= kPushColorReadEnd &&
+            viewStride <= std::numeric_limits<uint32_t>::max())
+        {
+            const uint32_t remainingViews = atMost(totalViews - kColorReadSlots, kMaxViewSlots);
+            // VkDescriptorMappingSourcePushIndexEXT::heapOffset is 32 bits, so the range's base byte offset must fit.
+            if (uint64_t{ remainingViews } * viewStride <= std::numeric_limits<uint32_t>::max())
+            {
+                slots.views = remainingViews;
+                slots.colorReads = kColorReadSlots;
+                slots.colorAttachmentRead = true;
+            }
+        }
+#else
+        static_cast<void>(localRead);
+#endif
         slots.samplers =
             atMost(fit(heap.maxSamplerHeapSize, heap.minSamplerHeapReservedRange, samplerStride, heap.samplerDescriptorAlignment), kMaxSamplerSlots);
         return slots;
@@ -717,7 +748,7 @@ namespace rojoRHI::vulkan {
         };
 
         // Each count is the least of its bounds, and of those that give it the first listed is named.
-        SetSlotBounds setSlotBounds(const PropertyChain& properties)
+        SetSlotBounds setSlotBounds(const PropertyChain& properties, uint32_t stageResourcesTaken = kMaxColorAttachments)
         {
             const VkPhysicalDeviceVulkan12Properties& v12 = properties.v12;
             // Each slot holds its own sampler object. `createSampler` and `writeSampler` run one at a time, and each makes its
@@ -725,7 +756,7 @@ namespace rojoRHI::vulkan {
             // are at most the slots and one more: a few of the device's sampler allocations are no slots.
             constexpr uint32_t kSpare = 16;
             const uint32_t allocations = properties.core.properties.limits.maxSamplerAllocationCount;
-            // A view slot is a descriptor in each image array, and a stage's resources count the color attachments too.
+            // A view slot is a descriptor in each image array, and a stage's resources count attachments too.
             const auto half = [](uint32_t total, uint32_t taken) { return total > taken ? (total - taken) / 2 : 0; };
 #define ROJORHI_VULKAN_WHOLE(field) SlotBound{ v12.field, #field, v12.field }
 #define ROJORHI_VULKAN_HALF(field, taken)                                                                                                                      \
@@ -747,7 +778,7 @@ namespace rojoRHI::vulkan {
                   ROJORHI_VULKAN_WHOLE(maxPerStageDescriptorUpdateAfterBindStorageImages),
                   ROJORHI_VULKAN_WHOLE(maxDescriptorSetUpdateAfterBindSampledImages),
                   ROJORHI_VULKAN_WHOLE(maxDescriptorSetUpdateAfterBindStorageImages),
-                  ROJORHI_VULKAN_HALF(maxPerStageUpdateAfterBindResources, kMaxColorAttachments),
+                  ROJORHI_VULKAN_HALF(maxPerStageUpdateAfterBindResources, stageResourcesTaken),
                   ROJORHI_VULKAN_HALF(maxUpdateAfterBindDescriptorsInAllPools, samplers.count) },
                 {},
                 &SlotBound::count
@@ -758,10 +789,18 @@ namespace rojoRHI::vulkan {
         }
     } // namespace
 
-    HeapSlots setSlots(const PropertyChain& properties)
+    HeapSlots setSlots(const PropertyChain& properties, bool localRead)
     {
-        const SetSlotBounds bounds = setSlotBounds(properties);
-        return { bounds.views.count, bounds.samplers.count };
+        if (localRead)
+        {
+            const SetSlotBounds withReads = setSlotBounds(properties, kMaxColorAttachments + kMaxColorReadAttachments);
+            if (withReads.views.count >= kAndroidMinViewSlots)
+            {
+                return { withReads.views.count, withReads.samplers.count, 0, true };
+            }
+        }
+        const SetSlotBounds bounds = setSlotBounds(properties, kMaxColorAttachments);
+        return { bounds.views.count, bounds.samplers.count, 0, false };
     }
 #endif
 

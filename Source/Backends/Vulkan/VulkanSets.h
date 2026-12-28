@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file VulkanSets.h
-/// @brief Declares, for a `sets` build, the device's one descriptor set, its binding numbers and the push-constant block.
+/// @brief Declares, for a `sets` build, the device's descriptor set layouts, pipeline layouts, push-constant block and per-list color-read sets.
 //----------------------------------------------------------------------------------------------------------------------
 #pragma once
 
@@ -22,6 +22,7 @@ namespace rojoRHI {
 
 namespace rojoRHI::vulkan {
     inline constexpr uint32_t kSetNumber = 0;
+    inline constexpr uint32_t kColorReadSetNumber = 1;
     inline constexpr uint32_t kSampledImageBinding = 0;
     inline constexpr uint32_t kStorageImageBinding = 1;
     inline constexpr uint32_t kSamplerBinding = 2;
@@ -42,7 +43,11 @@ namespace rojoRHI::vulkan {
         VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
         VkDescriptorPool pool = VK_NULL_HANDLE;
         VkDescriptorSet set = VK_NULL_HANDLE;
-        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE; // Of every pipeline.
+        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE; // Of every non-reading pipeline.
+        // Set 1 for input attachments and the layout combining set 0, set 1 and the same push constants; created only
+        // where `Capabilities::colorAttachmentRead` is true.
+        VkDescriptorSetLayout colorReadSetLayout = VK_NULL_HANDLE;
+        VkPipelineLayout colorReadPipelineLayout = VK_NULL_HANDLE;
         // Held across each `vkUpdateDescriptorSets` of `set`, and by `createSampler` and `writeSampler` from the native
         // create to the last destroy. Lock order: this, then the slot allocator's mutex, never the reverse; the retire
         // hooks run under that one and do not take this. No recording call takes it: a list binds `set` once.

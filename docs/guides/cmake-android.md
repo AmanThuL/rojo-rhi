@@ -36,9 +36,9 @@ cmake --build build/android
 ## The binding
 
 `ROJORHI_VULKAN_BINDING` is xmake's `rojorhi_vulkan_binding`: `sets`, the default on Android, binds
-through one descriptor set, and `heap`, the default elsewhere, through descriptor heaps. A `heap`
-build compiles for Android and opens no device there. Away from Android, `sets` is a test
-configuration, not a supported capability. Another value fails the configure.
+through set 0 (plus set 1 for reading passes), and `heap`, the default elsewhere, through descriptor
+heaps. A `heap` build compiles for Android and opens no device there. Away from Android, `sets` is a
+test configuration, not a supported capability. Another value fails the configure.
 
 A `sets` build loads shader libraries packaged for it, `<name>.sets.vklib`, so package yours that
 way too. `rojorhi_embed_shader`, of `CMake/EmbedShader.cmake`, does it when called after RojoRHI is

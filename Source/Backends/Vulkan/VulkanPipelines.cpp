@@ -49,14 +49,21 @@ namespace rojoRHI {
             }
         }
 
+        struct ResolvedEntry
+        {
+            VkShaderModule module = VK_NULL_HANDLE;
+            uint32_t colorReads = 0;
+        };
+
         // The library's entries are searched under the pool's lock, since creation is not recording. A library that
         // holds no such entry, and an entry with no module because the device cannot run it, which only a Release build
         // lets through, are `DriverFailure`.
-        Result<VkShaderModule> moduleOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
+        Result<ResolvedEntry> moduleOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
         {
             const auto* payload = static_cast<const vulkan::LibraryPayload*>(core.pool<ShaderLibrary>().native(entry.library));
             bool found = false;
             size_t index = 0;
+            uint32_t colorReads = 0;
             core.pool<ShaderLibrary>().update(entry.library, [&](const core::ShaderLibraryRecord& record) {
                 for (size_t i = 0; i < record.entries.size(); ++i)
                 {
@@ -64,6 +71,7 @@ namespace rojoRHI {
                     {
                         found = true;
                         index = i;
+                        colorReads = record.entries[i].colorReads;
                         return;
                     }
                 }
@@ -80,7 +88,7 @@ namespace rojoRHI {
                     Error{ ErrorCategory::DriverFailure, std::format("the device cannot run the {} entry \"{}\"", core::stageName(stage), entry.name) }
                 );
             }
-            return payload->modules[index];
+            return ResolvedEntry{ payload->modules[index], colorReads };
         }
 
         // `ShaderEntry::name` is a view, so `pName` is a copy of it with its NUL.
@@ -88,19 +96,21 @@ namespace rojoRHI {
         {
             std::string name;
             VkPipelineShaderStageCreateInfo info{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+            uint32_t colorReads = 0;
         };
 
         Result<void> stageOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage, VkShaderStageFlagBits bit, StageInfo& out)
         {
-            Result<VkShaderModule> module = moduleOf(core, entry, stage);
-            if (!module)
+            Result<ResolvedEntry> resolved = moduleOf(core, entry, stage);
+            if (!resolved)
             {
-                return std::unexpected(std::move(module.error()));
+                return std::unexpected(std::move(resolved.error()));
             }
             out.name = std::string(entry.name);
             out.info.stage = bit;
-            out.info.module = *module;
+            out.info.module = resolved->module;
             out.info.pName = out.name.c_str();
+            out.colorReads = resolved->colorReads;
             return {};
         }
 
@@ -292,7 +302,15 @@ namespace rojoRHI {
         for (const core::LibraryEntry& entry : header->entries)
         {
             record.entries.push_back(
-                { entry.name, entry.stage, entry.readsDrawId, entry.vertexWrites, entry.size, entry.writesPointSize, entry.usesFloat16, entry.waveClasses }
+                { entry.name,
+                  entry.stage,
+                  entry.readsDrawId,
+                  entry.vertexWrites,
+                  entry.size,
+                  entry.writesPointSize,
+                  entry.usesFloat16,
+                  entry.waveClasses,
+                  entry.colorReads }
             );
             // A module that declares Float16 needs shaderFloat16, and a compute module that declares a class of wave
             // operation needs that class in compute, so none is made without it: the library's other entries stay usable,
@@ -427,6 +445,10 @@ namespace rojoRHI {
         std::array<StageInfo, 4> stages;
         std::array<VkPipelineShaderStageCreateInfo, 4> stageInfos{};
         uint32_t stageCount = 0;
+        uint32_t fragmentColorReads = 0;
+#if !defined(ROJORHI_VULKAN_SETS)
+        uint32_t fragmentStageIndex = UINT32_MAX;
+#endif
         for (const Stage& stage : named)
         {
             if (stage.entry->library.bits == 0)
@@ -438,8 +460,50 @@ namespace rojoRHI {
                 return std::unexpected(std::move(found.error()));
             }
             stageInfos[stageCount] = stages[stageCount].info;
+            if (stage.stage == core::ShaderStage::Fragment)
+            {
+                fragmentColorReads = stages[stageCount].colorReads;
+#if !defined(ROJORHI_VULKAN_SETS)
+                fragmentStageIndex = stageCount;
+#endif
+            }
             ++stageCount;
         }
+#if !defined(ROJORHI_VULKAN_SETS)
+        // A reading fragment stage maps each read attachment's set 1 binding into the resource heap's color-read range
+        // through its push-data slot at bytes 20 to 35.
+        std::array<VkDescriptorSetAndBindingMappingEXT, vulkan::kMaxColorReadAttachments> colorReadMappings{};
+        VkShaderDescriptorSetAndBindingMappingInfoEXT colorReadMappingInfo{ VK_STRUCTURE_TYPE_SHADER_DESCRIPTOR_SET_AND_BINDING_MAPPING_INFO_EXT };
+        if (fragmentColorReads != 0 && fragmentStageIndex < stageCount)
+        {
+            const vulkan::HeapLayout& resourceLayout = impl.heaps.resourceLayout;
+            uint32_t mappingCount = 0;
+            for (uint32_t i = 0; i < vulkan::kMaxColorReadAttachments; ++i)
+            {
+                if ((fragmentColorReads & (uint32_t{ 1 } << i)) == 0)
+                {
+                    continue;
+                }
+                VkDescriptorSetAndBindingMappingEXT& mapping = colorReadMappings[mappingCount++];
+                mapping.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_AND_BINDING_MAPPING_EXT;
+                mapping.descriptorSet = vulkan::kColorReadSet;
+                mapping.firstBinding = i;
+                mapping.bindingCount = 1;
+                mapping.resourceMask = VK_SPIRV_RESOURCE_TYPE_ALL_EXT;
+                mapping.source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_PUSH_INDEX_EXT;
+                mapping.sourceData.pushIndex.heapOffset = static_cast<uint32_t>(resourceLayout.colorReadOffset);
+                mapping.sourceData.pushIndex.pushOffset = vulkan::kPushColorReadOffset + i * static_cast<uint32_t>(sizeof(uint32_t));
+                mapping.sourceData.pushIndex.heapIndexStride = static_cast<uint32_t>(resourceLayout.stride);
+                mapping.sourceData.pushIndex.heapArrayStride = static_cast<uint32_t>(resourceLayout.stride);
+            }
+            if (mappingCount != 0)
+            {
+                colorReadMappingInfo.mappingCount = mappingCount;
+                colorReadMappingInfo.pMappings = colorReadMappings.data();
+                stageInfos[fragmentStageIndex].pNext = &colorReadMappingInfo;
+            }
+        }
+#endif
 
         const VkPipelineVertexInputStateCreateInfo vertexInput{ VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{ VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
@@ -523,7 +587,8 @@ namespace rojoRHI {
         info.pColorBlendState = &blend;
         info.pDynamicState = &dynamic;
 #if defined(ROJORHI_VULKAN_SETS)
-        info.layout = impl.globalSet.pipelineLayout;
+        const bool readsColor = fragmentColorReads != 0;
+        info.layout = readsColor ? impl.globalSet.colorReadPipelineLayout : impl.globalSet.pipelineLayout;
         VkPipelineCreateFlags& flags = info.flags;
 #endif
         VkPipeline native = VK_NULL_HANDLE;
@@ -538,7 +603,11 @@ namespace rojoRHI {
             }
         }
         const VkPrimitiveTopology topology = mesh ? VK_PRIMITIVE_TOPOLOGY_MAX_ENUM : inputAssembly.topology;
+#if defined(ROJORHI_VULKAN_SETS)
+        Result<Pipeline> pipeline = publish(impl, std::move(record), { native, VK_PIPELINE_BIND_POINT_GRAPHICS, topology, readsColor });
+#else
         Result<Pipeline> pipeline = publish(impl, std::move(record), { native, VK_PIPELINE_BIND_POINT_GRAPHICS, topology });
+#endif
         if (pipeline)
         {
             feedback.count(impl);
@@ -559,7 +628,10 @@ namespace rojoRHI::vulkan {
         constexpr size_t kHeaderWords = 5; // The magic, the version, the generator, the bound and the schema.
         constexpr uint32_t kOpEntryPoint = 15;
         constexpr uint32_t kOpExecutionMode = 16;
+        constexpr uint32_t kOpDecorate = 71;
+        constexpr uint32_t kOpMemberDecorate = 72;
         constexpr uint32_t kModeLocalSize = 17;
+        constexpr uint32_t kDecorationInputAttachmentIndex = 43;
 
         // The execution model of each stage word (SPIR-V 1.6, `ExecutionModel`).
         uint32_t executionModel(core::ShaderStage stage)
@@ -636,6 +708,7 @@ namespace rojoRHI::vulkan {
                     );
                 }
             }
+            const uint32_t colorReadMask = entry.stage == core::ShaderStage::Fragment ? entry.colorReads : 0;
             uint32_t entryPoints = 0;
             uint32_t model = 0;
             uint32_t entryId = 0;
@@ -667,6 +740,28 @@ namespace rojoRHI::vulkan {
                 {
                     // The entry point's id, the mode, then x, y and z.
                     localSizes.emplace_back(wordAt(code, at + 1), std::array<uint32_t, 3>{ wordAt(code, at + 3), wordAt(code, at + 4), wordAt(code, at + 5) });
+                }
+                else if (
+                    (opcode == kOpDecorate && count >= 3 && wordAt(code, at + 2) == kDecorationInputAttachmentIndex) ||
+                    (opcode == kOpMemberDecorate && count >= 4 && wordAt(code, at + 3) == kDecorationInputAttachmentIndex)
+                )
+                {
+                    const size_t indexWord = opcode == kOpDecorate ? 3 : 4;
+                    if (count <= indexWord)
+                    {
+                        return std::format("gives \"{}\" a SPIR-V module whose InputAttachmentIndex decoration at word {} has no index", entry.name, at);
+                    }
+                    const uint32_t index = wordAt(code, at + indexWord);
+                    // Reject any index missing from the mask, on every stage; extra bits remain permitted for reads the compiler dropped.
+                    if (index >= kMaxColorReadAttachments || (colorReadMask & (uint32_t{ 1 } << index)) == 0)
+                    {
+                        return std::format(
+                            "gives \"{}\" a SPIR-V module that declares InputAttachmentIndex {}, which is not in its colorreads mask {}",
+                            entry.name,
+                            index,
+                            colorReadMask
+                        );
+                    }
                 }
                 at += count;
             }

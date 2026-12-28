@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -124,7 +124,7 @@ No other thread submits, presents or maps tiles on this queue during the call; s
 the per-queue threading class of [fundamentals](01-fundamentals.md) and no tier detects it. Work
 submitted to the `Compute` or `Copy` queue in a frame is joined into a `Graphics` submission of the
 same frame by a fence wait, as `VU-rojo-device-0006` of
-[`Device::endFrame`](02-device.md#deviceendframe) requires.
+[`Device::endFrame`](02-device-part2.md#deviceendframe) requires.
 
 #### Valid usage
 - `VU-rojo-queue-0001` Every list in `lists` has ended, has not been submitted before, and was

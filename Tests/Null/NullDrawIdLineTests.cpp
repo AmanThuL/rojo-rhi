@@ -55,18 +55,9 @@ namespace {
     }
 } // namespace
 
-TEST_CASE("DrawOracle as 1.0.4 packaged it loads unchanged, and every entry and pipeline of it reads the draw identifier", "[null]")
+TEST_CASE("DrawOracle names the one vertex entry that reads the draw identifier, so the fullscreen pipeline does not", "[null]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
-    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
-    REQUIRE_FALSE(old.empty());
-    const ShaderLibrary released = test::requireCreated(device.loadShaderLibrary(old, "null.released"), "shader library");
-    CHECK(readsOf(device, released) == std::vector<bool>{ true, true, true, true });
-    const bool releasedOracleReads = pipelineReads(device, released, "oracleVertexMain", "oracleFragmentMain");
-    CHECK(releasedOracleReads);
-    const bool releasedFullscreenReads = pipelineReads(device, released, "fullscreenVertexMain", "solidFragmentMain");
-    CHECK(releasedFullscreenReads);
-    // Today's rule names the one vertex entry that reads it, so the fullscreen pipeline does not.
     const ShaderLibrary built = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "null.built"), "DrawOracle library");
     CHECK(readsOf(device, built) == std::vector<bool>{ true, false, false, false });
     const bool builtOracleReads = pipelineReads(device, built, "oracleVertexMain", "oracleFragmentMain");

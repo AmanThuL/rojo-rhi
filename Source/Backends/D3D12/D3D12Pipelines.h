@@ -265,7 +265,8 @@ namespace rojoRHI::d3d12 {
     using LibraryHeader = core::LibraryHeader;
 
     // `core::parseShaderLibrary` with the D3D12 form: the magic `kLibraryMagic`, an optional `drawid` line, an optional
-    // `float16` line after it, the `dxil` payload line, and each entry's slice checked to start `DXBC` and nothing more.
+    // `float16` line after it, optional `colorreads` lines after every other header line, the `dxil` payload line, and
+    // each entry's slice checked to start `DXBC` and nothing more.
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob);
 
     enum class MeshTopology : uint8_t

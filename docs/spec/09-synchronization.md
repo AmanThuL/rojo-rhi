@@ -1,7 +1,7 @@
 # 09. Synchronization
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 Barriers are explicit and batched. Nothing is tracked in Release builds: the caller, usually a
 render graph, states every dependency, and RojoRHI lowers it without inspecting resource state.
@@ -39,7 +39,8 @@ on the matching side.
 | Index buffer of an indexed draw | `IndexInput` | `IndexRead` | buffers only |
 | Shader read through an `Addr` or a `Sampled` view | the shader's stage | `ShaderRead` | `ShaderRead`, `DepthStencilRead`, `General` |
 | Shader read or write through a `Storage` view, or a write through an `Addr` | the shader's stage | `ShaderRead`, `ShaderWrite` | `ShaderWrite` |
-| Color attachment load, blend and store | `ColorAttachment` | `ColorAttachmentRead`, `ColorAttachmentWrite` | `ColorAttachment` |
+| Color attachment load, blend and store | `ColorAttachment` | `ColorAttachmentRead`, `ColorAttachmentWrite` | `ColorAttachment`; `AttachmentRead` for an attachment with `readInPass` |
+| A fragment's read of a color attachment of its pass ([command recording](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)) | `ColorAttachment` | `ColorAttachmentRead` | `AttachmentRead` |
 | Depth-stencil attachment test and write | `DepthStencil` | `DepthStencilRead`, `DepthStencilWrite` | `DepthStencilWrite` |
 | Depth-stencil attachment test without writes | `DepthStencil` | `DepthStencilRead` | `DepthStencilWrite` |
 | Render-pass resolve target | `Resolve` | `Resolve` | `ColorAttachment` |
@@ -48,7 +49,15 @@ on the matching side.
 | `clearTexture` | `Copy` | `CopyWrite` | `CopyDst` |
 | Presentation ([presentation](11-presentation.md)) | `None` | `None` | `Present` |
 
-Accesses of one render pass to its own attachments are ordered by the pass, and accesses within
+Accesses of one render pass to its own attachments are ordered by the pass, with one exception
+since 1.4.3: a fragment's read of a color attachment of its pass is ordered against that pass's
+writes of the attachment by
+[`CommandList::colorReadBarrier`](07-command-recording-part4.md#commandlistcolorreadbarrier), the
+one barrier recorded inside a pass. On Metal 4 that entry records nothing, because Metal orders
+the fragments at a pixel in draw order and has no barrier inside a pass that waits for the fragment
+stage on a tile-based GPU ([Apple, synchronizing stages within a pass](
+https://developer.apple.com/documentation/metal/synchronizing-stages-within-a-pass), as read on
+2026-11-17). Accesses within
 one draw or dispatch are the shader's own business; every other pair of uses of the same memory
 in which at least one writes, or between which a texture changes layout, needs a barrier. For
 a texture the unit of memory is a subresource, the unit a texture barrier names: two copies into
@@ -194,6 +203,7 @@ A bit set of memory accesses. Each bit is performed at the stages named after it
 enum class Layout : uint8_t {
     Undefined, General, ShaderRead, ShaderWrite, ColorAttachment,
     DepthStencilWrite, DepthStencilRead, CopySrc, CopyDst, Present,
+    AttachmentRead,   // since 1.4.3
 };
 ```
 
@@ -226,6 +236,31 @@ queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list
 - `CopySrc`: copy source.
 - `CopyDst`: copy, fill and clear destination.
 - `Present`: handed to presentation; permits no other use.
+- `AttachmentRead`: color attachment use, and a fragment's read of that attachment at its own pixel
+  in the pass that writes it. It permits `ColorAttachmentRead` and `ColorAttachmentWrite` and no
+  other access: no resolve target, no read through a view and no copy. A barrier outside the pass
+  moves a texture into it and out of it, naming the color attachment stage and accesses as a barrier
+  into `ColorAttachment` does; the fragment's read needs no `Access` value of its own. It is not
+  `General`, so that a tile-based GPU can keep the attachment in tile memory. D3D12 has no such
+  layout: there `Capabilities::colorAttachmentRead` is false, and no texture has the usage the
+  layout needs (`VU-rojo-sync-0028`). Metal 4 has no layouts; its ground for the read itself is in
+  [command recording](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass). Two
+  passes that read a texture which stays in this layout are ordered as any two passes are, by a
+  global barrier or a texture barrier whose destination names `Stage::ColorAttachment` with
+  `ColorAttachmentRead | ColorAttachmentWrite` (a pass's use of a color attachment is both accesses
+  in the table above, so a destination that names `ColorAttachmentRead` alone leaves the second
+  pass's write unordered and breaks `VU-rojo-sync-0024`). On Vulkan the backend adds the fragment's
+  read to the destination of a texture barrier whose `newLayout` is `AttachmentRead`, and, where
+  `Capabilities::colorAttachmentRead` is true, of every global barrier whose destination names
+  `Stage::ColorAttachment` with `ColorAttachmentRead` (the table below). In native code on one GPU
+  (RTX 3080 Ti, driver 621.14) two such passes drew the right pixels with a global barrier naming
+  `ColorAttachmentRead`, and the validation layer reported its absence at the second pass's load.
+  The layer does not judge the fragment's read after that load, so whether Vulkan needs the added
+  stage and access rests on its text; through RojoRHI, whether a barrier between two reading passes
+  orders the second pass's fragment read is *unverified*. Such a global barrier therefore also holds
+  back the next pass's fragment stage on such a device, in a program that reads no attachment too; a
+  texture barrier into `ColorAttachment` does not get the added stage, and a renderer uses it where
+  it wants the narrower wait. What the wider one costs is not measured.
 
 #### Valid usage
 - `VU-rojo-sync-0004` Every use of a texture subresource is permitted by the layout that subresource
@@ -254,4 +289,5 @@ queue first. A placed or `Sparse` texture is not: a `Graphics` or `Compute` list
 | `CopySrc` | ignored | `LAYOUT_COPY_SOURCE` | `GENERAL` |
 | `CopyDst` | ignored | `LAYOUT_COPY_DEST`; a `clearTexture` destination passes through the render-target, depth-stencil-write or unordered-access layout by a backend transition | `GENERAL` |
 | `Present` | ignored | `LAYOUT_PRESENT` | `PRESENT_SRC_KHR` |
+| `AttachmentRead` | ignored | unavailable: no texture has the usage | `RENDERING_LOCAL_READ`; `ColorAttachmentRead` does not lower to the input attachment read, so the backend adds `VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT` and `VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT` to the destination of a texture barrier whose `newLayout` is this one, whether it moves the texture or keeps it there, and, on a device that reports `Capabilities::colorAttachmentRead`, of every global barrier whose destination names the color attachment stage with `ColorAttachmentRead` |
 | Cost | native | cheap: a resolve target or a `clearTexture` destination adds a backend transition; every other layout is native | native: `GENERAL` for every layout a shader reads through lets one descriptor serve a view, and for the two copy layouts lets a copy name its image's layout without tracking it; free where the device has `unifiedImageLayouts`, unmeasured elsewhere |

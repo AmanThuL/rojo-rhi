@@ -467,4 +467,10 @@ namespace rojoRHI {
         }
         list.draw.endPass();
     }
+
+    void CommandList::colorReadBarrier() noexcept
+    {
+        // Metal orders fragments at a pixel in draw order and has no intra-pass barrier for the fragment stage.
+        core::colorReadBarrier(CommandListImpl::of(*this).core);
+    }
 } // namespace rojoRHI

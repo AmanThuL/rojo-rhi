@@ -348,6 +348,16 @@ namespace rojoRHI::core {
             "Sparse is set but the device reports no sparse resources"
         );
         ROJORHI_VU(
+            !hasUsage(desc.usage, TextureUsage::AttachmentRead) || hasUsage(desc.usage, TextureUsage::RenderTarget),
+            "VU-rojo-texture-0046",
+            "AttachmentRead is set without RenderTarget"
+        );
+        ROJORHI_VU(
+            !hasUsage(desc.usage, TextureUsage::AttachmentRead) || capabilities.colorAttachmentRead,
+            "VU-rojo-texture-0047",
+            "AttachmentRead is set but the device reports no colorAttachmentRead"
+        );
+        ROJORHI_VU(
             (!hasUsage(desc.usage, TextureUsage::Sampled) || formatCaps.sampled) && (!hasUsage(desc.usage, TextureUsage::Sparse) || formatCaps.sparse),
             "VU-rojo-format-0003",
             "the device does not support the format for Sampled or Sparse use"

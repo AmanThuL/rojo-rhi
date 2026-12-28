@@ -385,6 +385,7 @@ TEST_CASE("every Layout maps to its chapter 09 VkImageLayout on every device", "
     CHECK(vulkan::imageLayout(Layout::CopySrc) == VK_IMAGE_LAYOUT_GENERAL);
     CHECK(vulkan::imageLayout(Layout::CopyDst) == VK_IMAGE_LAYOUT_GENERAL);
     CHECK(vulkan::imageLayout(Layout::Present) == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    CHECK(vulkan::imageLayout(Layout::AttachmentRead) == VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ);
 }
 
 TEST_CASE("a placed texture discard with prior writes collects a separate availability barrier for aliased heap bytes", "[vulkan]")
@@ -878,6 +879,17 @@ TEST_CASE("imageCreateDesc maps TextureDesc types, usages, samples and mutable s
     CHECK(volume.info.imageType == VK_IMAGE_TYPE_3D);
     CHECK(volume.info.extent.depth == 4);
     CHECK(volume.info.usage == (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+
+    const vulkan::ImageCreateDesc localRead = vulkan::imageCreateDesc(
+        TextureDesc{ .type = TextureType::Tex2D,
+                     .format = Format::RGBA8Unorm,
+                     .extent = { 16, 16, 1 },
+                     .usage = TextureUsage::RenderTarget | TextureUsage::AttachmentRead }
+    );
+    CHECK(
+        localRead.info.usage ==
+        (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+    );
 }
 
 TEST_CASE("memoryImageCopy converts row pitch and rows per image to texels for uncompressed and BC1 formats", "[vulkan]")

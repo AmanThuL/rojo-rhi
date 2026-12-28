@@ -135,7 +135,7 @@ namespace rojoRHI::core {
         // write, as one that writes none and one packaged before the line do.
         bool vertexWrites = false;
         // The threadgroup size the library records; zero for a vertex or fragment entry and, in a Null library, whose form
-        // states a size for a compute entry alone, for a task or mesh entry and for a compute entry packaged without one.
+        // states a size for a compute entry alone, for a task or mesh entry.
         std::array<uint32_t, 3> groupSize = {};
         // The library's `pointsize` line names the entry (chapter 05 part 4). A library with no line records none, and
         // only the rule of Vulkan on the Android floor reads it.
@@ -145,6 +145,10 @@ namespace rojoRHI::core {
         // The classes of wave operation (`kWaveBallot`, `kWaveArithmetic`) the library's `waves` line records for the
         // compute entry (chapter 05 part 4). Zero for any other entry and in a library with no line.
         uint32_t waveClasses = 0;
+        // Color attachments the fragment entry reads, bit `i` for attachment `i` (chapter 05 part 5).
+        uint32_t colorReads = 0;
+        // The library's `noposition` line names the vertex entry, which returns nothing (chapter 05 part 6). Only Metal 4 writes and reads it.
+        bool noPosition = false;
     };
 
     struct ShaderLibraryRecord
@@ -172,6 +176,10 @@ namespace rojoRHI::core {
         uint32_t samples = 1;
         bool depthBias = false;
         uint32_t blendMask = 0; // Bit `i` is set when color target `i` blends.
+#ifndef NDEBUG
+        uint32_t colorReads = 0;  // Bit `i` is set when the fragment entry reads color attachment `i`.
+        uint32_t colorWrites = 0; // Bit `i` is set when color target `i`'s writeMask is not `None`.
+#endif
         bool depthWrite = false;
         bool stencilWrite = false; // Some stencil face operation is not `Keep`.
         bool readsDrawId = false;  // The vertex, task or mesh entry may read the draw identifier; never a compute pipeline.

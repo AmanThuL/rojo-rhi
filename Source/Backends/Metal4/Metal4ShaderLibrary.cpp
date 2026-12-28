@@ -146,6 +146,39 @@ namespace rojoRHI::metal4 {
             }
             return entry;
         }
+
+        // Chapter 05 part 6's `noposition <name>` line, naming a vertex entry that returns nothing at most once.
+        std::optional<std::string> applyNoPosition(std::string_view rest, std::vector<LibraryEntry>& entries)
+        {
+            if (!rest.starts_with(' '))
+            {
+                return std::string("is not `noposition <name>`");
+            }
+            const std::string_view name = rest.substr(1);
+            if (name.empty())
+            {
+                return std::string("has an empty name");
+            }
+            if (name.find(' ') != std::string_view::npos)
+            {
+                return std::string("is not `noposition <name>`");
+            }
+            const auto found = std::ranges::find_if(entries, [&](const LibraryEntry& e) { return e.name == name; });
+            if (found == entries.end())
+            {
+                return std::format("names \"{}\", which is no entry of the library", name);
+            }
+            if (found->stage != core::ShaderStage::Vertex)
+            {
+                return std::format("names the {} entry \"{}\", which is no vertex entry", core::stageName(found->stage), name);
+            }
+            if (found->noPosition)
+            {
+                return std::format("names \"{}\" twice", name);
+            }
+            found->noPosition = true;
+            return std::nullopt;
+        }
     } // namespace
 
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob)
@@ -171,6 +204,8 @@ namespace rojoRHI::metal4 {
         }
         LibraryHeader header;
         header.abi = static_cast<uint32_t>(*abi);
+        size_t noPositionLine = 0;
+        size_t colorReadsLine = 0;
         for (;;)
         {
             const std::optional<std::string_view> line = nextLine(reader);
@@ -196,6 +231,67 @@ namespace rojoRHI::metal4 {
                 }
                 header.metallib = rest;
                 return header;
+            }
+            if (*line == "colorreads" || line->starts_with("colorreads "))
+            {
+                if (header.entries.empty())
+                {
+                    return malformed(reader.line, "is a `colorreads` line before any `entry` line");
+                }
+                std::vector<core::ShaderEntryRecord> records;
+                records.reserve(header.entries.size());
+                for (const LibraryEntry& e : header.entries)
+                {
+                    records.push_back({ .name = e.name, .stage = e.stage, .colorReads = e.colorReads });
+                }
+                if (const std::optional<std::string> why = core::applyColorReadsLine(line->substr(10), records))
+                {
+                    return malformed(reader.line, std::format("the `colorreads` line {}", *why));
+                }
+                for (size_t i = 0; i < records.size(); ++i)
+                {
+                    header.entries[i].colorReads = records[i].colorReads;
+                }
+                if (colorReadsLine == 0)
+                {
+                    colorReadsLine = reader.line;
+                }
+                continue;
+            }
+            if (colorReadsLine != 0)
+            {
+                return malformed(
+                    reader.line,
+                    std::format(
+                        "follows the `colorreads` line of line {}, where only another `colorreads` line or the `metallib` line may stand", colorReadsLine
+                    )
+                );
+            }
+            if (*line == "noposition" || line->starts_with("noposition "))
+            {
+                if (header.entries.empty())
+                {
+                    return malformed(reader.line, "is a `noposition` line before any `entry` line");
+                }
+                if (const std::optional<std::string> why = applyNoPosition(line->substr(10), header.entries))
+                {
+                    return malformed(reader.line, std::format("the `noposition` line {}", *why));
+                }
+                if (noPositionLine == 0)
+                {
+                    noPositionLine = reader.line;
+                }
+                continue;
+            }
+            if (noPositionLine != 0)
+            {
+                return malformed(
+                    reader.line,
+                    std::format(
+                        "follows the `noposition` line of line {}, where only another `noposition` line, a `colorreads` line or the `metallib` line may stand",
+                        noPositionLine
+                    )
+                );
             }
             std::expected<LibraryEntry, std::string> entry = readEntry(*line);
             if (!entry)

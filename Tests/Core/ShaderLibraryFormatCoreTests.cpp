@@ -388,3 +388,156 @@ TEST_CASE("a malformed waves line is refused, naming its line, and leaves entrie
     CHECK(records[0].waveClasses == 0);
     CHECK(records[1].waveClasses == core::kWaveArithmetic);
 }
+
+TEST_CASE("every form reads colorreads lines after every other header line", "[core]")
+{
+    constexpr core::LibraryFormat kAll{ .magic = "rojorhi.test.shaderlibrary",
+                                        .backend = "Test",
+                                        .payload = "code",
+                                        .requiresDrawId = true,
+                                        .takesVertexWrites = true,
+                                        .requiresVertexWrites = true,
+                                        .requiresPointSize = true,
+                                        .takesFloat16 = true,
+                                        .takesWaves = true,
+                                        .checkEntry = checkTest };
+    const auto colorBlobOf = [](std::string_view tail, std::string_view payload = "okv1okf1okf2okc1") {
+        return bytesOf(
+            std::format(
+                "rojorhi.test.shaderlibrary\nabi {}\nentry vsMain vertex 0 0 0 4\nentry fsOne fragment 0 0 0 4\nentry fsTwo fragment 0 0 0 4\n"
+                "entry csMain compute 8 1 1 4\n{}code {}\n{}",
+                core::kShaderAbiVersion,
+                tail,
+                payload.size(),
+                payload
+            )
+        );
+    };
+    const auto masksOf = [](const core::LibraryHeader& header) {
+        std::vector<uint32_t> masks;
+        for (const core::LibraryEntry& entry : header.entries)
+        {
+            masks.push_back(entry.colorReads);
+        }
+        return masks;
+    };
+
+    const Result<core::LibraryHeader> none = core::parseShaderLibrary(colorBlobOf("drawid\n"), kRequired);
+    REQUIRE(none.has_value());
+    CHECK(masksOf(*none) == std::vector<uint32_t>{ 0, 0, 0, 0 });
+
+    const Result<core::LibraryHeader> optional = core::parseShaderLibrary(colorBlobOf("colorreads fsOne 1\n"), kOptional);
+    REQUIRE(optional.has_value());
+    CHECK(masksOf(*optional) == std::vector<uint32_t>{ 0, 1, 0, 0 });
+
+    const std::vector<std::byte> oneBlob = colorBlobOf("drawid\ncolorreads fsOne 1\n");
+    const Result<core::LibraryHeader> one = core::parseShaderLibrary(oneBlob, kRequired);
+    REQUIRE(one.has_value());
+    CHECK(masksOf(*one) == std::vector<uint32_t>{ 0, 1, 0, 0 });
+    CHECK(one->entries[3].code.data() == oneBlob.data() + oneBlob.size() - 4);
+
+    const std::vector<std::byte> twoBlob =
+        colorBlobOf("drawid\nvertexwrites vsMain\npointsize vsMain\nfloat16 csMain\nwaves csMain:ballot\ncolorreads fsOne 1\ncolorreads fsTwo 15\n");
+    const Result<core::LibraryHeader> two = core::parseShaderLibrary(twoBlob, kAll);
+    REQUIRE(two.has_value());
+    CHECK(two->entries[0].vertexWrites);
+    CHECK(two->entries[0].writesPointSize);
+    CHECK(two->entries[3].usesFloat16);
+    CHECK(two->entries[3].waveClasses == core::kWaveBallot);
+    CHECK(masksOf(*two) == std::vector<uint32_t>{ 0, 1, 15, 0 });
+    CHECK(two->entries[3].code.data() == twoBlob.data() + twoBlob.size() - 4);
+
+    for (const core::LibraryFormat* format : { &kOptional, &kRequired, &kWrites, &kSizes, &kHalves, &kWaves })
+    {
+        const std::string_view tail =
+            format == &kSizes ? "drawid\npointsize\ncolorreads fsOne 1\ncolorreads fsTwo 15\n" : "drawid\ncolorreads fsOne 1\ncolorreads fsTwo 15\n";
+        const Result<core::LibraryHeader> parsed = core::parseShaderLibrary(colorBlobOf(tail), *format);
+        REQUIRE(parsed.has_value());
+        CHECK(masksOf(*parsed) == std::vector<uint32_t>{ 0, 1, 15, 0 });
+    }
+}
+
+TEST_CASE("a malformed colorreads line is refused, naming its line, and leaves entries unchanged", "[core]")
+{
+    const auto colorBlobOf = [](std::string_view tail, std::string_view payload = "okv1okf1okf2okc1") {
+        return bytesOf(
+            std::format(
+                "rojorhi.test.shaderlibrary\nabi {}\nentry vsMain vertex 0 0 0 4\nentry fsOne fragment 0 0 0 4\nentry fsTwo fragment 0 0 0 4\n"
+                "entry csMain compute 8 1 1 4\n{}code {}\n{}",
+                core::kShaderAbiVersion,
+                tail,
+                payload.size(),
+                payload
+            )
+        );
+    };
+    checkRefused(
+        bytesOf(std::format("rojorhi.test.shaderlibrary\nabi {}\ncolorreads fsOne 1\ncode 0\n", core::kShaderAbiVersion)),
+        kOptional,
+        ErrorCategory::DriverFailure,
+        "line 3: is a `colorreads` line before any `entry` line"
+    );
+    // The entry lines are lines 3 to 6, so `drawid` is line 7 and the first `colorreads` line is line 8.
+    const std::array<std::pair<std::string_view, std::string_view>, 19> cases{ {
+        { "drawid\ncolorreads fsOne 1\ncolorreads fsOne 2\n", "line 9: the `colorreads` line names \"fsOne\" twice" },
+        { "drawid\ncolorreads otherMain 1\n", "line 8: the `colorreads` line names \"otherMain\", which is no entry of the library" },
+        { "drawid\ncolorreads vsMain 1\n", "line 8: the `colorreads` line names the vertex entry \"vsMain\", which is no fragment entry" },
+        { "drawid\ncolorreads csMain 1\n", "line 8: the `colorreads` line names the compute entry \"csMain\", which is no fragment entry" },
+        { "drawid\ncolorreads\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "drawid\ncolorreads fsOne\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "drawid\ncolorreads  fsOne 1\n", "line 8: the `colorreads` line has an empty name" },
+        { "drawid\ncolorreads fsOne \n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 1 2\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 2\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 1 \n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 \", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 0\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"0\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 01\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"01\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 16\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"16\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne -1\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"-1\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne +1\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"+1\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 1a\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1a\", which is not a canonical number from 1 to 15" },
+        { "drawid\ncolorreads fsOne 1\nentry lateMain fragment 0 0 0 4\n", "line 9: follows the `colorreads` line of line 8" },
+        { "colorreads fsOne 1\ndrawid\n", "line 8: follows the `colorreads` line of line 7" },
+        { "drawid\ncolorreads fsOne 1\nextra\n", "line 9: follows the `colorreads` line of line 8" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(colorBlobOf(tail), kRequired, ErrorCategory::DriverFailure, message);
+    }
+    checkRefused(colorBlobOf("colorreads fsOne 1\n"), kRequired, ErrorCategory::DriverFailure, "line 8: is the `code` line, but no `drawid` line precedes it");
+    checkRefused(
+        colorBlobOf("drawid\ncolorreads fsOne 1\nvertexwrites\n"), kWrites, ErrorCategory::DriverFailure, "line 9: follows the `colorreads` line of line 8"
+    );
+    checkRefused(
+        colorBlobOf("drawid\ncolorreads fsOne 1\npointsize\n"), kSizes, ErrorCategory::DriverFailure, "line 9: follows the `colorreads` line of line 8"
+    );
+    checkRefused(
+        colorBlobOf("drawid\ncolorreads fsOne 1\nfloat16\n"), kHalves, ErrorCategory::DriverFailure, "line 9: follows the `colorreads` line of line 8"
+    );
+    checkRefused(colorBlobOf("drawid\ncolorreads fsOne 1\nwaves\n"), kWaves, ErrorCategory::DriverFailure, "line 9: follows the `colorreads` line of line 8");
+
+    std::array<core::ShaderEntryRecord, 2> records{ {
+        { .name = "vsMain", .stage = core::ShaderStage::Vertex, .colorReads = 0 },
+        { .name = "fsOne", .stage = core::ShaderStage::Fragment, .colorReads = 3 },
+    } };
+    CHECK(core::applyColorReadsLine(" fsOne 1", records).has_value());
+    CHECK(core::applyColorReadsLine(" vsMain 1", records).has_value());
+    CHECK(records[0].colorReads == 0);
+    CHECK(records[1].colorReads == 3);
+}
+
+TEST_CASE("the shared library reader refuses noposition as an unknown line", "[core]")
+{
+    checkRefused(blobOf("noposition vsMain\n"), kOptional, ErrorCategory::DriverFailure, "line 5: is not `entry <name> <stage> <x> <y> <z> <bytes>`");
+    checkRefused(blobOf("drawid\nnoposition vsMain\n"), kRequired, ErrorCategory::DriverFailure, "line 6: follows the `drawid` line of line 5");
+    checkRefused(blobOf("drawid\ncolorreads\nnoposition vsMain\n"), kRequired, ErrorCategory::DriverFailure, "line 6: the `colorreads` line");
+    const std::vector<std::byte> afterColorRead = bytesOf(
+        std::format(
+            "rojorhi.test.shaderlibrary\nabi {}\nentry vsMain vertex 0 0 0 4\nentry fsOne fragment 0 0 0 4\ndrawid\ncolorreads fsOne 1\nnoposition "
+            "vsMain\ncode "
+            "8\nokv1okf1",
+            core::kShaderAbiVersion
+        )
+    );
+    checkRefused(afterColorRead, kRequired, ErrorCategory::DriverFailure, "line 7: follows the `colorreads` line of line 6");
+}

@@ -587,6 +587,11 @@ target("RojoRHITests")
         add_defines("_CRT_SECURE_NO_WARNINGS")
     end
     unreachable_after_stubs()
+    -- On the Null backend every case that needs a GPU skips at its first line, and Release link-time code generation sees
+    -- that the code after the skip is unreachable (C4702).
+    if is_config("rojorhi_backend", "null") and is_plat("windows") and is_mode("release") then
+        add_cxflags("/wd4702")
+    end
     if is_config("rojorhi_backend", "metal4") then
         -- Every Metal 4 entry runs under the Metal validation layer, from the test directory. The [capture] cases arm the
         -- capture manager, so they run in their own entry, with MTL_CAPTURE_ENABLED set.

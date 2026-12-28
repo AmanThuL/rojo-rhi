@@ -10,6 +10,9 @@
 #include "Core/Formats.h"
 #include "Core/Memory.h"
 #include "Core/Records.h"
+#if !defined(ROJORHI_VULKAN_SETS)
+#include "Core/SlotAllocator.h"
+#endif
 #include "VulkanApi.h"
 #include "VulkanCommon.h"
 
@@ -280,10 +283,15 @@ namespace rojoRHI::vulkan {
         bool ownsMemory = false; // False for a texture placed in a heap or owned by a swapchain.
         bool placed = false;     // True for a texture placed in a caller's heap, whose bytes may alias earlier resources.
         bool swapchainImage = false;
+        bool attachmentRead = false;
         std::unique_ptr<VkImageView[]> attachmentViews;
         uint32_t attachmentLayers = 0;
         // Only the initialized prefix is destroyed if view creation fails partway through.
         size_t attachmentViewCount = 0;
+#if !defined(ROJORHI_VULKAN_SETS)
+        std::unique_ptr<uint32_t[]> colorReadSlots;
+        size_t colorReadSlotCount = 0;
+#endif
     };
 
     // The `VkImageCreateInfo` and optional `VkImageFormatListCreateInfo` for a `TextureDesc`. Call `link()` before
@@ -298,8 +306,8 @@ namespace rojoRHI::vulkan {
         void link();
     };
 
-    // Maps `Layout` to `VkImageLayout`. On every device, `ColorAttachment`, `DepthStencilWrite`, `Present` and
-    // `Undefined` keep their own layouts and the other six lower to `VK_IMAGE_LAYOUT_GENERAL`.
+    // Maps `Layout` to `VkImageLayout`. On every device, `ColorAttachment`, `DepthStencilWrite`, `Present`,
+    // `AttachmentRead` and `Undefined` keep their own layouts and the other six lower to `VK_IMAGE_LAYOUT_GENERAL`.
     VkImageLayout imageLayout(Layout layout);
 
     // `COLOR` for color formats, `DEPTH` for `D32Float`, `DEPTH | STENCIL` for `D32FloatS8`.
@@ -325,6 +333,10 @@ namespace rojoRHI::vulkan {
 
     // Appends the image barrier and collects any prerequisite placed-discard availability barrier in `batch.aliasing`.
     void appendTextureBarrier(const TextureBarrier& barrier, const NativeTexture& texture, ListNative& batch);
+
+    // Lowers one global barrier; on a device with `colorAttachmentRead`, adds fragment input-attachment read where the
+    // destination names the color attachment stage with `ColorAttachmentRead`.
+    VkMemoryBarrier2 globalBarrierOf(const GlobalBarrier& global, bool colorAttachmentRead);
 
     // VUID-VkCopyDeviceMemoryImageInfoKHR-image-13029 requires texel-block alignment on the absolute address, and
     // VUID-VkCopyDeviceMemoryImageInfoKHR-image-13031 requires a multiple of 4 for depth formats.
@@ -390,6 +402,13 @@ namespace rojoRHI::vulkan {
     {
         return texture.attachmentViews[size_t{ mip } * texture.attachmentLayers + layer];
     }
+
+#if !defined(ROJORHI_VULKAN_SETS)
+    inline uint32_t colorReadSlot(const NativeTexture& texture, uint32_t mip, uint32_t layer)
+    {
+        return texture.colorReadSlots[size_t{ mip } * texture.attachmentLayers + layer];
+    }
+#endif
 
     // `context` is the DeviceImpl; a null payload or swapchain image is skipped. Runs under the texture pool's lock.
     void retireTexture(void* context, core::TextureRecord& record);
@@ -489,22 +508,25 @@ namespace rojoRHI {
 
 namespace rojoRHI::vulkan {
 #if !defined(ROJORHI_VULKAN_SETS)
-    // One heap's bytes: its slots from byte 0, `slots` of `stride` bytes, then the driver's reserved range.
+    // One heap's bytes: its slots from byte 0, `slots` of `stride` bytes, an optional color-read range at
+    // `colorReadOffset` of `colorReadSlots` slots, then the driver's reserved range.
     struct HeapLayout
     {
         uint64_t slots = 0;
         uint64_t stride = 0;
+        uint64_t colorReadOffset = 0;
+        uint32_t colorReadSlots = 0;
         VkDeviceSize reservedOffset = 0;
         VkDeviceSize reservedSize = 0;
-        VkDeviceSize size = 0;      // `reservedOffset + reservedSize`, or `slots * stride` with no reserved range.
+        VkDeviceSize size = 0;      // `reservedOffset + reservedSize`, or total slot bytes with no reserved range.
         VkDeviceSize alignment = 0; // Of the heap's address.
     };
 
-    // The resource heap holds `Limits::maxViews` image descriptors and the sampler heap `Limits::maxSamplers` sampler
-    // descriptors, as `heapSlots` counts them, so a slot's index is its `ViewIndex` or sampler index. The
-    // reserved range follows the slots, at an offset rounded up to the descriptor alignment (the larger of the image
-    // and buffer alignments for the resource heap); an empty one sits at offset 0.
-    HeapLayout resourceHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
+    // The resource heap holds `Limits::maxViews` image descriptors, optionally followed by 4,096 input-attachment slots
+    // when `localRead` is true and room exists above the floor, and the sampler heap holds `Limits::maxSamplers` sampler
+    // descriptors, as `heapSlots` counts them. The reserved range follows the slots, at an offset rounded up to the
+    // descriptor alignment (the larger of the image and buffer alignments for the resource heap); an empty one sits at 0.
+    HeapLayout resourceHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap, bool localRead = false);
     HeapLayout samplerHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
 
     // Made once at device creation, in `DescriptorHeap` memory, persistently mapped; fixed until device destruction, so a
@@ -513,8 +535,12 @@ namespace rojoRHI::vulkan {
     {
         NativeBuffer resource;
         NativeBuffer sampler;
+        HeapLayout resourceLayout;
+        HeapLayout samplerLayout;
         VkBindHeapInfoEXT resourceBind{ VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT };
         VkBindHeapInfoEXT samplerBind{ VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT };
+        // Free-list allocator for the resource heap's color-read range; slots return when their texture retires.
+        core::SlotAllocator colorReadSlots;
     };
 
     // Each heap is one `vkCreateBuffer` with `VK_BUFFER_USAGE_2_DESCRIPTOR_HEAP_BIT_EXT`, labelled
@@ -526,8 +552,6 @@ namespace rojoRHI::vulkan {
 
     // A `Graphics` or `Compute` list binds both heaps once, at its acquisition (chapter 07); a `Copy` list binds neither.
     void bindDescriptorHeaps(DeviceImpl& impl, CommandListImpl& list);
-
-    struct HeapLayout;
 #endif
 
     // The returned info chains the caller's usage structure, which must live through the descriptor write.
@@ -535,6 +559,8 @@ namespace rojoRHI::vulkan {
     VkSamplerCreateInfo samplerInfo(const SamplerDesc& desc);
 #if !defined(ROJORHI_VULKAN_SETS)
     VkHostAddressRangeEXT descriptorSlot(std::byte* host, const HeapLayout& layout, uint32_t slot);
+    VkHostAddressRangeEXT colorReadDescriptorSlot(std::byte* host, const HeapLayout& layout, uint32_t slot);
+    VkResult writeColorReadDescriptor(DeviceImpl& impl, uint32_t slot, const NativeTexture& texture, uint32_t mip, uint32_t layer, std::string_view label);
 #endif
 } // namespace rojoRHI::vulkan
 

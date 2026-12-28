@@ -1,13 +1,14 @@
 # 06. Pipelines
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 A pipeline holds only the state that at least one backend must bake at creation. There is no
 vertex-input state, because vertices are always pulled by the shader, and no pipeline layout: Metal
 4 and the D3D12 backend use one fixed global layout, an argument table on Metal 4 and one global
-root signature on D3D12, and the Vulkan backend uses one descriptor heap pair, one descriptor set on
-the Android floor (see [shader ABI](05-shader-abi.md)). Metal 4 columns describe the implemented
+root signature on D3D12, and the Vulkan backend uses one descriptor heap pair, or set 0 on the
+Android floor with set 1 added for reading pipelines (see [shader ABI](05-shader-abi.md)). Metal 4
+columns describe the implemented
 backend; D3D12 columns describe the backend, implemented and conformant (T1) on one GPU, an NVIDIA
 GeForce RTX 3080 Ti on driver 621.14, with its overhead budgets not yet met and other vendors
 unverified; Vulkan columns describe the backend [conventions](00-conventions.md) describes. Cost
@@ -19,7 +20,8 @@ classes are defined in [conventions](00-conventions.md).
   lookup per draw. The portable interface takes the D3D12 constraint; the mapping tables say so.
 - **Dynamic state** is the small set every backend sets on the command list: viewport, scissor,
   stencil reference, blend constants, exact topology within the pipeline's class, and depth-bias
-  values. They, compute pipelines, creation and the cache are in [part 2](06-pipelines-part2.md).
+  values. They, compute pipelines, creation and the cache are in [part 2](06-pipelines-part2.md), and
+  `GraphicsPipelineDesc` is in [part 3](06-pipelines-part3.md).
 - **No run-time specialization.** Permutations compile offline, by Slang generics or preprocessor
   definitions. D3D12 has none, and Metal 4's unspecialized color state is internal to its backend.
 
@@ -56,8 +58,11 @@ Loads a precompiled shader library the xmake shader rule produced and stamped wi
 around a metallib, on D3D12 a RojoRHI shader library around each entry's DXIL. A blob stamped with
 another ABI version returns `ErrorCategory::ShaderAbiMismatch`; one not built for the active backend
 (another magic, or no container) or malformed returns `ErrorCategory::DriverFailure`, instead of
-loading a stale shader. RojoRHI never compiles shader source at run time. The bytes are consumed
-before return. Free-threaded. Destroyed through `Device::destroy` ([device](02-device.md)).
+loading a stale shader. The version is 4 since 1.4.3, so a library packaged for an earlier release
+is `ShaderAbiMismatch` and is rebuilt
+([shader ABI](05-shader-abi.md#rojorhi_shader_abi_version)). RojoRHI never compiles shader source
+at run time. The bytes are consumed before return. Free-threaded. Destroyed through
+`Device::destroy` ([device](02-device.md)).
 
 #### Valid usage
 
@@ -118,7 +123,9 @@ struct ColorTarget { Format format; BlendState blend; ColorWriteMask writeMask =
 One color output of a graphics pipeline: its format, its blend state and the channels written. Entry
 `i` of `GraphicsPipelineDesc::colors` matches color attachment `i` of the render pass ([command
 recording](07-command-recording.md)). The format reports `colorAttachment`, and `blend` when
-blending is enabled, as `VU-rojo-format-0003` requires.
+blending is enabled, as `VU-rojo-format-0003` requires. A target that the pipeline's fragment
+entry reads in its pass has `writeMask` `None`
+([`VU-rojo-pipeline-0037`](06-pipelines-part3.md#graphicspipelinedesc)).
 
 #### Valid usage
 
@@ -252,49 +259,4 @@ RojoRHI checks only the write, and only on Vulkan on the Android floor, which re
 |---|---|---|---|
 | Call | `MTL4::RenderPipelineDescriptor::setInputPrimitiveTopology` (`MTL::PrimitiveTopologyClass`) | `PrimitiveTopologyType` | input-assembly topology with `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY` |
 | Point size | the size the vertex entry writes as `[[point_size]]`; undefined without the write | every point is one pixel and has no size; the shader compiler refuses `SV_PointSize` in a vertex shader, so the output struct declares the member, and the entry writes it, only under `#if !defined(ROJORHI_TARGET_HLSL)` | desktop floor: 1.0 when unwritten, under maintenance 5, which it requires; Android floor, without it: the entry writes the size (`VU-rojo-pipeline-0031`); a size other than 1.0 needs `largePoints`, which the backend does not enable |
-| Cost | native | native | native |
-
-### `GraphicsPipelineDesc`
-
-```cpp
-struct GraphicsPipelineDesc {
-    ShaderEntry vertex;                       // or task and mesh entries
-    ShaderEntry task, mesh;
-    ShaderEntry fragment;                     // absent for depth-only pipelines
-    PrimitiveClass primitive = PrimitiveClass::Triangle;   // exact topology is dynamic
-    RasterState raster;
-    DepthStencilState depthStencil;
-    std::span<const ColorTarget> colors;
-    Format depthFormat = Format::Undefined;   // Undefined: no depth attachment
-    uint32_t samples = 1;                     // of every attachment
-    std::string_view label;
-};
-```
-
-Describes a vertex pipeline (`vertex`, optional `fragment`) or a mesh pipeline (optional `task`,
-`mesh`, optional `fragment`). Spans and strings are copied by `createPipeline`. Every color format
-and `depthFormat` report `samples` among their sample counts, and `depthFormat` reports
-`depthAttachment`, as `VU-rojo-format-0003` requires. A vertex entry that only reads a texture reads
-it through a `Sampled` view, since `VU-rojo-pipeline-0029` forbids more than Vulkan does.
-
-#### Valid usage
-- `VU-rojo-pipeline-0008` Exactly one of `vertex` and `mesh` is present.
-- `VU-rojo-pipeline-0009` `task` is present only when `mesh` is present.
-- `VU-rojo-pipeline-0027` `mesh` and `task` are present only when `Capabilities::meshTasks` is true.
-- `VU-rojo-pipeline-0029` Where `Capabilities::vertexStageWrites` is false, the entry that `vertex`
-  names writes through no `Addr`, performs no `atomicAdd` and uses no `Storage` view.
-- `VU-rojo-pipeline-0032` Where `Capabilities::float16` is false, no entry it names needs
-  [16-bit floats](05-shader-abi-part5.md#16-bit-floating-point).
-- `VU-rojo-pipeline-0010` `colors` holds at most `Limits::maxColorAttachments` entries.
-- `VU-rojo-pipeline-0011` `depthFormat` is `Format::Undefined` or a depth or depth-stencil format;
-  `depthStencil.depthTest` requires a depth component and `depthStencil.stencilTest` a stencil
-  component in `depthFormat`.
-- `VU-rojo-pipeline-0012` Retired in 0.1.0: `FormatCapabilities::sampleCounts` includes `samples`
-  for every color format and for `depthFormat`. `VU-rojo-format-0003` states every format
-  capability once ([formats and limits](15-formats-and-limits.md)).
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Call | `MTL4::RenderPipelineDescriptor` or `MTL4::MeshRenderPipelineDescriptor`, rasterization disabled when there is neither a fragment entry nor a depth format; Metal runs a vertex entry without rasterization only when it returns nothing, so a vertex pipeline without a fragment entry that Metal refuses is compiled once more with the other setting; a mesh pipeline with color targets and a depth format and no fragment entry returns `ErrorCategory::DriverFailure` | pipeline state stream: the global root signature, VS and an empty input layout or AS and MS, PS when a fragment entry is present, blend, sample mask, `RASTERIZER2`, `DEPTH_STENCIL2`, topology type (the class's for a vertex pipeline; for a mesh pipeline the output topology its mesh entry declares, none when it declares none), RTV and DSV formats, sample description, flags | `VkGraphicsPipelineCreateInfo` with `VkPipelineRenderingCreateInfo`, no vertex input, descriptor-heap flag (on the Android floor the set's pipeline layout instead) |
 | Cost | native | native | native |

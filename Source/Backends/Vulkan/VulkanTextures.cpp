@@ -259,9 +259,14 @@ namespace rojoRHI {
         )
         {
             // Restrict the view's format-feature checks to attachment usage even when the image is sampled or used for
-            // storage (VUID-VkImageViewCreateInfo-usage-02274, VUID-VkImageViewCreateInfo-usage-02275).
+            // storage (VUID-VkImageViewCreateInfo-usage-02274, VUID-VkImageViewCreateInfo-usage-02275). A texture with
+            // AttachmentRead carries input-attachment usage on the same view so one view serves both roles.
             usage = { VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO };
             usage.usage = (aspect & VK_IMAGE_ASPECT_COLOR_BIT) != 0 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            if (texture.attachmentRead)
+            {
+                usage.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+            }
             VkImageViewCreateInfo info{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
             info.pNext = &usage;
             info.image = texture.image;
@@ -301,6 +306,7 @@ namespace rojoRHI {
             case Layout::DepthStencilWrite: return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             case Layout::Undefined: return VK_IMAGE_LAYOUT_UNDEFINED;
             case Layout::Present: return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            case Layout::AttachmentRead: return VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ;
             }
             return VK_IMAGE_LAYOUT_GENERAL;
         }
@@ -354,6 +360,10 @@ namespace rojoRHI {
             if (hasUsage(desc.usage, TextureUsage::DepthStencil))
             {
                 usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            }
+            if (hasUsage(desc.usage, TextureUsage::AttachmentRead))
+            {
+                usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
             }
             out.info.flags = flags;
             out.info.imageType = imageTypeOf(desc.type);
@@ -465,8 +475,50 @@ namespace rojoRHI {
             return {};
         }
 
+#if !defined(ROJORHI_VULKAN_SETS)
+        Result<void> createColorReadDescriptors(DeviceImpl& impl, const TextureDesc& desc, std::string_view label, NativeTexture& texture)
+        {
+            if (!texture.attachmentRead || texture.attachmentViewCount == 0)
+            {
+                return {};
+            }
+            const uint32_t capacity = impl.heaps.resourceLayout.colorReadSlots;
+            texture.colorReadSlots = std::make_unique_for_overwrite<uint32_t[]>(texture.attachmentViewCount);
+            core::DeviceCounts::add(impl.core.counts().cpuAllocations);
+            for (size_t i = 0; i < texture.attachmentViewCount; ++i)
+            {
+                const std::optional<uint32_t> slot = impl.heaps.colorReadSlots.allocate(capacity, 0);
+                if (!slot)
+                {
+                    return std::unexpected(Error{ ErrorCategory::OutOfMemory, std::format("the color-read descriptor range of {} slots is full", capacity) });
+                }
+                texture.colorReadSlots[texture.colorReadSlotCount++] = *slot;
+            }
+            for (uint32_t mip = 0; mip < desc.mips; ++mip)
+            {
+                for (uint32_t layer = 0; layer < desc.layers; ++layer)
+                {
+                    const uint32_t slot = colorReadSlot(texture, mip, layer);
+                    if (const VkResult result = writeColorReadDescriptor(impl, slot, texture, mip, layer, label); result != VK_SUCCESS)
+                    {
+                        return std::unexpected(
+                            failure(result, std::format("vkWriteResourceDescriptorsEXT of color-read view of \"{}\" at mip {} layer {}", label, mip, layer))
+                        );
+                    }
+                }
+            }
+            return {};
+        }
+#endif
+
         void destroyNativeTexture(DeviceImpl& impl, const NativeTexture& texture)
         {
+#if !defined(ROJORHI_VULKAN_SETS)
+            for (size_t i = 0; i < texture.colorReadSlotCount; ++i)
+            {
+                impl.heaps.colorReadSlots.abandon(texture.colorReadSlots[i], 0);
+            }
+#endif
             for (size_t i = 0; i < texture.attachmentViewCount; ++i)
             {
                 impl.vkd.vkDestroyImageView(impl.device, texture.attachmentViews[i], nullptr);
@@ -492,6 +544,7 @@ namespace rojoRHI {
             native.format = record.format;
             native.type = record.type;
             native.aspect = imageAspect(record.format);
+            native.attachmentRead = hasUsage(record.usage, TextureUsage::AttachmentRead);
             if (const VkResult result = impl.vkd.vkCreateImage(impl.device, &info, nullptr, &native.image); result != VK_SUCCESS)
             {
                 return std::unexpected(
@@ -613,6 +666,13 @@ namespace rojoRHI {
             vulkan::destroyNativeTexture(impl, *native);
             return std::unexpected(std::move(created.error()));
         }
+#if !defined(ROJORHI_VULKAN_SETS)
+        if (Result<void> created = vulkan::createColorReadDescriptors(impl, desc, record.label, *native); !created)
+        {
+            vulkan::destroyNativeTexture(impl, *native);
+            return std::unexpected(std::move(created.error()));
+        }
+#endif
         record.native = native.get();
         Result<Texture> handle = core::addTexture(impl.core, std::move(record));
         if (!handle)
@@ -620,6 +680,13 @@ namespace rojoRHI {
             vulkan::destroyNativeTexture(impl, *native);
             return handle;
         }
+#if !defined(ROJORHI_VULKAN_SETS)
+        // Count color-read heap descriptors only once the texture is published, so any creation failure leaves descriptorWrites unchanged.
+        if (native->colorReadSlotCount != 0)
+        {
+            core::DeviceCounts::add(impl.core.counts().descriptorWrites, native->colorReadSlotCount);
+        }
+#endif
         // The pool's record owns the payload now; the retire hook frees it.
         (void)native.release();
         return handle;

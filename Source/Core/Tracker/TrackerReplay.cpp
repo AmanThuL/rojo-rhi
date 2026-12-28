@@ -644,6 +644,18 @@ namespace rojoRHI::core {
                         );
                     }
                     break;
+                case UseRule::Cmd0081:
+                    ROJORHI_VU(
+                        holds(use.layouts, current),
+                        "VU-rojo-cmd-0081",
+                        "the list \"{}\" renders to readInPass mip {} layer {} of the texture \"{}\" in layout {}, not AttachmentRead",
+                        list,
+                        mip,
+                        layer,
+                        texture->label,
+                        static_cast<int>(current)
+                    );
+                    break;
                 case UseRule::Cmd0010:
                     ROJORHI_VU(
                         holds(use.layouts, current),

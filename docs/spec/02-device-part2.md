@@ -1,11 +1,11 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
-This part specifies deferred destruction and `Backend`, the enumeration that names a build's
-backend; the device's creation and teardown, its capabilities and the frame calls are in
-[part 1](02-device.md). Notation and cost classes follow [conventions](00-conventions.md).
+This part specifies `Backend`, the enumeration that names a build's backend, the frame calls and
+deferred destruction; the device's creation and teardown, its capabilities and the frame model are
+in [part 1](02-device.md). Notation and cost classes follow [conventions](00-conventions.md).
 
 ## Entries
 
@@ -32,6 +32,53 @@ the capability bits and limits. A later backend appends an enumerator, so a `swi
 | Value | `Backend::Metal4` | `Backend::D3D12` | `Backend::Vulkan` |
 | Name | `"Metal 4"` | `"D3D12"` | `"Vulkan"` |
 | Cost | native | native | native |
+
+### `Device::beginFrame`
+```cpp
+void Device::beginFrame() noexcept;
+```
+Opens the next frame. The call waits until the frame slot last opened `framesInFlight` frames
+earlier has retired on the graphics queue, then recycles that slot: its command allocators are
+reset and its command lists return to the pool, its frame arena is rewound, and its deferred
+destructions are released. What the retired frame publishes for measurement, through
+`Device::counters` and `Device::scopeTimings`, is specified in [diagnostics](14-diagnostics.md).
+The first `framesInFlight` calls do not wait. Thread class frame: a call that uses the open frame
+racing `beginFrame` is undefined behaviour, which no tier detects.
+
+#### Valid usage
+- `VU-rojo-device-0003` No frame is open: every earlier `beginFrame` has been matched by an
+  `endFrame`.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Wait | `MTL::SharedEvent::waitUntilSignaledValue` on the frame event | `ID3D12Fence::GetCompletedValue`, else `ID3D12Fence::SetEventOnCompletion` and `WaitForSingleObject` | `vkWaitSemaphores` on a timeline semaphore |
+| Recycle | `MTL4::CommandAllocator::reset` | `ID3D12CommandAllocator::Reset` | `vkResetCommandPool` |
+| Cost | native: one event wait and one allocator reset per slot | native: same | native: same |
+
+### `Device::endFrame`
+```cpp
+void Device::endFrame() noexcept;
+```
+Closes the open frame by signalling the slot's internal fence on the graphics queue after every
+submission made to that queue during the frame. When the fence completes, every graphics-queue
+command list of the frame has finished and the slot may be recycled. Presentation is separate:
+see `Queue::present` in [presentation](11-presentation.md). Thread class: frame.
+
+#### Valid usage
+- `VU-rojo-device-0004` A frame is open.
+- `VU-rojo-device-0005` Every command list acquired during the open frame has been submitted.
+- `VU-rojo-device-0006` Every submission of the open frame to a compute or copy queue is ordered
+  before the frame's graphics-queue signal by a caller fence: the graphics-queue submissions of the
+  same frame, together, wait, directly or through other fences, on fence values signalled by or
+  after each of them. Checked by the validation tracker. *Fix:* Before `endFrame`, make the frame's
+  graphics-queue submissions wait on a fence that this compute or copy submission signals.
+
+#### Mapping
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Call | `MTL4::CommandQueue::signalEvent` with the frame event | `ID3D12CommandQueue::Signal` | `vkQueueSubmit2` with a `VkSemaphoreSubmitInfo` signal on a timeline semaphore |
+| Cost | native: one queue signal | native: one queue signal | native: one queue signal |
 
 ### `Device::destroy`
 ```cpp

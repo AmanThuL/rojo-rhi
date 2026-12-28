@@ -1,7 +1,7 @@
 # 07. Command recording: draws, dispatches and scopes
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 pipeline binding, direct draws and dispatches, and debug scopes. A shader finds its data through
@@ -10,7 +10,11 @@ the root block bound by `CommandList::setRoot` or `CommandList::pushRoot`
 `rojoRHI::vertexIndex` excludes the first vertex and base vertex and `rojoRHI::instanceIndex` is
 zero-based ([built-ins](05-shader-abi-part3.md#built-ins)), so no base value travels through a root
 constant; a shader that needs a base carries it in its root.
-A draw or dispatch with a zero count records nothing.
+A draw or dispatch with a zero count records nothing. It is still judged by every valid-usage rule
+of its call, and it counts as a draw in the order rules of `CommandList::colorReadBarrier`. A draw
+whose pipeline's fragment entry reads a color attachment of the open pass also meets the draw rules
+of [`CommandList::colorReadBarrier`](07-command-recording-part4.md#commandlistcolorreadbarrier), as
+does a draw that can write an attachment an earlier draw of the pass read.
 
 ### `CommandList::setPipeline`
 
@@ -38,7 +42,7 @@ render pass opens only on a `Graphics` list (`VU-rojo-cmd-0016`), so the list cl
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::RenderCommandEncoder::setRenderPipelineState` with the pipeline's depth-stencil and raster state, each set only where it differs from what the encoder holds (the winding only for a pipeline that culls, tests stencil or has a fragment entry, and never for a `Point` pipeline, whose one-vertex primitives have no winding to decide their face; a pipeline that tests neither depth nor stencil sends the device's untested depth-stencil state, Metal's default as an object, not null); a render encoder writes the root recorded last at `buffer(0)` of the list's argument table before each draw that is not an execute of an indirect command buffer, whose commands bind their own buffers, and each dispatch, unless this recording has already written it, so an encoder that only executes writes none; it binds that table to the vertex and fragment stages before its first such draw whose pipeline has an entry using any of `buffer(0)` to `buffer(3)` by the library's reflection ([shader ABI, part 4](05-shader-abi-part4.md#packaged-shader-libraries)); its first mesh pipeline with such an entry binds it to the object and mesh stages with one more `setArgumentTable`, since each bound stage costs every draw after a table write; before the pass's render encoder opens, the binding and the dynamic state wait in the list and are set when it opens. The list keeps the payloads of the last two pipeline handles it bound in the recording, so binding either again reads no handle table. Or `MTL4::ComputeCommandEncoder::setComputePipelineState`, set again at a dispatch when the encoder holds another | `SetPipelineState` unless the list holds the pipeline; for a vertex pipeline `IASetPrimitiveTopology` with its class's list form unless held, none for a mesh pipeline; for a `depthBias` pipeline `RSSetDepthBias` with the recorded values. Or `SetPipelineState` for a compute pipeline unless held | `vkCmdBindPipeline` |
+| Call | `MTL4::RenderCommandEncoder::setRenderPipelineState` with the pipeline's depth-stencil and raster state, each set only where it differs from what the encoder holds (the winding only for a pipeline that culls, tests stencil or has a fragment entry, and never for a `Point` pipeline, whose one-vertex primitives have no winding to decide their face; a pipeline that tests neither depth nor stencil sends the device's untested depth-stencil state, Metal's default as an object, not null); a render encoder writes the root recorded last at `buffer(0)` of the list's argument table before each draw that is not an execute of an indirect command buffer, whose commands bind their own buffers, and each dispatch, unless this recording has already written it, so an encoder that only executes writes none; it binds that table to the vertex and fragment stages before its first such draw whose pipeline has an entry using any of `buffer(0)` to `buffer(3)` by the library's reflection ([shader ABI, part 4](05-shader-abi-part4.md#packaged-shader-libraries)); its first mesh pipeline with such an entry binds it to the object and mesh stages with one more `setArgumentTable`, since each bound stage costs every draw after a table write; before the pass's render encoder opens, the binding and the dynamic state wait in the list and are set when it opens. The list keeps the payloads of the last two pipeline handles it bound in the recording, so binding either again reads no handle table. Or `MTL4::ComputeCommandEncoder::setComputePipelineState`, set again at a dispatch when the encoder holds another | `SetPipelineState` unless the list holds the pipeline; for a vertex pipeline `IASetPrimitiveTopology` with its class's list form unless held, none for a mesh pipeline; for a `depthBias` pipeline `RSSetDepthBias` with the recorded values. Or `SetPipelineState` for a compute pipeline unless held | `vkCmdBindPipeline`; on the Android floor a pipeline whose fragment entry reads a color attachment also binds the open pass's set of input attachments, `vkCmdBindDescriptorSets` at set 1 with that pipeline's layout, as native code for the same read does |
 | Cost | cheap: depth-stencil object and raster state set where they differ. Binding the table to the two mesh stages for every pass cost about 2 ns per draw that writes the root, binding null instead of the untested state about 1 to 1.5 ns per switch, and reading the handle table instead of the list's last two payloads about 1 to 2 ns per switch (Apple M3 Max, Release, 2026-10-20). A hit selects its payload without a branch: a branch on which of the two holds the handle, flipping at every switch, cost about 4 to 5 ns per switch once the vertex entry read the base vertex (at 100 switches a list and more; Apple M3 Max, Release, 2026-10-22) | native | native |
 
 ### `CommandList::draw`

@@ -90,7 +90,7 @@ scene composed across the graphics and compute queues.
   summary](docs/spec/A-cost-summary.md) lists each entry's cost class per backend.
 - **Reflection and ABI versioning.** One Slang source compiles to a Metal library, DXIL and
   SPIR-V. Shared structs are checked at build time against Slang reflection, failing the build on
-  layout drift. Each compiled library records `ROJORHI_SHADER_ABI_VERSION` (now 3), and
+  layout drift. Each compiled library records `ROJORHI_SHADER_ABI_VERSION` (now 4), and
   `Device::loadShaderLibrary` refuses another version with `ShaderAbiMismatch`.
 - **Debug validation and Null backend.** Misuse is fatal in Debug builds, where every valid-usage
   rule has a check and death test; Release builds omit the checks and pay nothing. Selected via

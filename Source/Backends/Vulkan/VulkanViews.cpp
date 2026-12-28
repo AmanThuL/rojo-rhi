@@ -94,6 +94,11 @@ namespace rojoRHI::vulkan {
         return { host + slot * layout.stride, static_cast<size_t>(layout.stride) };
     }
 
+    VkHostAddressRangeEXT colorReadDescriptorSlot(std::byte* host, const HeapLayout& layout, uint32_t slot)
+    {
+        return { host + layout.colorReadOffset + uint64_t{ slot } * layout.stride, static_cast<size_t>(layout.stride) };
+    }
+
     namespace {
         VkDebugUtilsObjectNameInfoEXT descriptorDebugName(const char* name)
         {
@@ -141,6 +146,29 @@ namespace rojoRHI::vulkan {
             return impl.vkd.vkWriteSamplerDescriptorsEXT(impl.device, 1, &sampler, &destination);
         }
     } // namespace
+
+    VkResult writeColorReadDescriptor(DeviceImpl& impl, uint32_t slot, const NativeTexture& texture, uint32_t mip, uint32_t layer, std::string_view label)
+    {
+        VkImageViewUsageCreateInfo usage;
+        const VkImageViewCreateInfo view = attachmentViewInfo(texture, mip, layer, texture.aspect, usage);
+        usage.usage = VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+        VkImageDescriptorInfoEXT image{ VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT };
+        image.pView = &view;
+        image.layout = VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ;
+        VkResourceDescriptorInfoEXT descriptor{ VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT };
+        descriptor.type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+        descriptor.data.pImage = &image;
+        std::optional<std::string> name;
+        VkDebugUtilsObjectNameInfoEXT debugName{};
+        if (impl.vki.vkSetDebugUtilsObjectNameEXT != nullptr)
+        {
+            name.emplace(std::format("{}.attachment-read", label));
+            debugName = descriptorDebugName(name->c_str());
+            descriptor.pNext = &debugName;
+        }
+        const VkHostAddressRangeEXT destination = colorReadDescriptorSlot(impl.heaps.resource.memory.host, impl.heaps.resourceLayout, slot);
+        return impl.vkd.vkWriteResourceDescriptorsEXT(impl.device, 1, &descriptor, &destination);
+    }
 #endif
 } // namespace rojoRHI::vulkan
 
@@ -156,8 +184,7 @@ namespace rojoRHI {
             return slot;
         }
         // The core forbids destroying a still-viewed texture and defers the image's destruction to frame retirement.
-        const vulkan::HeapLayout layout = vulkan::resourceHeapLayout(impl.floor.properties.descriptorHeap);
-        const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.resource.memory.host, layout, std::to_underlying(*slot));
+        const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.resource.memory.host, impl.heaps.resourceLayout, std::to_underlying(*slot));
         const VkResult result = vulkan::takeDescriptorWriteFailure() ? VK_ERROR_OUT_OF_HOST_MEMORY : vulkan::writeTextureView(impl, destination, record, desc);
         if (result != VK_SUCCESS)
         {
@@ -174,8 +201,7 @@ namespace rojoRHI {
         if (core::placeView(impl.core, range, index, texture, nullptr))
         {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
-            const vulkan::HeapLayout layout = vulkan::resourceHeapLayout(impl.floor.properties.descriptorHeap);
-            const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.resource.memory.host, layout, range.base + index);
+            const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.resource.memory.host, impl.heaps.resourceLayout, range.base + index);
             if (const VkResult result = vulkan::writeTextureView(impl, destination, record, desc); result != VK_SUCCESS)
             {
                 vulkan::requireSuccess(result, "vkWriteResourceDescriptorsEXT of view of texture \"{}\"", record.label);
@@ -205,8 +231,7 @@ namespace rojoRHI {
         {
             return slot;
         }
-        const vulkan::HeapLayout layout = vulkan::samplerHeapLayout(impl.floor.properties.descriptorHeap);
-        const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.sampler.memory.host, layout, std::to_underlying(*slot));
+        const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.sampler.memory.host, impl.heaps.samplerLayout, std::to_underlying(*slot));
         const VkResult result =
             vulkan::takeDescriptorWriteFailure() ? VK_ERROR_OUT_OF_HOST_MEMORY : vulkan::writeSamplerDescriptor(impl, destination, desc, label);
         if (result != VK_SUCCESS)
@@ -224,8 +249,7 @@ namespace rojoRHI {
         if (core::placeSampler(impl.core, range, index, nullptr))
         {
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
-            const vulkan::HeapLayout layout = vulkan::samplerHeapLayout(impl.floor.properties.descriptorHeap);
-            const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.sampler.memory.host, layout, range.base + index);
+            const VkHostAddressRangeEXT destination = vulkan::descriptorSlot(impl.heaps.sampler.memory.host, impl.heaps.samplerLayout, range.base + index);
             if (const VkResult result = vulkan::writeSamplerDescriptor(impl, destination, desc, label); result != VK_SUCCESS)
             {
                 vulkan::requireSuccess(result, "vkWriteSamplerDescriptorsEXT of sampler \"{}\"", label);
@@ -304,15 +328,17 @@ namespace rojoRHI::vulkan {
         }
     } // namespace
 
-    HeapLayout resourceHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap)
+    HeapLayout resourceHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap, bool localRead)
     {
-        return layoutOf(
-            heapSlots(heap).views,
-            roundUp(heap.imageDescriptorSize, heap.imageDescriptorAlignment),
-            std::max(heap.imageDescriptorAlignment, heap.bufferDescriptorAlignment),
-            heap.minResourceHeapReservedRange,
-            heap.resourceHeapAlignment
-        );
+        const HeapSlots slots = heapSlots(heap, localRead);
+        const uint64_t stride = roundUp(heap.imageDescriptorSize, heap.imageDescriptorAlignment);
+        const VkDeviceSize offsetAlignment = std::max(heap.imageDescriptorAlignment, heap.bufferDescriptorAlignment);
+        HeapLayout layout =
+            layoutOf(uint64_t{ slots.views } + slots.colorReads, stride, offsetAlignment, heap.minResourceHeapReservedRange, heap.resourceHeapAlignment);
+        layout.slots = slots.views;
+        layout.colorReadSlots = slots.colorReads;
+        layout.colorReadOffset = slots.colorReads != 0 ? uint64_t{ slots.views } * stride : 0;
+        return layout;
     }
 
     HeapLayout samplerHeapLayout(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap)
@@ -329,7 +355,7 @@ namespace rojoRHI::vulkan {
     Result<void> createDescriptorHeaps(DeviceImpl& impl)
     {
         const VkPhysicalDeviceDescriptorHeapPropertiesEXT& properties = impl.floor.properties.descriptorHeap;
-        const HeapLayout resource = resourceHeapLayout(properties);
+        const HeapLayout resource = resourceHeapLayout(properties, hasLocalRead(impl.floor));
         const HeapLayout sampler = samplerHeapLayout(properties);
         Result<NativeBuffer> resourceHeap = createHeap(impl, resource, "rojorhi.resource-heap");
         if (!resourceHeap)
@@ -343,6 +369,8 @@ namespace rojoRHI::vulkan {
             return std::unexpected(std::move(samplerHeap.error()));
         }
         impl.heaps.sampler = *samplerHeap;
+        impl.heaps.resourceLayout = resource;
+        impl.heaps.samplerLayout = sampler;
         impl.heaps.resourceBind = bindOf(impl.heaps.resource, resource);
         impl.heaps.samplerBind = bindOf(impl.heaps.sampler, sampler);
         return {};
@@ -350,6 +378,7 @@ namespace rojoRHI::vulkan {
 
     void destroyDescriptorHeaps(DeviceImpl& impl)
     {
+        impl.heaps.colorReadSlots.drain([](void*) {});
         for (NativeBuffer* heap : { &impl.heaps.resource, &impl.heaps.sampler })
         {
             if (heap->buffer != VK_NULL_HANDLE)

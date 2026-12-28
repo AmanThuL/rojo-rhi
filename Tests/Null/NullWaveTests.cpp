@@ -123,7 +123,7 @@ TEST_CASE("a malformed waves line is a DriverFailure naming its line", "[null]")
           "line 9, the `waves` line, gives \"ballotMain\" the classes \"vote\", which are not `ballot`, `arithmetic` or `ballot,arithmetic`" },
         { "drawid\nwaves  ballotMain:ballot\n", "line 9, the `waves` line, has an empty name" },
         { "drawid\nwaves :ballot\n", "line 9, the `waves` line, has an empty name" },
-        { "drawid\nwaves ballotMain:ballot\nentry lateMain compute\n", "line 10 follows the `drawid` line" },
+        { "drawid\nwaves ballotMain:ballot\nentry lateMain compute 1 1 1\n", "line 10 follows the `drawid` line" },
         { "drawid\nwaves ballotMain:ballot", "line 9, the `waves` line, ends without a line feed" },
     };
     for (const auto& [tail, message] : cases)

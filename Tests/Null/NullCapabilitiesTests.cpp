@@ -28,6 +28,7 @@ TEST_CASE("the Null device reports every optional feature and the floor name Nul
     CHECK(caps.conservativeRaster);
     CHECK(caps.scopeTimings);
     CHECK(caps.sdrSwapchainFormat == Format::BGRA8Unorm);
+    CHECK(caps.colorAttachmentRead);
     REQUIRE(caps.upscalers.size() == 4);
     CHECK(caps.upscalers[0].kind == UpscalerKind::MetalFX);
     CHECK(caps.upscalers[1].kind == UpscalerKind::DLSS);

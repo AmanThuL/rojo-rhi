@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -166,8 +166,9 @@ fragment output matches the class of the format it meets: `uint`, `uint2` or `ui
 unsigned-integer format, a float type for the rest. A shader's reads and writes are invisible to the
 CPU, so a mismatch is undefined and no check exists for it. The module gains no accessor for these
 formats, since its accessors already take the element type; the hosted ABI cases compile an unsigned
-accessor of each texture shape to every target, and `ROJORHI_SHADER_ABI_VERSION` stays at 3 while
-they pass. Signed-integer and signed-normalized formats are not part of this version.
+accessor of each texture shape to every target, and these formats did not move
+`ROJORHI_SHADER_ABI_VERSION`. Signed-integer and signed-normalized formats are not part of this
+version.
 
 An unsigned-integer format differs from a float-class format in five ways:
 
@@ -200,6 +201,19 @@ is optional and a driver reports all of it or none, so a renderer that must run 
 treats it as a sampled format, filled by upload or copy. Its three mantissas share the exponent,
 so a color target of it writes `R`, `G` and `B` together (`VU-rojo-format-0006`): D3D12 accepts no
 other mask of it, an empty one included. `A` names no channel of it and changes nothing.
+
+**Formats read in their pass.** Since 1.4.3 a fragment may read a color attachment of its own pass
+([render passes](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)) in a
+float-class format the device reports as `colorAttachment`: the normalized and the float formats,
+which `rojoRHI::readColorAttachment` returns as `float4`, linear for an sRGB format and with the
+channels a format lacks as [its entry](05-shader-abi-part5.md#rojorhireadcolorattachment) states. An
+unsigned-integer format is not read (`VU-rojo-cmd-0080`, `VU-rojo-pipeline-0036`), nor is a depth
+format, which is no color attachment, nor `RGB9E5Float`, whose target must write
+(`VU-rojo-format-0006`) where a read target must not (`VU-rojo-pipeline-0037`). `FormatCapabilities`
+has no field for the read: `Capabilities::colorAttachmentRead` answers for every such format at
+once. A conformance case reads every such format the device reports, 16 on each, on Metal 4 (Apple
+M4 Pro) and on Vulkan (NVIDIA GeForce RTX 3080 Ti, with both bindings); no other GPU and no phone
+has run it.
 
 **Block-compressed formats.** Every BC format stores 4x4 texel blocks, of 8 bytes for BC1 and BC4
 and of 16 for BC3, BC5, BC6H and BC7. BC1 holds color with one bit of alpha; Metal's `BC1_RGBA`

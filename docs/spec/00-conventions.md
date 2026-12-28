@@ -1,7 +1,7 @@
 # 00. Conventions
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 **Entries**: none
 
 This chapter fixes how the RojoRHI API reference is written and read: the chapter head, the entry
@@ -53,7 +53,7 @@ Every chapter opens with the same head, within its first 30 lines:
 # NN. Title
 
 **Status**: Proposed
-**API version**: 1.4.2
+**API version**: 1.4.3
 ```
 
 - `NN` is the two-digit chapter number, or a capital letter for an appendix.
@@ -187,9 +187,9 @@ than `Cost` are free-form and name their subject in the first column (`Call`, `O
 | [02 Device](02-device.md), [part 2](02-device-part2.md) | `device` |
 | [03 Memory and buffers](03-memory-and-buffers.md), [part 2](03-memory-and-buffers-part2.md) | `buffer`, `heap` |
 | [04 Textures and heaps](04-textures-and-heaps.md), [part 2](04-textures-and-heaps-part2.md) | `texture` |
-| [05 Shader ABI](05-shader-abi.md), [part 2](05-shader-abi-part2.md), [part 3](05-shader-abi-part3.md), [part 4](05-shader-abi-part4.md), [part 5](05-shader-abi-part5.md) | `abi` |
-| [06 Pipelines](06-pipelines.md), [part 2](06-pipelines-part2.md) | `pipeline` |
-| [07 Command recording](07-command-recording.md), [part 2](07-command-recording-part2.md), [part 3](07-command-recording-part3.md) | `cmd` |
+| [05 Shader ABI](05-shader-abi.md), [part 2](05-shader-abi-part2.md), [part 3](05-shader-abi-part3.md), [part 4](05-shader-abi-part4.md), [part 5](05-shader-abi-part5.md), [part 6](05-shader-abi-part6.md) | `abi` |
+| [06 Pipelines](06-pipelines.md), [part 2](06-pipelines-part2.md), [part 3](06-pipelines-part3.md) | `pipeline` |
+| [07 Command recording](07-command-recording.md), [part 2](07-command-recording-part2.md), [part 3](07-command-recording-part3.md), [part 4](07-command-recording-part4.md) | `cmd` |
 | [08 GPU-driven rendering](08-gpu-driven.md) | `indirect` |
 | [09 Synchronization](09-synchronization.md), [part 2](09-synchronization-part2.md) | `sync` |
 | [10 Queues and frames](10-queues-and-frames.md) | `queue` |

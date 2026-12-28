@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -51,7 +51,7 @@ an argument by a limit states the rule with its own identifier; this entry only 
 
 | Field | Floor | Metal 4 (Apple7+) | D3D12 (FL 12_2) | Vulkan |
 |---|---|---|---|---|
-| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's aligned size, at most 1,048,576: 1,045,552 on the one GPU measured |
+| `maxViews` | 996,926 | 1,000,000 textures reachable per stage through argument buffers | the view heap less the reserved slots: at least 1,000,000 descriptors at resource binding tier 3, so at least 996,926; `OPTIONS19` may report more (an RTX 3080 Ti on driver 621.14 reports exactly 1,000,000; other shipping values *unverified*) | the resource heap's size less its reserved range, over the image descriptor's aligned size, at most 1,048,576: 1,045,552 on the one GPU measured without local read, and 1,041,456 with it; where `Capabilities::colorAttachmentRead` is true the heap also holds that feature's 4,096 slots, which come out of this count where the heap's size bounds it |
 | `maxSamplers` | 996 | 996 on Apple7 and Apple8, 500,000 on Apple9+, from `maxArgumentBufferSamplerCount` (*unverified*) | 2,048 shader-visible samplers; `OPTIONS19` may report more | the sampler heap's size less its reserved range, over the sampler descriptor's aligned size, at most 4,096: 4,080 on the one GPU measured |
 | `maxRootBlockSize` | 65,536 | bounded by `maxBufferLength` | 65,536, the constant buffer limit kept as the portable cap | bounded by the buffer, read through a device address |
 | `rootAlignment` | 256 | 4, raised to 256 | 256, `D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT` | 256; the floor checks that `minUniformBufferOffsetAlignment` is at most 256 |
@@ -86,6 +86,11 @@ Notes on the floor:
   the transient ring (`framesInFlight` × 1,024 slots) sit outside `maxViews`, which is the view
   heap size minus them. The desktop floor is tier 3's heap of 1,000,000 less the largest
   reservation, 2 + 3 × 1,024.
+- On Vulkan, `maxViews` and `Capabilities::colorAttachmentRead` are decided together. A device
+  with local read reports the bit only where the room the feature takes, 4,096 heap slots on a
+  desktop and 4 of a stage's resources on Android, leaves at least the floor's views; otherwise it
+  reports the bit false and the count of a release before 1.4.3. No device an earlier release
+  opened is refused, and one that reports the bit may report fewer views than it did.
 - `maxSamplers` is the Metal 4 value on Apple7 and Apple8, below D3D12's 2,048; inline samplers in
   Metal shaders count toward it. A device reports its own, larger value where it has one.
 - `rootAlignment` and `frameDataAlignment` are 256 everywhere because a D3D12 root constant
@@ -145,7 +150,7 @@ other field is here:
 
 | Field | Floor on Android | Reported on Android |
 |---|---|---|
-| `maxViews` | 65,536 | the least of 1,048,576, the per-stage and per-set update-after-bind limits of sampled and of storage images, half of what `maxPerStageUpdateAfterBindResources` leaves after 8 color attachments, and half of what `maxUpdateAfterBindDescriptorsInAllPools` leaves after the sampler slots |
+| `maxViews` | 65,536 | the least of 1,048,576, the per-stage and per-set update-after-bind limits of sampled and of storage images, half of what `maxPerStageUpdateAfterBindResources` leaves after 8 color attachments (after 12 resources, the 4 input attachments of a color read included, where `Capabilities::colorAttachmentRead` is true), and half of what `maxUpdateAfterBindDescriptorsInAllPools` leaves after the sampler slots |
 | `maxSamplers` | 996 | the least of 4,096, `maxSamplerAllocationCount` less 16, and the per-stage and per-set update-after-bind sampler limits |
 | `maxBufferSize` | device | the smaller of the driver's `maxBufferSize` and `maxMemoryAllocationSize`, rounded down to the alignment the driver gives a buffer's memory |
 | `maxAddrOffset` | 536,870,911 | `maxBufferSize` − 1 |

@@ -126,6 +126,7 @@
     X(vkAllocateDescriptorSets)                                                                                                                                \
     X(vkUpdateDescriptorSets)                                                                                                                                  \
     X(vkCreatePipelineLayout)                                                                                                                                  \
+    X(vkResetDescriptorPool)                                                                                                                                   \
     X(vkCmdBindDescriptorSets)                                                                                                                                 \
     X(vkCmdPushConstants)
 #else
@@ -426,11 +427,19 @@ namespace rojoRHI::vulkan {
     void setName(const InstanceTable& table, VkDevice device, VkObjectType type, uint64_t handle, std::string_view label);
 
     // The color attachments a pipeline holds: the floor's 8, which Limits::maxColorAttachments reports whatever more the
-    // device offers.
+    // device offers. Color attachment reads cover indices 0 to 3.
     inline constexpr uint32_t kMaxColorAttachments = 8;
+    inline constexpr uint32_t kMaxColorReadAttachments = 4;
+#if !defined(ROJORHI_VULKAN_SETS)
+    // Resource heap slots reserved for input-attachment descriptors, and the push data slice holding up to four indices.
+    inline constexpr uint32_t kColorReadSet = 1;
+    inline constexpr uint32_t kColorReadSlots = 4'096;
+    inline constexpr uint32_t kPushColorReadOffset = 20;
+    inline constexpr uint32_t kPushColorReadBytes = kMaxColorReadAttachments * static_cast<uint32_t>(sizeof(uint32_t));
+    inline constexpr uint32_t kPushColorReadEnd = kPushColorReadOffset + kPushColorReadBytes;
+#endif
 
-    // The device extensions the floor names, plus VK_KHR_unified_image_layouts, VK_EXT_memory_budget and
-    // VK_EXT_depth_range_unrestricted, which are enabled where present and never required.
+    // The device extensions the floor names, plus optional extensions enabled where present and never required.
     struct ExtensionSet
     {
         bool descriptorHeap = false;
@@ -440,6 +449,7 @@ namespace rojoRHI::vulkan {
         bool accelerationStructure = false;
         bool rayQuery = false;
         bool unifiedImageLayouts = false;
+        bool dynamicRenderingLocalRead = false;
         bool memoryBudget = false;
         bool depthRangeUnrestricted = false;
         // The floor requires either spelling: it makes timestamps comparable across submissions (Vulkan 1.4,
@@ -471,6 +481,9 @@ namespace rojoRHI::vulkan {
         VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructure{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
         VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
         VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedImageLayouts{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR };
+        VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR dynamicRenderingLocalRead{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR
+        };
 
         void link(const ExtensionSet& extensions);
 
@@ -546,22 +559,36 @@ namespace rojoRHI::vulkan {
     // Storage reads and writes count only without a declared format, since a heap image is declared without one.
     FormatCapabilities nativeFormatCapabilities(VkFormatFeatureFlags2 features);
 
+    // Whether the physical device reported the local-read feature that this build uses.
+    inline bool hasLocalRead(const FloorQuery& query)
+    {
+#if defined(ROJORHI_VULKAN_SETS)
+        return query.extensions.dynamicRenderingLocalRead && query.features.dynamicRenderingLocalRead.dynamicRenderingLocalRead != VK_FALSE;
+#else
+        return query.features.v14.dynamicRenderingLocalRead != VK_FALSE;
+#endif
+    }
+
     // The view and sampler slots of the two heaps: the most slots of its descriptor's size, rounded up to the
     // descriptor's alignment, that leave room in the heap's largest size for the reserved range after them, at an
     // offset rounded up to the descriptor alignment (for the view heap, the larger of the image and buffer
-    // alignments), and at most 1,048,576 views and 4,096 samplers. A view slot holds an image descriptor.
+    // alignments), and at most 1,048,576 views and 4,096 samplers. A view slot holds an image descriptor. When
+    // `localRead` is true and room exists above the floor's views, 4,096 additional slots are reserved for color reads.
     struct HeapSlots
     {
         uint32_t views = 0;
         uint32_t samplers = 0;
+        uint32_t colorReads = 0;
+        bool colorAttachmentRead = false;
     };
 
-    HeapSlots heapSlots(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap);
+    HeapSlots heapSlots(const VkPhysicalDeviceDescriptorHeapPropertiesEXT& heap, bool localRead = false);
 
 #if defined(ROJORHI_VULKAN_SETS)
     // The view and sampler slots of the global set, within the update-after-bind limits of a stage, a set and a pool: 4,096
     // samplers at most, also 16 within `maxSamplerAllocationCount`, then 2^20 views at most of what a pool's total leaves.
-    HeapSlots setSlots(const PropertyChain& properties);
+    // With `localRead`, reserves 4 input attachments beside the 8 color attachments where at least 65,536 views remain.
+    HeapSlots setSlots(const PropertyChain& properties, bool localRead = false);
 #endif
 
     // One floor or ceiling behind a `Limits` field, read from what a device reports. A floor test uses `set` to move

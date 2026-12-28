@@ -1074,11 +1074,10 @@ TEST_CASE("counters report hits and misses as creations served or not", "[metal4
     destroyDevice(device);
 }
 
-TEST_CASE("a pipeline compiled again with rasterization the other way is a hit", "[metal4]")
+TEST_CASE("a vertex-only pipeline with no depth format compiles once and is a hit from the cache", "[metal4]")
 {
-    // A vertex entry that returns a position with nothing to rasterize starts with rasterization off, which Metal refuses to
-    // compile, and is compiled again with it on. The archive then gives a state for either setting, and a look-up it serves
-    // is not refused, so a device that does not record takes the first. The recording compiler still refuses it.
+    // A vertex entry that returns a value is not named on a `noposition` line, so Metal 4 compiles it with
+    // rasterization on from the first try, with no refused attempt or retry.
     const auto vertexOnly = [](Device& device) {
         const ShaderLibrary library = loadStandard(device);
         (void)test::requireCreated(
@@ -1087,6 +1086,8 @@ TEST_CASE("a pipeline compiled again with rasterization the other way is a hit",
     };
     Device first = test::requireCreated(createDevice(), "device");
     vertexOnly(first);
+    CHECK(DeviceImpl::of(first).unrecordedPipelineCreations.load() == 1);
+    CHECK(DeviceImpl::of(first).compilerPipelineCreations.load() == 1);
     const std::vector<std::byte> blob = harvest(first);
     destroyDevice(first);
 
@@ -1100,17 +1101,16 @@ TEST_CASE("a pipeline compiled again with rasterization the other way is a hit",
         CHECK(second.counters().pipelineCacheHits == 1);
         CHECK(second.counters().pipelineCacheMisses == 0);
         CHECK(DeviceImpl::of(second).unrecordedPipelineCreations.load() == 0);
-        CHECK(DeviceImpl::of(second).compilerPipelineCreations.load() == (record ? 2u : 0u));
+        CHECK(DeviceImpl::of(second).compilerPipelineCreations.load() == (record ? 1u : 0u));
         destroyDevice(second);
     }
 }
 
 TEST_CASE("a pipeline of a void vertex entry and a depth format leaves depth as it was, served by a blob or not", "[metal4]")
 {
-    // With a depth format RojoRHI asks for rasterization on, which Metal refuses to compile for an entry that returns
-    // nothing. An archive that answered that request could give a state that rasterizes without a position and writes
-    // undefined depth. No blob is observed to serve a void entry's pipeline (Apple M4 Pro, macOS 27.3.1), so the case
-    // reports the hits and checks what must hold either way.
+    // The `noposition` line tells Metal 4 that `vertexMain` returns nothing, so it outputs no position; even with a
+    // depth format it compiles once with rasterization off. No blob is observed to serve a void entry's pipeline
+    // (Apple M4 Pro, macOS 27.3.1), so the case reports the hits and checks what must hold either way.
     REQUIRE(kMetalLibrariesBuilt);
     constexpr uint32_t kEdge = 64;
     constexpr uint32_t kVertices = 300;
@@ -1161,8 +1161,11 @@ TEST_CASE("a pipeline of a void vertex entry and a depth format leaves depth as 
             Device& device = guard.device;
             CHECK(warnings.empty());
             const Pipeline storing = createDepth(device, "AbiVertex", "vertexMain", true);
-            INFO("hits after the void entry's pipeline: " << device.counters().pipelineCacheHits);
+            const uint64_t storingHits = device.counters().pipelineCacheHits;
+            INFO("hits after the void entry's pipeline: " << storingHits);
             INFO("compiler creations: " << DeviceImpl::of(device).compilerPipelineCreations.load());
+            CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == (record && storingHits == 0 ? 1u : 0u));
+            CHECK(DeviceImpl::of(device).compilerPipelineCreations.load() == (record || storingHits == 0 ? 1u : 0u));
             // Drawn before, without writing depth, so a position left over from it would cover the target.
             const Pipeline covering = createDepth(device, "DrawOracle", "fullscreenVertexMain", false);
             const Pipeline writing = createDepth(device, "DrawOracle", "fullscreenVertexMain", true);

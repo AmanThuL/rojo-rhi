@@ -92,6 +92,9 @@ namespace rojoRHI {
                 {
                     ListNative& native = pool.lists[i]->native;
                     requireSuccess(impl.vkd.vkResetCommandPool(impl.device, native.pool, 0), "vkResetCommandPool at the reuse of a frame slot");
+#if defined(ROJORHI_VULKAN_SETS)
+                    native.colorReadSets.reset(impl);
+#endif
                     native.swapchainBarrierStages = 0;
                     core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
                 }
@@ -111,6 +114,9 @@ namespace rojoRHI {
                         // Destroying the pool frees its command buffer.
                         impl.vkd.vkDestroyCommandPool(impl.device, list->native.pool, nullptr);
                         list->native.timestamps.destroy(impl);
+#if defined(ROJORHI_VULKAN_SETS)
+                        list->native.colorReadSets.destroy(impl);
+#endif
                     }
                     pool.lists.clear();
                     pool.used = 0;
@@ -194,6 +200,11 @@ namespace rojoRHI {
         native.pushedDrawStride = 0;
         native.pushed = false;
         native.swapchainBarrierStages = 0;
+#if defined(ROJORHI_VULKAN_SETS)
+        native.passColorReadSet = VK_NULL_HANDLE;
+        native.passColorReadSetBound = false;
+        native.descriptorWrites = 0;
+#endif
         // A `Copy` list dispatches and draws nothing, so it binds no heap.
         if (type != QueueType::Copy)
         {

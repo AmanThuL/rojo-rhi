@@ -75,7 +75,8 @@ namespace rojoRHI::vulkan {
 
     // `core::parseShaderLibrary` with the Vulkan form: the magic `kLibraryMagic`, the required `drawid` line, a
     // `vertexwrites` line, optional unless `kLibraryRequiresVertexWrites`, a `pointsize` line where
-    // `kLibraryRequiresPointSize`, optional `float16` and `waves` lines, the `spirv` payload line, and each entry's slice
+    // `kLibraryRequiresPointSize`, optional `float16` and `waves` lines, optional `colorreads` lines after every other
+    // header line, the `spirv` payload line, and each entry's slice
     // checked to be a SPIR-V module of whole words, starting with SPIR-V's magic number, that holds one `OpEntryPoint`, of
     // the entry's name and its stage's execution model, is below SPIR-V 1.6 where the `waves` line names the entry, and,
     // for a compute, task or mesh entry, has a `LocalSize` execution mode matching the entry line's size (chapter 05 part
@@ -99,6 +100,9 @@ namespace rojoRHI::vulkan {
         VkPipeline pipeline = VK_NULL_HANDLE;
         VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS;
         VkPrimitiveTopology defaultTopology = VK_PRIMITIVE_TOPOLOGY_MAX_ENUM; // Only vertex pipelines have a topology.
+#if defined(ROJORHI_VULKAN_SETS)
+        bool readsColorAttachment = false; // Created with GlobalSet::colorReadPipelineLayout; needs set 1 bound.
+#endif
     };
 
     // For `RGB9E5Float` the core guarantees R, G and B. `VUID-VkGraphicsPipelineCreateInfo-None-09043` allows all

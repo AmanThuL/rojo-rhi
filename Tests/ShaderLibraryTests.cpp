@@ -57,13 +57,38 @@ namespace {
         }
     };
 
+    struct ColorRead
+    {
+        std::string name;
+        uint64_t mask = 0;
+
+        friend bool operator==(const ColorRead&, const ColorRead&) = default;
+    };
+
+    struct PinnedColorRead
+    {
+        std::string_view name;
+        uint64_t mask;
+    };
+
+    // Pinned colorreads lines for the current ColorReadOracle entries; other entries in that file are only required
+    // to be well formed so later entries can be added without editing this table.
+    constexpr std::array<PinnedColorRead, 4> kColorReadOracle = { {
+        { "readStoreFragmentMain", 1 },
+        { "readTwoWriteTarget2FragmentMain", 3 },
+        { "readHelperFragmentMain", 1 },
+        { "readIgnoreFragmentMain", 1 },
+    } };
+
     // Read up to and including the closing line.
     struct LibraryHeader
     {
         uint64_t abi = 0;
         std::vector<LibraryEntry> entries;
-        std::optional<std::string> drawId;  // What follows the word on the `drawid` line; absent with no line.
-        std::optional<std::string> float16; // The same of the `float16` line.
+        std::optional<std::string> drawId;   // What follows the word on the `drawid` line; absent with no line.
+        std::optional<std::string> float16;  // The same of the `float16` line.
+        std::vector<std::string> noPosition; // `noposition <name>` lines, in file order (Metal 4 only).
+        std::vector<ColorRead> colorReads;   // Trailing `colorreads <name> <mask>` lines, in file order.
         uint64_t declaredBytes = 0;
         std::vector<char> payload; // The bytes after the closing line, to the end of the file.
         std::string error;         //"line <n>: <breach>" for the first breach; empty when there is none.
@@ -189,11 +214,60 @@ namespace {
         return {};
     }
 
+    bool isNoPositionLine(std::string_view line)
+    {
+        return line == "noposition" || line.starts_with("noposition ");
+    }
+
+    bool isColorReadsLine(std::string_view line)
+    {
+        return line == "colorreads" || line.starts_with("colorreads ");
+    }
+
+    // Parses one `colorreads <name> <mask>` line against `entryStages` (name -> stage) and `seen` fragment names.
+    std::optional<ColorRead> readColorRead(
+        std::string_view line, const std::map<std::string, std::string, std::less<>>& entryStages, std::set<std::string, std::less<>>& seen, std::string& breach
+    )
+    {
+        const std::vector<std::string_view> tokens = splitSpaces(line);
+        if (tokens.size() != 3 || tokens[0] != "colorreads")
+        {
+            breach = std::format("a colorreads line holds {} tokens, not 3", tokens.size());
+            return std::nullopt;
+        }
+        const auto stage = entryStages.find(tokens[1]);
+        if (stage == entryStages.end())
+        {
+            breach = std::format("colorreads names '{}', which is no entry of the library", tokens[1]);
+            return std::nullopt;
+        }
+        if (stage->second != "fragment")
+        {
+            breach = std::format("colorreads names {} entry '{}', which is not a fragment entry", stage->second, tokens[1]);
+            return std::nullopt;
+        }
+        if (!seen.insert(std::string(tokens[1])).second)
+        {
+            breach = std::format("colorreads names '{}' twice", tokens[1]);
+            return std::nullopt;
+        }
+        const std::optional<uint64_t> mask = canonicalNumber(tokens[2]);
+        if (!mask || *mask < 1 || *mask > 15)
+        {
+            breach = std::format("colorreads entry '{}' mask '{}' is not a canonical number from 1 to 15", tokens[1], tokens[2]);
+            return std::nullopt;
+        }
+        return ColorRead{ std::string(tokens[1]), *mask };
+    }
+
     // Reads LF-ended header lines up to and including the closing `metallib <n>` or `dxil <n>`, never the payload as text.
     LibraryHeader readHeader(const LibraryFormat& format, std::span<const char> bytes)
     {
         LibraryHeader header;
         std::set<std::string, std::less<>> names;
+        std::map<std::string, std::string, std::less<>> entryStages;
+        std::set<std::string, std::less<>> noPositionNames;
+        std::set<std::string, std::less<>> colorReadNames;
         std::size_t at = 0;
         for (std::size_t number = 1;; ++number)
         {
@@ -237,16 +311,64 @@ namespace {
                 {
                     return fail("an entry line follows the drawid line");
                 }
+                if (!header.noPosition.empty())
+                {
+                    return fail("an entry line follows a noposition line");
+                }
+                if (!header.colorReads.empty())
+                {
+                    return fail("an entry line follows a colorreads line");
+                }
                 std::string breach = readEntry(format, line, header, names);
                 if (!breach.empty())
                 {
                     return fail(std::move(breach));
                 }
+                entryStages.emplace(header.entries.back().name, header.entries.back().stage);
+                continue;
+            }
+            if (isNoPositionLine(line))
+            {
+                if (format.magic != kMetal.magic)
+                {
+                    return fail("a noposition line in a container other than Metal 4");
+                }
+                if (header.entries.empty())
+                {
+                    return fail("a noposition line follows no entry line");
+                }
+                if (!header.colorReads.empty())
+                {
+                    return fail("a noposition line follows a colorreads line");
+                }
+                const std::vector<std::string_view> tokens = splitSpaces(line);
+                if (tokens.size() != 2 || tokens[0] != "noposition" || tokens[1].empty())
+                {
+                    return fail("a noposition line is not 'noposition <name>'");
+                }
+                const auto stage = entryStages.find(tokens[1]);
+                if (stage == entryStages.end())
+                {
+                    return fail(std::format("noposition names '{}', which is no entry of the library", tokens[1]));
+                }
+                if (stage->second != "vertex")
+                {
+                    return fail(std::format("noposition names {} entry '{}', which is not a vertex entry", stage->second, tokens[1]));
+                }
+                if (!noPositionNames.insert(std::string(tokens[1])).second)
+                {
+                    return fail(std::format("noposition names '{}' twice", tokens[1]));
+                }
+                header.noPosition.emplace_back(tokens[1]);
                 continue;
             }
             // Chapter 05 part 4: at most one `drawid` line, after the last entry line; the backends judge its names.
             if (line == "drawid" || line.starts_with("drawid "))
             {
+                if (!header.colorReads.empty())
+                {
+                    return fail("a drawid line follows a colorreads line");
+                }
                 if (header.drawId)
                 {
                     return fail("a second drawid line");
@@ -260,11 +382,30 @@ namespace {
             }
             if (line == "float16" || line.starts_with("float16 "))
             {
+                if (!header.colorReads.empty())
+                {
+                    return fail("a float16 line follows a colorreads line");
+                }
                 if (!header.drawId || header.float16)
                 {
                     return fail("a float16 line before the drawid line, or a second one");
                 }
                 header.float16 = std::string(line.substr(7));
+                continue;
+            }
+            if (isColorReadsLine(line))
+            {
+                if (header.entries.empty())
+                {
+                    return fail("a colorreads line follows no entry line");
+                }
+                std::string breach;
+                std::optional<ColorRead> read = readColorRead(line, entryStages, colorReadNames, breach);
+                if (!read)
+                {
+                    return fail(std::move(breach));
+                }
+                header.colorReads.push_back(std::move(*read));
                 continue;
             }
             const std::string closing = std::format("{} ", format.closing);
@@ -291,10 +432,39 @@ namespace {
         }
     }
 
-    // Catch2 prints a failed comparison of entries through this.
+    // Catch2 prints a failed comparison of entries or colorreads through these.
     std::ostream& operator<<(std::ostream& stream, const LibraryEntry& entry)
     {
         return stream << std::format("{} {} {} {} {}", entry.name, entry.stage, entry.size[0], entry.size[1], entry.size[2]);
+    }
+
+    std::ostream& operator<<(std::ostream& stream, const ColorRead& read)
+    {
+        return stream << std::format("{} {}", read.name, read.mask);
+    }
+
+    void checkColorReads(std::string_view shader, const std::vector<ColorRead>& colorReads)
+    {
+        if (shader != "ColorReadOracle")
+        {
+            CHECK(colorReads.empty());
+            return;
+        }
+        std::vector<ColorRead> pinned;
+        for (const ColorRead& read : colorReads)
+        {
+            if (std::ranges::any_of(kColorReadOracle, [&](const PinnedColorRead& expected) { return expected.name == read.name; }))
+            {
+                pinned.push_back(read);
+            }
+        }
+        std::vector<ColorRead> expected;
+        expected.reserve(kColorReadOracle.size());
+        for (const PinnedColorRead& entry : kColorReadOracle)
+        {
+            expected.push_back({ std::string(entry.name), entry.mask });
+        }
+        CHECK(pinned == expected);
     }
 
     // Reads the header of a conformance shader's library and fails the case on a breach. xmake runs a test from its target
@@ -424,12 +594,27 @@ namespace {
         {
             if (lines[i].starts_with("drawid"))
             {
-                // Only a vertexwrites line, a pointsize line, a float16 line and then a waves line may follow it.
+                // Only a vertexwrites line, a pointsize line, a float16 line, a waves line and colorreads lines may follow it.
                 std::size_t next = i + 1;
                 next += next < lines.size() && lines[next].starts_with("vertexwrites ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("pointsize ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("float16 ") ? 1u : 0u;
                 next += next < lines.size() && lines[next].starts_with("waves ") ? 1u : 0u;
+                std::map<std::string, std::string, std::less<>> entryStages;
+                for (const NullEntry& entry : entries)
+                {
+                    entryStages.emplace(entry.name, entry.stage);
+                }
+                std::set<std::string, std::less<>> seen;
+                while (next < lines.size() && isColorReadsLine(lines[next]))
+                {
+                    INFO(lines[next]);
+                    std::string breach;
+                    const std::optional<ColorRead> read = readColorRead(lines[next], entryStages, seen, breach);
+                    INFO(breach);
+                    REQUIRE(read.has_value());
+                    ++next;
+                }
                 REQUIRE(next == lines.size());
                 break;
             }
@@ -461,6 +646,9 @@ TEST_CASE("every conformance shader packages a Metal shader library", "[abi]")
         CHECK_FALSE(header.entries.empty());
         CHECK(header.declaredBytes == header.payload.size());
         CHECK_FALSE(header.float16.has_value());
+        const std::vector<std::string> expectedNoPosition = name == "AbiVertex" ? std::vector<std::string>{ "vertexMain" } : std::vector<std::string>{};
+        CHECK(header.noPosition == expectedNoPosition);
+        checkColorReads(name, header.colorReads);
         REQUIRE(header.payload.size() >= 4);
         CHECK(std::string_view(header.payload.data(), 4) == kMetal.payloadMagic);
     }
@@ -539,6 +727,7 @@ TEST_CASE("the D3D12 shader libraries carry each entry's stage, threadgroup size
                 CHECK(readers.contains(reader));
             }
         }
+        checkColorReads(name, header.colorReads);
     }
 }
 
@@ -585,7 +774,15 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         REQUIRE(lines.size() >= 3);
         CHECK(lines[0] == "rojorhi.null.shaderlibrary");
         CHECK(lines[1] == std::format("abi {}", core::kShaderAbiVersion));
-        // The rule writes the waves line last, where a compute entry declares ballot or arithmetic wave operations.
+        // The rule writes colorreads lines last, one for each reading fragment entry.
+        std::vector<std::string> colorReadLines;
+        while (lines.size() > 2 && isColorReadsLine(lines.back()))
+        {
+            colorReadLines.push_back(std::move(lines.back()));
+            lines.pop_back();
+        }
+        std::ranges::reverse(colorReadLines);
+        // The rule writes the waves line before them, where a compute entry declares ballot or arithmetic wave operations.
         std::vector<std::string> waveEntries;
         if (lines.back().starts_with("waves "))
         {
@@ -630,6 +827,7 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
         std::set<std::string, std::less<>> names;
         std::set<std::string, std::less<>> readers;
         std::set<std::string, std::less<>> computes;
+        std::map<std::string, std::string, std::less<>> entryStages;
         for (std::size_t i = 2; i + 1 < lines.size(); ++i)
         {
             INFO(lines[i]);
@@ -641,6 +839,7 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
             CHECK(validName(tokens[1]));
             CHECK(names.insert(std::string(tokens[1])).second);
             CHECK(knownStage(tokens[2]));
+            entryStages.emplace(std::string(tokens[1]), std::string(tokens[2]));
             if (tokens[2] == "vertex" || tokens[2] == "task" || tokens[2] == "mesh")
             {
                 readers.insert(std::string(tokens[1]));
@@ -670,6 +869,18 @@ TEST_CASE("every conformance shader packages a Null shader library", "[abi]")
             INFO(entry);
             CHECK(std::ranges::find(lines, std::format("entry {} vertex", entry)) != lines.end());
         }
+        std::vector<ColorRead> colorReads;
+        std::set<std::string, std::less<>> colorReadNames;
+        for (const std::string& line : colorReadLines)
+        {
+            INFO(line);
+            std::string breach;
+            std::optional<ColorRead> read = readColorRead(line, entryStages, colorReadNames, breach);
+            INFO(breach);
+            REQUIRE(read.has_value());
+            colorReads.push_back(std::move(*read));
+        }
+        checkColorReads(name, colorReads);
     }
 }
 

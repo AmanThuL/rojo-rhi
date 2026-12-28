@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.4.3 (2026-12-27)
+
+- Interface: adds `TextureUsage::AttachmentRead`, `ColorAttachment::readInPass`,
+  `Layout::AttachmentRead`, `Capabilities::colorAttachmentRead` and `CommandList::colorReadBarrier`.
+- Shader ABI: version 4 (`ROJORHI_SHADER_ABI_VERSION`); rebuild every packaged shader library.
+- A fragment entry may read color attachments 0 to 3 of its open render pass at its own pixel with
+  `rojoRHI::readColorAttachment<Index>()`
+  ([chapter 05](docs/spec/05-shader-abi-part5.md#rojorhireadcolorattachment)). Textures need
+  `TextureUsage::AttachmentRead` (with `RenderTarget`) and transition through
+  `Layout::AttachmentRead`; the pass marks single-sampled, float-class attachments without a resolve
+  target using `ColorAttachment::readInPass`, a reading pipeline sets `writeMask` to `None` on each
+  target its fragment entry reads, and `CommandList::colorReadBarrier` orders prior color writes
+  before later reads. `Capabilities::colorAttachmentRead` is true on Metal 4 and Null, and on Vulkan
+  where the device has dynamic rendering local read and its views have room for the feature above
+  the floor's count. It is false on D3D12.
+- `ROJORHI_SHADER_ABI_VERSION` is now 4, so every shader library must be packaged again: a reading
+  fragment adds a `colorreads <name> <mask>` line, and a `.nulllib` compute entry without a
+  threadgroup size is refused. `Tools/shader_library.py` now requires `--msl` for every library with
+  a fragment entry and for every `.metal4lib`, so packaging can record which color attachments each
+  fragment entry reads (`colorreads`) and which vertex entries return nothing (`noposition`). A
+  vertex entry missing from the MSL fails packaging.
+- On Vulkan, a device that reports `Capabilities::colorAttachmentRead` may report a lower
+  `Limits::maxViews` than 1.4.2 did, never below the floor (996,926 on a desktop). The feature takes
+  4,096 slots of the resource heap.
+- On Metal 4, `Device::createPipeline` no longer creates a refused vertex pipeline without a
+  fragment entry once more with the other rasterization setting: `.metal4lib` names each vertex
+  entry that returns nothing (`noposition <name>`). A recording device's two creations remain.
+  Libraries rebuild for ABI 4.
+- **How 1.4.3 was measured.** Speed was not measured again for this release: no benchmark run was
+  made for it, and no speed claim is made. Accurate measurement is paused for now. All three
+  backends' timed code changed since 1.4.2. The last nightly comparison, on 2026-12-27, was of the
+  development repository's `f100975f`, before any of this release's changes, so no figure covers
+  them; its results are in 1.4.2's entry.
+
 ## 1.4.2 (2026-12-27)
 
 - Interface: adds `enum class Backend`, `Capabilities::backend`, `Capabilities::backendName`,

@@ -21,7 +21,7 @@
 namespace rojoRHI::core {
     // Equals `ROJORHI_SHADER_ABI_VERSION` in `Shaders/RojoRHI/RojoRHI.slang` (chapter 05), which the shader build stamps into
     // every library; a change to one changes the other.
-    inline constexpr uint32_t kShaderAbiVersion = 3;
+    inline constexpr uint32_t kShaderAbiVersion = 4;
 
     constexpr uint32_t stageBit(ShaderStage stage)
     {
@@ -58,6 +58,11 @@ namespace rojoRHI::core {
     // returns why the line is malformed and leaves the entries as they were.
     std::optional<std::string> applyWavesLine(std::string_view items, std::span<ShaderEntryRecord> entries);
 
+    // Chapter 05 part 5's `colorreads` line: `<name> <mask>`, naming a fragment entry once across the library's lines,
+    // with `<mask>` a canonical decimal number from 1 to 15. Sets that entry's `colorReads`, or returns why the line is
+    // malformed and leaves the entries as they were.
+    std::optional<std::string> applyColorReadsLine(std::string_view rest, std::span<ShaderEntryRecord> entries);
+
     PipelineRecord prepareGraphicsPipeline(DeviceCore& core, const GraphicsPipelineDesc& desc);
 
     PipelineRecord prepareComputePipeline(DeviceCore& core, const ComputePipelineDesc& desc);
@@ -75,6 +80,7 @@ namespace rojoRHI::core {
         bool writesPointSize = false;      // As `ShaderEntryRecord::writesPointSize`, from the `pointsize` line.
         bool usesFloat16 = false;          // As `ShaderEntryRecord::usesFloat16`, from the `float16` line.
         uint32_t waveClasses = 0;          // As `ShaderEntryRecord::waveClasses`, from the `waves` line.
+        uint32_t colorReads = 0;           // As `ShaderEntryRecord::colorReads`, from the `colorreads` lines.
     };
 
     struct LibraryHeader
@@ -110,7 +116,8 @@ namespace rojoRHI::core {
     // `applyVertexWritesLine`, may stand once between the two, and must where the form requires it; a form that requires
     // the `pointsize` line, read by `applyPointSizeLine`, has it once between the two as well; where the form takes one, a
     // `float16` line, read by `applyFloat16Line`, may stand once between the two, and a `waves` line, read by
-    // `applyWavesLine`, may too. These four stand in any order.
+    // `applyWavesLine`, may too. These four stand in any order. Any number of `colorreads` lines, read by
+    // `applyColorReadsLine`, may follow every other header line before the payload line.
     // The bytes after the payload line are never read as text; each entry's slice goes to `format.checkEntry`, whose reason
     // the error carries with the entry's line.
     Result<LibraryHeader> parseShaderLibrary(std::span<const std::byte> blob, const LibraryFormat& format);

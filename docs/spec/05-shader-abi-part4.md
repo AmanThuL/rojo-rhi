@@ -1,22 +1,24 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
 policy and the bindings of Vulkan on the Android floor;
-[part 1](05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, and parts
-[2](05-shader-abi-part2.md) and [3](05-shader-abi-part3.md) define the module's functions. It adds
-no entry to the interface.
+[part 1](05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, parts
+[2](05-shader-abi-part2.md) and [3](05-shader-abi-part3.md) define the module's functions, and
+[part 6](05-shader-abi-part6.md) defines Vulkan's bindings for a color attachment read and the
+Metal 4 `noposition` line. It adds no entry to the interface.
 
 ## Packaged shader libraries
 
 On Metal the rule packages each metallib into a RojoRHI shader library, `<name>.metal4lib`. Its
 text header, one LF-ended line each, holds the magic `rojorhi.metal4.shaderlibrary`,
 `abi <N>` with the value of `ROJORHI_SHADER_ABI_VERSION`, one `entry <name> <stage> <x> <y> <z>`
-line per entry point and `metallib <bytes>`; exactly that many metallib bytes follow, to the end of
-the file. The threadgroup size is the entry's `[numthreads]` as the compiler resolved it (`0 0 0`
+line per entry point, optional `noposition` and `colorreads` lines, and `metallib <bytes>`;
+exactly that many metallib bytes follow, to the end of the file. The threadgroup size is the
+entry's `[numthreads]` as the compiler resolved it (`0 0 0`
 for vertex and fragment); the rule carries it because no size reaches a metallib. An entry point
 named `main` fails the build, because MSL renames it. The metallib targets macOS 26.
 `Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks the stamp.
@@ -73,9 +75,9 @@ none. No stage is a number, so a line's last word says whether it states a size,
 holds: `entry a compute 1 2 3` is the compute entry `a` with that size. A reader takes
 `entry <name> compute` without a size, the form before 1.4.0, and does not judge that entry under
 [`VU-rojo-pipeline-0030`](06-pipelines-part2.md#computepipelinedesc) until the library is rebuilt;
-from the next ABI value that form is malformed. A size that is not three canonical numbers of at
-least 1 is `DriverFailure` naming the line. An earlier RojoRHI refuses a line with a size. The line
-changes no ABI version.
+from ABI value 4, which 1.4.3 brings, that form is malformed. A size that is not three canonical
+numbers of at least 1 is `DriverFailure` naming the line. An earlier RojoRHI refuses a line with a
+size. The line changes no ABI version.
 
 A `.d3d12lib` or a `.nulllib` may carry, and a `.vklib` carries, one more header line, `drawid
 <name> ...`, after its last entry line and before its payload line. It names the entries whose
@@ -109,13 +111,13 @@ A `.vklib` or a `.nulllib` may carry one further line, `vertexwrites <name> ...`
 between its `drawid` line and its `spirv` line, in a `.nulllib` after its `drawid` line. It names
 the vertex entries that write, the ones a pipeline may not use where
 [`Capabilities::vertexStageWrites`](02-device.md#capabilities) is false
-([pipelines](06-pipelines.md#graphicspipelinedesc)). The rule reads the fact from the SPIR-V module
-of each vertex entry, by static use in the entry's call tree: the entry is named when its code
-stores, copies memory or performs an atomic through a pointer that is not to the invocation's own
-storage (`Function`, `Private`, `Input`, `Output` or `Workgroup`), when it writes an image, and when
-it uses a storage image in any way, a read or a size query included. A pointer whose storage class
-cannot be told counts as written. A write that none of those instructions makes, as through the
-pointer result of an extended instruction, is not seen. A reader takes the line without a name,
+([pipelines](06-pipelines-part3.md#graphicspipelinedesc)). The rule reads the fact from the SPIR-V
+module of each vertex entry, by static use in the entry's call tree: the entry is named when its
+code stores, copies memory or performs an atomic through a pointer that is not to the invocation's
+own storage (`Function`, `Private`, `Input`, `Output` or `Workgroup`), when it writes an image, and
+when it uses a storage image in any way, a read or a size query included. A pointer whose storage
+class cannot be told counts as written. A write that none of those instructions makes, as through
+the pointer result of an extended instruction, is not seen. A reader takes the line without a name,
 which names no entry; the rule writes none in that case, so such a library holds the bytes it held
 before the line existed, and the line changes no ABI version. A library for Vulkan on the Android
 floor is the exception: it always carries the line, without a name where no vertex entry is named,
@@ -184,6 +186,12 @@ before the `drawid` line, a second one, an `entry` line after it, an empty item,
 colon or with other classes, and a name that repeats, is no entry of the library or is not a compute
 entry. A `.d3d12lib` and a `.metal4lib` carry no such line, and their readers refuse it.
 
+Since 1.4.3 a `.metal4lib` carries a `noposition <name>` line for each vertex entry that returns
+nothing, so it outputs no position, after the `entry` lines and before every `colorreads` line
+([the line](05-shader-abi-part6.md#the-noposition-line)). A library of every kind also carries a
+`colorreads` line for each fragment entry that reads a color attachment of its pass, after every
+other header line ([the line](05-shader-abi-part5.md#the-colorreads-line)).
+
 ## Precise floating point
 
 A target of the shader rule may name entry files in `slang.precise_files`, each as `add_files`
@@ -228,11 +236,13 @@ one GPU returned.
 
 ## Vulkan on the Android floor
 
-Vulkan on the Android floor has no descriptor heap. The backend binds through one descriptor set and
-push constants, and a shader declares neither: the module declares the set's arrays itself, in its
-`ROJORHI_TARGET_SPIRV_SETS` lowering, compiled without `-capability spvDescriptorHeapEXT`. A Vulkan
-build takes these bindings with the build option `rojorhi_vulkan_binding` set to `sets`; on a system
-other than Android such a build is a test configuration that behaves as the Android floor does.
+Vulkan on the Android floor has no descriptor heap. The backend binds ordinary resources through set
+0 and push constants, adding set 1 for a pipeline whose fragment entry reads a color attachment
+([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)). A shader declares none. The
+module declares those bindings itself, in its `ROJORHI_TARGET_SPIRV_SETS` lowering, compiled without
+`-capability spvDescriptorHeapEXT`. A Vulkan build takes these bindings with the build option
+`rojorhi_vulkan_binding` set to `sets`; on a system other than Android such a build is a test
+configuration that behaves as the Android floor does.
 
 The set is set 0, made at device creation. Each binding is a runtime array in a shader, and its
 array in the set has this length:
@@ -256,8 +266,10 @@ same stages and set with `vkCmdPushConstants`:
 | 8 | 8 | the draw record's `Addr` |
 | 16 | 4 | the record stride, a `uint` |
 
-The device has one pipeline layout, of this set and this range, and every pipeline is created with
-it. There is no mesh or task stage (`Capabilities::meshTasks` is false).
+Every non-reading pipeline uses one pipeline layout, of set 0 and this range. Where
+`Capabilities::colorAttachmentRead` is true, the device has a second layout adding set 1 for
+reading pipelines ([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)). There is no
+mesh or task stage (`Capabilities::meshTasks` is false).
 
 The module marks every index into the three arrays `NonUniformResourceIndex`, whether or not the
 shader calls [`rojoRHI::nonUniform`](05-shader-abi-part2.md#rojorhinonuniform), except the `view` of
@@ -270,8 +282,10 @@ The shader rule checks each compiled module and fails the build where an access 
 arrays, or a value taken from it on the way to an image instruction, lacks the `NonUniform`
 decoration, except into a multisample image, where the chain, such a value or the index fails when it
 has it; where an image instruction takes a value the check cannot trace to such a chain; where a
-resource has another set or binding; and where the module declares the descriptor heap or the
-untyped pointer capability. The check sees a caller's mark on a multisample index only where Slang
+resource has another set or binding, except an input attachment in set 1 as
+[part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan) permits; and where the module
+declares the descriptor heap or the untyped pointer capability. The check sees a caller's mark on a
+multisample index only where Slang
 carries it into the module: passed directly, through a plain local or through an inlined helper, but
 not through arithmetic, a branch or a helper that is not inlined.
 

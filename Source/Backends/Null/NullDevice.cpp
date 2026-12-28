@@ -201,6 +201,7 @@ namespace rojoRHI {
         capabilities.scopeTimings = true;
         capabilities.capture = false;
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
+        capabilities.colorAttachmentRead = true;
         capabilities.upscalers = kUpscalers;
         capabilities.backend = Backend::Null;
         capabilities.backendName = "Null";

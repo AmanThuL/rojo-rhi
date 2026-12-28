@@ -81,6 +81,22 @@ namespace rojoRHI::core {
                 attachment.mip,
                 attachment.layer
             );
+            ROJORHI_VU(
+                !attachment.readInPass || hasUsage(texture->usage, TextureUsage::AttachmentRead),
+                "VU-rojo-cmd-0078",
+                "a readInPass color attachment was not created with TextureUsage::AttachmentRead"
+            );
+            ROJORHI_VU(
+                !attachment.readInPass || (texture->samples == 1 && attachment.resolve.bits == 0),
+                "VU-rojo-cmd-0079",
+                "a readInPass color attachment has {} samples or a resolve target",
+                texture->samples
+            );
+            ROJORHI_VU(
+                !attachment.readInPass || !isUnsignedInteger(texture->format),
+                "VU-rojo-cmd-0080",
+                "a readInPass color attachment has an unsigned-integer format, not a float-class format"
+            );
             if (attachment.load == LoadOp::Clear && isUnsignedInteger(texture->format))
             {
                 // Every color attachment has RenderTarget usage (VU-rojo-cmd-0005).
@@ -201,9 +217,20 @@ namespace rojoRHI::core {
         // The attachments' records feed the Debug-tier checks and the pass state they compare against; reading them takes
         // the texture pool's lock, which Release recording never does.
         AttachmentSummary summary;
-        for (const ColorAttachment& attachment : desc.colors)
+        for (size_t i = 0; i < desc.colors.size(); ++i)
         {
+            const ColorAttachment& attachment = desc.colors[i];
+            ROJORHI_VU(
+                !attachment.readInPass || i < 4,
+                "VU-rojo-cmd-0082",
+                "color attachment {} has readInPass set; a fragment reads no color attachment at index 4 or above",
+                i
+            );
             pass.colors.push_back(checkColor(core, attachment, summary));
+            if (attachment.readInPass)
+            {
+                pass.readInPassMask |= uint32_t{ 1 } << i;
+            }
         }
         if (desc.depth.texture.bits != 0)
         {
@@ -263,6 +290,27 @@ namespace rojoRHI::core {
         endPassLog(list);
     }
 
+    void colorReadBarrier(CommandListCore& list)
+    {
+        checkRecording(list);
+        noteCommand(list);
+        ROJORHI_VU(list.passOpen, "VU-rojo-cmd-0083", "colorReadBarrier was recorded on the list \"{}\" outside a render pass", list.label);
+        ROJORHI_VU(
+            list.pass.readInPassMask != 0,
+            "VU-rojo-cmd-0084",
+            "colorReadBarrier was recorded on the list \"{}\" in a render pass with no readInPass color attachment",
+            list.label
+        );
+#ifndef NDEBUG
+        if (list.device->validation())
+        {
+            list.pass.writtenSinceBarrier = 0;
+            list.pass.readSinceBarrier = 0;
+            list.pass.hadColorReadBarrier = true;
+        }
+#endif
+    }
+
     void beginScope(CommandListCore& list, std::string_view label)
     {
         checkRecording(list);
@@ -318,8 +366,16 @@ namespace rojoRHI::core {
                 record.label
             );
         }
-        list.pipeline =
-            BoundPipeline{ true, record.kind, record.stages, record.primitive, record.depthBias, record.blendMask, record.depthWrite, record.stencilWrite };
+        list.pipeline = BoundPipeline{ true,
+                                       record.kind,
+                                       record.stages,
+                                       record.primitive,
+                                       record.depthBias,
+                                       record.blendMask,
+                                       record.colorReads,
+                                       record.colorWrites,
+                                       record.depthWrite,
+                                       record.stencilWrite };
 #endif
     }
 

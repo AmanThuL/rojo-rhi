@@ -221,6 +221,25 @@ namespace rojoRHI {
     namespace vulkan {
         struct SubmitTimingState;
 
+#if defined(ROJORHI_VULKAN_SETS)
+        // Per-list descriptor pools for set 1 (input attachments of reading render passes). None is created until the
+        // list's first reading pass, touched pools reset when the list's frame slot retires, and all are destroyed with
+        // the list. Recording accesses this without locking.
+        struct ListColorReadSets
+        {
+            static constexpr uint32_t kSetsPerPool = 16;
+
+            std::vector<VkDescriptorPool> pools;
+            uint32_t poolIndex = 0;
+            uint32_t usedInPool = 0;
+            bool used = false;
+
+            VkDescriptorSet allocate(CommandListImpl& list);
+            void reset(DeviceImpl& impl);
+            void destroy(DeviceImpl& impl);
+        };
+#endif
+
         // The frame slot's pool creates this state as it grows and keeps it for each reuse. The recording thread owns it.
         // Recording updates this state without locking. A frame-arena page claim locks as the core's claim does.
         struct ListNative
@@ -256,6 +275,10 @@ namespace rojoRHI {
             bool pushed = false;
 #if defined(ROJORHI_VULKAN_SETS)
             BlockHit lastBlock; // Where the last indirect argument or count lay; every lookup re-reads the table.
+            ListColorReadSets colorReadSets;
+            VkDescriptorSet passColorReadSet = VK_NULL_HANDLE;
+            bool passColorReadSetBound = false;
+            uint64_t descriptorWrites = 0; // Per-pass input-attachment writes, folded into the device at submission.
 #endif
         };
     } // namespace vulkan

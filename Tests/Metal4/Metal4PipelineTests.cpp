@@ -10,6 +10,8 @@
 #include "Metal4Pipelines.h"
 #include "ShaderList.h"
 #include "Support/Backend.h"
+#include "Support/Metal4/Metal4Readback.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -20,8 +22,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -342,17 +346,15 @@ TEST_CASE("every conformance entry makes a pipeline", "[metal4]")
         }
     }
 
-    // A void vertex entry with a color target and no depth: rasterization is off.
+    // A void vertex entry with a color target and no depth, and with a depth format: `noposition` keeps rasterization off.
     const ShaderLibrary vertex = load(device, "AbiVertex");
     create(device, GraphicsPipelineDesc{ .vertex = { vertex, "vertexMain" }, .colors = kColor, .label = "test.abiVertex" });
-    // With a depth format the first compile rasterizes, which Metal refuses for a void vertex entry; the second does not.
     create(device, GraphicsPipelineDesc{ .vertex = { vertex, "vertexMain" }, .depthFormat = Format::D32Float, .label = "test.abiVertexDepth" });
     const ShaderLibrary mesh = load(device, "AbiMesh");
     create(device, GraphicsPipelineDesc{ .task = { mesh, "taskMain" }, .mesh = { mesh, "meshMain" }, .colors = kColor, .label = "test.abiMesh" });
 
     const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
-    // A vertex entry that returns a position with nothing observable to rasterize: Metal refuses it without rasterization,
-    // so the second compile rasterizes.
+    // A vertex entry with a position output rasterizes even without a fragment entry or depth format.
     create(device, GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .colors = kColor, .label = "test.vsOnly" });
     create(device, GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .depthFormat = Format::D32Float, .label = "test.depthOnly" });
     create(device, GraphicsPipelineDesc{ .mesh = { standard, "msMain" }, .colors = kColor, .label = "test.msOnly" });
@@ -649,6 +651,194 @@ TEST_CASE("a compute pipeline whose wave size lies outside the reported limits s
         CHECK_THAT(warnings[0], Catch::Matchers::ContainsSubstring("range 1 to 1"));
 
         device.destroy(pipeline);
+        device.destroy(library);
+    }
+}
+
+TEST_CASE("vertex pipelines without a fragment entry compile once for every combination of position and depth format", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    constexpr uint32_t kEdge = 16;
+    constexpr uint32_t kVertices = 3;
+    constexpr float kCleared = 0.25f;
+    constexpr float kDrawn = 0.0f; // `Standard::vsMain` emits clip-space z = 0.
+
+    struct VertexRoot
+    {
+        Addr output;
+        uint32_t lowestVertex;
+        uint32_t verticesPerInstance;
+        uint32_t lowestDraw;
+        uint32_t verticesPerDraw;
+        uint32_t drawCount;
+        uint32_t pad;
+    };
+
+    const auto createOnce = [](Device& device, bool record, const GraphicsPipelineDesc& desc) {
+        const uint64_t unrecordedBefore = DeviceImpl::of(device).unrecordedPipelineCreations.load();
+        const uint64_t compilerBefore = DeviceImpl::of(device).compilerPipelineCreations.load();
+        const Pipeline pipeline = create(device, desc);
+        CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == unrecordedBefore + (record ? 1u : 0u));
+        CHECK(DeviceImpl::of(device).compilerPipelineCreations.load() == compilerBefore + 1u);
+        return pipeline;
+    };
+
+    for (const bool record : { false, true })
+    {
+        INFO((record ? "recording" : "not recording"));
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = record }), "device");
+        const DeviceGuard guard(device);
+        const ShaderLibrary standard = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "standard library");
+        const ShaderLibrary abiVertex = load(device, "AbiVertex");
+        const DepthStencilState writeDepth{ .depthTest = true, .depthWrite = true, .depthCompare = CompareOp::Always };
+
+        // All four combinations of (position or not) and (depth format or not), with no fragment entry.
+        const Pipeline posNoDepth =
+            createOnce(device, record, GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .colors = kColor, .label = "test.posNoDepth" });
+        const Pipeline posDepth = createOnce(
+            device,
+            record,
+            GraphicsPipelineDesc{ .vertex = { standard, "vsMain" }, .depthStencil = writeDepth, .depthFormat = Format::D32Float, .label = "test.posDepth" }
+        );
+        const Pipeline voidNoDepth =
+            createOnce(device, record, GraphicsPipelineDesc{ .vertex = { abiVertex, "vertexMain" }, .colors = kColor, .label = "test.voidNoDepth" });
+        const Pipeline voidDepth = createOnce(
+            device,
+            record,
+            GraphicsPipelineDesc{
+                .vertex = { abiVertex, "vertexMain" }, .depthStencil = writeDepth, .depthFormat = Format::D32Float, .label = "test.voidDepth" }
+        );
+
+        constexpr std::array<uint32_t, 4> kUntouched{ 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu, 0xDEADBEEFu };
+        const std::vector<std::array<uint32_t, 4>> untouched(kVertices, kUntouched);
+        const Buffer voidNoDepthOut = test::requireCreated(
+            device.createBuffer(
+                BufferDesc{
+                    .size = untouched.size() * sizeof(untouched[0]), .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.voidNoDepthOut" },
+                std::as_bytes(std::span(untouched))
+            ),
+            "void no-depth output buffer"
+        );
+        const Buffer voidDepthOut = test::requireCreated(
+            device.createBuffer(
+                BufferDesc{
+                    .size = untouched.size() * sizeof(untouched[0]), .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite, .label = "test.voidDepthOut" },
+                std::as_bytes(std::span(untouched))
+            ),
+            "void depth output buffer"
+        );
+        const Texture color = test::requireCreated(
+            device.createTexture(
+                TextureDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.color" }
+            ),
+            "color texture"
+        );
+        std::array<Texture, 2> depths{};
+        for (Texture& depth : depths)
+        {
+            depth = test::requireCreated(
+                device.createTexture(
+                    TextureDesc{ .format = Format::D32Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth" }
+                ),
+                "depth texture"
+            );
+        }
+        const Fence fence = test::requireCreated(device.createFence(0, "test.fence"), "fence");
+
+        device.beginFrame();
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.vertexOnlyDraws");
+        test::transition(list, color, Layout::Undefined, Layout::ColorAttachment);
+        const std::array<ColorAttachment, 1> colorAttachments{ ColorAttachment{ .texture = color, .load = LoadOp::Clear } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colorAttachments, .area = { 0, 0, kEdge, kEdge }, .label = "test.colorPass" });
+        list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+        list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
+        list.setPipeline(posNoDepth);
+        list.draw(kVertices);
+        list.setPipeline(voidNoDepth);
+        list.pushRoot(VertexRoot{ .output = device.address(voidNoDepthOut), .verticesPerInstance = kVertices });
+        list.draw(kVertices);
+        list.endRenderPass();
+
+        const std::array<Pipeline, 2> depthPipelines{ posDepth, voidDepth };
+        for (size_t i = 0; i < depths.size(); ++i)
+        {
+            test::transition(list, depths[i], Layout::Undefined, Layout::DepthStencilWrite);
+            list.beginRenderPass(
+                RenderPassDesc{
+                    .depth = { .texture = depths[i], .load = LoadOp::Clear, .clearDepth = kCleared },
+                    .area = { 0, 0, kEdge, kEdge },
+                    .label = "test.depthPass",
+                }
+            );
+            list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+            list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
+            list.setPipeline(depthPipelines[i]);
+            if (i == 1)
+            {
+                list.pushRoot(VertexRoot{ .output = device.address(voidDepthOut), .verticesPerInstance = kVertices });
+            }
+            list.draw(kVertices);
+            list.endRenderPass();
+            test::transition(list, depths[i], Layout::DepthStencilWrite, Layout::CopySrc);
+        }
+        list.end();
+        const std::array<FenceValue, 1> signal{ FenceValue{ fence, 1 } };
+        device.queue(QueueType::Graphics).submit(std::array{ list }, {}, signal);
+        const bool waited = device.wait(signal[0], UINT64_MAX);
+        device.endFrame();
+        REQUIRE(waited);
+
+        std::vector<std::array<uint32_t, 4>> expected(kVertices);
+        for (uint32_t vertex = 0; vertex < kVertices; ++vertex)
+        {
+            expected[vertex] = { vertex, 0, 0, 0 };
+        }
+        CHECK(std::ranges::equal(test::readBuffer(device, voidNoDepthOut), std::as_bytes(std::span(expected))));
+        CHECK(std::ranges::equal(test::readBuffer(device, voidDepthOut), std::as_bytes(std::span(expected))));
+
+        const std::array<float, 2> expectedDepth{ kDrawn, kCleared };
+        for (size_t i = 0; i < depths.size(); ++i)
+        {
+            const std::vector<std::byte> bytes = test::readTexture(device, depths[i], 0, 0);
+            std::vector<float> values(size_t{ kEdge } * kEdge);
+            REQUIRE(bytes.size() == values.size() * sizeof(float));
+            std::memcpy(values.data(), bytes.data(), bytes.size());
+            INFO(i);
+            CHECK(std::ranges::count_if(values, [want = expectedDepth[i]](float value) { return value != want; }) == 0);
+        }
+    }
+}
+
+TEST_CASE("a void vertex entry whose library omits its noposition line fails with DriverFailure after one refused creation", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    std::vector<std::byte> blob = test::shaderLibraryFile("AbiVertex");
+    constexpr std::string_view kLine = "noposition vertexMain\n";
+    const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
+    const size_t at = text.find(kLine);
+    REQUIRE(at != std::string_view::npos);
+    blob.erase(blob.begin() + static_cast<std::ptrdiff_t>(at), blob.begin() + static_cast<std::ptrdiff_t>(at + kLine.size()));
+
+    for (const bool record : { false, true })
+    {
+        INFO((record ? "recording" : "not recording"));
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = record }), "device");
+        const DeviceGuard guard(device);
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.missingNoPositionLib"), "shader library");
+        const uint64_t unrecordedBefore = DeviceImpl::of(device).unrecordedPipelineCreations.load();
+        const uint64_t compilerBefore = DeviceImpl::of(device).compilerPipelineCreations.load();
+        const Result<Pipeline> refused =
+            device.createPipeline(GraphicsPipelineDesc{ .vertex = { library, "vertexMain" }, .colors = kColor, .label = "test.missingNoPosition" });
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().category == ErrorCategory::DriverFailure);
+        CHECK_THAT(refused.error().message, Catch::Matchers::StartsWith("the pipeline \"test.missingNoPosition\" was not created: "));
+        CHECK_THAT(refused.error().message, !Catch::Matchers::ContainsSubstring("with rasterization "));
+        CHECK(DeviceImpl::of(device).unrecordedPipelineCreations.load() == unrecordedBefore + (record ? 1u : 0u));
+        CHECK(DeviceImpl::of(device).compilerPipelineCreations.load() == compilerBefore + (record ? 0u : 1u));
+        const Counters counters = device.counters();
+        CHECK(counters.pipelinesCreated == 0);
+        CHECK(counters.pipelineCacheHits == 0);
+        CHECK(counters.pipelineCacheMisses == 0);
         device.destroy(library);
     }
 }

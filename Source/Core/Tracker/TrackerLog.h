@@ -42,7 +42,8 @@ namespace rojoRHI::core {
     {
         None,                // A buffer use other than an indirect read: buffers have no layout.
         Sync0004,            // A declared shader access (VU-rojo-sync-0004).
-        Cmd0007,             // A color attachment or a resolve target at `beginRenderPass` (VU-rojo-cmd-0007).
+        Cmd0007,             // A color attachment without `readInPass` or a resolve target at `beginRenderPass` (VU-rojo-cmd-0007).
+        Cmd0081,             // A color attachment with `readInPass` at `beginRenderPass` (VU-rojo-cmd-0081).
         Cmd0010,             // A depth-stencil attachment at `beginRenderPass` (VU-rojo-cmd-0010).
         Cmd0054,             // Either texture of `copyTexture` (VU-rojo-cmd-0054).
         Cmd0067,             // The destination of `copyBufferToTexture` (VU-rojo-cmd-0067).
@@ -171,6 +172,17 @@ namespace rojoRHI::core {
     {
 #ifndef NDEBUG
         logPassChecked(list, desc);
+#endif
+    }
+
+    void noteDrawOrderChecked(CommandListCore& list);
+
+    // Checks VU-rojo-cmd-0085 to 0087 and updates the open pass's color-read and write masks. Called for every draw,
+    // zero-count draws included, because the ordering rules hold regardless of draw counts.
+    inline void noteDrawOrder([[maybe_unused]] CommandListCore& list)
+    {
+#ifndef NDEBUG
+        noteDrawOrderChecked(list);
 #endif
     }
 

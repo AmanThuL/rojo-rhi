@@ -1,9 +1,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file DrawIdTests.cpp
-/// @brief Records the `drawid` line's draw sequences on every backend, with reading and non-reading pipelines, direct and indirect.
+/// @brief Records the `drawid` line's draw sequences on every backend, and checks that a library 1.0.4 packaged is refused.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Core/Pipelines.h"
 #include "Support/Backend.h"
 #include "Support/DrawIdSequences.h"
 #include "Support/PassKit.h"
@@ -14,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -104,24 +106,19 @@ TEST_CASE("the drawid sequences record with reading and non-reading pipelines, d
     kit.finish();
 }
 
-TEST_CASE("pipelines from a library 1.0.4 packaged, with no drawid line, record direct and indirect draws", "[contract]")
+TEST_CASE("loadShaderLibrary refuses a library 1.0.4 packaged with ShaderAbiMismatch", "[contract]")
 {
     const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
     if (old.empty())
     {
         SKIP("no library of 1.0.4 is kept for this backend");
     }
-#ifdef NDEBUG
-    PassKit kit;
-#else
-    PassKit kit(QueueType::Graphics, true);
-#endif
-    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(old, "test.drawOracle104"), "library");
-    const Pipeline reading = oraclePipeline(kit.device, library, "oracleVertexMain", "oracleFragmentMain");
-    const Pipeline quiet = oraclePipeline(kit.device, library, "fullscreenVertexMain", "solidFragmentMain");
-    for (const test::DrawIdSequence& sequence : test::drawIdSequences())
-    {
-        recordSequence(kit, kit.list, sequence, reading, quiet);
-    }
-    kit.finish();
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Result<ShaderLibrary> library = device.loadShaderLibrary(old, "test.drawOracle104");
+    REQUIRE_FALSE(library.has_value());
+    INFO(library.error().message);
+    CHECK(library.error().category == ErrorCategory::ShaderAbiMismatch);
+    CHECK(library.error().message.contains("ABI version 3"));
+    CHECK(library.error().message.contains(std::format("needs {}", core::kShaderAbiVersion)));
+    destroyDevice(device);
 }

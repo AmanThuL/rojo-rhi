@@ -165,7 +165,7 @@ TEST_CASE("a library stamped with ABI version 2, whose vertex drawId read the ba
     // Version 3 moved the vertex stage's drawId to the bound record; a library built against 2 would read the
     // base instance, so it is refused rather than run.
     REQUIRE(kMetalLibrariesBuilt);
-    REQUIRE(core::kShaderAbiVersion == 3);
+    REQUIRE(core::kShaderAbiVersion == 4);
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::vector<std::byte> payload = computePayload();
     checkRefused(device, blobOf(header("2", kCompute, std::to_string(payload.size())), payload), ErrorCategory::ShaderAbiMismatch, "ABI version 2");
@@ -321,5 +321,186 @@ TEST_CASE("four threads load libraries at once", "[metal4]")
             device.destroy(library);
         }
     }
+    destroyDevice(device);
+}
+
+TEST_CASE("parseShaderLibrary reads colorreads lines before the metallib line and refuses malformed ones", "[metal4]")
+{
+    const std::vector<std::byte> payload = bytesOf("MTLB");
+    const std::string entries = "entry vsMain vertex 0 0 0\nentry fsOne fragment 0 0 0\nentry fsTwo fragment 0 0 0\nentry csMain compute 1 1 1\n";
+    const auto masksOf = [&](std::string_view tail) {
+        const std::vector<std::byte> blob = blobOf(header(goodAbi(), entries + std::string(tail), "4"), payload);
+        const Result<metal4::LibraryHeader> parsed = metal4::parseShaderLibrary(blob);
+        REQUIRE(parsed.has_value());
+        std::vector<uint32_t> masks;
+        for (const metal4::LibraryEntry& entry : parsed->entries)
+        {
+            masks.push_back(entry.colorReads);
+        }
+        CHECK(parsed->metallib.size() == 4);
+        CHECK(parsed->metallib.data() == blob.data() + blob.size() - 4);
+        return masks;
+    };
+    CHECK(masksOf("") == std::vector<uint32_t>{ 0, 0, 0, 0 });
+    CHECK(masksOf("colorreads fsOne 1\n") == std::vector<uint32_t>{ 0, 1, 0, 0 });
+    CHECK(masksOf("colorreads fsOne 1\ncolorreads fsTwo 15\n") == std::vector<uint32_t>{ 0, 1, 15, 0 });
+
+    struct Case
+    {
+        std::string_view tail;
+        std::string_view message;
+    };
+    const Result<metal4::LibraryHeader> early = metal4::parseShaderLibrary(blobOf(header(goodAbi(), "colorreads fsOne 1\n", "4"), payload));
+    REQUIRE_FALSE(early.has_value());
+    CHECK(early.error().category == ErrorCategory::DriverFailure);
+    CHECK_THAT(early.error().message, Catch::Matchers::ContainsSubstring("line 3 is a `colorreads` line before any `entry` line"));
+
+    // The entry lines are lines 3 to 6, so the first `colorreads` line is line 7.
+    const std::array<Case, 18> cases{ {
+        { "colorreads fsOne 1\ncolorreads fsOne 2\n", "line 8 the `colorreads` line names \"fsOne\" twice" },
+        { "colorreads otherMain 1\n", "line 7 the `colorreads` line names \"otherMain\", which is no entry of the library" },
+        { "colorreads vsMain 1\n", "line 7 the `colorreads` line names the vertex entry \"vsMain\", which is no fragment entry" },
+        { "colorreads csMain 1\n", "line 7 the `colorreads` line names the compute entry \"csMain\", which is no fragment entry" },
+        { "colorreads\n", "line 7 the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "colorreads fsOne\n", "line 7 the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "colorreads  fsOne 1\n", "line 7 the `colorreads` line has an empty name" },
+        { "colorreads fsOne \n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 1 2\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"1 2\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 1 \n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"1 \", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 0\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"0\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 01\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"01\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 16\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"16\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne -1\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"-1\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne +1\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"+1\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 1a\n", "line 7 the `colorreads` line gives \"fsOne\" the mask \"1a\", which is not a canonical number from 1 to 15" },
+        { "colorreads fsOne 1\nentry lateMain fragment 0 0 0\n", "line 8 follows the `colorreads` line of line 7" },
+        { "colorreads fsOne 1\nextra\n", "line 8 follows the `colorreads` line of line 7" },
+    } };
+    for (const Case& entry : cases)
+    {
+        INFO(entry.tail);
+        const Result<metal4::LibraryHeader> result = metal4::parseShaderLibrary(blobOf(header(goodAbi(), entries + std::string(entry.tail), "4"), payload));
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().category == ErrorCategory::DriverFailure);
+        CHECK_THAT(result.error().message, Catch::Matchers::ContainsSubstring(std::string(entry.message)));
+    }
+}
+
+TEST_CASE("loadShaderLibrary carries each entry's colorreads mask into the library record", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    std::vector<std::byte> blob = readFile(std::filesystem::path("Shaders") / "Standard.metal4lib");
+    const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
+    const size_t at = text.find("\nmetallib ");
+    REQUIRE(at != std::string_view::npos);
+    constexpr std::string_view kLine = "colorreads fsMain 1\n";
+    const auto* bytes = reinterpret_cast<const std::byte*>(kLine.data());
+    blob.insert(blob.begin() + static_cast<std::ptrdiff_t>(at + 1), bytes, bytes + kLine.size());
+
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.colorreads"), "shader library");
+    const core::ShaderLibraryRecord& record = *DeviceImpl::of(device).core.pool<ShaderLibrary>().checked(library, false);
+    bool sawFragment = false;
+    for (const core::ShaderEntryRecord& entry : record.entries)
+    {
+        if (entry.stage == core::ShaderStage::Fragment && entry.name == "fsMain")
+        {
+            sawFragment = true;
+            CHECK(entry.colorReads == 1);
+        }
+        else
+        {
+            CHECK(entry.colorReads == 0);
+        }
+    }
+    CHECK(sawFragment);
+    device.destroy(library);
+    destroyDevice(device);
+}
+
+TEST_CASE("parseShaderLibrary reads noposition lines before colorreads and metallib and refuses malformed ones", "[metal4]")
+{
+    const std::vector<std::byte> payload = bytesOf("MTLB");
+    const std::string entries = "entry vsOne vertex 0 0 0\nentry vsTwo vertex 0 0 0\nentry fsOne fragment 0 0 0\nentry csMain compute 1 1 1\n";
+    const auto flagsOf = [&](std::string_view tail) {
+        const std::vector<std::byte> blob = blobOf(header(goodAbi(), entries + std::string(tail), "4"), payload);
+        const Result<metal4::LibraryHeader> parsed = metal4::parseShaderLibrary(blob);
+        REQUIRE(parsed.has_value());
+        std::vector<bool> flags;
+        for (const metal4::LibraryEntry& entry : parsed->entries)
+        {
+            flags.push_back(entry.noPosition);
+        }
+        CHECK(parsed->metallib.size() == 4);
+        CHECK(parsed->metallib.data() == blob.data() + blob.size() - 4);
+        return flags;
+    };
+    CHECK(flagsOf("") == std::vector<bool>{ false, false, false, false });
+    CHECK(flagsOf("noposition vsOne\n") == std::vector<bool>{ true, false, false, false });
+    CHECK(flagsOf("noposition vsOne\nnoposition vsTwo\n") == std::vector<bool>{ true, true, false, false });
+    CHECK(flagsOf("noposition vsTwo\nnoposition vsOne\n") == std::vector<bool>{ true, true, false, false });
+    CHECK(flagsOf("noposition vsTwo\ncolorreads fsOne 1\n") == std::vector<bool>{ false, true, false, false });
+
+    const Result<metal4::LibraryHeader> early = metal4::parseShaderLibrary(blobOf(header(goodAbi(), "noposition vsOne\n", "4"), payload));
+    REQUIRE_FALSE(early.has_value());
+    CHECK(early.error().category == ErrorCategory::DriverFailure);
+    CHECK_THAT(early.error().message, Catch::Matchers::ContainsSubstring("line 3 is a `noposition` line before any `entry` line"));
+
+    // The entry lines are lines 3 to 6, so the first `noposition` line is line 7.
+    struct Case
+    {
+        std::string_view tail;
+        std::string_view message;
+    };
+    const std::array<Case, 13> cases{ {
+        { "noposition vsOne\nnoposition vsOne\n", "line 8 the `noposition` line names \"vsOne\" twice" },
+        { "noposition otherMain\n", "line 7 the `noposition` line names \"otherMain\", which is no entry of the library" },
+        { "noposition fsOne\n", "line 7 the `noposition` line names the fragment entry \"fsOne\", which is no vertex entry" },
+        { "noposition csMain\n", "line 7 the `noposition` line names the compute entry \"csMain\", which is no vertex entry" },
+        { "noposition\n", "line 7 the `noposition` line is not `noposition <name>`" },
+        { "noposition \n", "line 7 the `noposition` line has an empty name" },
+        { "noposition  vsOne\n", "line 7 the `noposition` line is not `noposition <name>`" },
+        { "noposition vsOne \n", "line 7 the `noposition` line is not `noposition <name>`" },
+        { "noposition vsOne vsTwo\n", "line 7 the `noposition` line is not `noposition <name>`" },
+        { "noposition vsOne\nentry lateMain vertex 0 0 0\n", "line 8 follows the `noposition` line of line 7" },
+        { "noposition vsOne\nextra\n", "line 8 follows the `noposition` line of line 7" },
+        { "colorreads fsOne 1\nnoposition vsOne\n", "line 8 follows the `colorreads` line of line 7" },
+        { "nopositionvsOne\n", "line 7 is not `entry <name> <stage> <x> <y> <z>`" },
+    } };
+    for (const Case& entry : cases)
+    {
+        INFO(entry.tail);
+        const Result<metal4::LibraryHeader> result = metal4::parseShaderLibrary(blobOf(header(goodAbi(), entries + std::string(entry.tail), "4"), payload));
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().category == ErrorCategory::DriverFailure);
+        CHECK_THAT(result.error().message, Catch::Matchers::ContainsSubstring(std::string(entry.message)));
+    }
+}
+
+TEST_CASE("loadShaderLibrary carries each vertex entry's noposition flag into the library record", "[metal4]")
+{
+    REQUIRE(kMetalLibrariesBuilt);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const auto flagOf = [&](std::string_view shader, std::string_view entryName) {
+        const std::vector<std::byte> blob = readFile(std::filesystem::path("Shaders") / (std::string(shader) + ".metal4lib"));
+        const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(blob, "test.noposition"), "shader library");
+        const core::ShaderLibraryRecord& record = *DeviceImpl::of(device).core.pool<ShaderLibrary>().checked(library, false);
+        bool found = false;
+        bool flag = false;
+        for (const core::ShaderEntryRecord& entry : record.entries)
+        {
+            if (entry.stage == core::ShaderStage::Vertex && entry.name == entryName)
+            {
+                found = true;
+                flag = entry.noPosition;
+            }
+        }
+        device.destroy(library);
+        REQUIRE(found);
+        return flag;
+    };
+    CHECK(flagOf("AbiVertex", "vertexMain"));
+    CHECK_FALSE(flagOf("Standard", "vsMain"));
+    CHECK_FALSE(flagOf("Standard", "vsPointsMain"));
     destroyDevice(device);
 }

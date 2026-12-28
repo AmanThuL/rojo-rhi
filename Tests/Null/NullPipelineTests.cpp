@@ -137,15 +137,15 @@ TEST_CASE("a Null library records a compute entry's threadgroup size", "[null]")
     destroyDevice(device);
 }
 
-TEST_CASE("a Null library's compute line without a size, the form before 1.4.0, loads and makes a pipeline", "[null]")
+TEST_CASE("a Null library's compute line without a size is refused, naming the line", "[null]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const std::string text = std::format("rojorhi.null.shaderlibrary\nabi {}\nentry csMain compute\ndrawid\n", core::kShaderAbiVersion);
-    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(bytesOf(text), "null.library"), "shader library");
-    const std::vector<core::ShaderEntryRecord>& entries = core::coreOf(device).pool<ShaderLibrary>().lookup(library).record->entries;
-    REQUIRE(entries.size() == 1);
-    CHECK(entries[0].groupSize == std::array<uint32_t, 3>{ 0, 0, 0 });
-    CHECK(device.createPipeline(ComputePipelineDesc{ .compute = { library, "csMain" } }).has_value());
+    const Result<ShaderLibrary> library = device.loadShaderLibrary(bytesOf(text), "null.library");
+    REQUIRE_FALSE(library.has_value());
+    CHECK(library.error().category == ErrorCategory::DriverFailure);
+    CHECK(library.error().message.find("line 3") != std::string::npos);
+    CHECK(library.error().message.find("without a threadgroup size") != std::string::npos);
     destroyDevice(device);
 }
 
@@ -163,13 +163,9 @@ TEST_CASE("the last word of a Null entry line says which form it is, whatever it
     };
     using enum core::ShaderStage;
     for (const Line& expected : std::initializer_list<Line>{
-             { "entry compute compute", "compute", Compute, { 0, 0, 0 } },
              { "entry compute vertex", "compute", Vertex, { 0, 0, 0 } },
              { "entry compute compute 8 4 2", "compute", Compute, { 8, 4, 2 } },
-             { "entry two words compute", "two words", Compute, { 0, 0, 0 } },
-             { "entry 1 2 3 compute", "1 2 3", Compute, { 0, 0, 0 } },
              { "entry a compute 1 2 3", "a", Compute, { 1, 2, 3 } },
-             { "entry a compute 1 2 3 compute", "a compute 1 2 3", Compute, { 0, 0, 0 } },
              { "entry a compute 1 2 3 compute 8 4 2", "a compute 1 2 3", Compute, { 8, 4, 2 } },
              { "entry a compute 1 2 3 vertex", "a compute 1 2 3", Vertex, { 0, 0, 0 } },
          })
@@ -183,6 +179,16 @@ TEST_CASE("the last word of a Null entry line says which form it is, whatever it
         CHECK(entries[0].name == expected.name);
         CHECK(entries[0].stage == expected.stage);
         CHECK(entries[0].groupSize == expected.size);
+    }
+    for (const std::string_view line : { "entry compute compute", "entry two words compute", "entry 1 2 3 compute", "entry a compute 1 2 3 compute" })
+    {
+        CAPTURE(line);
+        const std::string text = std::format("rojorhi.null.shaderlibrary\nabi {}\n{}\ndrawid\n", core::kShaderAbiVersion, line);
+        const Result<ShaderLibrary> library = device.loadShaderLibrary(bytesOf(text), "null.library");
+        REQUIRE_FALSE(library.has_value());
+        CHECK(library.error().category == ErrorCategory::DriverFailure);
+        CHECK(library.error().message.find("line 3") != std::string::npos);
+        CHECK(library.error().message.find("without a threadgroup size") != std::string::npos);
     }
     destroyDevice(device);
 }

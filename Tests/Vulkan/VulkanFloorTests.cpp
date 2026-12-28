@@ -254,6 +254,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     query.extensions.depthRangeUnrestricted = true;
     query.extensions.calibratedTimestamps = true;
     query.extensions.calibratedTimestampsExt = true;
+    query.extensions.dynamicRenderingLocalRead = true;
     query.extensions.presentation.swapchain = true;
     query.properties.v11.subgroupSize = 32;
     query.properties.v11.subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -274,13 +275,19 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     }
     std::ranges::sort(cleared);
     CHECK(
-        cleared == std::vector<std::string_view>{
-                       "drawIndirectCount", "fillModeNonSolid", "multiDrawIndirect", "shaderFloat16", "textureCompressionBC", "vertexPipelineStoresAndAtomics" }
+        cleared == std::vector<std::string_view>{ "drawIndirectCount",
+                                                  "dynamicRenderingLocalRead",
+                                                  "fillModeNonSolid",
+                                                  "multiDrawIndirect",
+                                                  "shaderFloat16",
+                                                  "textureCompressionBC",
+                                                  "vertexPipelineStoresAndAtomics" }
     );
     CHECK_FALSE(query.extensions.memoryBudget);
     CHECK_FALSE(query.extensions.depthRangeUnrestricted);
     CHECK_FALSE(query.extensions.calibratedTimestamps);
     CHECK_FALSE(query.extensions.calibratedTimestampsExt);
+    CHECK_FALSE(query.extensions.dynamicRenderingLocalRead);
     CHECK(query.extensions.presentation.swapchain);
     for (const FormatGuarantee& row : formatGuarantees())
     {
@@ -1235,4 +1242,254 @@ TEST_CASE("a refused set slot count names the limit that bounds it", "[vulkan]")
     query.properties.core.properties.limits.maxSamplerAllocationCount = 1'000;
     CHECK(contains(refusal(query), "sampler slots (Limits::maxSamplers) is 984, below its floor of 996; maxSamplerAllocationCount is 1000 and bounds it"));
 }
+
+TEST_CASE("setSlots takes 12 per-stage resources with local read only while 65536 views remain", "[vulkan][colorread]")
+{
+    PropertyChain properties;
+    setUpdateAfterBindLimits(properties.v12, UINT32_MAX);
+    properties.core.properties.limits.maxSamplerAllocationCount = 4'000;
+
+    // When maxPerStageUpdateAfterBindResources bounds views, local read lowers maxViews by 2.
+    properties.v12.maxPerStageUpdateAfterBindResources = 200'000;
+    const HeapSlots without = setSlots(properties, false);
+    CHECK(without.views == 99'996);
+    CHECK_FALSE(without.colorAttachmentRead);
+    const HeapSlots with = setSlots(properties, true);
+    CHECK(with.views == 99'994);
+    CHECK(with.colorAttachmentRead);
+
+    // Exact room for 65,536 views after 12 resources (2 * 65,536 + 12 = 131,084).
+    properties.v12.maxPerStageUpdateAfterBindResources = 131'084;
+    const HeapSlots exact = setSlots(properties, true);
+    CHECK(exact.views == 65'536);
+    CHECK(exact.colorAttachmentRead);
+
+    // Taking 12 leaves fewer than 65,536 views, so the count falls back to 8 and colorAttachmentRead is false.
+    for (const uint32_t limit : { 131'080u, 131'083u })
+    {
+        CAPTURE(limit);
+        properties.v12.maxPerStageUpdateAfterBindResources = limit;
+        const HeapSlots fallback = setSlots(properties, true);
+        CHECK(fallback.views == (limit - 8) / 2);
+        CHECK_FALSE(fallback.colorAttachmentRead);
+    }
+
+    // A device accepted before is still accepted when local read is advertised without enough room for the extra 4.
+    FloorQuery query = passingQuery();
+    query.extensions.dynamicRenderingLocalRead = true;
+    query.features.dynamicRenderingLocalRead.dynamicRenderingLocalRead = VK_TRUE;
+    query.properties.v12.maxPerStageUpdateAfterBindResources = 131'080;
+    CHECK(checkFloor("Test GPU", query).has_value());
+    DeviceImpl impl(DeviceDesc{});
+    impl.floor = query;
+    impl.floor.formatFeatures = {};
+    REQUIRE(reportCapabilities(impl).has_value());
+    CHECK_FALSE(impl.core.capabilities().colorAttachmentRead);
+    CHECK(impl.core.capabilities().maxViews == 65'536);
+
+    impl.floor.properties.v12.maxPerStageUpdateAfterBindResources = 131'084;
+    REQUIRE(reportCapabilities(impl).has_value());
+    CHECK(impl.core.capabilities().colorAttachmentRead);
+    CHECK(impl.core.capabilities().maxViews == 65'536);
+
+    // Vulkan 1.3 descriptor-indexing minimums leave 247,952 views with local read enabled.
+    setUpdateAfterBindLimits(properties.v12, 500'000);
+    properties.core.properties.limits.maxSamplerAllocationCount = UINT32_MAX;
+    const HeapSlots minimum = setSlots(properties, true);
+    CHECK(minimum.views == 247'952);
+    CHECK(minimum.colorAttachmentRead);
+}
+
+TEST_CASE("a sets build enables VK_KHR_dynamic_rendering_local_read and chains its feature when advertised", "[vulkan][colorread]")
+{
+    VkExtensionProperties ext{};
+    std::ranges::copy(std::string_view(VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME), ext.extensionName);
+    const ExtensionSet present = extensionSet(std::array{ ext });
+    CHECK(present.dynamicRenderingLocalRead);
+    const std::vector<const char*> enabled = enabledExtensions(present);
+    REQUIRE(enabled.size() == 1);
+    CHECK(std::string_view(enabled[0]) == VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME);
+
+    FeatureChain features;
+    features.link(present);
+    std::vector<VkStructureType> chained;
+    for (auto* item = static_cast<const VkBaseInStructure*>(features.core.pNext); item != nullptr; item = item->pNext)
+    {
+        chained.push_back(item->sType);
+    }
+    CHECK(
+        chained == std::vector{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR }
+    );
+    features.unlink();
+}
+#else
+TEST_CASE("heapSlots reserves 4096 color-read slots only when local read fits above the floor", "[vulkan][colorread]")
+{
+    VkPhysicalDeviceDescriptorHeapPropertiesEXT heap{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT };
+    heap.resourceHeapAlignment = 0x40;
+    heap.maxResourceHeapSize = 32ull << 20;
+    heap.minResourceHeapReservedRange = 96'768;
+    heap.imageDescriptorSize = 32;
+    heap.imageDescriptorAlignment = 32;
+    heap.bufferDescriptorAlignment = 8;
+    heap.samplerDescriptorSize = 32;
+    heap.samplerDescriptorAlignment = 32;
+    heap.maxSamplerHeapSize = 128ull << 10;
+    heap.minSamplerHeapReservedRange = 512;
+    heap.maxPushDataSize = 256;
+
+    // RTX 3080 Ti: 1,045,552 total image slots split into 1,041,456 views and 4,096 color-read slots.
+    const HeapSlots rtx = heapSlots(heap, true);
+    CHECK(rtx.views == 1'041'456);
+    CHECK(rtx.colorReads == kColorReadSlots);
+    CHECK(rtx.colorAttachmentRead);
+    const HeapLayout rtxLayout = resourceHeapLayout(heap, true);
+    CHECK(rtxLayout.slots == 1'041'456);
+    CHECK(rtxLayout.colorReadSlots == kColorReadSlots);
+    CHECK(rtxLayout.colorReadOffset == uint64_t{ 1'041'456 } * 32);
+    CHECK(rtxLayout.reservedOffset == uint64_t{ 1'045'552 } * 32);
+    CHECK(rtxLayout.size == heap.maxResourceHeapSize);
+
+    // Without local read, no range is reserved.
+    const HeapSlots off = heapSlots(heap, false);
+    CHECK(off.views == 1'045'552);
+    CHECK(off.colorReads == 0);
+    CHECK_FALSE(off.colorAttachmentRead);
+
+    // Insufficient push data keeps colorAttachmentRead false without cutting maxViews.
+    heap.maxPushDataSize = kPushColorReadEnd - 1;
+    const HeapSlots shortPush = heapSlots(heap, true);
+    CHECK(shortPush.views == 1'045'552);
+    CHECK(shortPush.colorReads == 0);
+    CHECK_FALSE(shortPush.colorAttachmentRead);
+    heap.maxPushDataSize = 256;
+
+    // A large heap caps views at 1,048,576 and still adds the 4,096 color-read slots beside them.
+    heap.maxResourceHeapSize = 2ull << 30;
+    heap.imageDescriptorSize = 64;
+    heap.imageDescriptorAlignment = 64;
+    const HeapSlots large = heapSlots(heap, true);
+    CHECK(large.views == 1'048'576);
+    CHECK(large.colorReads == kColorReadSlots);
+    CHECK(large.colorAttachmentRead);
+    const HeapLayout largeLayout = resourceHeapLayout(heap, true);
+    CHECK(largeLayout.slots == 1'048'576);
+    CHECK(largeLayout.colorReadSlots == kColorReadSlots);
+    CHECK(largeLayout.colorReadOffset == uint64_t{ 1'048'576 } * 64);
+    CHECK(largeLayout.reservedOffset == (uint64_t{ 1'048'576 } + kColorReadSlots) * 64);
+
+    // Exact room above the floor (996,926 + 4,096) enables the feature; one slot fewer disables it and still meets the floor.
+    heap.imageDescriptorSize = 32;
+    heap.imageDescriptorAlignment = 32;
+    heap.minResourceHeapReservedRange = 0;
+    heap.maxResourceHeapSize = (uint64_t{ 996'926 } + kColorReadSlots) * 32;
+    const HeapSlots exact = heapSlots(heap, true);
+    CHECK(exact.views == 996'926);
+    CHECK(exact.colorReads == kColorReadSlots);
+    CHECK(exact.colorAttachmentRead);
+
+    heap.maxResourceHeapSize = (uint64_t{ 996'926 } + kColorReadSlots - 1) * 32;
+    const HeapSlots tight = heapSlots(heap, true);
+    CHECK(tight.views == 996'926 + kColorReadSlots - 1);
+    CHECK(tight.colorReads == 0);
+    CHECK_FALSE(tight.colorAttachmentRead);
+    const HeapLayout tightLayout = resourceHeapLayout(heap, true);
+    CHECK(tightLayout.colorReadSlots == 0);
+    CHECK(tightLayout.colorReadOffset == 0);
+
+    FloorQuery query = passingQuery();
+    query.features.v14.dynamicRenderingLocalRead = VK_TRUE;
+    query.properties.descriptorHeap.maxPushDataSize = 256;
+    CHECK(checkFloor("Test GPU", query).has_value());
+    DeviceImpl impl(DeviceDesc{});
+    impl.floor = query;
+    impl.floor.formatFeatures = {};
+    REQUIRE(reportCapabilities(impl).has_value());
+    CHECK_FALSE(impl.core.capabilities().colorAttachmentRead);
+    CHECK(impl.core.capabilities().maxViews == 996'926);
+
+    impl.floor.properties.descriptorHeap.maxResourceHeapSize = (uint64_t{ 996'926 } + kColorReadSlots) * 32;
+    REQUIRE(reportCapabilities(impl).has_value());
+    CHECK(impl.core.capabilities().colorAttachmentRead);
+    CHECK(impl.core.capabilities().maxViews == 996'926);
+}
 #endif
+
+TEST_CASE("barriers into AttachmentRead and global ColorAttachmentRead barriers add fragment input-attachment reads", "[vulkan][colorread]")
+{
+    NativeTexture texture;
+    texture.image = reinterpret_cast<VkImage>(0x2001);
+    texture.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    ListNative batch;
+
+    const TextureBarrier intoRead{ .srcStage = Stage::ColorAttachment,
+                                   .srcAccess = Access::ColorAttachmentWrite,
+                                   .dstStage = Stage::ColorAttachment,
+                                   .dstAccess = Access::ColorAttachmentRead | Access::ColorAttachmentWrite,
+                                   .oldLayout = Layout::ColorAttachment,
+                                   .newLayout = Layout::AttachmentRead };
+    appendTextureBarrier(intoRead, texture, batch);
+    REQUIRE(batch.images.size() == 1);
+    CHECK((batch.images[0].dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    CHECK((batch.images[0].dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) != 0);
+    CHECK(batch.images[0].newLayout == VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ);
+
+    batch.images.clear();
+    TextureBarrier keepRead = intoRead;
+    keepRead.oldLayout = Layout::AttachmentRead;
+    appendTextureBarrier(keepRead, texture, batch);
+    REQUIRE(batch.images.size() == 1);
+    CHECK((batch.images[0].dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    CHECK((batch.images[0].dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) != 0);
+
+    batch.images.clear();
+    TextureBarrier intoColor = intoRead;
+    intoColor.newLayout = Layout::ColorAttachment;
+    appendTextureBarrier(intoColor, texture, batch);
+    REQUIRE(batch.images.size() == 1);
+    CHECK((batch.images[0].dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) == 0);
+    CHECK((batch.images[0].dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) == 0);
+
+    const GlobalBarrier colorRead{ .srcStage = Stage::ColorAttachment,
+                                   .srcAccess = Access::ColorAttachmentWrite,
+                                   .dstStage = Stage::ColorAttachment,
+                                   .dstAccess = Access::ColorAttachmentRead };
+    const VkMemoryBarrier2 enabled = globalBarrierOf(colorRead, true);
+    CHECK((enabled.dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    CHECK((enabled.dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) != 0);
+
+    const VkMemoryBarrier2 disabled = globalBarrierOf(colorRead, false);
+    CHECK((disabled.dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) == 0);
+    CHECK((disabled.dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) == 0);
+
+    const GlobalBarrier writeOnly{ .srcStage = Stage::ColorAttachment,
+                                   .srcAccess = Access::ColorAttachmentWrite,
+                                   .dstStage = Stage::ColorAttachment,
+                                   .dstAccess = Access::ColorAttachmentWrite };
+    const VkMemoryBarrier2 writeOnlyNative = globalBarrierOf(writeOnly, true);
+    CHECK((writeOnlyNative.dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) == 0);
+    CHECK((writeOnlyNative.dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) == 0);
+
+    const GlobalBarrier allGraphics{
+        .srcStage = Stage::ColorAttachment, .srcAccess = Access::ColorAttachmentWrite, .dstStage = Stage::AllGraphics, .dstAccess = Access::ColorAttachmentRead
+    };
+    const VkMemoryBarrier2 allGraphicsNative = globalBarrierOf(allGraphics, true);
+    CHECK((allGraphicsNative.dstStageMask & VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT) != 0);
+    CHECK((allGraphicsNative.dstAccessMask & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT) != 0);
+}
+
+TEST_CASE("attachmentViewInfo adds VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT only for AttachmentRead textures", "[vulkan][colorread]")
+{
+    const NativeTexture plain{ .format = Format::RGBA8Unorm, .type = TextureType::Tex2D, .attachmentRead = false };
+    VkImageViewUsageCreateInfo plainUsage;
+    (void)attachmentViewInfo(plain, 0, 0, VK_IMAGE_ASPECT_COLOR_BIT, plainUsage);
+    CHECK(plainUsage.usage == VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+
+    const NativeTexture readable{ .format = Format::RGBA8Unorm, .type = TextureType::Tex2D, .attachmentRead = true };
+    VkImageViewUsageCreateInfo readableUsage;
+    (void)attachmentViewInfo(readable, 0, 0, VK_IMAGE_ASPECT_COLOR_BIT, readableUsage);
+    CHECK(readableUsage.usage == (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT));
+}

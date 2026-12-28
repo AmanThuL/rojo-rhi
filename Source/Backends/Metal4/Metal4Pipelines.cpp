@@ -65,27 +65,34 @@ namespace rojoRHI {
             return function;
         }
 
-        // The reserved buffers `entry` uses, read under the pool's lock as `newFunction` reads the size; none for an absent
-        // stage.
-        uint8_t reservedOf(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
+        struct EntryFacts
+        {
+            uint8_t reserved = 0;
+            bool noPosition = false;
+        };
+
+        // The reserved buffers `entry` uses and its `noposition` flag, read under the pool's lock as `newFunction` reads the
+        // size; neither for an absent stage.
+        EntryFacts entryFacts(core::DeviceCore& core, const ShaderEntry& entry, core::ShaderStage stage)
         {
             if (entry.library.bits == 0)
             {
-                return 0;
+                return {};
             }
             const auto* payload = static_cast<const metal4::LibraryPayload*>(core.pool<ShaderLibrary>().native(entry.library));
-            uint8_t used = metal4::kAllReserved;
+            EntryFacts facts{ .reserved = metal4::kAllReserved };
             core.pool<ShaderLibrary>().update(entry.library, [&](const core::ShaderLibraryRecord& record) {
                 for (size_t i = 0; i < record.entries.size(); ++i)
                 {
                     if (record.entries[i].stage == stage && record.entries[i].name == entry.name)
                     {
-                        used = payload->reserved[i];
+                        facts.reserved = payload->reserved[i];
+                        facts.noPosition = record.entries[i].noPosition;
                         break;
                     }
                 }
             });
-            return used;
+            return facts;
         }
 
         void releaseFunctions(std::initializer_list<MTL4::LibraryFunctionDescriptor*> functions)
@@ -99,8 +106,7 @@ namespace rojoRHI {
             }
         }
 
-        // Nothing rasterized is observable without a fragment entry or a depth attachment, and a vertex entry that
-        // returns nothing needs rasterization off.
+        // Nothing rasterized is observable without a fragment entry or a depth attachment.
         bool rasterizes(const GraphicsPipelineDesc& desc)
         {
             return desc.fragment.library.bits != 0 || desc.depthFormat != Format::Undefined;
@@ -183,7 +189,9 @@ namespace rojoRHI {
         }
 
         // Returns why Metal refused it, or an empty string. The caller holds an autorelease pool.
-        std::string buildVertex(DeviceImpl& impl, const GraphicsPipelineDesc& desc, const std::string& label, metal4::PipelineState& state, bool& hit)
+        std::string buildVertex(
+            DeviceImpl& impl, const GraphicsPipelineDesc& desc, const std::string& label, bool noPosition, metal4::PipelineState& state, bool& hit
+        )
         {
             MTL4::LibraryFunctionDescriptor* vertex = newFunction(impl.core, desc.vertex, core::ShaderStage::Vertex, nullptr);
             MTL4::LibraryFunctionDescriptor* fragment = newFunction(impl.core, desc.fragment, core::ShaderStage::Fragment, nullptr);
@@ -194,29 +202,11 @@ namespace rojoRHI {
             descriptor->setRasterSampleCount(desc.samples);
             descriptor->setInputPrimitiveTopology(metal4::topologyClass(desc.primitive));
             descriptor->setSupportIndirectCommandBuffers(MTL4::IndirectCommandBufferSupportStateEnabled);
-            const bool rasterize = rasterizes(desc);
-            descriptor->setRasterizationEnabled(rasterize);
+            descriptor->setRasterizationEnabled(fragment != nullptr || !noPosition);
             descriptor->setLabel(metal4::makeString(label));
             NS::Error* error = nullptr;
             state.render = compileRender(impl, descriptor, &error, hit);
-            std::string failure = state.render == nullptr ? metal4::describe(error) : std::string();
-            if (state.render == nullptr && fragment == nullptr)
-            {
-                // Metal runs a vertex entry without rasterization only when it returns nothing, and with it only when it
-                // returns a position; the library does not say which, so a refused pipeline without a fragment entry is
-                // compiled once more with the other setting, and both refusals are reported when it fails again.
-                NS::Error* retryError = nullptr;
-                descriptor->setRasterizationEnabled(!rasterize);
-                state.render = compileRender(impl, descriptor, &retryError, hit);
-                failure = state.render != nullptr ? std::string()
-                                                  : std::format(
-                                                        "with rasterization {}: {}; with rasterization {}: {}",
-                                                        rasterize ? "on" : "off",
-                                                        failure,
-                                                        rasterize ? "off" : "on",
-                                                        metal4::describe(retryError)
-                                                    );
-            }
+            const std::string failure = state.render == nullptr ? metal4::describe(error) : std::string();
             descriptor->release();
             releaseFunctions({ vertex, fragment });
             return failure;
@@ -313,7 +303,14 @@ namespace rojoRHI {
             // The reflection autoreleases, under the call's pool. Only a vertex, task or mesh entry can read the identifier.
             const uint8_t reserved = metal4::reservedBuffers(native->reflectionForFunction(metal4::makeString(entry.name)));
             const bool drawStage = entry.stage == core::ShaderStage::Vertex || entry.stage == core::ShaderStage::Task || entry.stage == core::ShaderStage::Mesh;
-            record.entries.push_back({ entry.name, entry.stage, drawStage && (reserved & metal4::kDrawRecordBit) != 0, false, entry.size });
+            record.entries.push_back(
+                { .name = entry.name,
+                  .stage = entry.stage,
+                  .readsDrawId = drawStage && (reserved & metal4::kDrawRecordBit) != 0,
+                  .groupSize = entry.size,
+                  .colorReads = entry.colorReads,
+                  .noPosition = entry.noPosition }
+            );
             payload->sizes.push_back(entry.size);
             payload->reserved.push_back(reserved);
         }
@@ -338,10 +335,12 @@ namespace rojoRHI {
         state->kind = core::PipelineKind::Graphics;
         state->mesh = desc.mesh.library.bits != 0;
         state->readsDrawId = record.readsDrawId;
+        const EntryFacts vertex = entryFacts(impl.core, desc.vertex, core::ShaderStage::Vertex);
         // Any entry, the fragment one included, that uses a reserved buffer reads it through the list's table (chapter 07
         // part 2).
-        state->usesTable = (reservedOf(impl.core, desc.vertex, core::ShaderStage::Vertex) | reservedOf(impl.core, desc.task, core::ShaderStage::Task) |
-                            reservedOf(impl.core, desc.mesh, core::ShaderStage::Mesh) | reservedOf(impl.core, desc.fragment, core::ShaderStage::Fragment)) != 0;
+        state->usesTable = (vertex.reserved | entryFacts(impl.core, desc.task, core::ShaderStage::Task).reserved |
+                            entryFacts(impl.core, desc.mesh, core::ShaderStage::Mesh).reserved |
+                            entryFacts(impl.core, desc.fragment, core::ShaderStage::Fragment).reserved) != 0;
         if (state->mesh && desc.fragment.library.bits == 0 && !desc.colors.empty() && rasterizes(desc))
         {
             // Metal's validation aborts on a rasterizing mesh pipeline with color targets and no fragment function.
@@ -354,7 +353,8 @@ namespace rojoRHI {
             );
         }
         bool hit = false;
-        const std::string failure = state->mesh ? buildMesh(impl, desc, record.label, *state, hit) : buildVertex(impl, desc, record.label, *state, hit);
+        const std::string failure =
+            state->mesh ? buildMesh(impl, desc, record.label, *state, hit) : buildVertex(impl, desc, record.label, vertex.noPosition, *state, hit);
         if (state->render == nullptr)
         {
             return std::unexpected(Error{ ErrorCategory::DriverFailure, std::format("the pipeline \"{}\" was not created: {}", record.label, failure) });

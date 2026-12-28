@@ -88,10 +88,9 @@ namespace {
 
     struct Oracle
     {
-        // `blob` is the library DrawOracle compiles to today, or one an earlier release packaged.
-        Oracle(test::GpuKit& created, const std::vector<std::byte>& blob) : kit(created)
+        explicit Oracle(test::GpuKit& created) : kit(created)
         {
-            library = test::requireCreated(kit.device.loadShaderLibrary(blob, "test.drawOracle"), "shader library");
+            library = test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "test.drawOracle"), "shader library");
             // The oracle's vertex entry reads the identifier and the fullscreen one does not; the latter's pipeline writes no
             // color, so its triangle over the whole target hides nothing.
             reading = pipeline("oracleVertexMain", "oracleFragmentMain", ColorWriteMask::All);
@@ -178,57 +177,40 @@ namespace {
         }
         return records;
     }
-    // The nine sequences one after another in one list, a pass each, then the fresh-list sequence in a list of its own;
-    // each reading draw places its triangle at its own identifier's pixel, and nothing else lands.
-    void checkSequences(test::GpuKit& kit, const Oracle& oracle)
-    {
-        const std::vector<test::DrawIdSequence> sequences = test::drawIdSequences();
-        const test::DrawIdSequence fresh = test::freshListSequence();
-        std::vector<test::DrawIdSequence> all = sequences;
-        all.push_back(fresh);
-        const std::vector<DrawIndirectArgs> records = recordsOf(all);
-        const std::span<const std::byte> recordBytes = std::as_bytes(std::span(records));
-        const Buffer args = kit.buffer(recordBytes.size(), Memory::Gpu, BufferUsage::IndirectArgs, recordBytes);
-        std::vector<Texture> targets;
-        std::vector<std::vector<uint32_t>> drawn;
-        uint32_t nextRecord = 0;
-        CommandList list = kit.list(QueueType::Graphics, "test.drawIdSequences");
-        for (const test::DrawIdSequence& sequence : sequences)
-        {
-            targets.push_back(oracle.target());
-            drawn.push_back(oracle.record(list, targets.back(), sequence, args, nextRecord));
-        }
-        CommandList freshList = kit.list(QueueType::Graphics, "test.drawIdFresh");
-        targets.push_back(oracle.target());
-        drawn.push_back(oracle.record(freshList, targets.back(), fresh, args, nextRecord));
-        kit.run(std::array{ list, freshList });
-        for (size_t i = 0; i < all.size(); ++i)
-        {
-            INFO(all[i].name);
-            const std::string difference = differences(kit.readTexture(targets[i], TextureRegion{ .extent = { kEdge, kEdge, 1 } }, kFormat), drawn[i]);
-            INFO(difference);
-            CHECK(difference.empty());
-        }
-    }
 } // namespace
 
 TEST_CASE("each reading draw of the drawid sequences reads its own record's drawId, and 0 when direct", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    const Oracle oracle(kit, test::shaderLibraryFile("DrawOracle"));
-    checkSequences(kit, oracle);
-}
-
-TEST_CASE("the drawid sequences read the same through a library 1.0.4 packaged, with no drawid line", "[conformance]")
-{
-    test::requireGpu();
-    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
-    if (old.empty())
+    const Oracle oracle(kit);
+    // The nine sequences one after another in one list, a pass each, then the fresh-list sequence in a list of its own;
+    // each reading draw places its triangle at its own identifier's pixel, and nothing else lands.
+    const std::vector<test::DrawIdSequence> sequences = test::drawIdSequences();
+    const test::DrawIdSequence fresh = test::freshListSequence();
+    std::vector<test::DrawIdSequence> all = sequences;
+    all.push_back(fresh);
+    const std::vector<DrawIndirectArgs> records = recordsOf(all);
+    const std::span<const std::byte> recordBytes = std::as_bytes(std::span(records));
+    const Buffer args = kit.buffer(recordBytes.size(), Memory::Gpu, BufferUsage::IndirectArgs, recordBytes);
+    std::vector<Texture> targets;
+    std::vector<std::vector<uint32_t>> drawn;
+    uint32_t nextRecord = 0;
+    CommandList list = kit.list(QueueType::Graphics, "test.drawIdSequences");
+    for (const test::DrawIdSequence& sequence : sequences)
     {
-        SKIP("no library of 1.0.4 is kept for this backend");
+        targets.push_back(oracle.target());
+        drawn.push_back(oracle.record(list, targets.back(), sequence, args, nextRecord));
     }
-    test::GpuKit kit;
-    const Oracle oracle(kit, old);
-    checkSequences(kit, oracle);
+    CommandList freshList = kit.list(QueueType::Graphics, "test.drawIdFresh");
+    targets.push_back(oracle.target());
+    drawn.push_back(oracle.record(freshList, targets.back(), fresh, args, nextRecord));
+    kit.run(std::array{ list, freshList });
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        INFO(all[i].name);
+        const std::string difference = differences(kit.readTexture(targets[i], TextureRegion{ .extent = { kEdge, kEdge, 1 } }, kFormat), drawn[i]);
+        INFO(difference);
+        CHECK(difference.empty());
+    }
 }

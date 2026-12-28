@@ -185,6 +185,7 @@ TEST_CASE("capabilities report the features the device has", "[d3d12]")
     REQUIRE(SUCCEEDED(DeviceImpl::of(*created).device()->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &options4, static_cast<UINT>(sizeof(options4)))));
     CHECK(capabilities.float16 == (options4.Native16BitShaderOpsSupported != FALSE));
     CHECK(capabilities.waveOps);
+    CHECK_FALSE(capabilities.colorAttachmentRead);
     CHECK(capabilities.scopeTimings);
     CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
     destroyDevice(*created);

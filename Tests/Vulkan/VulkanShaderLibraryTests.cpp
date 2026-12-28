@@ -29,12 +29,16 @@ using namespace rojoRHI;
 namespace {
     // The execution models of SPIR-V 1.6.
     constexpr uint32_t kVertex = 0;
+    constexpr uint32_t kFragment = 4;
     constexpr uint32_t kGLCompute = 5;
     constexpr uint32_t kMeshEXT = 5365;
     constexpr uint32_t kOpExecutionMode = 16;
     constexpr uint32_t kOpExecutionModeId = 331;
+    constexpr uint32_t kOpDecorate = 71;
+    constexpr uint32_t kOpMemberDecorate = 72;
     constexpr uint32_t kModeLocalSize = 17;
     constexpr uint32_t kModeLocalSizeId = 38;
+    constexpr uint32_t kDecorationInputAttachmentIndex = 43;
 
     void appendWord(std::string& bytes, uint32_t word)
     {
@@ -58,6 +62,17 @@ namespace {
     std::string localSize(uint32_t entryId, uint32_t x, uint32_t y, uint32_t z)
     {
         return executionMode({ entryId, kModeLocalSize, x, y, z });
+    }
+
+    std::string decoration(uint32_t opcode, std::initializer_list<uint32_t> words)
+    {
+        std::string bytes;
+        appendWord(bytes, static_cast<uint32_t>(words.size() + 1) << 16 | opcode);
+        for (const uint32_t word : words)
+        {
+            appendWord(bytes, word);
+        }
+        return bytes;
     }
 
     // A SPIR-V header, then one `OpEntryPoint` of `model` and `name` (id 1) for each pair, then `extra`.
@@ -440,5 +455,273 @@ TEST_CASE("an entry whose module's last instruction runs past its end is DriverF
     truncated.resize(truncated.size() - 4);
     checkRefused(
         blobOf(kVertexModule, truncated), ErrorCategory::DriverFailure, "gives \"csMain\" a SPIR-V module whose instruction at word 10 runs past its end"
+    );
+}
+
+TEST_CASE("a Vulkan library's colorreads lines record each fragment entry's mask after every other header line", "[vulkan]")
+{
+    const std::string fsOne = spirv({ { kFragment, "fsOne" } });
+    const std::string fsTwo = spirv({ { kFragment, "fsTwo" } });
+    const std::string compute15 = spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1), 0x00010500u);
+    const auto colorBlobOf = [&](std::string_view tail) {
+        return bytesOf(
+            std::format(
+                "{}\nabi {}\nentry vsMain vertex 0 0 0 {}\nentry fsOne fragment 0 0 0 {}\nentry fsTwo fragment 0 0 0 {}\nentry csMain compute 8 1 1 {}\n"
+                "{}spirv {}\n{}{}{}{}",
+                vulkan::kLibraryMagic,
+                core::kShaderAbiVersion,
+                kVertexModule.size(),
+                fsOne.size(),
+                fsTwo.size(),
+                compute15.size(),
+                tail,
+                kVertexModule.size() + fsOne.size() + fsTwo.size() + compute15.size(),
+                kVertexModule,
+                fsOne,
+                fsTwo,
+                compute15
+            )
+        );
+    };
+    const auto masksOf = [](const core::LibraryHeader& header) {
+        std::vector<uint32_t> masks;
+        for (const core::LibraryEntry& entry : header.entries)
+        {
+            masks.push_back(entry.colorReads);
+        }
+        return masks;
+    };
+
+    const Result<core::LibraryHeader> without = vulkan::parseShaderLibrary(colorBlobOf(kFactLines));
+    REQUIRE(without.has_value());
+    CHECK(masksOf(*without) == std::vector<uint32_t>{ 0, 0, 0, 0 });
+
+    const std::vector<std::byte> oneBlob = colorBlobOf(std::format("{}colorreads fsOne 1\n", kFactLines));
+    const Result<core::LibraryHeader> one = vulkan::parseShaderLibrary(oneBlob);
+    REQUIRE(one.has_value());
+    CHECK(masksOf(*one) == std::vector<uint32_t>{ 0, 1, 0, 0 });
+    CHECK(one->entries[3].code.data() == oneBlob.data() + oneBlob.size() - compute15.size());
+
+#if defined(ROJORHI_VULKAN_SETS)
+    const std::string_view allFacts = "drawid vsMain\nvertexwrites\npointsize\nfloat16 csMain\nwaves csMain:ballot\n";
+#else
+    const std::string_view allFacts = "drawid vsMain\nvertexwrites\nfloat16 csMain\nwaves csMain:ballot\n";
+#endif
+    const std::vector<std::byte> twoBlob = colorBlobOf(std::format("{}colorreads fsOne 1\ncolorreads fsTwo 15\n", allFacts));
+    const Result<core::LibraryHeader> two = vulkan::parseShaderLibrary(twoBlob);
+    REQUIRE(two.has_value());
+    CHECK(two->entries[3].usesFloat16);
+    CHECK(two->entries[3].waveClasses == core::kWaveBallot);
+    CHECK(masksOf(*two) == std::vector<uint32_t>{ 0, 1, 15, 0 });
+    CHECK(two->entries[3].code.data() == twoBlob.data() + twoBlob.size() - compute15.size());
+}
+
+TEST_CASE("a malformed colorreads line in a Vulkan library is DriverFailure naming its line", "[vulkan]")
+{
+    const std::string fsOne = spirv({ { kFragment, "fsOne" } });
+    const std::string fsTwo = spirv({ { kFragment, "fsTwo" } });
+    const auto colorBlobOf = [&](std::string_view tail) {
+        return bytesOf(
+            std::format(
+                "{}\nabi {}\nentry vsMain vertex 0 0 0 {}\nentry fsOne fragment 0 0 0 {}\nentry fsTwo fragment 0 0 0 {}\nentry csMain compute 8 1 1 {}\n"
+                "{}spirv {}\n{}{}{}{}",
+                vulkan::kLibraryMagic,
+                core::kShaderAbiVersion,
+                kVertexModule.size(),
+                fsOne.size(),
+                fsTwo.size(),
+                kComputeModule.size(),
+                tail,
+                kVertexModule.size() + fsOne.size() + fsTwo.size() + kComputeModule.size(),
+                kVertexModule,
+                fsOne,
+                fsTwo,
+                kComputeModule
+            )
+        );
+    };
+    checkRefused(
+        bytesOf(std::format("{}\nabi {}\ncolorreads fsOne 1\nspirv 0\n", vulkan::kLibraryMagic, core::kShaderAbiVersion)),
+        ErrorCategory::DriverFailure,
+        "line 3: is a `colorreads` line before any `entry` line"
+    );
+    // The entry lines are lines 3 to 6, so `drawid` is line 7 and the first `colorreads` line is line 8.
+    const std::array<std::pair<std::string_view, std::string_view>, 22> cases{ {
+        { "drawid vsMain\ncolorreads fsOne 1\ncolorreads fsOne 2\n", "line 9: the `colorreads` line names \"fsOne\" twice" },
+        { "drawid vsMain\ncolorreads otherMain 1\n", "line 8: the `colorreads` line names \"otherMain\", which is no entry of the library" },
+        { "drawid vsMain\ncolorreads vsMain 1\n", "line 8: the `colorreads` line names the vertex entry \"vsMain\", which is no fragment entry" },
+        { "drawid vsMain\ncolorreads csMain 1\n", "line 8: the `colorreads` line names the compute entry \"csMain\", which is no fragment entry" },
+        { "drawid vsMain\ncolorreads\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "drawid vsMain\ncolorreads fsOne\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`" },
+        { "drawid vsMain\ncolorreads  fsOne 1\n", "line 8: the `colorreads` line has an empty name" },
+        { "drawid vsMain\ncolorreads fsOne \n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 1 2\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 2\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 1 \n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 \", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 0\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"0\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 01\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"01\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 16\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"16\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne -1\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"-1\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne +1\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"+1\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 1a\n",
+          "line 8: the `colorreads` line gives \"fsOne\" the mask \"1a\", which is not a canonical number from 1 to 15" },
+        { "drawid vsMain\ncolorreads fsOne 1\nentry lateMain fragment 0 0 0 4\n", "line 9: follows the `colorreads` line of line 8" },
+        { "colorreads fsOne 1\ndrawid vsMain\n", "line 8: follows the `colorreads` line of line 7" },
+        { "drawid vsMain\ncolorreads fsOne 1\nvertexwrites\n", "line 9: follows the `colorreads` line of line 8" },
+        { "drawid vsMain\ncolorreads fsOne 1\nfloat16\n", "line 9: follows the `colorreads` line of line 8" },
+        { "drawid vsMain\ncolorreads fsOne 1\nwaves\n", "line 9: follows the `colorreads` line of line 8" },
+        { "colorreads fsOne 1\n", "line 8: is the `spirv` line, but no `drawid` line precedes it" },
+    } };
+    for (const auto& [tail, message] : cases)
+    {
+        INFO(tail);
+        checkRefused(colorBlobOf(tail), ErrorCategory::DriverFailure, message);
+    }
+#if defined(ROJORHI_VULKAN_SETS)
+    checkRefused(
+        colorBlobOf("drawid vsMain\ncolorreads fsOne 1\npointsize\n"), ErrorCategory::DriverFailure, "line 9: follows the `colorreads` line of line 8"
+    );
+#endif
+}
+
+TEST_CASE("a real reading module whose colorreads mask is lowered or removed is DriverFailure", "[vulkan]")
+{
+    const std::vector<std::byte> oracle = test::shaderLibraryFile("ColorReadOracle");
+    const std::string_view text(reinterpret_cast<const char*>(oracle.data()), oracle.size());
+    const size_t headerEnd = text.find("\nspirv ");
+    REQUIRE(headerEnd != std::string_view::npos);
+    const std::string_view header = text.substr(0, headerEnd + 1);
+    constexpr std::string_view kEntryLine = "colorreads readTwoWriteTarget2FragmentMain 3\n";
+    const size_t at = header.find(kEntryLine);
+    REQUIRE(at != std::string_view::npos);
+    REQUIRE((at == 0 || header[at - 1] == '\n'));
+
+    std::vector<std::byte> lowered = oracle;
+    lowered[at + kEntryLine.size() - 2] = std::byte{ '1' };
+    checkRefused(
+        lowered,
+        ErrorCategory::DriverFailure,
+        "gives \"readTwoWriteTarget2FragmentMain\" a SPIR-V module that declares InputAttachmentIndex 1, which is not in its colorreads mask 1"
+    );
+
+    std::vector<std::byte> removed = oracle;
+    removed.erase(removed.begin() + static_cast<std::ptrdiff_t>(at), removed.begin() + static_cast<std::ptrdiff_t>(at + kEntryLine.size()));
+    checkRefused(
+        removed,
+        ErrorCategory::DriverFailure,
+        "gives \"readTwoWriteTarget2FragmentMain\" a SPIR-V module that declares InputAttachmentIndex 0, which is not in its colorreads mask 0"
+    );
+
+    std::vector<std::byte> widened = oracle;
+    widened[at + kEntryLine.size() - 2] = std::byte{ '7' };
+    CHECK(vulkan::parseShaderLibrary(widened).has_value());
+}
+
+TEST_CASE("an InputAttachmentIndex outside an entry's colorreads mask is DriverFailure on any stage", "[vulkan]")
+{
+#if defined(ROJORHI_VULKAN_SETS)
+    constexpr std::string_view kEmptyFacts = "drawid\nvertexwrites\npointsize\n";
+#else
+    constexpr std::string_view kEmptyFacts = "drawid\n";
+#endif
+    const auto singleWithColorReads =
+        [&](std::string_view entry, std::string_view stage, std::array<uint32_t, 3> size, std::string_view code, std::string_view colorReadsLine = {}) {
+            return bytesOf(
+                std::format(
+                    "{}\nabi {}\nentry {} {} {} {} {} {}\n{}{}spirv {}\n{}",
+                    vulkan::kLibraryMagic,
+                    core::kShaderAbiVersion,
+                    entry,
+                    stage,
+                    size[0],
+                    size[1],
+                    size[2],
+                    code.size(),
+                    kEmptyFacts,
+                    colorReadsLine,
+                    code.size(),
+                    code
+                )
+            );
+        };
+
+    checkRefused(
+        singleWithColorReads(
+            "vsMain", "vertex", { 0, 0, 0 }, spirv({ { kVertex, "vsMain" } }, decoration(kOpDecorate, { 2, kDecorationInputAttachmentIndex, 0 }))
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"vsMain\" a SPIR-V module that declares InputAttachmentIndex 0, which is not in its colorreads mask 0"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "csMain",
+            "compute",
+            { 8, 1, 1 },
+            spirv({ { kGLCompute, "csMain" } }, localSize(1, 8, 1, 1) + decoration(kOpMemberDecorate, { 2, 0, kDecorationInputAttachmentIndex, 0 }))
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"csMain\" a SPIR-V module that declares InputAttachmentIndex 0, which is not in its colorreads mask 0"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "fsMain",
+            "fragment",
+            { 0, 0, 0 },
+            spirv({ { kFragment, "fsMain" } }, decoration(kOpMemberDecorate, { 2, 1, kDecorationInputAttachmentIndex, 2 })),
+            "colorreads fsMain 1\n"
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"fsMain\" a SPIR-V module that declares InputAttachmentIndex 2, which is not in its colorreads mask 1"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "fsMain",
+            "fragment",
+            { 0, 0, 0 },
+            spirv({ { kFragment, "fsMain" } }, decoration(kOpDecorate, { 2, kDecorationInputAttachmentIndex, 4 })),
+            "colorreads fsMain 15\n"
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"fsMain\" a SPIR-V module that declares InputAttachmentIndex 4, which is not in its colorreads mask 15"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "fsMain",
+            "fragment",
+            { 0, 0, 0 },
+            spirv({ { kFragment, "fsMain" } }, decoration(kOpDecorate, { 2, kDecorationInputAttachmentIndex, 32 })),
+            "colorreads fsMain 15\n"
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"fsMain\" a SPIR-V module that declares InputAttachmentIndex 32, which is not in its colorreads mask 15"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "fsMain", "fragment", { 0, 0, 0 }, spirv({ { kFragment, "fsMain" } }, decoration(kOpDecorate, { 2, kDecorationInputAttachmentIndex }))
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"fsMain\" a SPIR-V module whose InputAttachmentIndex decoration at word"
+    );
+    checkRefused(
+        singleWithColorReads(
+            "fsMain", "fragment", { 0, 0, 0 }, spirv({ { kFragment, "fsMain" } }, decoration(kOpMemberDecorate, { 2, 0, kDecorationInputAttachmentIndex }))
+        ),
+        ErrorCategory::DriverFailure,
+        "gives \"fsMain\" a SPIR-V module whose InputAttachmentIndex decoration at word"
+    );
+    CHECK(
+        vulkan::parseShaderLibrary(singleWithColorReads(
+                                       "fsMain",
+                                       "fragment",
+                                       { 0, 0, 0 },
+                                       spirv({ { kFragment, "fsMain" } }, decoration(kOpDecorate, { 2, kDecorationInputAttachmentIndex, 0 })),
+                                       "colorreads fsMain 3\n"
+                                   ))
+            .has_value()
     );
 }

@@ -44,8 +44,10 @@
 -- cannot tell it), the .vklib the same around each entry's SPIR-V module, compiled alone, with a `drawid` line naming
 -- the entries that read DrawIndex, and the .nulllib the text header alone (a compute entry's size from the file's
 -- SPIR-V module, so it may differ from a .d3d12lib's), with the .vklib's `drawid` line, which the Null backend loads;
--- the .d3d12lib's `drawid` line is read from each entry's PSV0 (chapter 05 part 4); the .nulllib's packaging warns, on
--- every host, of a mesh vertex output that no fragment
+-- the .d3d12lib's `drawid` line is read from each entry's PSV0 (chapter 05 part 4); the .metal4lib carries a
+-- `noposition` line for each vertex entry that returns nothing in the MSL (chapter 05 part 6); every library
+-- carries a `colorreads` line for each fragment entry taking `[[color(i)]]` inputs in the MSL (chapter 05 part 5); the
+-- .nulllib's packaging warns, on every host, of a mesh vertex output that no fragment
 -- stage can read on Metal 4 (chapter 05 part 3). SPIR-V compiles with `-capability spvDescriptorHeapEXT`, so it
 -- binds through the two descriptor heaps and holds no descriptor set or binding. Under slang.sets the build also
 -- writes the sets lowering's <name>.sets.spv and <name>.<entry>.sets.spv, on every host. Metallibs target the
@@ -82,7 +84,7 @@
 --
 -- The work runs in before_build so the generated headers exist before the target's C++ compiles. Each output is
 -- skipped while it is newer than every entry, every module under moduledir and slang.includedirs, the compiler
--- and this rule. A shader library is also rebuilt when its metallib or DXIL, reflection, SPIR-V or the packaging
+-- and this rule. A shader library is also rebuilt when its metallib or DXIL, MSL, reflection, SPIR-V or the packaging
 -- tool is newer. Each entry file's compile policy (the target's full name, namespace included, the compiler's
 -- path and version, the -I directories in order, the Metal compiler and macOS SDK where the Metal toolchain
 -- probe passed, whether the DXIL probe passed, the content of the three scripts that shape a library's bytes, the sets
@@ -368,16 +370,17 @@ rule("rojorhi.slang")
             end
         end
 
-        -- A record holds its policy lines, the target's full name among them, optional per-entry DXIL lines
-        -- (`dxil-entry <entry> <stage> <mode> <dxil-sha256>`), then one `output <file>` line for each output its
-        -- file wrote. Only lines ending in a newline are read, so a write cut short names no output it did not
-        -- finish.
+        -- A record holds its policy lines, the target's full name among them, an optional `msl <sha256>` line,
+        -- per-entry `dxil-entry <entry> <stage> <mode> <dxil-sha256>` lines, then one `output <file>` line per
+        -- output. Only lines ending in a newline are read, so a write cut short names no output it did not finish.
         local function read_record(record)
-            local policy, dxil_policy, outputs, owner = {}, {}, {}, nil
+            local policy, msl_policy, dxil_policy, outputs, owner = {}, {}, {}, {}, nil
             for line in io.readfile(record):gmatch("([^\n]*)\n") do
                 local output = line:match("^output (.+)$")
                 if output then
                     table.insert(outputs, output)
+                elseif line:startswith("msl ") then
+                    table.insert(msl_policy, line .. "\n")
                 elseif line:startswith("dxil-entry ") then
                     table.insert(dxil_policy, line .. "\n")
                 elseif line ~= "" then
@@ -385,7 +388,7 @@ rule("rojorhi.slang")
                     table.insert(policy, line .. "\n")
                 end
             end
-            return table.concat(policy), outputs, owner, table.concat(dxil_policy)
+            return table.concat(policy), outputs, owner, table.concat(dxil_policy), table.concat(msl_policy)
         end
         -- A record is written under .partial/ and moved into place, so it is never seen half written. POSIX
         -- rename replaces the old record in one step; Windows may refuse an existing destination, so it is
@@ -545,14 +548,28 @@ rule("rojorhi.slang")
             local record = path.join(outdir, name .. ".precision")
             local policy = common_policy .. format("fp-mode %s\ndxc %s\nmetal %s\n", table.concat(slang_args, " "),
                                                    table.concat(dxc_args, " "), table.concat(metal_args, " "))
-            local old_text, old_policy, old_dxil_policy, kept = nil, "", "", {}
+            local old_text, old_policy, old_dxil_policy, old_msl_policy, kept = nil, "", "", "", {}
             if os.isfile(record) then
                 local outputs
                 old_text = io.readfile(record)
-                old_policy, outputs, _, old_dxil_policy = read_record(record)
+                old_policy, outputs, _, old_dxil_policy, old_msl_policy = read_record(record)
                 kept = owned(record, outputs)
             end
             local recorded = old_policy == policy
+            local recorded_msl = nil
+            if recorded and old_msl_policy ~= "" then
+                local seen_msl = false
+                for line in old_msl_policy:gmatch("([^\n]+)\n") do
+                    local digest = line:match("^msl ([0-9a-f]+)$")
+                    if not seen_msl and digest and #digest == 64 then
+                        seen_msl = true
+                        recorded_msl = digest
+                    else
+                        recorded_msl = nil
+                        break
+                    end
+                end
+            end
             local recorded_dxil, dxil_policy_changed = {}, false
             if dxil_available and recorded then
                 local known_entries, seen_dxil = {}, {}
@@ -624,8 +641,9 @@ rule("rojorhi.slang")
                     table.insert(listed, output)
                 end
             end
+            local msl_head = (recorded and recorded_msl ~= nil) and old_msl_policy or ""
             local dxil_head = recorded and old_dxil_policy or ""
-            local pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
+            local pending = record_text((recorded and "" or "pending\n") .. policy .. msl_head .. dxil_head, listed)
             if pending ~= old_text then
                 write_record(record, pending)
             end
@@ -651,6 +669,12 @@ rule("rojorhi.slang")
             local reflection = path.join(outdir, name .. ".metal.json")
             local reflection_built = false
             if stale(msl) or stale(reflection) then
+                -- Clear the recorded MSL hash before republishing so a stopped build rebuilds every consumer.
+                if msl_head ~= "" then
+                    msl_head = ""
+                    pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
+                    write_record(record, pending)
+                end
                 publish({msl, reflection}, function (msl_out, reflection_out)
                     local msl_args = table.join(base, {"-D", "ROJORHI_TARGET_METAL", "-target", "metal",
                         "-warnings-as-errors", "40100"})
@@ -672,6 +696,18 @@ rule("rojorhi.slang")
                     run(python, "metal_readonly_buffers", {readonly_tool, msl_out})
                 end)
                 reflection_built = true
+            end
+            -- Record only the MSL's hash: it is cleared before republishing and written after every consumer builds.
+            local msl_hash = hash.sha256(msl)
+            local msl_line = format("msl %s\n", msl_hash)
+            local msl_hash_matched = recorded and not reflection_built and recorded_msl == msl_hash
+            if not msl_hash_matched and msl_head ~= "" then
+                msl_head = ""
+                pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
+                write_record(record, pending)
+            end
+            local function msl_stale(output)
+                return not msl_hash_matched or os.mtime(output) < os.mtime(msl)
             end
             -- The file's SPIR-V module gives the Metal 4 and Null libraries each entry's threadgroup size (Null's
             -- compute size may therefore differ from a .d3d12lib's) and is D3D12's fallback when an entry's PSV0
@@ -727,7 +763,7 @@ rule("rojorhi.slang")
             -- The Vulkan library is each entry's module behind the header, with its drawid line. Times are whole
             -- seconds, so a module or reflection this build republished repackages it whatever the times say.
             local vklib = path.join(outdir, name .. ".vklib")
-            local vk_inputs = math.max(newest, os.mtime(reflection), os.mtime(spv), os.mtime(tool))
+            local vk_inputs = math.max(newest, os.mtime(msl), os.mtime(reflection), os.mtime(spv), os.mtime(tool))
             for _, module_file in ipairs(entry_files) do
                 vk_inputs = math.max(vk_inputs, os.mtime(module_file))
             end
@@ -736,11 +772,13 @@ rule("rojorhi.slang")
             -- vulkan build never reads it, so it fails on what was left out.
             local refused = vklib .. ".refused"
             local packaged = (vulkan_backend or os.isfile(vklib)) and vklib or refused
-            if spv_built or reflection_built or not os.isfile(packaged) or os.mtime(packaged) < vk_inputs then
+            if spv_built or reflection_built or not os.isfile(packaged) or os.mtime(packaged) < vk_inputs
+                    or not msl_hash_matched then
                 publish({vklib, refused}, function (vklib_out, refused_out)
                     local skip = vulkan_backend and {} or {"--skip-refused", source}
                     run(python, "shader_library", table.join({tool, "--format", "vulkan", "--module", module,
-                        "--reflection", reflection, "--spirv", spv}, entry_args, skip, {"--out", vklib_out}))
+                        "--reflection", reflection, "--spirv", spv, "--msl", msl}, entry_args, skip,
+                        {"--out", vklib_out}))
                     if not os.isfile(vklib_out) then
                         -- A sets build's library of an earlier source would still load where this one is refused.
                         os.rm(path.join(outdir, name .. ".sets.vklib"))
@@ -753,24 +791,27 @@ rule("rojorhi.slang")
             if os.isfile(refused) then
                 table.insert(writes, name .. ".vklib.refused")
                 table.insert(listed, name .. ".vklib.refused")
-                pending = record_text((recorded and "" or "pending\n") .. policy .. dxil_head, listed)
+                pending = record_text((recorded and "" or "pending\n") .. policy .. msl_head .. dxil_head, listed)
             end
             -- A sets build's library is the same container over the sets modules, under its own magic line.
             if sets_binding then
                 local sets_lib = path.join(outdir, name .. ".sets.vklib")
                 local file_module = path.join(outdir, name .. ".sets.spv")
                 local sets_args = {}
-                local inputs = math.max(newest, os.mtime(reflection), os.mtime(tool), os.mtime(file_module))
+                local inputs = math.max(newest, os.mtime(msl), os.mtime(reflection), os.mtime(tool),
+                                        os.mtime(file_module))
                 for _, entry in ipairs(entries) do
                     local module_file = #entries == 1 and file_module
                                         or path.join(outdir, format("%s.%s.sets.spv", name, entry.name))
                     inputs = math.max(inputs, os.mtime(module_file))
                     table.join2(sets_args, {"--spirv-entry", entry.name .. "=" .. module_file})
                 end
-                if sets_built or reflection_built or not os.isfile(sets_lib) or os.mtime(sets_lib) < inputs then
+                if sets_built or reflection_built or not os.isfile(sets_lib) or os.mtime(sets_lib) < inputs
+                        or not msl_hash_matched then
                     publish({sets_lib}, function (lib_out)
                         run(python, "shader_library", table.join({tool, "--format", "vulkan-sets", "--module", module,
-                            "--reflection", reflection, "--spirv", file_module}, sets_args, {"--out", lib_out}))
+                            "--reflection", reflection, "--spirv", file_module, "--msl", msl}, sets_args,
+                            {"--out", lib_out}))
                     end)
                 end
             end
@@ -786,13 +827,13 @@ rule("rojorhi.slang")
             -- The Null library lists the reflection's entries, in the order the other two libraries use, with the
             -- Vulkan library's drawid line, from the same SPIR-V modules. Its packaging, which runs on every host, also
             -- warns from the MSL of each mesh output that a fragment stage cannot read on Metal 4 (chapter 05 part 3).
-            -- Times are whole seconds, so the MSL, reflection or a module this build republished repackages it whatever
-            -- the times say, and so does an MSL of the library's own second, which a build stopped between the two, or
-            -- an MSL replaced from outside, can leave behind. A Vulkan library this build repackaged repackages it too,
-            -- so a module replaced in the library's own second cannot leave the two drawid lines apart.
+            -- Times are whole seconds, so the MSL, reflection or a module this build republished repackages it
+            -- whatever the times say, and a changed MSL hash catches an MSL replaced in the library's own second.
+            -- A Vulkan library this build repackaged repackages it too, so a module replaced in the library's own
+            -- second cannot leave the two drawid lines apart.
             local nulllib = path.join(outdir, name .. ".nulllib")
             if spv_built or reflection_built or vklib_built or not os.isfile(nulllib) or os.mtime(nulllib) < vk_inputs
-                    or os.mtime(nulllib) <= os.mtime(msl) then
+                    or not msl_hash_matched then
                 publish({nulllib}, function (nulllib_out)
                     run(python, "shader_library", table.join({tool, "--format", "null", "--module", module,
                         "--reflection", reflection, "--spirv", spv, "--msl", msl}, entry_args, {"--out", nulllib_out}))
@@ -802,7 +843,7 @@ rule("rojorhi.slang")
             if has_metal then
                 local lib = path.join(outdir, name .. ".metallib")
                 local lib_built = false
-                if stale(lib) then
+                if reflection_built or stale(lib) or msl_stale(lib) then
                     publish({lib}, function (lib_out)
                         run("xcrun", "metal", table.join({"-sdk", "macosx", "metal", "-std=metal4.0",
                             metal.minimum_flag()}, metal_args, {"-o", lib_out, msl}))
@@ -815,7 +856,7 @@ rule("rojorhi.slang")
                 local inputs = math.max(newest, os.mtime(lib), os.mtime(msl), os.mtime(reflection), os.mtime(spv),
                                         os.mtime(tool))
                 if lib_built or reflection_built or spv_built or not os.isfile(library)
-                        or os.mtime(library) < inputs then
+                        or os.mtime(library) < inputs or not msl_hash_matched then
                     publish({library}, function (library_out)
                         run(python, "shader_library", {tool, "--module", module, "--reflection", reflection,
                             "--spirv", spv, "--msl", msl, "--metallib", lib, "--out", library_out})
@@ -979,21 +1020,22 @@ rule("rojorhi.slang")
                 end
                 dxil_policy = table.concat(dxil_lines)
                 local library = path.join(outdir, name .. ".d3d12lib")
-                local inputs = math.max(newest, os.mtime(reflection), os.mtime(spv), os.mtime(tool))
+                local inputs = math.max(newest, os.mtime(msl), os.mtime(reflection), os.mtime(spv), os.mtime(tool))
                 for _, dxil in ipairs(dxil_files) do
                     inputs = math.max(inputs, os.mtime(dxil))
                 end
                 if dxil_built or reflection_built or spv_built or not os.isfile(library)
-                        or os.mtime(library) < inputs then
+                        or os.mtime(library) < inputs or not msl_hash_matched then
                     publish({library}, function (library_out)
                         run(python, "shader_library", table.join({tool, "--format", "d3d12", "--module", module,
-                            "--reflection", reflection, "--spirv", spv}, dxil_args, {"--out", library_out}))
+                            "--reflection", reflection, "--spirv", spv, "--msl", msl}, dxil_args,
+                            {"--out", library_out}))
                     end)
                 end
             end
             -- Every compile above raised on failure, so the outputs on disk were all built under this policy, and
             -- the record, which holds the pending text now, is rewritten to list exactly them.
-            local final = record_text(policy .. dxil_policy, writes)
+            local final = record_text(policy .. msl_line .. dxil_policy, writes)
             if final ~= pending then
                 write_record(record, final)
             end

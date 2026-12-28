@@ -76,9 +76,9 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK(capabilities.adapterName == std::string_view(impl.floor.properties.core.properties.deviceName));
     CHECK(capabilities.floorName.starts_with("Vulkan 1."));
 #if defined(ROJORHI_VULKAN_SETS)
-    const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties);
+    const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties, vulkan::hasLocalRead(impl.floor));
 #else
-    const vulkan::HeapSlots slots = vulkan::heapSlots(impl.floor.properties.descriptorHeap);
+    const vulkan::HeapSlots slots = vulkan::heapSlots(impl.floor.properties.descriptorHeap, vulkan::hasLocalRead(impl.floor));
 #endif
     CHECK(capabilities.maxViews == slots.views);
     CHECK(capabilities.maxSamplers == slots.samplers);

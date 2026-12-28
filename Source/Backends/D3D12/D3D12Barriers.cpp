@@ -143,6 +143,8 @@ namespace rojoRHI {
                     return { D3D12_BARRIER_SYNC_DEPTH_STENCIL, D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ | D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE };
                 case Layout::CopySrc: return { D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_SOURCE };
                 case Layout::CopyDst: return { D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_ACCESS_COPY_DEST };
+                // D3D12 has no local-read layout; Capabilities::colorAttachmentRead is false, so valid recording never passes it.
+                case Layout::AttachmentRead:
                 default: return { D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS };
                 }
             }
@@ -460,6 +462,8 @@ namespace rojoRHI {
             case Layout::CopySrc: return D3D12_BARRIER_LAYOUT_COPY_SOURCE;
             case Layout::CopyDst: return D3D12_BARRIER_LAYOUT_COPY_DEST;
             case Layout::Present: return D3D12_BARRIER_LAYOUT_PRESENT;
+            // D3D12 has no local-read layout; Capabilities::colorAttachmentRead is false, so valid recording never passes it.
+            case Layout::AttachmentRead:
             default: return D3D12_BARRIER_LAYOUT_UNDEFINED;
             }
         }

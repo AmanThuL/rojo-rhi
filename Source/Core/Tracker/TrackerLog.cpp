@@ -5,6 +5,7 @@
 
 #include "Core/Tracker/TrackerLog.h"
 
+#include "Base/Assert.h"
 #include "Core/DeviceCore.h"
 #include "Core/Formats.h"
 #include "Core/Recording.h"
@@ -93,10 +94,13 @@ namespace rojoRHI::core {
             return;
         }
         constexpr LayoutSet kColor = layoutSet({ Layout::ColorAttachment });
+        constexpr LayoutSet kRead = layoutSet({ Layout::AttachmentRead });
         for (const ColorAttachment& color : desc.colors)
         {
             const Access access = color.load == LoadOp::Load ? Access::ColorAttachmentRead | Access::ColorAttachmentWrite : Access::ColorAttachmentWrite;
-            logAttachment(list, textureUse(color.texture, subresource(color.mip, color.layer), Stage::ColorAttachment, access, kColor, UseRule::Cmd0007));
+            const LayoutSet layouts = color.readInPass ? kRead : kColor;
+            const UseRule rule = color.readInPass ? UseRule::Cmd0081 : UseRule::Cmd0007;
+            logAttachment(list, textureUse(color.texture, subresource(color.mip, color.layer), Stage::ColorAttachment, access, layouts, rule));
             if (color.resolve.bits != 0)
             {
                 // A resolve writes mip 0 and layer 0 of its target (chapter 07).
@@ -122,6 +126,43 @@ namespace rojoRHI::core {
 #endif
     }
 
+    void noteDrawOrderChecked([[maybe_unused]] CommandListCore& list)
+    {
+#ifndef NDEBUG
+        if (!list.device->validation() || !list.pipeline.bound)
+        {
+            return;
+        }
+        const uint32_t reads = list.pipeline.colorReads;
+        const uint32_t writes = list.pipeline.colorWrites;
+        ROJORHI_VU(
+            (list.pass.writtenSinceBarrier & reads) == 0,
+            "VU-rojo-cmd-0085",
+            "a draw in the list \"{}\" reads color attachment mask {:#x}, overlapping mask {:#x} written since the last colorReadBarrier",
+            list.label,
+            reads,
+            list.pass.writtenSinceBarrier
+        );
+        ROJORHI_VU(
+            (list.pass.readSinceBarrier & writes) == 0,
+            "VU-rojo-cmd-0086",
+            "a draw in the list \"{}\" writes color attachment mask {:#x}, overlapping mask {:#x} read since the last colorReadBarrier",
+            list.label,
+            writes,
+            list.pass.readSinceBarrier
+        );
+        ROJORHI_VU(
+            reads == 0 || list.pass.hadColorReadBarrier,
+            "VU-rojo-cmd-0087",
+            "a draw in the list \"{}\" reads color attachment mask {:#x} with no colorReadBarrier recorded in the open pass",
+            list.label,
+            reads
+        );
+        list.pass.writtenSinceBarrier |= writes;
+        list.pass.readSinceBarrier |= reads;
+#endif
+    }
+
     void logDrawChecked([[maybe_unused]] CommandListCore& list)
     {
 #ifndef NDEBUG
@@ -129,6 +170,7 @@ namespace rojoRHI::core {
         {
             return;
         }
+        const uint32_t reads = list.pipeline.colorReads;
         uint32_t color = 0;
         for (const uint32_t position : list.trackerLog.passUses)
         {
@@ -136,7 +178,7 @@ namespace rojoRHI::core {
             if (use.stage == Stage::ColorAttachment)
             {
                 // The pipeline's color target `color` matches the attachment `color` (chapter 06); a resolve target is no attachment.
-                if ((list.pipeline.blendMask >> color & 1) != 0)
+                if ((((list.pipeline.blendMask | reads) >> color) & 1u) != 0)
                 {
                     use.access = use.access | Access::ColorAttachmentRead;
                 }

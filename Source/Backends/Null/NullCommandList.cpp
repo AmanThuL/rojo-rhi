@@ -140,6 +140,13 @@ namespace rojoRHI {
         noteMarker(list);
     }
 
+    void CommandList::colorReadBarrier() noexcept
+    {
+        core::CommandListCore& list = CommandListImpl::of(*this).core;
+        core::colorReadBarrier(list);
+        core::noteNativeCall(list);
+    }
+
     void CommandList::beginScope(std::string_view label) noexcept
     {
         core::CommandListCore& list = CommandListImpl::of(*this).core;

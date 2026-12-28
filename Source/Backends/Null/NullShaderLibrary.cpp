@@ -121,6 +121,7 @@ namespace rojoRHI {
         }
         std::vector<core::ShaderEntryRecord> entries;
         bool drawIdLine = false;
+        bool colorReadsLine = false;
         // The lines that record a fact of the entries they name, each at most once, after the `drawid` line.
         struct FactLine
         {
@@ -137,6 +138,28 @@ namespace rojoRHI {
         for (size_t i = 2; i < lines.size(); ++i)
         {
             const std::string_view line = lines[i];
+            if (line == "colorreads" || line.starts_with("colorreads "))
+            {
+                if (entries.empty())
+                {
+                    return malformed(std::format("line {} is a `colorreads` line before any entry line", i + 1));
+                }
+                // Cut short, the mask could lose a digit and still parse, so its line feed is required.
+                if (i + 1 == lines.size() && !text.ends_with('\n'))
+                {
+                    return malformed(std::format("line {}, the `colorreads` line, ends without a line feed", i + 1));
+                }
+                if (const std::optional<std::string> why = core::applyColorReadsLine(line.substr(10), entries))
+                {
+                    return malformed(std::format("line {}, the `colorreads` line, {}", i + 1, *why));
+                }
+                colorReadsLine = true;
+                continue;
+            }
+            if (colorReadsLine)
+            {
+                return malformed(std::format("line {} follows the `colorreads` line, which comes at the end of the file", i + 1));
+            }
             if (line == "drawid" || line.starts_with("drawid "))
             {
                 if (drawIdLine)
@@ -185,9 +208,8 @@ namespace rojoRHI {
             {
                 return malformed(std::format("line {} follows the `drawid` line, which comes after the last entry line", i + 1));
             }
-            // A compute entry's line alone may go on past its stage, with its threadgroup size. No stage is a number, so the
-            // last word says which form a line is, whatever the name holds. The next ABI value makes the form without a size
-            // malformed.
+            // A compute entry's line must go on past its stage with its threadgroup size `<x> <y> <z>`. No stage is a
+            // number, so the last word says whether a line states a size, whatever the name holds.
             constexpr std::string_view kCompute = " compute";
             const size_t compute = stageOf(line.substr(line.rfind(' ') + 1)) ? std::string_view::npos : line.rfind(" compute ");
             const std::string_view declaration = compute == std::string_view::npos ? line : line.substr(0, compute + kCompute.size());
@@ -197,6 +219,11 @@ namespace rojoRHI {
             {
                 return malformed(std::format("line {} is not `entry <name> <stage>`", i + 1));
             }
+            const std::string_view name = declaration.substr(6, space - 6);
+            if (*stage == core::ShaderStage::Compute && declaration.size() == line.size())
+            {
+                return malformed(std::format("line {} declares the compute entry \"{}\" without a threadgroup size", i + 1, name));
+            }
             std::array<uint32_t, 3> groupSize = {};
             if (declaration.size() != line.size())
             {
@@ -204,16 +231,11 @@ namespace rojoRHI {
                 if (!size)
                 {
                     return malformed(
-                        std::format(
-                            "line {} states a threadgroup size for the compute entry \"{}\" that is not three numbers, each at least 1",
-                            i + 1,
-                            declaration.substr(6, space - 6)
-                        )
+                        std::format("line {} states a threadgroup size for the compute entry \"{}\" that is not three numbers, each at least 1", i + 1, name)
                     );
                 }
                 groupSize = *size;
             }
-            const std::string_view name = declaration.substr(6, space - 6);
             if (std::ranges::any_of(entries, [&](const core::ShaderEntryRecord& e) { return e.name == name; }))
             {
                 return malformed(std::format("line {} repeats the entry name \"{}\"", i + 1, name));

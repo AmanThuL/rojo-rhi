@@ -78,6 +78,12 @@
 //                          Metal compiler rejects
 //                  HLSL    `Load(int2, int)` and `Load(int3, int)`; `GetDimensions` with its sample-count output
 //                  SPIR-V  `OpImageFetch` with the `Sample` operand; `OpImageQuerySize` and `OpImageQuerySamples`
+//   readColorAttachment
+//                  Metal   `[[color(Index)]]` input of the fragment function, from `SubpassInput<float4>` with
+//                          `[[vk::input_attachment_index(Index)]]`
+//                  SPIR-V  `OpImageRead` of the `SubpassInput<float4>` at set 1, binding `Index`, with input
+//                          attachment index `Index`; one global per index keeps unused indices out of the module
+//                  HLSL    stub returning zero (no global is declared); D3D12 has no in-pass color read
 //   target macro   the build passes exactly one of ROJORHI_TARGET_METAL, ROJORHI_TARGET_SPIRV (heap),
 //                  ROJORHI_TARGET_SPIRV_SETS and ROJORHI_TARGET_HLSL (HLSL also for DXIL); the `#error` below fails a
 //                  compile with none or several. Each target's declarations are under an `#if` of its own, the two
@@ -132,6 +138,15 @@ namespace rojoRHI
 #else
     ByteAddressBuffer gRootBytes : register(t0);
     ConstantBuffer<DrawRecord> gDrawRecord : register(b1);
+#endif
+
+#if !defined(ROJORHI_TARGET_HLSL)
+    // Color attachment inputs for `readColorAttachment`, one per index so an entry's module holds only the indices it
+    // reads.
+    [[vk::input_attachment_index(0)]] [[vk::binding(0, 1)]] SubpassInput<float4> gColorRead0;
+    [[vk::input_attachment_index(1)]] [[vk::binding(1, 1)]] SubpassInput<float4> gColorRead1;
+    [[vk::input_attachment_index(2)]] [[vk::binding(2, 1)]] SubpassInput<float4> gColorRead2;
+    [[vk::input_attachment_index(3)]] [[vk::binding(3, 1)]] SubpassInput<float4> gColorRead3;
 #endif
 
     /// The vertex-stage system values the built-ins read; a vertex entry point takes it as a parameter.
@@ -465,10 +480,37 @@ namespace rojoRHI
     {
         return recordDrawId();
     }
+
+    /// Color attachment `Index` of the open render pass at the fragment's own pixel; fragment stage only. Since 1.4.3.
+    [ForceInline]
+    public float4 readColorAttachment<let Index : uint>()
+    {
+        static_assert(Index < 4, "rojoRHI::readColorAttachment index must be below 4");
+#if defined(ROJORHI_TARGET_HLSL)
+        return float4(0.0, 0.0, 0.0, 0.0);
+#else
+        if (Index == 0)
+        {
+            return gColorRead0.SubpassLoad();
+        }
+        else if (Index == 1)
+        {
+            return gColorRead1.SubpassLoad();
+        }
+        else if (Index == 2)
+        {
+            return gColorRead2.SubpassLoad();
+        }
+        else
+        {
+            return gColorRead3.SubpassLoad();
+        }
+#endif
+    }
 }
 
 /// The shader ABI version; changing a reserved binding or the value a built-in returns bumps it.
-public static const uint ROJORHI_SHADER_ABI_VERSION = 3; // Mirrored by core::kShaderAbiVersion in Source/Core/Pipelines.h.
+public static const uint ROJORHI_SHADER_ABI_VERSION = 4; // Mirrored by core::kShaderAbiVersion in Source/Core/Pipelines.h.
 
 // The sets lowering, ROJORHI_TARGET_SPIRV_SETS: SPIR-V that binds through one descriptor set, holds no descriptor heap
 // and is compiled with no `spvDescriptorHeapEXT`. It stands here, after everything else, so that it moves no line of

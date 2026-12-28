@@ -40,6 +40,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -165,6 +166,183 @@ namespace {
         static inline VkDeviceAddress s_substitute = 0;
         static inline uint32_t s_substitutions = 0;
         PFN_vkCmdPushConstants& m_entry;
+    };
+
+    enum class GlobalSetCall : uint8_t
+    {
+        SetLayout,
+        Pool,
+        Set,
+        PipelineLayout,
+        ColorReadSetLayout,
+        ColorReadPipelineLayout,
+    };
+
+    template<typename Handle> Handle poisonHandle(uintptr_t value)
+    {
+        if constexpr (std::is_pointer_v<Handle>)
+        {
+            return reinterpret_cast<Handle>(value);
+        }
+        else
+        {
+            return static_cast<Handle>(value);
+        }
+    }
+
+    // Fails one chosen call of `createGlobalSet` while writing a non-null sentinel into its output handle, and checks
+    // that `destroyGlobalSet` never receives a sentinel.
+    class GlobalSetFailureProbe
+    {
+      public:
+        GlobalSetFailureProbe(DeviceImpl& impl, GlobalSetCall target) : m_impl(impl)
+        {
+            s_target = target;
+            s_setLayoutCalls = 0;
+            s_pipelineLayoutCalls = 0;
+            s_poisonHit = false;
+            s_sawPoisonDestroy = false;
+            s_createSetLayout = impl.vkd.vkCreateDescriptorSetLayout;
+            s_createPool = impl.vkd.vkCreateDescriptorPool;
+            s_allocateSets = impl.vkd.vkAllocateDescriptorSets;
+            s_createPipelineLayout = impl.vkd.vkCreatePipelineLayout;
+            s_destroySetLayout = impl.vkd.vkDestroyDescriptorSetLayout;
+            s_destroyPool = impl.vkd.vkDestroyDescriptorPool;
+            s_destroyPipelineLayout = impl.vkd.vkDestroyPipelineLayout;
+            impl.vkd.vkCreateDescriptorSetLayout = &createSetLayout;
+            impl.vkd.vkCreateDescriptorPool = &createPool;
+            impl.vkd.vkAllocateDescriptorSets = &allocateSets;
+            impl.vkd.vkCreatePipelineLayout = &createPipelineLayout;
+            impl.vkd.vkDestroyDescriptorSetLayout = &destroySetLayout;
+            impl.vkd.vkDestroyDescriptorPool = &destroyPool;
+            impl.vkd.vkDestroyPipelineLayout = &destroyPipelineLayout;
+        }
+
+        ~GlobalSetFailureProbe()
+        {
+            m_impl.vkd.vkCreateDescriptorSetLayout = s_createSetLayout;
+            m_impl.vkd.vkCreateDescriptorPool = s_createPool;
+            m_impl.vkd.vkAllocateDescriptorSets = s_allocateSets;
+            m_impl.vkd.vkCreatePipelineLayout = s_createPipelineLayout;
+            m_impl.vkd.vkDestroyDescriptorSetLayout = s_destroySetLayout;
+            m_impl.vkd.vkDestroyDescriptorPool = s_destroyPool;
+            m_impl.vkd.vkDestroyPipelineLayout = s_destroyPipelineLayout;
+        }
+
+        GlobalSetFailureProbe(const GlobalSetFailureProbe&) = delete;
+        GlobalSetFailureProbe& operator=(const GlobalSetFailureProbe&) = delete;
+
+        bool poisonHit() const
+        {
+            return s_poisonHit;
+        }
+
+        bool sawPoisonDestroy() const
+        {
+            return s_sawPoisonDestroy;
+        }
+
+      private:
+        static constexpr uintptr_t kPoisonSetLayout = 0xDEAD1;
+        static constexpr uintptr_t kPoisonPool = 0xDEAD2;
+        static constexpr uintptr_t kPoisonSet = 0xDEAD3;
+        static constexpr uintptr_t kPoisonPipelineLayout = 0xDEAD4;
+        static constexpr uintptr_t kPoisonColorReadSetLayout = 0xDEAD5;
+        static constexpr uintptr_t kPoisonColorReadPipelineLayout = 0xDEAD6;
+
+        static VKAPI_ATTR VkResult VKAPI_CALL createSetLayout(
+            VkDevice device, const VkDescriptorSetLayoutCreateInfo* info, const VkAllocationCallbacks* allocator, VkDescriptorSetLayout* out
+        ) noexcept
+        {
+            const uint32_t call = ++s_setLayoutCalls;
+            if ((call == 1 && s_target == GlobalSetCall::SetLayout) || (call == 2 && s_target == GlobalSetCall::ColorReadSetLayout))
+            {
+                *out = poisonHandle<VkDescriptorSetLayout>(call == 1 ? kPoisonSetLayout : kPoisonColorReadSetLayout);
+                s_poisonHit = true;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            return s_createSetLayout(device, info, allocator, out);
+        }
+
+        static VKAPI_ATTR VkResult VKAPI_CALL
+        createPool(VkDevice device, const VkDescriptorPoolCreateInfo* info, const VkAllocationCallbacks* allocator, VkDescriptorPool* out) noexcept
+        {
+            if (s_target == GlobalSetCall::Pool)
+            {
+                *out = poisonHandle<VkDescriptorPool>(kPoisonPool);
+                s_poisonHit = true;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            return s_createPool(device, info, allocator, out);
+        }
+
+        static VKAPI_ATTR VkResult VKAPI_CALL allocateSets(VkDevice device, const VkDescriptorSetAllocateInfo* info, VkDescriptorSet* out) noexcept
+        {
+            if (s_target == GlobalSetCall::Set)
+            {
+                out[0] = poisonHandle<VkDescriptorSet>(kPoisonSet);
+                s_poisonHit = true;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            return s_allocateSets(device, info, out);
+        }
+
+        static VKAPI_ATTR VkResult VKAPI_CALL
+        createPipelineLayout(VkDevice device, const VkPipelineLayoutCreateInfo* info, const VkAllocationCallbacks* allocator, VkPipelineLayout* out) noexcept
+        {
+            const uint32_t call = ++s_pipelineLayoutCalls;
+            if ((call == 1 && s_target == GlobalSetCall::PipelineLayout) || (call == 2 && s_target == GlobalSetCall::ColorReadPipelineLayout))
+            {
+                *out = poisonHandle<VkPipelineLayout>(call == 1 ? kPoisonPipelineLayout : kPoisonColorReadPipelineLayout);
+                s_poisonHit = true;
+                return VK_ERROR_OUT_OF_HOST_MEMORY;
+            }
+            return s_createPipelineLayout(device, info, allocator, out);
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL destroySetLayout(VkDevice device, VkDescriptorSetLayout handle, const VkAllocationCallbacks* allocator) noexcept
+        {
+            if (handle == poisonHandle<VkDescriptorSetLayout>(kPoisonSetLayout) || handle == poisonHandle<VkDescriptorSetLayout>(kPoisonColorReadSetLayout))
+            {
+                s_sawPoisonDestroy = true;
+                return;
+            }
+            s_destroySetLayout(device, handle, allocator);
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL destroyPool(VkDevice device, VkDescriptorPool handle, const VkAllocationCallbacks* allocator) noexcept
+        {
+            if (handle == poisonHandle<VkDescriptorPool>(kPoisonPool))
+            {
+                s_sawPoisonDestroy = true;
+                return;
+            }
+            s_destroyPool(device, handle, allocator);
+        }
+
+        static VKAPI_ATTR void VKAPI_CALL destroyPipelineLayout(VkDevice device, VkPipelineLayout handle, const VkAllocationCallbacks* allocator) noexcept
+        {
+            if (handle == poisonHandle<VkPipelineLayout>(kPoisonPipelineLayout) || handle == poisonHandle<VkPipelineLayout>(kPoisonColorReadPipelineLayout))
+            {
+                s_sawPoisonDestroy = true;
+                return;
+            }
+            s_destroyPipelineLayout(device, handle, allocator);
+        }
+
+        DeviceImpl& m_impl;
+        static inline GlobalSetCall s_target = GlobalSetCall::SetLayout;
+        static inline uint32_t s_setLayoutCalls = 0;
+        static inline uint32_t s_pipelineLayoutCalls = 0;
+        static inline bool s_poisonHit = false;
+        static inline bool s_sawPoisonDestroy = false;
+        static inline PFN_vkCreateDescriptorSetLayout s_createSetLayout = nullptr;
+        static inline PFN_vkCreateDescriptorPool s_createPool = nullptr;
+        static inline PFN_vkAllocateDescriptorSets s_allocateSets = nullptr;
+        static inline PFN_vkCreatePipelineLayout s_createPipelineLayout = nullptr;
+        static inline PFN_vkDestroyDescriptorSetLayout s_destroySetLayout = nullptr;
+        static inline PFN_vkDestroyDescriptorPool s_destroyPool = nullptr;
+        static inline PFN_vkDestroyPipelineLayout s_destroyPipelineLayout = nullptr;
     };
 
     // The four texels of a 2x2 RGBA16Float texture in row order, each value in all four channels, and as `float`.
@@ -691,7 +869,7 @@ TEST_CASE("a sets device is created without maintenance 5 and 6 or an extension 
         CAPTURE(name);
         CHECK(impl.vki.vkGetDeviceProcAddr(impl.device, name) == nullptr);
     }
-    const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties);
+    const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties, vulkan::hasLocalRead(impl.floor));
     CHECK(created->capabilities().maxViews == slots.views);
     CHECK(created->capabilities().maxSamplers == slots.samplers);
     CHECK_FALSE(created->capabilities().meshTasksIndirect);
@@ -712,6 +890,41 @@ TEST_CASE("a sets build loads a library with mesh entries and reports no meshTas
     checkNone(errors);
 }
 
+TEST_CASE("a failed createGlobalSet call publishes no handle from the failed call", "[vulkan]")
+{
+    Errors errors;
+    Result<Device> created = createDevice({ .framesInFlight = 2, .pipelineCacheData = false });
+    REQUIRE(created.has_value());
+    DeviceImpl& impl = DeviceImpl::of(*created);
+    std::vector<GlobalSetCall> calls{ GlobalSetCall::SetLayout, GlobalSetCall::Pool, GlobalSetCall::Set, GlobalSetCall::PipelineLayout };
+    if (created->capabilities().colorAttachmentRead)
+    {
+        calls.push_back(GlobalSetCall::ColorReadSetLayout);
+        calls.push_back(GlobalSetCall::ColorReadPipelineLayout);
+    }
+    for (const GlobalSetCall target : calls)
+    {
+        CAPTURE(static_cast<int>(target));
+        vulkan::GlobalSet second;
+        {
+            const GlobalSetFailureProbe probe(impl, target);
+            const Result<void> made = vulkan::createGlobalSet(impl, second);
+            CHECK_FALSE(made.has_value());
+            CHECK(probe.poisonHit());
+            CHECK((second.setLayout != VK_NULL_HANDLE) == (target > GlobalSetCall::SetLayout));
+            CHECK((second.pool != VK_NULL_HANDLE) == (target > GlobalSetCall::Pool));
+            CHECK((second.set != VK_NULL_HANDLE) == (target > GlobalSetCall::Set));
+            CHECK((second.pipelineLayout != VK_NULL_HANDLE) == (target > GlobalSetCall::PipelineLayout));
+            CHECK((second.colorReadSetLayout != VK_NULL_HANDLE) == (target > GlobalSetCall::ColorReadSetLayout));
+            CHECK((second.colorReadPipelineLayout != VK_NULL_HANDLE) == (target > GlobalSetCall::ColorReadPipelineLayout));
+            vulkan::destroyGlobalSet(impl, second);
+            CHECK_FALSE(probe.sawPoisonDestroy());
+        }
+    }
+    destroyDevice(*created);
+    checkNone(errors);
+}
+
 // Q2: the kernel reaches its root through the push constants and through nothing else.
 TEST_CASE("a sets build's kernel reads the root whose address is pushed, and another address fails the check", "[vulkan]")
 {
@@ -722,7 +935,7 @@ TEST_CASE("a sets build's kernel reads the root whose address is pushed, and ano
         const Pipeline pipeline = computeOf(kit.device, "AbiCompute", "computeMain");
         constexpr uint32_t kAlbedo = 6;
         // AbiCompute's last store: ROJORHI_SHADER_ABI_VERSION + albedo at byte 4 of `instances`.
-        constexpr uint32_t kExpected = 3 + kAlbedo;
+        constexpr uint32_t kExpected = 4 + kAlbedo;
 
         const auto run = [&](bool substitute) {
             const std::array<Float4, 3> data{};
@@ -1130,7 +1343,7 @@ TEST_CASE("the time and memory to make the set at several view counts are printe
             REQUIRE(created.has_value());
             DeviceImpl& impl = DeviceImpl::of(*created);
             const std::vector<HeapUsage> heapsCreated = heapUsage(impl);
-            const vulkan::HeapSlots whole = vulkan::setSlots(impl.floor.properties);
+            const vulkan::HeapSlots whole = vulkan::setSlots(impl.floor.properties, vulkan::hasLocalRead(impl.floor));
             WARN(
                 "the device's set: " << whole.views << " views and " << whole.samplers << " samplers; validation layer "
                                      << (impl.validationLayer ? "on" : "off") << "; VK_EXT_memory_budget "
@@ -1149,7 +1362,7 @@ TEST_CASE("the time and memory to make the set at several view counts are printe
             for (const std::string_view again : { "", ", again" })
             {
                 limit = std::min(asked, reported);
-                const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties);
+                const vulkan::HeapSlots slots = vulkan::setSlots(impl.floor.properties, vulkan::hasLocalRead(impl.floor));
                 vulkan::GlobalSet second;
                 const std::vector<HeapUsage> heapsBefore = heapUsage(impl);
                 const size_t bytesBefore = privateBytes();

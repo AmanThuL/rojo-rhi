@@ -92,16 +92,32 @@ namespace rojoRHI::core {
             return type == IndexType::UInt16 ? 2 : 4;
         }
 
-        // A zero-count command (`work` false) makes no use but still consumes the declared accesses. An indirect command's
-        // count is unknown while recording, so it passes true.
+        void checkColorReads([[maybe_unused]] const CommandListCore& list, [[maybe_unused]] const char* command)
+        {
+            ROJORHI_VU(
+                (list.pipeline.colorReads & ~list.pass.readInPassMask) == 0,
+                "VU-rojo-cmd-0088",
+                "{}: the bound pipeline's fragment entry reads color attachment mask {:#x}, not all marked readInPass in the open pass ({:#x})",
+                command,
+                list.pipeline.colorReads,
+                list.pass.readInPassMask
+            );
+        }
+
+        // A zero-count command (`work` false) makes no use but still consumes the declared accesses; a zero-count draw still
+        // counts for color-read ordering. An indirect command's count is unknown while recording, so it passes true.
         void logWork(CommandListCore& list, bool dispatch, bool work)
         {
             // A draw or dispatch reads the root bound now, so only now does the list reference the root's buffer (VU-rojo-abi-0003).
             noteReference(list, RefKind::Root, list.rootBuffer);
             consumeAccesses(list, dispatch, work);
-            if (!dispatch && work)
+            if (!dispatch)
             {
-                logDraw(list);
+                noteDrawOrder(list);
+                if (work)
+                {
+                    logDraw(list);
+                }
             }
         }
 
@@ -143,6 +159,7 @@ namespace rojoRHI::core {
         noteCommand(list);
         ROJORHI_VU(drawProblem(list, ShaderStage::Vertex, false).empty(), "VU-rojo-cmd-0023", "draw: {}", drawProblem(list, ShaderStage::Vertex, false));
         ROJORHI_VU(list.pass.viewportSet && list.pass.scissorSet, "VU-rojo-cmd-0024", "draw: no viewport and scissor were set since the pass began");
+        checkColorReads(list, "draw");
         logWork(list, false, vertices != 0 && instances != 0);
     }
 
@@ -179,6 +196,7 @@ namespace rojoRHI::core {
             );
         }
 #endif
+        checkColorReads(list, "drawIndexed");
         logWork(list, false, count != 0 && instances != 0);
     }
 
@@ -201,6 +219,7 @@ namespace rojoRHI::core {
             limits.maxMeshTaskGroups,
             limits.maxMeshTaskGroupsTotal
         );
+        checkColorReads(list, "drawMeshTasks");
         logWork(list, false, x != 0 && y != 0 && z != 0);
     }
 
@@ -260,6 +279,7 @@ namespace rojoRHI::core {
         );
         logIndirect(list, first, bytes, UseRule::Indirect0005Records, counted, UseRule::Indirect0005Count);
 #endif
+        checkColorReads(list, "drawIndirect");
         logWork(list, false, true);
     }
 
@@ -314,6 +334,7 @@ namespace rojoRHI::core {
         logUse(list, bufferUse(indices, 0, kWholeSize, Stage::IndexInput, Access::IndexRead));
         logIndirect(list, first, bytes, UseRule::Indirect0011Records, counted, UseRule::Indirect0011Count);
 #endif
+        checkColorReads(list, "drawIndexedIndirect");
         logWork(list, false, true);
     }
 
@@ -362,6 +383,7 @@ namespace rojoRHI::core {
         );
         logIndirect(list, first, bytes, UseRule::Indirect0017Records, counted, UseRule::Indirect0017Count);
 #endif
+        checkColorReads(list, "drawMeshTasksIndirect");
         logWork(list, false, true);
     }
 

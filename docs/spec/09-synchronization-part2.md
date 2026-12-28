@@ -1,7 +1,7 @@
 # 09. Synchronization, part 2
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This part defines the three barrier kinds, the one batched call that records them, the cross-queue
 handoff of textures and the first use of aliased memory. The stage, access and layout vocabulary is
@@ -122,6 +122,8 @@ A memory dependency and layout transition for a range of one texture.
 - `VU-rojo-sync-0027` When `newLayout` is `DepthStencilRead`, the texture's usage also has
   `Sampled`: the layout permits only shader reads through `Sampled` views, and D3D12 lowers it to
   `LAYOUT_SHADER_RESOURCE`, which a texture created without `Sampled` cannot take.
+- `VU-rojo-sync-0028` When `newLayout` is `AttachmentRead`, the texture's usage has
+  `TextureUsage::AttachmentRead`.
 - `VU-rojo-sync-0016` `srcAccess` is permitted by `oldLayout`, or is `None` when `oldLayout` is
   `Undefined`, and `dstAccess` is permitted by `newLayout`.
 - `VU-rojo-sync-0017` The first use of a placed texture whose memory overlaps a resource used
@@ -187,9 +189,10 @@ empty batch records nothing.
 - `VU-rojo-sync-0020` No two entries of `textures` cover the same subresource.
 - `VU-rojo-sync-0021` Between two uses of the same memory on one queue in which at least one writes,
   other than the uses one render pass orders itself and a pair [a fence orders](#order-by-a-fence),
-  a barrier lies in queue submission order. Checked by the validation tracker. *Fix:* Record a
-  barrier between the two uses; when they are in different submissions, a fence that orders the
-  later submission after the earlier one serves instead.
+  a barrier lies in queue submission order. A pass's writes of a color attachment and its fragments'
+  reads of it are judged by `VU-rojo-cmd-0085` to `0087` instead. Checked by the validation tracker.
+  *Fix:* Record a barrier between the two uses; when they are in different submissions, a fence that
+  orders the later submission after the earlier one serves instead.
 - `VU-rojo-sync-0022` Retired in 0.1.0: Between two uses of a texture subresource in different
   layouts, a texture barrier moves it from the first layout to the second.
 - `VU-rojo-sync-0023` Retired in 0.1.0: Such a barrier covers both uses: its source stage and
@@ -207,9 +210,10 @@ empty batch records nothing.
   write. A texture barrier that changes the layout is a write between the uses around it, ordered
   after the uses before it as a write is, with its own source as the last barrier of a chain, and it
   starts a chain as a barrier whose source covers it and whose destination is its own. Two barriers
-  of one `CommandList::barrier` call never chain. Checked by the validation tracker. *Fix:* Make a
-  barrier's source cover the earlier use and its destination cover the later one, or add a barrier
-  that chains them.
+  of one `CommandList::barrier` call never chain. A pass's writes of a color attachment and its
+  fragments' reads of it are judged by `VU-rojo-cmd-0085` to `0087` instead. Checked by the
+  validation tracker. *Fix:* Make a barrier's source cover the earlier use and its destination cover
+  the later one, or add a barrier that chains them.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |

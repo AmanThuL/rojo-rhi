@@ -49,3 +49,5 @@ Generated from `docs/spec/`; do not edit by hand.
 | `VU-rojo-texture-0043` | When `maxAnisotropy` is greater than 1, `magFilter` is empty or `Linear`. | [`SamplerDesc`](../spec/04-textures-and-heaps-part2.md#samplerdesc) |
 | `VU-rojo-texture-0044` | `minLod` is at least 0 and at most `maxLod`. | [`SamplerDesc`](../spec/04-textures-and-heaps-part2.md#samplerdesc) |
 | `VU-rojo-texture-0045` | Retired in 1.2.0: `lodBias` lies in `[-15, 15]`. | [`SamplerDesc`](../spec/04-textures-and-heaps-part2.md#samplerdesc) |
+| `VU-rojo-texture-0046` | `usage` contains `AttachmentRead` only together with `RenderTarget`. | [`TextureDesc`](../spec/04-textures-and-heaps.md#texturedesc) |
+| `VU-rojo-texture-0047` | `usage` contains `AttachmentRead` only where `Capabilities::colorAttachmentRead` is true. | [`TextureDesc`](../spec/04-textures-and-heaps.md#texturedesc) |

@@ -182,6 +182,7 @@ namespace rojoRHI::d3d12 {
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
         capabilities.backend = Backend::D3D12;
         capabilities.backendName = "D3D12";
+        capabilities.colorAttachmentRead = false; // A render target is in a write state that no read state can join.
 
         // A buffer is as large as the adapter's memory, which is shared memory on an adapter with no dedicated memory, and no
         // larger than one resource's virtual address space.

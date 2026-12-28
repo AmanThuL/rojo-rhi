@@ -170,26 +170,20 @@ TEST_CASE("the drawid line names the entries that read the draw identifier, and 
     CHECK(reads("") == std::vector<bool>{ true, true, true, true });
 }
 
-TEST_CASE("DrawOracle as 1.0.4 packaged it parses unchanged, every entry reading, and today's names one", "[d3d12]")
+TEST_CASE("DrawOracle as built today parses with only its reading vertex entry named", "[d3d12]")
 {
-    const auto reads = [](const std::vector<std::byte>& blob) {
-        const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(blob);
-        REQUIRE(result.has_value());
-        std::vector<bool> flags;
-        for (const d3d12::LibraryEntry& entry : result->entries)
-        {
-            flags.push_back(entry.readsDrawId);
-        }
-        return flags;
-    };
-    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
-    REQUIRE_FALSE(old.empty());
-    CHECK(reads(old) == std::vector<bool>{ true, true, true, true });
     if (!kD3D12LibrariesBuilt)
     {
         SKIP("the build had no DXC");
     }
-    CHECK(reads(test::shaderLibraryFile("DrawOracle")) == std::vector<bool>{ true, false, false, false });
+    const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(test::shaderLibraryFile("DrawOracle"));
+    REQUIRE(result.has_value());
+    std::vector<bool> flags;
+    for (const d3d12::LibraryEntry& entry : result->entries)
+    {
+        flags.push_back(entry.readsDrawId);
+    }
+    CHECK(flags == std::vector<bool>{ true, false, false, false });
 }
 
 TEST_CASE("loadShaderLibrary carries each entry's drawid flag into Core's records, the pipeline's included", "[d3d12]")
@@ -220,12 +214,6 @@ TEST_CASE("loadShaderLibrary carries each entry's drawid flag into Core's record
     CHECK(entryReads(*current) == std::vector<bool>{ true, false, false, false });
     CHECK(pipelineReads(*current, "oracleVertexMain", "oracleFragmentMain"));
     CHECK_FALSE(pipelineReads(*current, "fullscreenVertexMain", "solidFragmentMain"));
-    const std::vector<std::byte> old = test::releasedLibraryFile("v1.0.4", "DrawOracle");
-    REQUIRE_FALSE(old.empty());
-    const Result<ShaderLibrary> released = created->loadShaderLibrary(old, "test.drawOracle104");
-    REQUIRE(released.has_value());
-    CHECK(entryReads(*released) == std::vector<bool>{ true, true, true, true });
-    CHECK(pipelineReads(*released, "fullscreenVertexMain", "solidFragmentMain"));
     destroyDevice(*created);
 }
 
@@ -356,5 +344,94 @@ TEST_CASE("loadShaderLibrary keeps each entry's DXIL from Standard.d3d12lib and 
     CHECK(core.pool<ShaderLibrary>().liveCount() == before);
     // Other deferred work may retire in the same frames, so the library is at least one of them.
     CHECK(created->counters().deferredDestructionsRetired >= retired + 1);
+    destroyDevice(*created);
+}
+
+TEST_CASE("the colorreads lines record each fragment entry's mask after every other header line", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry fsOne fragment 0 0 0 8\nentry fsTwo fragment 0 0 0 8\nentry csMain compute 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil + kDxil + kDxil;
+    const auto masksOf = [&](std::string_view tail) {
+        const std::vector<std::byte> blob = blobOf(goodAbi(), entries + std::string(tail), "32", payload);
+        const Result<d3d12::LibraryHeader> result = d3d12::parseShaderLibrary(blob);
+        REQUIRE(result.has_value());
+        std::vector<uint32_t> masks;
+        for (const d3d12::LibraryEntry& entry : result->entries)
+        {
+            masks.push_back(entry.colorReads);
+        }
+        CHECK(result->entries[3].code.data() == blob.data() + blob.size() - kDxil.size());
+        return masks;
+    };
+    CHECK(masksOf("") == std::vector<uint32_t>{ 0, 0, 0, 0 });
+    CHECK(masksOf("drawid\n") == std::vector<uint32_t>{ 0, 0, 0, 0 });
+    CHECK(masksOf("colorreads fsOne 1\n") == std::vector<uint32_t>{ 0, 1, 0, 0 });
+    CHECK(masksOf("drawid\ncolorreads fsOne 1\n") == std::vector<uint32_t>{ 0, 1, 0, 0 });
+    CHECK(masksOf("drawid\ncolorreads fsOne 1\ncolorreads fsTwo 15\n") == std::vector<uint32_t>{ 0, 1, 15, 0 });
+    CHECK(masksOf("drawid vsMain\nfloat16 csMain\ncolorreads fsOne 1\ncolorreads fsTwo 15\n") == std::vector<uint32_t>{ 0, 1, 15, 0 });
+}
+
+TEST_CASE("a malformed colorreads line is DriverFailure naming its line", "[d3d12]")
+{
+    const std::string entries = "entry vsMain vertex 0 0 0 8\nentry fsOne fragment 0 0 0 8\nentry fsTwo fragment 0 0 0 8\nentry csMain compute 1 1 1 8\n";
+    const std::string payload = kDxil + kDxil + kDxil + kDxil;
+    const auto refused = [&](std::string_view tail, std::string_view text) {
+        checkRefused(blobOf(goodAbi(), entries + std::string(tail), "32", payload), ErrorCategory::DriverFailure, text);
+    };
+    checkRefused(blobOf(goodAbi(), "colorreads fsOne 1\n", "0", ""), ErrorCategory::DriverFailure, "line 3: is a `colorreads` line before any `entry` line");
+    // The entry lines are lines 3 to 6, so `drawid` is line 7 and the first `colorreads` line is line 8.
+    refused("drawid\ncolorreads fsOne 1\ncolorreads fsOne 2\n", "line 9: the `colorreads` line names \"fsOne\" twice");
+    refused("drawid\ncolorreads otherMain 1\n", "line 8: the `colorreads` line names \"otherMain\", which is no entry of the library");
+    refused("drawid\ncolorreads vsMain 1\n", "line 8: the `colorreads` line names the vertex entry \"vsMain\", which is no fragment entry");
+    refused("drawid\ncolorreads csMain 1\n", "line 8: the `colorreads` line names the compute entry \"csMain\", which is no fragment entry");
+    refused("drawid\ncolorreads\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`");
+    refused("drawid\ncolorreads fsOne\n", "line 8: the `colorreads` line is not `colorreads <name> <mask>`");
+    refused("drawid\ncolorreads  fsOne 1\n", "line 8: the `colorreads` line has an empty name");
+    refused("drawid\ncolorreads fsOne \n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 1 2\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 2\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 1 \n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1 \", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 0\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"0\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 01\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"01\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 16\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"16\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne -1\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"-1\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne +1\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"+1\", which is not a canonical number from 1 to 15");
+    refused("drawid\ncolorreads fsOne 1a\n", "line 8: the `colorreads` line gives \"fsOne\" the mask \"1a\", which is not a canonical number from 1 to 15");
+    refused("colorreads fsOne 1\ndrawid\n", "line 8: follows the `colorreads` line of line 7");
+    refused("drawid\ncolorreads fsOne 1\nfloat16\n", "line 9: follows the `colorreads` line of line 8");
+    refused("drawid\ncolorreads fsOne 1\nentry lateMain fragment 0 0 0 8\n", "line 9: follows the `colorreads` line of line 8");
+    refused("drawid\ncolorreads fsOne 1\nextra\n", "line 9: follows the `colorreads` line of line 8");
+}
+
+TEST_CASE("loadShaderLibrary records each entry's colorreads mask from a D3D12 library", "[d3d12]")
+{
+    REQUIRE(kD3D12LibrariesBuilt);
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    std::vector<std::byte> blob = test::standardLibrary();
+    const std::string_view text(reinterpret_cast<const char*>(blob.data()), blob.size());
+    const size_t at = text.find("\ndxil ");
+    REQUIRE(at != std::string_view::npos);
+    constexpr std::string_view kLine = "colorreads fsMain 1\n";
+    const auto* bytes = reinterpret_cast<const std::byte*>(kLine.data());
+    blob.insert(blob.begin() + static_cast<std::ptrdiff_t>(at + 1), bytes, bytes + kLine.size());
+
+    const Result<ShaderLibrary> library = created->loadShaderLibrary(blob, "test.colorreads");
+    REQUIRE(library.has_value());
+    core::DeviceCore& core = DeviceImpl::of(*created).core;
+    bool sawFragment = false;
+    for (const core::ShaderEntryRecord& entry : core.pool<ShaderLibrary>().lookup(*library).record->entries)
+    {
+        if (entry.stage == core::ShaderStage::Fragment && entry.name == "fsMain")
+        {
+            sawFragment = true;
+            CHECK(entry.colorReads == 1);
+        }
+        else
+        {
+            CHECK(entry.colorReads == 0);
+        }
+    }
+    CHECK(sawFragment);
+    created->destroy(*library);
     destroyDevice(*created);
 }

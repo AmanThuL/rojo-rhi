@@ -30,7 +30,7 @@ namespace {
     using Float4 = std::array<float, 4>;
 
     // The value of `ROJORHI_SHADER_ABI_VERSION`.
-    constexpr uint32_t kAbiVersion = 3;
+    constexpr uint32_t kAbiVersion = 4;
 
     struct FetchRoot
     {

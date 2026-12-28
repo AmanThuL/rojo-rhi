@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 4
-#define ROJORHI_VERSION_PATCH 2
+#define ROJORHI_VERSION_PATCH 3
 
 namespace rojoRHI {
     // Fundamentals
@@ -288,7 +288,8 @@ namespace rojoRHI {
         Storage = 1u << 1,
         RenderTarget = 1u << 2,
         DepthStencil = 1u << 3,
-        Sparse = 1u << 4, ///< No memory until tiles are mapped.
+        Sparse = 1u << 4,         ///< No memory until tiles are mapped.
+        AttachmentRead = 1u << 5, ///< A fragment reads it as a color attachment of its pass. Since 1.4.3.
     };
 
     constexpr TextureUsage operator|(TextureUsage a, TextureUsage b) noexcept
@@ -635,6 +636,7 @@ namespace rojoRHI {
         ClearColor clear;
         Texture resolve = {};     ///< Single-sample resolve target, or null.
         ClearColorUint clearUint; ///< The clear of an unsigned-integer format.
+        bool readInPass = false;  ///< Fragments of the pass may read this attachment at their pixel. Since 1.4.3.
     };
 
     struct DepthAttachment
@@ -799,7 +801,8 @@ namespace rojoRHI {
         DepthStencilRead,  ///< Shader reads of a depth-stencil texture.
         CopySrc,
         CopyDst,
-        Present, ///< Permits no other use.
+        Present,        ///< Permits no other use.
+        AttachmentRead, ///< Color attachment use and a fragment's read of it in its pass. Since 1.4.3.
     };
 
     struct GlobalBarrier
@@ -1094,6 +1097,7 @@ namespace rojoRHI {
         bool scopeTimings = false;                      ///< The device can time the scopes DeviceDesc::scopeTimings asks for.
         bool capture = false;                           ///< Device::beginCapture can start a capture in this process.
         Format sdrSwapchainFormat = Format::BGRA8Unorm; ///< The format to state for ColorSpace::SRGB on this platform. Since 1.4.0.
+        bool colorAttachmentRead = false;               ///< A fragment may read a color attachment of its pass. Since 1.4.3.
         std::span<const UpscalerSupport> upscalers;
         Limits limits;
         Backend backend = Backend::Null; ///< The backend this build was configured with. Since 1.4.2.
@@ -1111,6 +1115,8 @@ namespace rojoRHI {
 
         void beginRenderPass(const RenderPassDesc& desc) noexcept;
         void endRenderPass() noexcept;
+        // Orders the open pass's color writes against its fragments' reads of color attachments. Since 1.4.3.
+        void colorReadBarrier() noexcept;
         void beginScope(std::string_view label) noexcept;
         void endScope() noexcept;
         void setPipeline(Pipeline pipeline) noexcept;

@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.2.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.4.3.
 
 ## API reference
 
@@ -16,9 +16,10 @@
   and the version macros.
 - [02. Device](docs/spec/02-device.md): The `Device` owns every resource, queue and frame slot
   RojoRHI creates.
-- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies deferred destruction and
-  `Backend`, the enumeration that names a build's backend; the device's creation and teardown, its
-  capabilities and the frame calls are in [part 1](docs/spec/02-device.md).
+- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies `Backend`, the
+  enumeration that names a build's backend, the frame calls and deferred destruction; the device's
+  creation and teardown, its capabilities and the frame model are in [part
+  1](docs/spec/02-device.md).
 - [03. Memory and buffers](docs/spec/03-memory-and-buffers.md): This chapter specifies memory
   classes, buffers, buffer addresses, per-frame data and residency; placement heaps continue in
   [part 2](docs/spec/03-memory-and-buffers-part2.md).
@@ -41,18 +42,29 @@
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part4.md): This part defines the shader
   libraries the xmake shader rule packages, its per-file floating-point policy and the bindings of
   Vulkan on the Android floor; [part
-  1](docs/spec/05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule, and
+  1](docs/spec/05-shader-abi.md#shader-build-abi-version-and-slang-upgrades) describes the rule,
   parts [2](docs/spec/05-shader-abi-part2.md) and [3](docs/spec/05-shader-abi-part3.md) define the
-  module's functions.
+  module's functions, and [part 6](docs/spec/05-shader-abi-part6.md) defines Vulkan's bindings for a
+  color attachment read and the Metal 4 `noposition` line.
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part5.md): This part defines what a shader
   may do with the 16-bit floating-point type `half`, the wave operations a compute entry may use,
   the `RojoRHI.slang` function that changes an unsigned 32-bit word of a buffer atomically through
-  an `Addr`, and 32-bit integer atomics on group-shared memory.
+  an `Addr`, 32-bit integer atomics on group-shared memory, and the function that reads a color
+  attachment of the open render pass.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part6.md): This part defines the Vulkan
+  bindings for a fragment's read of a color attachment in its pass and the Metal 4 `noposition`
+  header line; [part 1](docs/spec/05-shader-abi.md) defines the model and the global bindings, [part
+  4](docs/spec/05-shader-abi-part4.md) defines packaged libraries and Vulkan's Android-floor
+  bindings, and [part 5](docs/spec/05-shader-abi-part5.md#rojorhireadcolorattachment) defines the
+  shader function.
 - [06. Pipelines](docs/spec/06-pipelines.md): A pipeline holds only the state that at least one
   backend must bake at creation.
 - [06. Pipelines: creation and dynamic state](docs/spec/06-pipelines-part2.md): This part of the
   pipelines chapter ([pipelines](docs/spec/06-pipelines.md)) defines compute pipelines, pipeline
   creation, the pipeline cache and the dynamic state set on the command list.
+- [06. Pipelines: the graphics pipeline](docs/spec/06-pipelines-part3.md): This part of the
+  pipelines chapter ([pipelines](docs/spec/06-pipelines.md)) defines the descriptor of a graphics
+  pipeline.
 - [07. Command recording](docs/spec/07-command-recording.md): A command list comes from a per-frame
   pool and returns to it when its frame retires.
 - [07. Command recording: draws, dispatches and scopes](docs/spec/07-command-recording-part2.md):
@@ -62,6 +74,10 @@
 - [07. Command recording: copies and clears](docs/spec/07-command-recording-part3.md): This part of
   the command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines
   copies, fills and clears.
+- [07. Command recording: render passes](docs/spec/07-command-recording-part4.md): This part of the
+  command-recording chapter ([command recording](docs/spec/07-command-recording.md)) defines the
+  calls that begin and end a render pass and, since 1.4.3, a fragment's read of a color attachment
+  in the pass that writes it, with the barrier that orders the read.
 - [08. GPU-driven rendering](docs/spec/08-gpu-driven.md): GPU-driven work reads its arguments from
   GPU memory when it executes.
 - [09. Synchronization](docs/spec/09-synchronization.md): Barriers are explicit and batched.
@@ -125,10 +141,10 @@
   [`createDevice`](docs/spec/02-device.md#createdevice),
   [`destroyDevice`](docs/spec/02-device.md#destroydevice),
   [`Capabilities`](docs/spec/02-device.md#capabilities),
-  [`Device::capabilities`](docs/spec/02-device.md#devicecapabilities),
-  [`Device::beginFrame`](docs/spec/02-device.md#devicebeginframe),
-  [`Device::endFrame`](docs/spec/02-device.md#deviceendframe)
+  [`Device::capabilities`](docs/spec/02-device.md#devicecapabilities)
 - 02. Device (part 2): [`Backend`](docs/spec/02-device-part2.md#backend),
+  [`Device::beginFrame`](docs/spec/02-device-part2.md#devicebeginframe),
+  [`Device::endFrame`](docs/spec/02-device-part2.md#deviceendframe),
   [`Device::destroy`](docs/spec/02-device-part2.md#devicedestroy)
 - 03. Memory and buffers: [`Memory`](docs/spec/03-memory-and-buffers.md#memory),
   [`BufferUsage`](docs/spec/03-memory-and-buffers.md#bufferusage),
@@ -180,7 +196,8 @@
   [`rojoRHI::instanceIndex`](docs/spec/05-shader-abi-part3.md#rojorhiinstanceindex),
   [`rojoRHI::drawId`](docs/spec/05-shader-abi-part3.md#rojorhidrawid)
 - 05. Shader ABI (continued):
-  [`rojoRHI::atomicAdd`](docs/spec/05-shader-abi-part5.md#rojorhiatomicadd)
+  [`rojoRHI::atomicAdd`](docs/spec/05-shader-abi-part5.md#rojorhiatomicadd),
+  [`rojoRHI::readColorAttachment`](docs/spec/05-shader-abi-part5.md#rojorhireadcolorattachment)
 - 06. Pipelines: [`ShaderEntry`](docs/spec/06-pipelines.md#shaderentry),
   [`Device::loadShaderLibrary`](docs/spec/06-pipelines.md#deviceloadshaderlibrary),
   [`BlendState`](docs/spec/06-pipelines.md#blendstate),
@@ -188,8 +205,7 @@
   [`RasterState`](docs/spec/06-pipelines.md#rasterstate),
   [`CompareOp`](docs/spec/06-pipelines.md#compareop),
   [`DepthStencilState`](docs/spec/06-pipelines.md#depthstencilstate),
-  [`PrimitiveClass`](docs/spec/06-pipelines.md#primitiveclass),
-  [`GraphicsPipelineDesc`](docs/spec/06-pipelines.md#graphicspipelinedesc)
+  [`PrimitiveClass`](docs/spec/06-pipelines.md#primitiveclass)
 - 06. Pipelines: creation and dynamic state:
   [`ComputePipelineDesc`](docs/spec/06-pipelines-part2.md#computepipelinedesc),
   [`Device::createPipeline`](docs/spec/06-pipelines-part2.md#devicecreatepipeline),
@@ -201,6 +217,8 @@
   [`CommandList::setBlendConstants`](docs/spec/06-pipelines-part2.md#commandlistsetblendconstants),
   [`CommandList::setPrimitiveTopology`](docs/spec/06-pipelines-part2.md#commandlistsetprimitivetopology),
   [`CommandList::setDepthBias`](docs/spec/06-pipelines-part2.md#commandlistsetdepthbias)
+- 06. Pipelines: the graphics pipeline:
+  [`GraphicsPipelineDesc`](docs/spec/06-pipelines-part3.md#graphicspipelinedesc)
 - 07. Command recording: [`QueueType`](docs/spec/07-command-recording.md#queuetype),
   [`Device::acquireCommandList`](docs/spec/07-command-recording.md#deviceacquirecommandlist),
   [`CommandList::end`](docs/spec/07-command-recording.md#commandlistend),
@@ -208,9 +226,7 @@
   [`StoreOp`](docs/spec/07-command-recording.md#storeop),
   [`ColorAttachment`](docs/spec/07-command-recording.md#colorattachment),
   [`DepthAttachment`](docs/spec/07-command-recording.md#depthattachment),
-  [`RenderPassDesc`](docs/spec/07-command-recording.md#renderpassdesc),
-  [`CommandList::beginRenderPass`](docs/spec/07-command-recording.md#commandlistbeginrenderpass),
-  [`CommandList::endRenderPass`](docs/spec/07-command-recording.md#commandlistendrenderpass)
+  [`RenderPassDesc`](docs/spec/07-command-recording.md#renderpassdesc)
 - 07. Command recording: draws, dispatches and scopes:
   [`CommandList::setPipeline`](docs/spec/07-command-recording-part2.md#commandlistsetpipeline),
   [`CommandList::draw`](docs/spec/07-command-recording-part2.md#commandlistdraw),
@@ -230,6 +246,10 @@
   [`CommandList::fillBuffer`](docs/spec/07-command-recording-part3.md#commandlistfillbuffer),
   [`ClearValue`](docs/spec/07-command-recording-part3.md#clearvalue),
   [`CommandList::clearTexture`](docs/spec/07-command-recording-part3.md#commandlistcleartexture)
+- 07. Command recording: render passes:
+  [`CommandList::beginRenderPass`](docs/spec/07-command-recording-part4.md#commandlistbeginrenderpass),
+  [`CommandList::endRenderPass`](docs/spec/07-command-recording-part4.md#commandlistendrenderpass),
+  [`CommandList::colorReadBarrier`](docs/spec/07-command-recording-part4.md#commandlistcolorreadbarrier)
 - 08. GPU-driven rendering: [`DrawIndirectArgs`](docs/spec/08-gpu-driven.md#drawindirectargs),
   [`DrawIndexedIndirectArgs`](docs/spec/08-gpu-driven.md#drawindexedindirectargs),
   [`DrawMeshTasksIndirectArgs`](docs/spec/08-gpu-driven.md#drawmeshtasksindirectargs),
@@ -290,5 +310,5 @@
 
 ## Agent documents
 
-- [Valid usage rules](docs/agents/valid-usage.md): all 334 rules, a page for each family.
+- [Valid usage rules](docs/agents/valid-usage.md): all 351 rules, a page for each family.
 - [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

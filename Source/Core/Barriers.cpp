@@ -173,6 +173,7 @@ namespace rojoRHI::core {
             case Layout::DepthStencilRead: return Access::ShaderRead;
             case Layout::ShaderWrite: return Access::ShaderRead | Access::ShaderWrite;
             case Layout::ColorAttachment: return Access::ColorAttachmentRead | Access::ColorAttachmentWrite | Access::Resolve;
+            case Layout::AttachmentRead: return Access::ColorAttachmentRead | Access::ColorAttachmentWrite;
             case Layout::DepthStencilWrite: return Access::DepthStencilRead | Access::DepthStencilWrite;
             case Layout::CopySrc: return Access::CopyRead;
             case Layout::CopyDst: return Access::CopyWrite;
@@ -284,6 +285,12 @@ namespace rojoRHI::core {
                 entry.newLayout != Layout::DepthStencilRead || (record->usage & TextureUsage::Sampled) != TextureUsage::None,
                 "VU-rojo-sync-0027",
                 "a barrier moves the texture \"{}\" to DepthStencilRead, but it was created without the Sampled usage that layout needs",
+                record->label
+            );
+            ROJORHI_VU(
+                entry.newLayout != Layout::AttachmentRead || (record->usage & TextureUsage::AttachmentRead) != TextureUsage::None,
+                "VU-rojo-sync-0028",
+                "a barrier moves the texture \"{}\" to AttachmentRead, but it was created without the AttachmentRead usage that layout needs",
                 record->label
             );
             ROJORHI_VU(

@@ -1,14 +1,15 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
 accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
-[4](05-shader-abi-part4.md) (packaged libraries, precise floating point, the bindings of Vulkan on
-the Android floor) and [5](05-shader-abi-part5.md) (16-bit floating point, wave operations and the
-atomics). Notation, cost classes and valid-usage identifiers follow
+[4](05-shader-abi-part4.md) (packaged libraries, precise floating point and the bindings of Vulkan
+on the Android floor), [5](05-shader-abi-part5.md) (16-bit floating point, wave operations, the
+atomics and the color attachment read) and [6](05-shader-abi-part6.md) (Vulkan's color attachment
+read bindings). Notation, cost classes and valid-usage identifiers follow
 [conventions](00-conventions.md). The D3D12 lowerings are verified on WARP and
 on one GPU.
 
@@ -19,10 +20,11 @@ address; `Addr` values inside it (see [memory and buffers](03-memory-and-buffers
 heap indices, `ViewIndex` and `SamplerIndex`, stored as `uint` fields (see
 [textures and heaps](04-textures-and-heaps.md)). A shader declares no binding slot, descriptor set
 or pipeline layout, and no pipeline declares its bindings; every backend uses one fixed global
-layout. There is no vertex-input state either: vertices are pulled by the shader through
-`rojoRHI::load`, while index buffers stay a per-draw argument (see
-[command recording](07-command-recording.md)) to keep hardware index fetch and the post-transform
-cache.
+layout, with Vulkan's input attachments for a color attachment read added to it since 1.4.3
+([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)). There is no vertex-input state
+either: vertices are pulled by the shader through `rojoRHI::load`, while index buffers stay a
+per-draw argument (see [command recording](07-command-recording.md)) to keep hardware index fetch
+and the post-transform cache.
 
 RojoRHI ships the Slang module `Shaders/RojoRHI/RojoRHI.slang`, which every shader imports with
 `import RojoRHI;`; its symbols live in namespace `rojoRHI`, and the module and directory names
@@ -104,16 +106,20 @@ before any Vulkan library was packaged, so the version did not move.
 | View ID table | `buffer(1)` | `ResourceDescriptorHeap` | the resource heap, one image descriptor a slot |
 | Sampler ID table | `buffer(2)` | `SamplerDescriptorHeap` | the sampler heap |
 | Draw record | `buffer(3)` | root constant `b1` | push data: record `Addr` and stride |
+| Color attachment `i` read in its pass, `i` below 4 (since 1.4.3) | none: a `[[color(i)]]` input of the fragment function | none: unavailable | set 1, binding `i`, on both floors: an input attachment with input attachment index `i`, the ABI's one binding number |
 
-The Vulkan column is the desktop floor's. Vulkan on the Android floor binds the same four uses
-through push constants and one descriptor set
+The Vulkan column is the desktop floor's. Vulkan on the Android floor binds the first four uses
+through push constants and set 0, adding set 1 for reading pipelines
 ([part 4](05-shader-abi-part4.md#vulkan-on-the-android-floor)). On the desktop floor the Vulkan push
 data is `{root Addr, record Addr, recordStride}`: `root` at offset 0, `record` at offset 8 and
 `recordStride` (a `uint`) at offset 16, 20 bytes under the scalar layout the rule compiles with, set
-with `vkCmdPushDataEXT`. The rule compiles SPIR-V with `-capability spvDescriptorHeapEXT`, each
-descriptor type at its own stride, and a pipeline is created with
-`VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout, so there is no descriptor set
-and no binding number. A `ViewIndex` indexes the resource heap by the image descriptor's size and a
+with `vkCmdPushDataEXT`. A pass with a `readInPass` attachment pushes 16 more bytes (four heap
+indices) at offset 20 ([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)). The rule
+compiles SPIR-V with `-capability spvDescriptorHeapEXT`, each descriptor type at its own stride, and
+a pipeline is created with `VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT` and no pipeline layout, so
+there is no descriptor set object; a reading pipeline adds one descriptor mapping per index it reads
+([part 6](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)). A `ViewIndex` indexes the
+resource heap by the image descriptor's size and a
 `SamplerIndex` the sampler heap by the sampler descriptor's size; no buffer has a descriptor.
 
 ## Layout rules
@@ -195,7 +201,6 @@ GPU work may write a root ahead of its use, ordered by a barrier (see
 without re-uploading it.
 
 #### Valid usage
-
 - `VU-rojo-abi-0001` `root` is not a null address.
 - `VU-rojo-abi-0002` The byte offset of `root` within its buffer is a multiple of 256.
 - `VU-rojo-abi-0003` `root` names a buffer that stays alive until every draw and dispatch reading it
@@ -204,7 +209,6 @@ without re-uploading it.
   then waits for the frame to retire, or put the root in frame data.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL4::ArgumentTable::setAddress(root, 0)` on the table bound to every stage, written before the next draw that is not an execute of an indirect command buffer, or the next dispatch, unless this recording has already written it | stores the GPU virtual address looked up from the `Addr`'s heap index plus its offset; the next draw binds it with `SetGraphicsRootShaderResourceView` and the next dispatch with `SetComputeRootShaderResourceView` on `t0` of the one global root signature | `vkCmdPushDataEXT` of the address; on the Android floor `vkCmdPushConstants` |
@@ -230,11 +234,9 @@ not trivially copyable and standard-layout, or that is too large, with `static_a
 build-time [layout check](#layout-checking) rejects a root type that breaks the layout rules.
 
 #### Valid usage
-
 - None.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | frame-arena copy, then `setRoot`'s write of it to the table | frame-arena copy, then the root SRV write | frame-arena copy, then `vkCmdPushDataEXT` of its address (`vkCmdPushConstants` on the Android floor) |
@@ -256,11 +258,9 @@ executes the call; and no GPU work writes the root's bytes while a draw or dispa
 executes.
 
 #### Valid usage
-
 - None.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Lowering | a raw buffer at argument-table `buffer(0)`, read as `T` at offset 0 | a raw `ByteAddressBuffer` at `t0`, a root SRV, read as `T` at offset 0 | `T` loaded through the root `Addr` in the push block, as a physical storage buffer pointer |
@@ -270,7 +270,7 @@ executes.
 ### `ROJORHI_SHADER_ABI_VERSION`
 
 ```slang
-static const uint ROJORHI_SHADER_ABI_VERSION = 3;   // RojoRHI.slang
+static const uint ROJORHI_SHADER_ABI_VERSION = 4;   // RojoRHI.slang; 3 before 1.4.3
 ```
 
 A positive integer naming the ABI contract this chapter defines: the root binding, the `Addr`
@@ -283,14 +283,13 @@ accesses, because a library compiled before either binds the same entries and re
 library, and `Device::loadShaderLibrary` returns `ErrorCategory::ShaderAbiMismatch` for a library
 stamped with another version and `ErrorCategory::DriverFailure` for a blob that carries no stamp for
 the active backend, instead of running a stale shader. The value is independent of the
-`ROJORHI_VERSION_*` macros (see [fundamentals](01-fundamentals.md)).
+`ROJORHI_VERSION_*` macros (see [fundamentals](01-fundamentals.md)). It is 4 since 1.4.3
+([why](05-shader-abi-part6.md#color-attachment-reads-on-vulkan)).
 
 #### Valid usage
-
 - None.
 
 #### Mapping
-
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Stamp | the `abi` line of the RojoRHI shader library the rule writes around the metallib | the `abi` line of the RojoRHI shader library the rule writes around each entry's DXIL | the `abi` line of the RojoRHI shader library the rule writes around each entry's SPIR-V |

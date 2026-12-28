@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -23,13 +23,23 @@ gives, and states the class on the desktop floor. On the Android floor seven ent
 there instead: `Device::createView`, `Device::createSampler`, `Device::writeView` and
 `Device::writeSampler` take the slot lock and one device mutex, make a native object and update the
 descriptor set, and `CommandList::drawIndirect`, `CommandList::drawIndexedIndirect` and
-`CommandList::dispatchIndirect` look up the buffer behind each address. No measurement has timed
-them.
+`CommandList::dispatchIndirect` look up the buffer behind each address. Since 1.4.3
+`CommandList::beginRenderPass` is `cheap` there as well for a pass with a `readInPass` attachment,
+and only for such a pass: it allocates one descriptor set and writes up to four descriptors, and a
+list's first such pass, and a full pool, create a descriptor pool while recording. No measurement
+has timed them, and on Android nothing has run for such a pass.
+
+`Capabilities::colorAttachmentRead`, since 1.4.3, is not yet a bit the `Gated by` column lists. It
+gates `TextureDesc`, for `TextureUsage::AttachmentRead`, and `GraphicsPipelineDesc`, for a fragment
+entry that reads a color attachment, and through that usage `Layout::AttachmentRead`,
+`ColorAttachment::readInPass`, `CommandList::colorReadBarrier` and `rojoRHI::readColorAttachment`.
 
 Read the table for its `costly` and `impossible` cells: they are the places where the design pays
 for one interface over three APIs, by emulating, tracking or giving an entry up on a backend. Every
-other cell is the native call or a fixed, small amount of backend work. In this API version no
-entry is `impossible` on any backend.
+other cell is the native call or a fixed, small amount of backend work. Since 1.4.3 two entries
+are `impossible` on one backend, `CommandList::colorReadBarrier` and `rojoRHI::readColorAttachment`
+on D3D12, where `Capabilities::colorAttachmentRead` is false; no other entry is `impossible` on any
+backend.
 
 Three early measurements stand behind rows here. `Addr` dereference on D3D12, on an RTX 3080 Ti,
 measured as costly, leaving the rows of
@@ -61,8 +71,8 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Backend`](02-device-part2.md#backend) | 02 | native | native | native | none |
 | [`Capabilities`](02-device.md#capabilities) | 02 | native | native | native | none |
 | [`Device::capabilities`](02-device.md#devicecapabilities) | 02 | native | native | native | none |
-| [`Device::beginFrame`](02-device.md#devicebeginframe) | 02 | native | native | native | none |
-| [`Device::endFrame`](02-device.md#deviceendframe) | 02 | native | native | native | none |
+| [`Device::beginFrame`](02-device-part2.md#devicebeginframe) | 02 | native | native | native | none |
+| [`Device::endFrame`](02-device-part2.md#deviceendframe) | 02 | native | native | native | none |
 | [`Device::destroy`](02-device-part2.md#devicedestroy) | 02 | cheap | cheap | cheap | none |
 | [`Memory`](03-memory-and-buffers.md#memory) | 03 | native | cheap | cheap | none |
 | [`BufferUsage`](03-memory-and-buffers.md#bufferusage) | 03 | native | native | native | `placementSparse` |
@@ -102,6 +112,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`rojoRHI::load`](05-shader-abi-part2.md#rojorhiload) | 05 | native | costly | native | none |
 | [`rojoRHI::store`](05-shader-abi-part2.md#rojorhistore) | 05 | native | costly | native | none |
 | [`rojoRHI::atomicAdd`](05-shader-abi-part5.md#rojorhiatomicadd) | 05 | native | costly | native | none |
+| [`rojoRHI::readColorAttachment`](05-shader-abi-part5.md#rojorhireadcolorattachment) | 05 | native | impossible | native | none |
 | [`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture) | 05 | cheap | native | native | none |
 | [`rojoRHI::wTexture`](05-shader-abi-part2.md#rojorhiwtexture) | 05 | cheap | native | native | none |
 | [`rojoRHI::readSample`](05-shader-abi-part2.md#rojorhireadsample) | 05 | native | native | native | none |
@@ -119,9 +130,9 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`CompareOp`](06-pipelines.md#compareop) | 06 | native | native | native | none |
 | [`DepthStencilState`](06-pipelines.md#depthstencilstate) | 06 | cheap | native | native | none |
 | [`PrimitiveClass`](06-pipelines.md#primitiveclass) | 06 | native | native | native | none |
-| [`GraphicsPipelineDesc`](06-pipelines.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites`, `float16` |
+| [`GraphicsPipelineDesc`](06-pipelines-part3.md#graphicspipelinedesc) | 06 | native | native | native | `meshTasks`, `vertexStageWrites`, `float16` |
 | [`ComputePipelineDesc`](06-pipelines-part2.md#computepipelinedesc) | 06 | native | native | native | `float16`, `waveOps` |
-| [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | costly | native | native | none |
+| [`Device::createPipeline`](06-pipelines-part2.md#devicecreatepipeline) | 06 | cheap | native | native | none |
 | [`PipelineCache`](06-pipelines-part2.md#pipelinecache) | 06 | cheap | cheap | native | none |
 | [`Device::pipelineCacheData`](06-pipelines-part2.md#devicepipelinecachedata) | 06 | cheap | cheap | native | none |
 | [`CommandList::setViewport`](06-pipelines-part2.md#commandlistsetviewport) | 06 | native | native | native | none |
@@ -138,8 +149,9 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`ColorAttachment`](07-command-recording.md#colorattachment) | 07 | native | cheap | cheap | none |
 | [`DepthAttachment`](07-command-recording.md#depthattachment) | 07 | native | cheap | cheap | none |
 | [`RenderPassDesc`](07-command-recording.md#renderpassdesc) | 07 | native | native | native | none |
-| [`CommandList::beginRenderPass`](07-command-recording.md#commandlistbeginrenderpass) | 07 | native | cheap | native | none |
-| [`CommandList::endRenderPass`](07-command-recording.md#commandlistendrenderpass) | 07 | native | cheap | native | none |
+| [`CommandList::beginRenderPass`](07-command-recording-part4.md#commandlistbeginrenderpass) | 07 | native | cheap | native | none |
+| [`CommandList::endRenderPass`](07-command-recording-part4.md#commandlistendrenderpass) | 07 | native | cheap | native | none |
+| [`CommandList::colorReadBarrier`](07-command-recording-part4.md#commandlistcolorreadbarrier) | 07 | native | impossible | native | none |
 | [`CommandList::setPipeline`](07-command-recording-part2.md#commandlistsetpipeline) | 07 | cheap | native | native | none |
 | [`CommandList::draw`](07-command-recording-part2.md#commandlistdraw) | 07 | native | native | native | none |
 | [`IndexType`](07-command-recording-part2.md#indextype) | 07 | native | native | native | none |

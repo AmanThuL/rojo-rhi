@@ -58,6 +58,10 @@ namespace rojoRHI::core {
         pass.area = {};
         pass.viewportSet = false;
         pass.scissorSet = false;
+        pass.readInPassMask = 0;
+        pass.writtenSinceBarrier = 0;
+        pass.readSinceBarrier = 0;
+        pass.hadColorReadBarrier = false;
     }
 #endif
 

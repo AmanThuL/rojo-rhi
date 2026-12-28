@@ -10,6 +10,8 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
+#include <ostream>
 #include <set>
 #include <sstream>
 #include <string>
@@ -272,14 +274,18 @@ TEST_CASE("readSample narrows Metal's four-component read to each element width"
     }
 }
 
-// SPIR-V binds through the two descriptor heaps, with no descriptor set, no binding and no
-// NonUniform decoration, since `rojoRHI::nonUniform` lowers to nothing there, and each heap is indexed at the size
-// of its own descriptor type, never Slang's unified stride.
+// SPIR-V binds through the two descriptor heaps, with no descriptor set, no binding (except set 1, bindings 0 to 3
+// for color attachment reads, each a single non-arrayed, single-sampled SubpassData input attachment whose
+// InputAttachmentIndex equals its binding) and no NonUniform decoration, since `rojoRHI::nonUniform` lowers to nothing
+// there, and each heap is indexed at the size of its own descriptor type, never Slang's unified stride.
 TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
 {
     constexpr std::uint32_t kOpEntryPoint = 15;
+    constexpr std::uint32_t kOpTypeImage = 25;
     constexpr std::uint32_t kOpTypeRuntimeArray = 29;
+    constexpr std::uint32_t kOpTypePointer = 32;
     constexpr std::uint32_t kOpFunction = 54;
+    constexpr std::uint32_t kOpVariable = 59;
     constexpr std::uint32_t kOpDecorate = 71;
     constexpr std::uint32_t kOpDecorateId = 332;
     constexpr std::uint32_t kOpUntypedAccessChain = 4419;
@@ -288,7 +294,10 @@ TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
     constexpr std::uint32_t kArrayStride = 6;
     constexpr std::uint32_t kBinding = 33;
     constexpr std::uint32_t kDescriptorSet = 34;
+    constexpr std::uint32_t kInputAttachmentIndex = 43;
     constexpr std::uint32_t kNonUniform = 5300;
+    constexpr std::uint32_t kUniformConstant = 0;
+    constexpr std::uint32_t kDimSubpassData = 6;
     constexpr std::uint32_t kSamplerHeap = 5122;
     constexpr std::uint32_t kResourceHeap = 5123;
     constexpr std::uint32_t kArrayStrideId = 5124;
@@ -312,6 +321,12 @@ TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
             std::map<std::uint32_t, std::uint32_t> heaps;
             std::map<std::uint32_t, std::uint32_t> elementOf;
             std::map<std::uint32_t, std::uint32_t> sizeOf;
+            std::map<std::uint32_t, std::uint32_t> descriptorSets;
+            std::map<std::uint32_t, std::uint32_t> bindings;
+            std::map<std::uint32_t, std::uint32_t> inputAttachmentIndices;
+            std::map<std::uint32_t, std::array<std::uint32_t, 4>> imageShapes; // Dim, Arrayed, MS, Sampled
+            std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> pointerTypes;
+            std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> variables;
             std::vector<std::pair<std::uint32_t, std::uint32_t>> strides;
             std::set<std::uint32_t> literalStrides;
             std::set<std::uint32_t> entryFunctions;
@@ -326,27 +341,50 @@ TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
                 REQUIRE(at + count <= words.size());
                 if (opcode == kOpDecorate && count >= 3)
                 {
+                    const std::uint32_t target = words[at + 1];
                     const std::uint32_t decoration = words[at + 2];
-                    INFO("decoration " + std::to_string(decoration) + " on %" + std::to_string(words[at + 1]));
-                    CHECK(decoration != kBinding);
-                    CHECK(decoration != kDescriptorSet);
+                    INFO("decoration " + std::to_string(decoration) + " on %" + std::to_string(target));
                     CHECK(decoration != kNonUniform);
+                    if (decoration == kDescriptorSet && count >= 4)
+                    {
+                        descriptorSets[target] = words[at + 3];
+                    }
+                    else if (decoration == kBinding && count >= 4)
+                    {
+                        bindings[target] = words[at + 3];
+                    }
+                    else if (decoration == kInputAttachmentIndex && count >= 4)
+                    {
+                        inputAttachmentIndices[target] = words[at + 3];
+                    }
                     if (decoration == kBuiltIn && count >= 4 && (words[at + 3] == kSamplerHeap || words[at + 3] == kResourceHeap))
                     {
-                        heaps[words[at + 1]] = words[at + 3];
+                        heaps[target] = words[at + 3];
                     }
                     if (decoration == kArrayStride)
                     {
-                        literalStrides.insert(words[at + 1]);
+                        literalStrides.insert(target);
                     }
                 }
                 else if (opcode == kOpDecorateId && count >= 4 && words[at + 2] == kArrayStrideId)
                 {
                     strides.emplace_back(words[at + 1], words[at + 3]);
                 }
+                else if (opcode == kOpTypeImage && count >= 8)
+                {
+                    imageShapes[words[at + 1]] = { words[at + 3], words[at + 5], words[at + 6], words[at + 7] };
+                }
                 else if (opcode == kOpTypeRuntimeArray && count >= 3)
                 {
                     elementOf[words[at + 1]] = words[at + 2];
+                }
+                else if (opcode == kOpTypePointer && count >= 4)
+                {
+                    pointerTypes[words[at + 1]] = { words[at + 2], words[at + 3] };
+                }
+                else if (opcode == kOpVariable && count >= 4)
+                {
+                    variables[words[at + 2]] = { words[at + 1], words[at + 3] };
                 }
                 else if (opcode == kOpConstantSizeOf && count >= 4)
                 {
@@ -366,6 +404,37 @@ TEST_CASE("SPIR-V binds through the descriptor heaps", "[abi]")
                     chainBaseType[words[at + 3]] = heaps[words[at + 4]];
                 }
                 at += count;
+            }
+
+            // Only a valid set 1 color-attachment input variable may carry a set, binding or input attachment index.
+            std::set<std::uint32_t> boundIds;
+            for (const auto& [id, _] : descriptorSets)
+            {
+                boundIds.insert(id);
+            }
+            for (const auto& [id, _] : bindings)
+            {
+                boundIds.insert(id);
+            }
+            for (const auto& [id, _] : inputAttachmentIndices)
+            {
+                boundIds.insert(id);
+            }
+            for (const std::uint32_t id : boundIds)
+            {
+                INFO("bound variable %" + std::to_string(id));
+                REQUIRE(descriptorSets.contains(id));
+                REQUIRE(bindings.contains(id));
+                REQUIRE(inputAttachmentIndices.contains(id));
+                CHECK(descriptorSets[id] == 1);
+                CHECK(bindings[id] < 4);
+                CHECK(inputAttachmentIndices[id] == bindings[id]);
+                REQUIRE(variables.contains(id));
+                CHECK(variables[id].second == kUniformConstant);
+                REQUIRE(pointerTypes.contains(variables[id].first));
+                const std::uint32_t pointee = pointerTypes[variables[id].first].second;
+                REQUIRE(imageShapes.contains(pointee));
+                CHECK(imageShapes[pointee] == std::array<std::uint32_t, 4>{ kDimSubpassData, 0, 0, 2 });
             }
 
             // Every array a heap is indexed through takes its stride from the size of its own element type.
@@ -434,6 +503,130 @@ TEST_CASE("every Vulkan library entry's module holds that one entry point", "[ab
     CHECK(stages == std::set<std::string>{ "vertex", "fragment", "compute", "task", "mesh" });
 }
 
+struct ColorRead
+{
+    std::string name;
+    std::uint64_t mask = 0;
+
+    friend bool operator==(const ColorRead&, const ColorRead&) = default;
+};
+
+static std::ostream& operator<<(std::ostream& stream, const ColorRead& read)
+{
+    return stream << std::format("{} {}", read.name, read.mask);
+}
+
+// Pinned colorreads lines for the current ColorReadOracle entries; other entries in that file are only required to be
+// well formed so later entries can be added without editing this table.
+static constexpr std::array<std::pair<std::string_view, std::uint64_t>, 4> kColorReadOracle = { {
+    { "readStoreFragmentMain", 1 },
+    { "readTwoWriteTarget2FragmentMain", 3 },
+    { "readHelperFragmentMain", 1 },
+    { "readIgnoreFragmentMain", 1 },
+} };
+
+static bool isColorReadsLine(std::string_view line)
+{
+    return line == "colorreads" || line.starts_with("colorreads ");
+}
+
+static std::vector<std::string_view> splitSpaces(std::string_view line)
+{
+    std::vector<std::string_view> tokens;
+    for (std::size_t first = 0;;)
+    {
+        const std::size_t space = line.find(' ', first);
+        tokens.push_back(line.substr(first, space == std::string_view::npos ? std::string_view::npos : space - first));
+        if (space == std::string_view::npos)
+        {
+            return tokens;
+        }
+        first = space + 1;
+    }
+}
+
+// Canonical decimal integer from 1 to 15: digits only, no leading zero.
+static std::optional<std::uint64_t> canonicalColorReadMask(std::string_view text)
+{
+    if (text.empty() || text.front() == '0')
+    {
+        return std::nullopt;
+    }
+    std::uint64_t value = 0;
+    for (const char c : text)
+    {
+        if (c < '0' || c > '9')
+        {
+            return std::nullopt;
+        }
+        value = value * 10 + static_cast<std::uint64_t>(c - '0');
+        if (value > 15)
+        {
+            return std::nullopt;
+        }
+    }
+    return value;
+}
+
+static std::optional<ColorRead> readColorRead(
+    std::string_view line, const std::vector<VulkanEntry>& entries, std::set<std::string, std::less<>>& seen, std::string& breach
+)
+{
+    const std::vector<std::string_view> tokens = splitSpaces(line);
+    if (tokens.size() != 3 || tokens[0] != "colorreads")
+    {
+        breach = std::format("a colorreads line holds {} tokens, not 3", tokens.size());
+        return std::nullopt;
+    }
+    const auto entry = std::ranges::find(entries, tokens[1], &VulkanEntry::name);
+    if (entry == entries.end())
+    {
+        breach = std::format("colorreads names '{}', which is no entry of the library", tokens[1]);
+        return std::nullopt;
+    }
+    if (entry->stage != "fragment")
+    {
+        breach = std::format("colorreads names {} entry '{}', which is not a fragment entry", entry->stage, tokens[1]);
+        return std::nullopt;
+    }
+    if (!seen.insert(std::string(tokens[1])).second)
+    {
+        breach = std::format("colorreads names '{}' twice", tokens[1]);
+        return std::nullopt;
+    }
+    const std::optional<std::uint64_t> mask = canonicalColorReadMask(tokens[2]);
+    if (!mask)
+    {
+        breach = std::format("colorreads entry '{}' mask '{}' is not a canonical number from 1 to 15", tokens[1], tokens[2]);
+        return std::nullopt;
+    }
+    return ColorRead{ std::string(tokens[1]), *mask };
+}
+
+static void checkColorReads(std::string_view shader, const std::vector<ColorRead>& colorReads)
+{
+    if (shader != "ColorReadOracle")
+    {
+        CHECK(colorReads.empty());
+        return;
+    }
+    std::vector<ColorRead> pinned;
+    for (const ColorRead& read : colorReads)
+    {
+        if (std::ranges::any_of(kColorReadOracle, [&](const auto& expected) { return expected.first == read.name; }))
+        {
+            pinned.push_back(read);
+        }
+    }
+    std::vector<ColorRead> expected;
+    expected.reserve(kColorReadOracle.size());
+    for (const auto& [entry, mask] : kColorReadOracle)
+    {
+        expected.push_back({ std::string(entry), mask });
+    }
+    CHECK(pinned == expected);
+}
+
 // A .vklib is the header of chapter 05's library section, its drawid and vertexwrites lines included, then each entry's
 // module. The pointsize line is the Null library's alone here.
 TEST_CASE("every conformance shader packages a Vulkan library with its drawid line", "[abi]")
@@ -464,48 +657,79 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
         const std::vector<std::string>& lines = library.lines;
         REQUIRE(lines.size() >= 5);
         CHECK(lines[0] == "rojorhi.vulkan.shaderlibrary");
-        CHECK(lines[1] == "abi 3");
+        CHECK(lines[1] == "abi 4");
 
         // The entry lines are the Null library's, in its order, each with a threadgroup size and a byte count; the
-        // drawid line follows them, once, the Null library's own, then its vertexwrites, float16 and waves lines if it
-        // has them, and the spirv line ends the header.
+        // drawid line follows them, once, the Null library's own, then its vertexwrites, float16, waves and colorreads
+        // lines if it has them, and the spirv line ends the header.
         std::size_t nullEnd = 0;
         std::vector<std::string> nullLines = headerLines(readFile(directory / (std::string(name) + ".nulllib")), "\n", nullEnd);
         REQUIRE(nullLines.size() >= 4);
         nullLines.erase(nullLines.begin(), nullLines.begin() + 2);
+        std::vector<std::string> nullColorReads;
+        while (!nullLines.empty() && isColorReadsLine(nullLines.back()))
+        {
+            nullColorReads.push_back(std::move(nullLines.back()));
+            nullLines.pop_back();
+        }
+        std::ranges::reverse(nullColorReads);
+        std::vector<std::string> vulkanColorReads;
+        for (std::size_t at = lines.size() - 1; at > 2 && isColorReadsLine(lines[at - 1]); --at)
+        {
+            vulkanColorReads.push_back(lines[at - 1]);
+        }
+        std::ranges::reverse(vulkanColorReads);
+        const std::size_t colorReads = vulkanColorReads.size();
+        CHECK(vulkanColorReads == nullColorReads);
         const auto waved = waves.find(name);
         const std::size_t wave = waved != waves.end() ? 1 : 0;
-        if (wave != 0)
-        {
-            CHECK(nullLines.back() == waved->second);
-            CHECK(lines[lines.size() - 2] == waved->second);
-            nullLines.pop_back();
-        }
         const auto halved = halves.find(name);
         const std::size_t half = halved != halves.end() ? 1 : 0;
-        if (half != 0)
+        const auto sizer = sizes.find(name);
+        const auto written = writes.find(name);
+        const std::size_t extra = written != writes.end() ? 1 : 0;
+        if (wave != 0)
         {
-            CHECK(nullLines.back() == halved->second);
-            CHECK(lines[lines.size() - 2 - wave] == halved->second);
+            REQUIRE(!nullLines.empty());
+            CHECK(nullLines.back() == waved->second);
             nullLines.pop_back();
         }
-        if (const auto sizer = sizes.find(name); sizer != sizes.end())
+        if (half != 0)
         {
+            REQUIRE(!nullLines.empty());
+            CHECK(nullLines.back() == halved->second);
+            nullLines.pop_back();
+        }
+        if (sizer != sizes.end())
+        {
+            REQUIRE(!nullLines.empty());
             CHECK(nullLines.back() == sizer->second);
             nullLines.pop_back();
         }
-        const auto written = writes.find(name);
-        const std::size_t extra = written != writes.end() ? 1 : 0;
         if (extra != 0)
         {
+            REQUIRE(!nullLines.empty());
             CHECK(nullLines.back() == written->second);
-            CHECK(lines[lines.size() - 2 - wave - half] == written->second);
             nullLines.pop_back();
         }
+        REQUIRE(!nullLines.empty());
         const std::string nullDrawId = nullLines.back();
         nullLines.pop_back();
-        REQUIRE(lines.size() == nullLines.size() + 4 + extra + half + wave);
-        CHECK(lines[lines.size() - 2 - extra - half - wave] == nullDrawId);
+        REQUIRE(!nullLines.empty());
+        REQUIRE(lines.size() == nullLines.size() + 4 + extra + half + wave + colorReads);
+        if (wave != 0)
+        {
+            CHECK(lines[lines.size() - 2 - colorReads] == waved->second);
+        }
+        if (half != 0)
+        {
+            CHECK(lines[lines.size() - 2 - colorReads - wave] == halved->second);
+        }
+        if (extra != 0)
+        {
+            CHECK(lines[lines.size() - 2 - colorReads - wave - half] == written->second);
+        }
+        CHECK(lines[lines.size() - 2 - extra - half - wave - colorReads] == nullDrawId);
         REQUIRE(library.entries.size() == nullLines.size());
         std::size_t total = 0;
         std::string modules;
@@ -526,7 +750,19 @@ TEST_CASE("every conformance shader packages a Vulkan library with its drawid li
             modules += readFile(directory / file);
         }
         const auto named = expected.find(name);
-        CHECK(lines[lines.size() - 2 - extra - half - wave] == (named != expected.end() ? named->second : std::string("drawid")));
+        CHECK(lines[lines.size() - 2 - extra - half - wave - colorReads] == (named != expected.end() ? named->second : std::string("drawid")));
+        std::vector<ColorRead> parsedColorReads;
+        std::set<std::string, std::less<>> colorReadNames;
+        for (const std::string& line : vulkanColorReads)
+        {
+            INFO(line);
+            std::string breach;
+            std::optional<ColorRead> read = readColorRead(line, library.entries, colorReadNames, breach);
+            INFO(breach);
+            REQUIRE(read.has_value());
+            parsedColorReads.push_back(std::move(*read));
+        }
+        checkColorReads(name, parsedColorReads);
         CHECK(lines.back() == std::format("spirv {}", total));
         CHECK(library.bytes.size() - library.payload == total);
         CHECK(library.bytes.substr(library.payload) == modules);

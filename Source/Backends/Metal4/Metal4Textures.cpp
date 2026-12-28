@@ -204,6 +204,7 @@ namespace rojoRHI::metal4 {
             {
                 native |= MTL::TextureUsageRenderTarget;
             }
+            // Metal takes no texture usage flag for TextureUsage::AttachmentRead.
             // Metal accepts a view of the sRGB or linear partner without the flag, so only the stencil plane of a
             // depth-stencil format, read through an X32_Stencil8 view of a Sampled texture, needs it. The flag costs
             // bandwidth where it is set, so no other texture carries it.

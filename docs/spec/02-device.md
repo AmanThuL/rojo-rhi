@@ -1,11 +1,12 @@
 # 02. Device
 
 **Status**: Accepted
-**API version**: 1.4.2
+**API version**: 1.4.3
 
 The `Device` owns every resource, queue and frame slot RojoRHI creates. This chapter specifies its
 creation and teardown, the capabilities it reports, the frame calls that pace the CPU against the
-GPU, and deferred destruction, whose entry, `Device::destroy`, is in [part 2](02-device-part2.md).
+GPU, and deferred destruction; `Device::beginFrame`, `Device::endFrame` and `Device::destroy` are
+in [part 2](02-device-part2.md).
 Queues and fences are specified in [queues and frames](10-queues-and-frames.md), counters, scope
 timings and captures in [diagnostics](14-diagnostics.md), and format support and limits in [formats
 and limits](15-formats-and-limits.md) and its [part 2](15-formats-and-limits-part2.md).
@@ -117,7 +118,7 @@ A device is not tied to a thread. Free-threaded; several devices may coexist.
 |---|---|---|---|
 | Open | `MTL::CreateSystemDefaultDevice` | `ID3D12SDKConfiguration1::CreateDeviceFactory` with the SDK beside the executable, `IDXGIFactory6::EnumAdapterByGpuPreference` (or `EnumWarpAdapter` on a WARP build), `ID3D12DeviceFactory::CreateDevice` at `D3D_FEATURE_LEVEL_12_2` | `vkCreateInstance`, `vkEnumeratePhysicalDevices`, `vkCreateDevice` |
 | Floor check | `MTL::Device::supportsFamily` with `MTL::GPUFamilyMetal4` and `MTL::GPUFamilyApple7`; `MTL::Device::readWriteTextureSupport` at `MTL::ReadWriteTextureTier2`; `MTL::Device::maxArgumentBufferSamplerCount` at least 996, `MTL::Device::maxBufferLength` at least 2^32 (a `maxAddrOffset` of 2^32 − 1, above the floor's 2^29 − 1), `MTL::Device::maxThreadsPerThreadgroup` at least 1,024 x 1,024 x 64 and `MTL::Device::maxThreadgroupMemoryLength` at least 32,768, the floors of [formats and limits, part 2](15-formats-and-limits-part2.md#limits); `MTL::Device::supportsBCTextureCompression`, which the BC1 rows of [formats and limits](15-formats-and-limits.md) need | `ID3D12Device::CheckFeatureSupport` for `D3D12_FEATURE_SHADER_MODEL`, `D3D12_FEATURE_D3D12_OPTIONS` (binding tier, `TypedUAVLoadAdditionalFormats`, `ResourceHeapTier` 2, which `HeapDesc`'s `ALLOW_ALL_BUFFERS_AND_TEXTURES` needs (part 2 of memory and buffers), not a new floor); a view heap of at least 1,000,000 descriptors, resource binding tier 3's, which leaves a `maxViews` of at least 996,926 after the reserved leading slots (2 + `framesInFlight` × 1,024), so a device whose `D3D12_FEATURE_D3D12_OPTIONS19` maximum is smaller is refused, and one without `OPTIONS19` is tried at that size (verified on WARP only), `D3D12_FEATURE_D3D12_OPTIONS12` (`EnhancedBarriersSupported`) and `D3D12_FEATURE_D3D12_OPTIONS16` (`DynamicDepthBiasSupported`) | Desktop floor: `VkPhysicalDeviceProperties::apiVersion` at Vulkan 1.4; `vkEnumerateDeviceExtensionProperties` for `VK_EXT_descriptor_heap`, `VK_KHR_shader_untyped_pointers`, `VK_KHR_device_address_commands`, `VK_EXT_mesh_shader` and calibrated timestamps (`VK_KHR_calibrated_timestamps`, or `VK_EXT_calibrated_timestamps` on a device without it), which are enabled, and `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`, which are checked and not enabled; `vkGetPhysicalDeviceFeatures2` for `descriptorHeap`, `shaderUntypedPointers`, `deviceAddressCommands`, `meshShader`, `taskShader` and `bufferDeviceAddress`, `accelerationStructure` and `rayQuery` (not enabled), and the features the Vulkan cells of this reference rely on, all enabled: `multiDrawIndirect`, `drawIndirectFirstInstance`, `fullDrawIndexUint32`, `samplerAnisotropy`, `textureCompressionBC`, `shaderStorageImageExtendedFormats`, `shaderStorageImageReadWithoutFormat`, `shaderStorageImageWriteWithoutFormat`, `imageCubeArray`, `independentBlend`, `fragmentStoresAndAtomics`, `vertexPipelineStoresAndAtomics`, `shaderInt64`, `shaderInt16`, `depthClamp`, `depthBiasClamp`, `fillModeNonSolid`, `shaderImageGatherExtended`, `shaderDrawParameters`, `storageBuffer16BitAccess`, `drawIndirectCount`, `timelineSemaphore`, `scalarBlockLayout`, `vulkanMemoryModel`, `vulkanMemoryModelDeviceScope`, `shaderInt8`, `storageBuffer8BitAccess`, `hostQueryReset`, `shaderSampledImageArrayNonUniformIndexing`, `runtimeDescriptorArray`, `separateDepthStencilLayouts`, `uniformBufferStandardLayout`, `subgroupBroadcastDynamicId`, `dynamicRendering`, `synchronization2`, `maintenance4`, `shaderDemoteToHelperInvocation`, `subgroupSizeControl`, `computeFullSubgroups`, `pipelineCreationCacheControl`, `maintenance5`, `maintenance6` and `indexTypeUint8`; `shaderFloat16`, `unifiedImageLayouts`, with `VK_KHR_unified_image_layouts`, `VK_EXT_memory_budget` and `VK_EXT_depth_range_unrestricted` are enabled where present and never required; `vkGetPhysicalDeviceProperties2` for the limits behind every floor of [formats and limits, part 2](15-formats-and-limits-part2.md#limits), each as its row maps it, `minUniformBufferOffsetAlignment` at most 256, `maxSamplerLodBias` at least 15 and `maxDrawIndirectCount` at `UINT32_MAX`, so every GPU count is valid (`VUID-VkDrawIndirectCount2InfoKHR-countAddressRange-13116`); `vkGetPhysicalDeviceFormatProperties2` with `VkFormatProperties3`, optimal tiling, for every "yes" cell of the guaranteed table of [formats and limits, part 3](15-formats-and-limits-part3.md), a storage cell counting only with `STORAGE_READ_WITHOUT_FORMAT` or `STORAGE_WRITE_WITHOUT_FORMAT`; and a queue family with graphics and compute. Of the physical devices that meet it, the first discrete GPU in the loader's order is opened, else the first of any type. Android floor: Vulkan 1.3 and no device extension (calibrated timestamps, `VK_EXT_memory_budget` and `VK_EXT_depth_range_unrestricted` are enabled where present); the features `bufferDeviceAddress`, `fullDrawIndexUint32`, `drawIndirectFirstInstance`, `samplerAnisotropy`, `shaderStorageImageExtendedFormats`, `shaderStorageImageReadWithoutFormat`, `shaderStorageImageWriteWithoutFormat`, `imageCubeArray`, `independentBlend`, `fragmentStoresAndAtomics`, `shaderInt64`, `shaderInt16`, `depthClamp`, `depthBiasClamp`, `shaderImageGatherExtended`, `shaderSampledImageArrayDynamicIndexing`, `shaderStorageImageArrayDynamicIndexing`, `shaderDrawParameters`, `storageBuffer16BitAccess`, `timelineSemaphore`, `scalarBlockLayout`, `vulkanMemoryModel`, `vulkanMemoryModelDeviceScope`, `shaderInt8`, `storageBuffer8BitAccess`, `hostQueryReset`, `shaderSampledImageArrayNonUniformIndexing`, `shaderStorageImageArrayNonUniformIndexing`, `runtimeDescriptorArray`, `descriptorBindingSampledImageUpdateAfterBind`, `descriptorBindingStorageImageUpdateAfterBind`, `descriptorBindingUpdateUnusedWhilePending`, `descriptorBindingPartiallyBound`, `separateDepthStencilLayouts`, `uniformBufferStandardLayout`, `subgroupBroadcastDynamicId`, `dynamicRendering`, `synchronization2`, `maintenance4`, `shaderDemoteToHelperInvocation`, `subgroupSizeControl`, `computeFullSubgroups` and `pipelineCreationCacheControl`; none of the heap, untyped-pointer, address-command, mesh, ray-query, unified-layout or Vulkan 1.4 features; `multiDrawIndirect`, `textureCompressionBC`, `vertexPipelineStoresAndAtomics`, `fillModeNonSolid`, `drawIndirectCount` and `shaderFloat16` enabled where present; [Android's limits](15-formats-and-limits-part2.md#the-android-floor), with `minUniformBufferOffsetAlignment` at most 256 and `maxBufferSize` and `maxMemoryAllocationSize` at least 2^29; [Android's format cells](15-formats-and-limits-part3.md#guaranteed-capabilities-on-android); and a queue family with graphics and compute |
-| Device state | `MTL::Device::newMTL4CommandQueue`, `MTL::Device::newResidencySet` added with `MTL4::CommandQueue::addResidencySet` | `ID3D12Device::CreateCommandQueue`, one shader-visible `ID3D12DescriptorHeap` per heap type, one global `ID3D12RootSignature` | `vkGetDeviceQueue`, `vkCreateCommandPool`, resource and sampler descriptor heaps; on the Android floor, in place of the heaps, one descriptor set with its layout, pool and pipeline layout |
+| Device state | `MTL::Device::newMTL4CommandQueue`, `MTL::Device::newResidencySet` added with `MTL4::CommandQueue::addResidencySet` | `ID3D12Device::CreateCommandQueue`, one shader-visible `ID3D12DescriptorHeap` per heap type, one global `ID3D12RootSignature` | `vkGetDeviceQueue`, `vkCreateCommandPool`, resource and sampler descriptor heaps; on the Android floor, in place of the heaps, set 0 with its layout, pool and pipeline layout, plus set 1's layout and a second pipeline layout where `Capabilities::colorAttachmentRead` is true |
 | Cost | native | native | native |
 
 ### `destroyDevice`
@@ -160,6 +161,7 @@ struct Capabilities {
     bool scopeTimings = false;                   // the device can time scopes
     bool capture = false;                        // Device::beginCapture can start a capture
     Format sdrSwapchainFormat = Format::BGRA8Unorm;  // the format for ColorSpace::SRGB; since 1.4.0
+    bool colorAttachmentRead = false;            // a fragment reads its pass's color; since 1.4.3
     std::span<const UpscalerSupport> upscalers;  // each creatable kind and its input scale range
     Limits limits;                               // numeric limits; see formats and limits
     Backend backend = Backend::Null;             // this build's backend, see part 2; since 1.4.2
@@ -181,14 +183,15 @@ alone. `uploadInDeviceMemory`, `scopeTimings` and `capture` are informational: t
   ([sparse resources](13-sparse.md)); tile shapes come from `Device::tileShape`.
 - `meshTasks` gates mesh and task entries ([pipelines](06-pipelines.md)) and
   [`CommandList::drawMeshTasks`](07-command-recording-part2.md#commandlistdrawmeshtasks). If it is
-  `false`, so is `meshTasksIndirect`; both limits are 0. Only Vulkan on Android's floor may lack it.
+  `false`, so is `meshTasksIndirect`; both mesh task limits are 0. Only Vulkan on Android's floor
+  may lack it.
 - `meshTasksIndirect` reports whether `CommandList::drawMeshTasksIndirect`
   ([GPU-driven rendering](08-gpu-driven.md)) is available.
 - `wireframe` reports whether a pipeline may set `FillMode::Wireframe`
   ([pipelines](06-pipelines.md#rasterstate)). Only Vulkan on the Android floor may lack it.
 - `vertexStageWrites` and `indirectDrawCount` report whether a vertex entry may write memory
-  ([pipelines](06-pipelines.md#graphicspipelinedesc)) and an indirect draw may take a GPU draw count
-  ([GPU-driven](08-gpu-driven.md)). Only Vulkan on the Android floor may lack either.
+  ([pipelines](06-pipelines-part3.md#graphicspipelinedesc)) and an indirect draw may take a GPU
+  draw count ([GPU-driven](08-gpu-driven.md)). Only Vulkan on the Android floor may lack either.
 - `float16` reports whether a shader may compute in
   [`half`](05-shader-abi-part5.md#16-bit-floating-point). Vulkan and D3D12 may lack it.
 - `waveOps`, since 1.4.2, reports whether a compute entry may use every
@@ -204,10 +207,22 @@ alone. `uploadInDeviceMemory`, `scopeTimings` and `capture` are informational: t
 - `capture` reports whether `Device::beginCapture` ([diagnostics](14-diagnostics-part2.md)) can start a
   capture in this process; the call may still return an error, and on a device that reports
   `false` it returns `Unsupported`.
-- `sdrSwapchainFormat`, since 1.4.0, is the format to state for `ColorSpace::SRGB` on this
-  platform ([presentation](11-presentation.md#swapchaindesc)): `RGBA8Unorm` on Vulkan on Android
-  and `BGRA8Unorm` elsewhere, Null on Android included. It is informational and gates nothing:
-  `Device::createSwapchain` answers for a surface. A portable program states it on every platform.
+- `sdrSwapchainFormat`, since 1.4.0, is the format to state for `ColorSpace::SRGB`
+  ([presentation](11-presentation.md#swapchaindesc)) on this device's platform: `RGBA8Unorm` on
+  Vulkan on Android and `BGRA8Unorm` on every other backend and platform, Null on Android included.
+  It is informational and gates nothing: whether a surface takes a format is
+  `Device::createSwapchain`'s answer. A portable program states it and never branches on the
+  platform.
+- `colorAttachmentRead`, since 1.4.3, reports whether a fragment may read a color attachment of
+  the pass that writes it
+  ([command recording](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)). It
+  gates `TextureUsage::AttachmentRead` and, through it, `Layout::AttachmentRead`,
+  `ColorAttachment::readInPass` and `CommandList::colorReadBarrier`, and it gates a pipeline whose
+  fragment entry calls `rojoRHI::readColorAttachment`. It is part of no floor. Metal 4 reports it
+  on every device, D3D12 on none and the test-only Null backend always. Vulkan reports it where
+  the device has local read and its views have room for the feature above the floor's count,
+  996,926 on a desktop and 65,536 on Android; on such a device `Limits::maxViews` may be lower
+  than a release before 1.4.3 reported there, and is never below the floor.
 - `upscalers` lists one `UpscalerSupport` ([upscaling](12-upscaling.md#upscalersupport)) per kind
   other than `Auto` that creation would accept, in the order `Auto` prefers; it may be empty.
 - `limits` holds the [`Limits`](15-formats-and-limits-part2.md#limits). Per-format support is
@@ -234,6 +249,7 @@ alone. `uploadInDeviceMemory`, `scopeTimings` and `capture` are informational: t
 | `scopeTimings` | always true: timestamp counter heaps | always true: the direct and compute queues write timestamps; a copy queue may not | the graphics queue family's `timestampValidBits` and `timestampPeriod` above 0, `hostQueryReset`, and `VK_KHR_calibrated_timestamps` or `VK_EXT_calibrated_timestamps` |
 | `capture` | `MTL::CaptureManager::supportsDestination` with `MTL::CaptureDestinationGPUTraceDocument` | `DeviceDesc::enableCapture` and the PIX GPU capturer loaded | reserved: RenderDoc's in-application API loaded |
 | `sdrSwapchainFormat` | `BGRA8Unorm` | `BGRA8Unorm` | `BGRA8Unorm` on Windows; `RGBA8Unorm` on Android |
+| `colorAttachmentRead` | always true, with no query: the Metal feature set tables list programmable blending from Apple2, below the floor's Apple7 (verified by the `[colorread]` conformance cases on Apple M4 Pro) | always false: a render target is in a write state, which D3D12 lets no read state join (*unverified*: not run on D3D12) | `VkPhysicalDeviceVulkan14Features::dynamicRenderingLocalRead`, core in Vulkan 1.4, or `VK_KHR_dynamic_rendering_local_read` on a Vulkan 1.3 device of the Android floor, and room for the feature above the floor's view count ([limits](15-formats-and-limits-part2.md#limits)); false otherwise (verified in Debug with validation layer, with the desktop bindings and with the Android floor's, on NVIDIA GeForce RTX 3080 Ti, driver 621.14; Android and other GPUs *unverified*) |
 | `upscalers` | `MTLFX::TemporalScalerDescriptor::supportsMetal4FX`; the range from `supportedInputContentMinScale` and `supportedInputContentMaxScale` | FSR when the FidelityFX runtime it loads is present beside the executable, with FidelityFX's documented range (unverified); DLSS and XeSS when built in and their runtime accepts the adapter | as D3D12: FSR, DLSS and XeSS have Vulkan variants |
 | Cost | native: queried once at creation | native: queried once at creation | native: queried once at creation |
 
@@ -251,50 +267,3 @@ Returns the device's capabilities, valid until `destroyDevice`. Free-threaded an
 |---|---|---|---|
 | Call | none: cached at creation | none: cached at creation | none: cached at creation |
 | Cost | native | native | native |
-
-### `Device::beginFrame`
-```cpp
-void Device::beginFrame() noexcept;
-```
-Opens the next frame. The call waits until the frame slot last opened `framesInFlight` frames
-earlier has retired on the graphics queue, then recycles that slot: its command allocators are
-reset and its command lists return to the pool, its frame arena is rewound, and its deferred
-destructions are released. What the retired frame publishes for measurement, through
-`Device::counters` and `Device::scopeTimings`, is specified in [diagnostics](14-diagnostics.md).
-The first `framesInFlight` calls do not wait. Thread class frame: a call that uses the open frame
-racing `beginFrame` is undefined behaviour, which no tier detects.
-
-#### Valid usage
-- `VU-rojo-device-0003` No frame is open: every earlier `beginFrame` has been matched by an
-  `endFrame`.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Wait | `MTL::SharedEvent::waitUntilSignaledValue` on the frame event | `ID3D12Fence::GetCompletedValue`, else `ID3D12Fence::SetEventOnCompletion` and `WaitForSingleObject` | `vkWaitSemaphores` on a timeline semaphore |
-| Recycle | `MTL4::CommandAllocator::reset` | `ID3D12CommandAllocator::Reset` | `vkResetCommandPool` |
-| Cost | native: one event wait and one allocator reset per slot | native: same | native: same |
-
-### `Device::endFrame`
-```cpp
-void Device::endFrame() noexcept;
-```
-Closes the open frame by signalling the slot's internal fence on the graphics queue after every
-submission made to that queue during the frame. When the fence completes, every graphics-queue
-command list of the frame has finished and the slot may be recycled. Presentation is separate:
-see `Queue::present` in [presentation](11-presentation.md). Thread class: frame.
-
-#### Valid usage
-- `VU-rojo-device-0004` A frame is open.
-- `VU-rojo-device-0005` Every command list acquired during the open frame has been submitted.
-- `VU-rojo-device-0006` Every submission of the open frame to a compute or copy queue is ordered
-  before the frame's graphics-queue signal by a caller fence: the graphics-queue submissions of the
-  same frame, together, wait, directly or through other fences, on fence values signalled by or
-  after each of them. Checked by the validation tracker. *Fix:* Before `endFrame`, make the frame's
-  graphics-queue submissions wait on a fence that this compute or copy submission signals.
-
-#### Mapping
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Call | `MTL4::CommandQueue::signalEvent` with the frame event | `ID3D12CommandQueue::Signal` | `vkQueueSubmit2` with a `VkSemaphoreSubmitInfo` signal on a timeline semaphore |
-| Cost | native: one queue signal | native: one queue signal | native: one queue signal |

@@ -238,6 +238,8 @@ namespace rojoRHI::metal4 {
         std::string name;
         core::ShaderStage stage;
         std::array<uint32_t, 3> size = {}; // Zero for vertex and fragment.
+        bool noPosition = false;           // As `core::ShaderEntryRecord::noPosition`, from the `noposition` lines.
+        uint32_t colorReads = 0;           // As `core::ShaderEntryRecord::colorReads`, from the `colorreads` lines.
     };
 
     struct LibraryHeader
