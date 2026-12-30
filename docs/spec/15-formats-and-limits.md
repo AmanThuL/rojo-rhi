@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -56,6 +56,20 @@ enum class Format : uint32_t {
     BC6HFloat,        // BC6H block-compressed HDR color, signed
     BC7Unorm,         // BC7 block-compressed color
     BC7Unorm_sRGB,    // BC7 block-compressed color, sRGB transfer
+    ASTC4x4Unorm,     // ASTC 4x4 LDR color; since 1.5.1, as are the thirteen below
+    ASTC4x4Unorm_sRGB,// ASTC 4x4 LDR color, sRGB transfer
+    ASTC5x5Unorm,     // ASTC 5x5 LDR color
+    ASTC5x5Unorm_sRGB,// ASTC 5x5 LDR color, sRGB transfer
+    ASTC6x6Unorm,     // ASTC 6x6 LDR color
+    ASTC6x6Unorm_sRGB,// ASTC 6x6 LDR color, sRGB transfer
+    ASTC8x8Unorm,     // ASTC 8x8 LDR color
+    ASTC8x8Unorm_sRGB,// ASTC 8x8 LDR color, sRGB transfer
+    ETC2RGB8Unorm,    // ETC2 RGB8 color
+    ETC2RGB8Unorm_sRGB,// ETC2 RGB8 color, sRGB transfer
+    ETC2RGBA8Unorm,   // ETC2 RGB8 color with 8-bit EAC alpha
+    ETC2RGBA8Unorm_sRGB,// ETC2 RGB8 color with 8-bit EAC alpha, sRGB transfer
+    EACR11Unorm,      // EAC 11-bit unsigned single channel
+    EACRG11Unorm,     // EAC 11-bit unsigned two channels
 };
 ```
 
@@ -66,8 +80,9 @@ interface have a format to act on, and `RGB10A2Unorm` so that the `HDR10` color 
 unsigned-integer formats, and API version 1.2.0 the nine normalized, float and depth formats and
 the eight block-compressed formats of BC3 to BC7, in that order: the formats that
 interface coverage adds. The reference published with 1.1.0
-dated all twenty-five to 1.1.0, and that release had only the first eight. New formats are
-appended in later API versions; existing enumerator values never change.
+dated all twenty-five to 1.1.0, and that release had only the first eight. API version 1.5.1
+appends the fourteen ASTC, ETC2 and EAC formats. New formats are appended in later API versions;
+existing enumerator values never change.
 
 | `Format` | Texel or block | Family | `MTL::PixelFormat` | `DXGI_FORMAT` | `VkFormat` |
 |---|---|---|---|---|---|
@@ -110,9 +125,24 @@ appended in later API versions; existing enumerator values never change.
 | `BC6HFloat` | 16 B per 4x4 block | own | `BC6H_RGBFloat` | `BC6H_SF16` | `VK_FORMAT_BC6H_SFLOAT_BLOCK` |
 | `BC7Unorm` | 16 B per 4x4 block | BC7 | `BC7_RGBAUnorm` | `BC7_UNORM` | `VK_FORMAT_BC7_UNORM_BLOCK` |
 | `BC7Unorm_sRGB` | 16 B per 4x4 block | BC7 | `BC7_RGBAUnorm_sRGB` | `BC7_UNORM_SRGB` | `VK_FORMAT_BC7_SRGB_BLOCK` |
+| `ASTC4x4Unorm` | 16 B per 4x4 block | ASTC4x4 | `ASTC_4x4_LDR` | none | `VK_FORMAT_ASTC_4x4_UNORM_BLOCK` |
+| `ASTC4x4Unorm_sRGB` | 16 B per 4x4 block | ASTC4x4 | `ASTC_4x4_sRGB` | none | `VK_FORMAT_ASTC_4x4_SRGB_BLOCK` |
+| `ASTC5x5Unorm` | 16 B per 5x5 block | ASTC5x5 | `ASTC_5x5_LDR` | none | `VK_FORMAT_ASTC_5x5_UNORM_BLOCK` |
+| `ASTC5x5Unorm_sRGB` | 16 B per 5x5 block | ASTC5x5 | `ASTC_5x5_sRGB` | none | `VK_FORMAT_ASTC_5x5_SRGB_BLOCK` |
+| `ASTC6x6Unorm` | 16 B per 6x6 block | ASTC6x6 | `ASTC_6x6_LDR` | none | `VK_FORMAT_ASTC_6x6_UNORM_BLOCK` |
+| `ASTC6x6Unorm_sRGB` | 16 B per 6x6 block | ASTC6x6 | `ASTC_6x6_sRGB` | none | `VK_FORMAT_ASTC_6x6_SRGB_BLOCK` |
+| `ASTC8x8Unorm` | 16 B per 8x8 block | ASTC8x8 | `ASTC_8x8_LDR` | none | `VK_FORMAT_ASTC_8x8_UNORM_BLOCK` |
+| `ASTC8x8Unorm_sRGB` | 16 B per 8x8 block | ASTC8x8 | `ASTC_8x8_sRGB` | none | `VK_FORMAT_ASTC_8x8_SRGB_BLOCK` |
+| `ETC2RGB8Unorm` | 8 B per 4x4 block | ETC2RGB8 | `ETC2_RGB8` | none | `VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK` |
+| `ETC2RGB8Unorm_sRGB` | 8 B per 4x4 block | ETC2RGB8 | `ETC2_RGB8_sRGB` | none | `VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK` |
+| `ETC2RGBA8Unorm` | 16 B per 4x4 block | ETC2RGBA8 | `EAC_RGBA8` | none | `VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK` |
+| `ETC2RGBA8Unorm_sRGB` | 16 B per 4x4 block | ETC2RGBA8 | `EAC_RGBA8_sRGB` | none | `VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK` |
+| `EACR11Unorm` | 8 B per 4x4 block | own | `EAC_R11Unorm` | none | `VK_FORMAT_EAC_R11_UNORM_BLOCK` |
+| `EACRG11Unorm` | 16 B per 4x4 block | own | `EAC_RG11Unorm` | none | `VK_FORMAT_EAC_R11G11_UNORM_BLOCK` |
 
 Metal names omit the `MTL::PixelFormat` prefix and DXGI names the `DXGI_FORMAT_` prefix. Every
-format has a native equivalent on all three APIs; none is emulated.
+format through `BC7Unorm_sRGB` has a native equivalent on all three APIs; ASTC, ETC2 and EAC have
+no D3D12 equivalent (`DXGI_FORMAT_UNKNOWN`). No format is emulated.
 
 **Families.** Two formats share a family when they hold the same bits and differ only in the
 transfer function applied on access. A view may reinterpret a texture only within its family; the
@@ -217,23 +247,8 @@ once. A conformance case reads every such format the device reports, 16 on each,
 M4 Pro) and on Vulkan (NVIDIA GeForce RTX 3080 Ti, with both bindings); no other GPU and no phone
 has run it.
 
-**Block-compressed formats.** Every BC format stores 4x4 texel blocks, of 8 bytes for BC1 and BC4
-and of 16 for BC3, BC5, BC6H and BC7. BC1 holds color with one bit of alpha; Metal's `BC1_RGBA`
-covers both the opaque and the one-bit-alpha encodings, selected per block by endpoint order, and
-Vulkan's `BC1_RGBA` forms match it. BC3 holds color with interpolated alpha and BC7 color with or
-without alpha. BC4 holds one channel and BC5 two, read as red and as red and green. BC6H holds HDR
-color without alpha as half floats, which `BC6HFloat` signs and `BC6HUfloat` does not. All are
-float-class formats that are sampled and filtered and nothing else
-([part 3](15-formats-and-limits-part3.md#guaranteed-capabilities)); the signed forms of BC4 and BC5
-are not part of this version. Every BC format sits behind the one support BC1 needs:
-`supportsBCTextureCompression` on Metal 4, which every Apple silicon Mac reports (*unverified* on
-Apple7 hardware by this project) and `createDevice` ([device](02-device.md)) requires, the D3D12
-floor, and the `textureCompressionBC` feature on Vulkan, which the desktop floor requires; on
-Android `Device::formatCapabilities` reports each BC format. Upload and copy row pitches count rows
-of blocks, `(width + 3) / 4` blocks of 8 or 16 bytes per row; see
-[command recording](07-command-recording.md). A copy region in a block-compressed texture starts on
-a 4-texel boundary and spans whole blocks unless it reaches the edge of its mip level, as
-`VU-rojo-cmd-0040` of [`TextureRegion`](07-command-recording-part3.md#textureregion) requires.
+**Block-compressed formats.** See [part 3](15-formats-and-limits-part3.md#block-compressed-formats)
+for the BC, ASTC, ETC2 and EAC formats, their block sizes, row pitches and copy alignment rules.
 
 **Guaranteed capabilities.** What every device at the hardware floor supports for each format is
 the table of [part 3](15-formats-and-limits-part3.md#guaranteed-capabilities), which also defines
@@ -246,10 +261,12 @@ the table of [part 3](15-formats-and-limits-part3.md#guaranteed-capabilities), w
 - `VU-rojo-format-0003` A format is used for a capability (sampling, linear filtering, storage
   read or write, color attachment, blending, depth attachment, resolve, a sample count, sparse
   residency) only when `Device::formatCapabilities` reports that capability for it.
-- `VU-rojo-format-0004` A texture with a block-compressed format has a level-0 width and height
-  that are multiples of 4.
+- `VU-rojo-format-0004` Retired in 1.5.1: A texture with a block-compressed format has a level-0
+  width and height that are multiples of 4.
 - `VU-rojo-format-0006` A `ColorTarget` whose `format` is `Format::RGB9E5Float` has a `writeMask`
   that includes all of `R`, `G` and `B`.
+- `VU-rojo-format-0007` A texture with a BC format has a level-0 width and height that are
+  multiples of 4.
 
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
@@ -262,5 +279,5 @@ the table of [part 3](15-formats-and-limits-part3.md#guaranteed-capabilities), w
 | Unsigned-integer clear | `MTL::ClearColor`, whose components are doubles; their conversion to an integer format is *unverified* until the conformance case runs | the clear color of a render target as floats, exact to 16,777,216; `ClearUnorderedAccessViewUint`, which copies the bits, for a storage clear | `VkClearColorValue::uint32` |
 | Cost | native | native: typeless resources chosen at creation | native |
 
-VU-rojo-format-0004 is the D3D12 rule for BC resources; Metal 4 and Vulkan accept any extent, and
-the rule binds every backend so a texture valid on one is valid on all.
+VU-rojo-format-0007 is the D3D12 rule for BC resources; Metal 4 and Vulkan accept any extent, and
+the rule binds every backend. ASTC, ETC2 and EAC have no level-0 multiple requirement.

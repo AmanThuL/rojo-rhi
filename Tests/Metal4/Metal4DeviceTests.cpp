@@ -14,7 +14,9 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <Metal/Metal.hpp>
+#include <TargetConditionals.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -96,6 +98,8 @@ TEST_CASE("the floor check refuses a device below any floor item it reports", "[
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const metal4::FloorReport met = metal4::floorReport(nativeOf(device));
+    // The report the device gives carries its platform's rule, which the refusal below relies on.
+    CHECK(met.requiresBC == (TARGET_OS_OSX != 0));
     CHECK(metal4::checkFloor(met).has_value());
     // Each item exactly at its floor is accepted.
     metal4::FloorReport atFloor = met;
@@ -122,7 +126,10 @@ TEST_CASE("the floor check refuses a device below any floor item it reports", "[
     lowered("maxThreadsPerThreadgroup", [](metal4::FloorReport& r) { r.maxThreadsPerThreadgroup.height = 512; });
     lowered("maxThreadsPerThreadgroup", [](metal4::FloorReport& r) { r.maxThreadsPerThreadgroup.depth = 32; });
     lowered("maxThreadgroupMemoryLength", [](metal4::FloorReport& r) { r.maxThreadgroupMemoryLength = 16'384; });
-    lowered("supportsBCTextureCompression", [](metal4::FloorReport& r) { r.bcTextureCompression = false; });
+    lowered("supportsBCTextureCompression", [](metal4::FloorReport& r) {
+        r.requiresBC = true;
+        r.bcTextureCompression = false;
+    });
     destroyDevice(device);
 }
 
@@ -157,7 +164,7 @@ TEST_CASE("the format table follows the device's BC, float-filtering and sample-
     destroyDevice(device);
 }
 
-TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 formats", "[metal4]")
+TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7, ASTC, ETC2 and EAC formats", "[metal4]")
 {
     constexpr std::array<std::pair<Format, const char*>, 8> kFormats = { {
         { Format::BC3Unorm, "BC3Unorm" },
@@ -170,7 +177,39 @@ TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 
         { Format::BC7Unorm_sRGB, "BC7Unorm_sRGB" },
     } };
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    // macOS requires BC; elsewhere the device reports it.
+    const bool bc = nativeOf(device)->supportsBCTextureCompression();
     for (const auto& [format, name] : kFormats)
+    {
+        INFO(name);
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        CHECK(caps.sampled == bc);
+        CHECK(caps.filterLinear == bc);
+        CHECK_FALSE(caps.storageRead);
+        CHECK_FALSE(caps.storageWrite);
+        CHECK_FALSE(caps.colorAttachment);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.depthAttachment);
+        CHECK_FALSE(caps.resolve);
+        CHECK(caps.sampleCounts == 1u);
+    }
+    constexpr std::array<std::pair<Format, const char*>, 14> kMobileFormats = { {
+        { Format::ASTC4x4Unorm, "ASTC4x4Unorm" },
+        { Format::ASTC4x4Unorm_sRGB, "ASTC4x4Unorm_sRGB" },
+        { Format::ASTC5x5Unorm, "ASTC5x5Unorm" },
+        { Format::ASTC5x5Unorm_sRGB, "ASTC5x5Unorm_sRGB" },
+        { Format::ASTC6x6Unorm, "ASTC6x6Unorm" },
+        { Format::ASTC6x6Unorm_sRGB, "ASTC6x6Unorm_sRGB" },
+        { Format::ASTC8x8Unorm, "ASTC8x8Unorm" },
+        { Format::ASTC8x8Unorm_sRGB, "ASTC8x8Unorm_sRGB" },
+        { Format::ETC2RGB8Unorm, "ETC2RGB8Unorm" },
+        { Format::ETC2RGB8Unorm_sRGB, "ETC2RGB8Unorm_sRGB" },
+        { Format::ETC2RGBA8Unorm, "ETC2RGBA8Unorm" },
+        { Format::ETC2RGBA8Unorm_sRGB, "ETC2RGBA8Unorm_sRGB" },
+        { Format::EACR11Unorm, "EACR11Unorm" },
+        { Format::EACRG11Unorm, "EACRG11Unorm" },
+    } };
+    for (const auto& [format, name] : kMobileFormats)
     {
         INFO(name);
         const FormatCapabilities caps = device.formatCapabilities(format);
@@ -182,7 +221,9 @@ TEST_CASE("the device reports sampling and linear filtering for BC3 through BC7 
         CHECK_FALSE(caps.blend);
         CHECK_FALSE(caps.depthAttachment);
         CHECK_FALSE(caps.resolve);
+        CHECK_FALSE(caps.sparse);
         CHECK(caps.sampleCounts == 1u);
+        CHECK(metal4::formatOf(metal4::pixelFormat(format)) == format);
     }
     destroyDevice(device);
 }
@@ -248,8 +289,15 @@ TEST_CASE("placementSparse follows the device, and a format is sparse when the d
             continue;
         }
         CAPTURE(value);
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        // A device without BC reports a BC format as nothing at all, and Metal is not asked for its tile.
+        if (!native->supportsBCTextureCompression() && !caps.sampled && core::formatCeiling(format).sampled)
+        {
+            CHECK_FALSE(caps.sparse);
+            continue;
+        }
         const MTL::Size tile = native->sparseTileSize(MTL::TextureType2D, metal4::pixelFormat(format), 1, MTL::SparsePageSize64);
-        CHECK(device.formatCapabilities(format).sparse == (native->supportsPlacementSparse() && tile.width != 0));
+        CHECK(caps.sparse == (core::formatCeiling(format).sparse && native->supportsPlacementSparse() && tile.width != 0));
     }
     destroyDevice(device);
 }

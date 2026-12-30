@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md); texture views
@@ -65,8 +65,8 @@ constexpr TextureUsage operator&(TextureUsage, TextureUsage) noexcept;
 Every texture but a `Transient` one is a copy source and destination without a flag. Tiles of a
 `Sparse` texture are mapped through [sparse resources](13-sparse.md).
 Sparse support is reported by [`Device::capabilities`](02-device.md#devicecapabilities): on Metal 4
-it is `MTL::Device::supportsPlacementSparse()`, guaranteed on Apple8 and every Apple7 Mac but not
-on every Apple7 GPU.
+it is `MTL::Device::supportsPlacementSparse()`, whose devices and systems [sparse
+resources](13-sparse.md) names.
 
 A fragment may read a texture with `AttachmentRead`, at its own pixel, while the texture is a color
 attachment of the open pass

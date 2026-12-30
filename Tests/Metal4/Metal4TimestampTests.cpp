@@ -1305,16 +1305,21 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
 TEST_CASE("a device without scopeTimings sends the same debug groups and encoders with no timestamp and no counter heap", "[metal4]")
 {
     // One list records a scope, a pass with a scope inside it, a pass whose counted draw opens a kernels' encoder first, and
-    // an upscale: five scopes, each of which writes a pair on a timed device.
+    // an upscale: five scopes, each of which writes a pair on a timed device. With debug markers each also sends one group,
+    // pushed once and popped once: the scope outside a pass, the two passes and the upscale on the command buffer, the
+    // scope inside the first pass on its render encoder. No split ends an encoder inside a scope, so no group is pushed
+    // again, and the counted pass splits nothing since no encoder is open when its draw arrives. Five groups, ten calls.
     constexpr uint64_t kScopes = 5;
+    constexpr uint64_t kGroups = 5;
     struct Recorded
     {
         uint64_t calls = 0;
         uint64_t encoders = 0;
         std::vector<uint32_t> timestamps;
     };
-    const auto record = [](bool timed) {
-        test::UpscaleKit kit(QueueType::Graphics, test::UpscaleKit::defaultDesc(), false, timed);
+    const auto record = [](bool timed, bool markers) {
+        test::UpscaleKit kit(QueueType::Graphics, test::UpscaleKit::defaultDesc(), false, timed, markers);
+        REQUIRE(CommandListImpl::of(kit.kit.list).state.markers == markers);
         Device device = kit.kit.device;
         CommandList list = kit.kit.list;
         const Drawing drawing(device);
@@ -1355,8 +1360,9 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
         kit.kit.destroyDevice();
         return recorded;
     };
-    const Recorded timed = record(true);
-    const Recorded untimed = record(false);
+    const Recorded timed = record(true, true);
+    const Recorded untimed = record(false, true);
+    const Recorded bare = record(false, false);
     // The debug groups and every encoder are the same; only the two timestamp writes of each scope are gone.
     CHECK(untimed.calls == timed.calls - 2 * kScopes);
     CHECK(untimed.encoders == timed.encoders);
@@ -1365,6 +1371,10 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
     {
         CHECK(timestamp == core::kNoTimestamp);
     }
+    // The groups are sent, not only equal in both counts: the same recording with no debug markers sends two calls fewer for
+    // each group, and one `setLabel` fewer for each encoder, since the encoders carry a label only with debug markers.
+    CHECK(bare.encoders == untimed.encoders);
+    CHECK(untimed.calls == bare.calls + 2 * kGroups + untimed.encoders);
 }
 
 TEST_CASE("a device without scopeTimings resolves and invalidates nothing at the frame wait", "[metal4]")

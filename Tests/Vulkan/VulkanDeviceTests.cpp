@@ -142,6 +142,8 @@ TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' s
     CHECK_FALSE(capabilities.scopeTimings);
     CHECK(capabilities.limits.maxDrawIndirectCount == 1);
     CHECK_FALSE(created->formatCapabilities(Format::BC1Unorm).sampled);
+    CHECK_FALSE(created->formatCapabilities(Format::ASTC4x4Unorm).sampled);
+    CHECK_FALSE(created->formatCapabilities(Format::ETC2RGB8Unorm).sampled);
     // Every limit of the floor's table is at its bound, whatever the device has above it.
     for (const vulkan::FloorLimit& limit : vulkan::floorLimits())
     {

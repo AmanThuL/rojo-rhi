@@ -96,7 +96,7 @@ namespace rojoRHI::metal4 {
                 )
             );
         }
-        if (!report.bcTextureCompression)
+        if (report.requiresBC && !report.bcTextureCompression)
         {
             return unsupported("the GPU does not support BC texture compression (supportsBCTextureCompression)");
         }

@@ -32,6 +32,11 @@ namespace {
                                             Format::BC3Unorm_sRGB, Format::BC4Unorm,     Format::BC5Unorm,    Format::BC6HUfloat,  Format::BC6HFloat,
                                             Format::BC7Unorm,      Format::BC7Unorm_sRGB };
 
+    constexpr std::array kVersion151Formats{ Format::ASTC4x4Unorm,  Format::ASTC4x4Unorm_sRGB,  Format::ASTC5x5Unorm,   Format::ASTC5x5Unorm_sRGB,
+                                             Format::ASTC6x6Unorm,  Format::ASTC6x6Unorm_sRGB,  Format::ASTC8x8Unorm,   Format::ASTC8x8Unorm_sRGB,
+                                             Format::ETC2RGB8Unorm, Format::ETC2RGB8Unorm_sRGB, Format::ETC2RGBA8Unorm, Format::ETC2RGBA8Unorm_sRGB,
+                                             Format::EACR11Unorm,   Format::EACRG11Unorm };
+
     bool isUnsigned(Format format)
     {
         return std::ranges::find(kUnsignedFormats, format) != kUnsignedFormats.end();
@@ -40,6 +45,11 @@ namespace {
     bool isVersion12(Format format)
     {
         return std::ranges::find(kVersion12Formats, format) != kVersion12Formats.end();
+    }
+
+    bool isVersion151(Format format)
+    {
+        return std::ranges::find(kVersion151Formats, format) != kVersion151Formats.end();
     }
 
     void checkCell(Cell cell, bool reported)
@@ -110,6 +120,20 @@ TEST_CASE("Format enumerators keep the values chapter 15 lists", "[contract]")
     CHECK(static_cast<uint32_t>(Format::BC6HFloat) == 36);
     CHECK(static_cast<uint32_t>(Format::BC7Unorm) == 37);
     CHECK(static_cast<uint32_t>(Format::BC7Unorm_sRGB) == 38);
+    CHECK(static_cast<uint32_t>(Format::ASTC4x4Unorm) == 39);
+    CHECK(static_cast<uint32_t>(Format::ASTC4x4Unorm_sRGB) == 40);
+    CHECK(static_cast<uint32_t>(Format::ASTC5x5Unorm) == 41);
+    CHECK(static_cast<uint32_t>(Format::ASTC5x5Unorm_sRGB) == 42);
+    CHECK(static_cast<uint32_t>(Format::ASTC6x6Unorm) == 43);
+    CHECK(static_cast<uint32_t>(Format::ASTC6x6Unorm_sRGB) == 44);
+    CHECK(static_cast<uint32_t>(Format::ASTC8x8Unorm) == 45);
+    CHECK(static_cast<uint32_t>(Format::ASTC8x8Unorm_sRGB) == 46);
+    CHECK(static_cast<uint32_t>(Format::ETC2RGB8Unorm) == 47);
+    CHECK(static_cast<uint32_t>(Format::ETC2RGB8Unorm_sRGB) == 48);
+    CHECK(static_cast<uint32_t>(Format::ETC2RGBA8Unorm) == 49);
+    CHECK(static_cast<uint32_t>(Format::ETC2RGBA8Unorm_sRGB) == 50);
+    CHECK(static_cast<uint32_t>(Format::EACR11Unorm) == 51);
+    CHECK(static_cast<uint32_t>(Format::EACRG11Unorm) == 52);
 }
 
 TEST_CASE("a default FormatCapabilities supports nothing and one sample", "[contract]")
@@ -139,7 +163,7 @@ namespace {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         for (const FloorRow& row : kFloor)
         {
-            if (isVersion12(row.format) || isUnsigned(row.format) != unsigned_)
+            if (isVersion12(row.format) || isVersion151(row.format) || isUnsigned(row.format) != unsigned_)
             {
                 continue;
             }
@@ -177,6 +201,26 @@ TEST_CASE("every 1.2 format reports at least its guaranteed capabilities and non
     {
         checkRow(device, *row);
     }
+    destroyDevice(device);
+}
+
+TEST_CASE("every 1.5.1 block format reports only sampling and filtering, never sparse or multisampled", "[contract]")
+{
+    const Format format = GENERATE(from_range(kVersion151Formats));
+    const auto row = std::ranges::find(kFloor, format, &FloorRow::format);
+    REQUIRE(row != kFloor.end());
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    CAPTURE(static_cast<uint32_t>(format));
+    checkRow(device, *row);
+    const FormatCapabilities caps = device.formatCapabilities(format);
+    CHECK_FALSE(caps.storageRead);
+    CHECK_FALSE(caps.storageWrite);
+    CHECK_FALSE(caps.colorAttachment);
+    CHECK_FALSE(caps.blend);
+    CHECK_FALSE(caps.depthAttachment);
+    CHECK_FALSE(caps.resolve);
+    CHECK_FALSE(caps.sparse);
+    CHECK(caps.sampleCounts == 1u);
     destroyDevice(device);
 }
 

@@ -79,12 +79,13 @@ namespace {
 
 TEST_CASE("the first copy opens a compute encoder labelled after the list and bound to its table", "[metal4]")
 {
-    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
     const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
     device.beginFrame();
     const CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     const uint64_t label = test::encoderLabel(list);
+    REQUIRE(label == 1);
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::None);
     CHECK_FALSE(encodersOf(list).holdsWork());
     const core::RecordCounts& counts = countsOf(list);
@@ -98,7 +99,7 @@ TEST_CASE("the first copy opens a compute encoder labelled after the list and bo
     // computeCommandEncoder, setLabel and setArgumentTable open it; copyFromBuffer is the copy.
     CHECK(counts2.nativeRecordCalls == 2 + 2 + label + 1);
     const std::string encoderName = encoderLabel(list);
-    CHECK(encoderName == std::string(label != 0 ? "test.list" : ""));
+    CHECK(encoderName == "test.list");
     finish(device, list);
     destroyDevice(device);
 }
@@ -126,7 +127,7 @@ TEST_CASE("copies share one encoder until a scope boundary closes it, and the ne
     const core::RecordCounts& counts3 = countsOf(list);
     CHECK(counts3.encodersOpened == 2);
     const std::string encoderName = encoderLabel(list);
-    CHECK(encoderName == std::string(label != 0 ? "test.scope" : ""));
+    CHECK(encoderName == "test.scope");
     list.copyBuffer(a, 192, b, 192, 64);
     const core::RecordCounts& counts4 = countsOf(list);
     CHECK(counts4.encodersOpened == 2);
@@ -143,7 +144,7 @@ TEST_CASE("copies share one encoder until a scope boundary closes it, and the ne
     const core::RecordCounts& counts6 = countsOf(list);
     CHECK(counts6.encodersOpened == 3);
     const std::string encoderName2 = encoderLabel(list);
-    CHECK(encoderName2 == std::string(label != 0 ? "test.list" : ""));
+    CHECK(encoderName2 == "test.list");
     finish(device, list, QueueType::Compute);
     destroyDevice(device);
 }

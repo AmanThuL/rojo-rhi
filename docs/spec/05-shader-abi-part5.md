@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part defines what a shader may do with the 16-bit floating-point type `half`, the wave
 operations a compute entry may use, the `RojoRHI.slang` function that changes an unsigned 32-bit
@@ -16,8 +16,8 @@ because no tier can diagnose a shader's use of them.
 ## 16-bit floating point
 
 Since 1.4.1 a shader may compute in Slang's `half` and its vectors and matrices, on a device whose
-[`Capabilities::float16`](02-device.md#capabilities) is true. A pipeline with an entry that does is
-otherwise a valid-usage violation ([graphics](06-pipelines-part3.md#graphicspipelinedesc),
+[`Capabilities::float16`](02-device-part2.md#capabilities) is true. A pipeline with an entry that
+does is otherwise a valid-usage violation ([graphics](06-pipelines-part3.md#graphicspipelinedesc),
 [compute](06-pipelines-part2.md#computepipelinedesc)). A program that also runs without the bit
 compiles its shaders a second time with `float` in place of `half`, by a macro of its own.
 
@@ -72,7 +72,7 @@ integer or float, or a vector of them:
 | `WavePrefixSum` | arithmetic | `T` | `T` |
 
 The three basic operations need no capability bit.
-[`Capabilities::waveOps`](02-device.md#capabilities) is true where the device has both other
+[`Capabilities::waveOps`](02-device-part2.md#capabilities) is true where the device has both other
 classes, and a program uses their operations only there. The rule is narrower: a pipeline breaks
 `VU-rojo-pipeline-0034` ([compute](06-pipelines-part2.md#computepipelinedesc)) only where its entry
 needs a class that the device lacks, so a device with one class takes an entry that needs that one,

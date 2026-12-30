@@ -378,9 +378,9 @@ namespace rojoRHI::core {
             "the device does not support the format for Sampled or Sparse use"
         );
         ROJORHI_VU(
-            !isBlockCompressed(desc.format) || (desc.extent.width % 4 == 0 && desc.extent.height % 4 == 0),
-            "VU-rojo-format-0004",
-            "a block-compressed texture is {}x{}, not a multiple of 4 on both axes",
+            !isBcFormat(desc.format) || (desc.extent.width % 4 == 0 && desc.extent.height % 4 == 0),
+            "VU-rojo-format-0007",
+            "a BC texture is {}x{}, not a multiple of 4 on both axes",
             desc.extent.width,
             desc.extent.height
         );

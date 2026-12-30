@@ -188,6 +188,10 @@ namespace rojoRHI::metal4 {
 
     core::FormatTable metalFormatTable(MTL::Device* device);
 
+    // `table` with every BC format (BC1 to BC7, linear and sRGB) set to no capability when `supportsBC` is false; with true,
+    // `table` unchanged. No other format changes.
+    core::FormatTable withBCSupport(core::FormatTable table, bool supportsBC);
+
     // The clear a texture of an unsigned-integer format (`unsignedInteger`) or of another takes: `clearUint` for the first,
     // whose values a double holds exactly, `clear` for the second. The held attachment state compares this value, so a
     // pass that changes only the member its format uses sets the clear again. Any load but `Clear` ignores the value.

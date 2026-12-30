@@ -84,6 +84,34 @@ TEST_CASE("the Null device reports a block-compressed format as sampled only", "
         CHECK_FALSE(caps.resolve);
         CHECK(caps.sampleCounts == 1);
     }
+    for (const Format format : { Format::ASTC4x4Unorm,
+                                 Format::ASTC4x4Unorm_sRGB,
+                                 Format::ASTC5x5Unorm,
+                                 Format::ASTC5x5Unorm_sRGB,
+                                 Format::ASTC6x6Unorm,
+                                 Format::ASTC6x6Unorm_sRGB,
+                                 Format::ASTC8x8Unorm,
+                                 Format::ASTC8x8Unorm_sRGB,
+                                 Format::ETC2RGB8Unorm,
+                                 Format::ETC2RGB8Unorm_sRGB,
+                                 Format::ETC2RGBA8Unorm,
+                                 Format::ETC2RGBA8Unorm_sRGB,
+                                 Format::EACR11Unorm,
+                                 Format::EACRG11Unorm })
+    {
+        CAPTURE(static_cast<uint32_t>(format));
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        CHECK(caps.sampled);
+        CHECK(caps.filterLinear);
+        CHECK_FALSE(caps.sparse);
+        CHECK_FALSE(caps.storageRead);
+        CHECK_FALSE(caps.storageWrite);
+        CHECK_FALSE(caps.colorAttachment);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.depthAttachment);
+        CHECK_FALSE(caps.resolve);
+        CHECK(caps.sampleCounts == 1);
+    }
     destroyDevice(device);
 }
 

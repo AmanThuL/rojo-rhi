@@ -1,14 +1,14 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
 backend, and the capability bits that gate the entry or one of its options through valid-usage
-rules ([device](02-device.md#capabilities)), or none; the project's build fails a missing, extra or
-disagreeing row. It defines nothing: each row links to the entry that owns it, and that entry's
-`Cost` row and note are the authority. The classes are the four of
+rules ([device](02-device-part2.md#capabilities)), or none; the project's build fails a missing,
+extra or disagreeing row. It defines nothing: each row links to the entry that owns it, and that
+entry's `Cost` row and note are the authority. The classes are the four of
 [conventions](00-conventions.md#mapping-tables-and-cost-classes), `native`, `cheap`, `costly` and
 `impossible`, each the cost of the entry over the best hand-written native code for the same work.
 The entry's note says whether the CPU or the GPU pays. The D3D12 column maps the D3D12 backend,
@@ -72,7 +72,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`createDevice`](02-device.md#createdevice) | 02 | native | native | native | none |
 | [`destroyDevice`](02-device.md#destroydevice) | 02 | native | native | native | none |
 | [`Backend`](02-device-part2.md#backend) | 02 | native | native | native | none |
-| [`Capabilities`](02-device.md#capabilities) | 02 | native | native | native | none |
+| [`Capabilities`](02-device-part2.md#capabilities) | 02 | native | native | native | none |
 | [`Device::capabilities`](02-device.md#devicecapabilities) | 02 | native | native | native | none |
 | [`Device::beginFrame`](02-device-part2.md#devicebeginframe) | 02 | native | native | native | none |
 | [`Device::endFrame`](02-device-part2.md#deviceendframe) | 02 | native | native | native | none |

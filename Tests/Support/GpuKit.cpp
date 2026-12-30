@@ -68,6 +68,20 @@ namespace rojoRHI::test {
             case Format::BC6HFloat:
             case Format::BC7Unorm:
             case Format::BC7Unorm_sRGB: return { 4, 16 };
+            case Format::ASTC4x4Unorm:
+            case Format::ASTC4x4Unorm_sRGB: return { 4, 16 };
+            case Format::ASTC5x5Unorm:
+            case Format::ASTC5x5Unorm_sRGB: return { 5, 16 };
+            case Format::ASTC6x6Unorm:
+            case Format::ASTC6x6Unorm_sRGB: return { 6, 16 };
+            case Format::ASTC8x8Unorm:
+            case Format::ASTC8x8Unorm_sRGB: return { 8, 16 };
+            case Format::ETC2RGB8Unorm:
+            case Format::ETC2RGB8Unorm_sRGB:
+            case Format::EACR11Unorm: return { 4, 8 };
+            case Format::ETC2RGBA8Unorm:
+            case Format::ETC2RGBA8Unorm_sRGB:
+            case Format::EACRG11Unorm: return { 4, 16 };
             case Format::Undefined:
             case Format::D32FloatS8: break;
             }

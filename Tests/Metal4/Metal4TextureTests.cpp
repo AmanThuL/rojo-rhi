@@ -733,7 +733,7 @@ TEST_CASE("placement requirements of a texture are the device's size and alignme
     destroyDevice(device);
 }
 
-TEST_CASE("Metal refuses a depth format in a 1D, 1D array or 3D texture", "[metal4]")
+TEST_CASE("Metal refuses depth and mobile block formats in 1D and 1D array textures, and depth, ETC2 and EAC in 3D", "[metal4]")
 {
     Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
     const Heap heap = test::requireCreated(device.createHeap({ .size = 1u << 16 }), "heap");
@@ -750,14 +750,66 @@ TEST_CASE("Metal refuses a depth format in a 1D, 1D array or 3D texture", "[meta
             CHECK(texture.error().category == ErrorCategory::Unsupported);
         }
     };
-    for (const Format format : { Format::D16Unorm, Format::D32Float, Format::D32FloatS8 })
+    for (const Format format : { Format::D16Unorm,
+                                 Format::D32Float,
+                                 Format::D32FloatS8,
+                                 Format::ETC2RGB8Unorm,
+                                 Format::ETC2RGB8Unorm_sRGB,
+                                 Format::ETC2RGBA8Unorm,
+                                 Format::ETC2RGBA8Unorm_sRGB,
+                                 Format::EACR11Unorm,
+                                 Format::EACRG11Unorm })
     {
         checkRefusal({ .type = TextureType::Tex1D, .format = format, .extent = { 16, 1, 1 }, .usage = TextureUsage::Sampled });
         checkRefusal({ .type = TextureType::Tex1DArray, .format = format, .extent = { 16, 1, 1 }, .layers = 2, .usage = TextureUsage::Sampled });
         checkRefusal({ .type = TextureType::Tex3D, .format = format, .extent = { 16, 16, 4 }, .usage = TextureUsage::Sampled });
     }
+    for (const Format format : { Format::ASTC4x4Unorm,
+                                 Format::ASTC4x4Unorm_sRGB,
+                                 Format::ASTC5x5Unorm,
+                                 Format::ASTC5x5Unorm_sRGB,
+                                 Format::ASTC6x6Unorm,
+                                 Format::ASTC6x6Unorm_sRGB,
+                                 Format::ASTC8x8Unorm,
+                                 Format::ASTC8x8Unorm_sRGB })
+    {
+        checkRefusal({ .type = TextureType::Tex1D, .format = format, .extent = { 16, 1, 1 }, .usage = TextureUsage::Sampled });
+        checkRefusal({ .type = TextureType::Tex1DArray, .format = format, .extent = { 16, 1, 1 }, .layers = 2, .usage = TextureUsage::Sampled });
+    }
     checkRefusal({ .type = TextureType::Tex1D, .format = Format::D32Float, .extent = { 16, 1, 1 }, .usage = TextureUsage::DepthStencil });
     device.destroy(heap);
+    destroyDevice(device);
+}
+
+TEST_CASE("Metal reports placement requirements and creates ASTC and BC 3D textures", "[metal4]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    for (const Format format : { Format::ASTC4x4Unorm,
+                                 Format::ASTC4x4Unorm_sRGB,
+                                 Format::ASTC5x5Unorm,
+                                 Format::ASTC5x5Unorm_sRGB,
+                                 Format::ASTC6x6Unorm,
+                                 Format::ASTC6x6Unorm_sRGB,
+                                 Format::ASTC8x8Unorm,
+                                 Format::ASTC8x8Unorm_sRGB,
+                                 Format::BC1Unorm,
+                                 Format::BC7Unorm })
+    {
+        CAPTURE(format);
+        if (core::isBcFormat(format) && !device.formatCapabilities(format).sampled)
+        {
+            continue;
+        }
+        const core::FormatLayout layout = core::formatLayout(format);
+        const TextureDesc desc{
+            .type = TextureType::Tex3D, .format = format, .extent = { layout.blockWidth * 2, layout.blockHeight * 2, 4 }, .usage = TextureUsage::Sampled
+        };
+        const PlacementRequirements requirements = device.placementRequirements(desc);
+        CHECK(requirements.size > 0u);
+        CHECK(requirements.alignment > 0u);
+        const Texture texture = test::requireCreated(device.createTexture(desc), "texture");
+        device.destroy(texture);
+    }
     destroyDevice(device);
 }
 

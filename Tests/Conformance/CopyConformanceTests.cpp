@@ -334,8 +334,9 @@ TEST_CASE("copyTexture copies regions between mips and layers of two textures", 
 namespace {
     void checkPartnerCopies(test::GpuKit& kit, Format linearFormat, Format srgbFormat, uint32_t blockBytes, uint32_t blockEdge)
     {
-        const auto desc = [](Format format) {
-            return TextureDesc{ .format = format, .extent = { 8, 8, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
+        const uint32_t extent = 2 * blockEdge;
+        const auto desc = [extent](Format format) {
+            return TextureDesc{ .format = format, .extent = { extent, extent, 1 }, .usage = TextureUsage::Sampled, .label = "test.texture" };
         };
         Texture srgb;
         Texture linear;
@@ -346,7 +347,7 @@ namespace {
         fillTexture(kit.device, desc(linearFormat), blockBytes, 90, linearTarget, blockEdge);
         fillTexture(kit.device, desc(srgbFormat), blockBytes, 100, srgbTarget, blockEdge);
         CommandList list = kit.list(QueueType::Graphics, "test.copy");
-        const TextureRegion whole{ .extent = { 8, 8, 1 } };
+        const TextureRegion whole{ .extent = { extent, extent, 1 } };
         move(list, srgb, Layout::ShaderRead, Layout::CopySrc);
         move(list, linear, Layout::ShaderRead, Layout::CopySrc);
         move(list, linearTarget, Layout::ShaderRead, Layout::CopyDst);
@@ -373,10 +374,25 @@ TEST_CASE("copyTexture copies between an sRGB format and its linear partner bit 
 TEST_CASE("a block-compressed sRGB format and its linear partner copy bit for bit in both directions", "[conformance]")
 {
     test::requireGpu();
-    const auto [linearFormat, srgbFormat] =
-        GENERATE(std::pair{ Format::BC3Unorm, Format::BC3Unorm_sRGB }, std::pair{ Format::BC7Unorm, Format::BC7Unorm_sRGB });
-    CAPTURE(linearFormat, srgbFormat);
-    for (const Format format : { linearFormat, srgbFormat })
+    struct Partner
+    {
+        Format linear;
+        Format srgb;
+        uint32_t bytes;
+        uint32_t edge;
+    };
+    const Partner partner = GENERATE(
+        Partner{ Format::BC3Unorm, Format::BC3Unorm_sRGB, 16, 4 },
+        Partner{ Format::BC7Unorm, Format::BC7Unorm_sRGB, 16, 4 },
+        Partner{ Format::ASTC4x4Unorm, Format::ASTC4x4Unorm_sRGB, 16, 4 },
+        Partner{ Format::ASTC5x5Unorm, Format::ASTC5x5Unorm_sRGB, 16, 5 },
+        Partner{ Format::ASTC6x6Unorm, Format::ASTC6x6Unorm_sRGB, 16, 6 },
+        Partner{ Format::ASTC8x8Unorm, Format::ASTC8x8Unorm_sRGB, 16, 8 },
+        Partner{ Format::ETC2RGB8Unorm, Format::ETC2RGB8Unorm_sRGB, 8, 4 },
+        Partner{ Format::ETC2RGBA8Unorm, Format::ETC2RGBA8Unorm_sRGB, 16, 4 }
+    );
+    CAPTURE(partner.linear, partner.srgb);
+    for (const Format format : { partner.linear, partner.srgb })
     {
         if (const std::string_view pending = test::formatPending(format); !pending.empty())
         {
@@ -384,11 +400,11 @@ TEST_CASE("a block-compressed sRGB format and its linear partner copy bit for bi
         }
     }
     test::GpuKit kit;
-    if (!kit.device.formatCapabilities(linearFormat).sampled || !kit.device.formatCapabilities(srgbFormat).sampled)
+    if (!kit.device.formatCapabilities(partner.linear).sampled || !kit.device.formatCapabilities(partner.srgb).sampled)
     {
         SKIP("the device does not sample both block-compressed partner formats");
     }
-    checkPartnerCopies(kit, linearFormat, srgbFormat, 16, 4);
+    checkPartnerCopies(kit, partner.linear, partner.srgb, partner.bytes, partner.edge);
 }
 
 namespace {

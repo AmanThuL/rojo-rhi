@@ -295,6 +295,45 @@ TEST_CASE("the BC3 through BC7 textures use their DXGI formats and sRGB families
     CHECK(d3d12::viewFormat(Format::BC7Unorm_sRGB, Format::BC7Unorm, TextureAspect::Color, TextureUsage::Sampled) == DXGI_FORMAT_BC7_UNORM);
 }
 
+TEST_CASE("the ASTC, ETC2 and EAC formats have no DXGI format and report every capability false", "[d3d12]")
+{
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    for (const Format format : { Format::ASTC4x4Unorm,
+                                 Format::ASTC4x4Unorm_sRGB,
+                                 Format::ASTC5x5Unorm,
+                                 Format::ASTC5x5Unorm_sRGB,
+                                 Format::ASTC6x6Unorm,
+                                 Format::ASTC6x6Unorm_sRGB,
+                                 Format::ASTC8x8Unorm,
+                                 Format::ASTC8x8Unorm_sRGB,
+                                 Format::ETC2RGB8Unorm,
+                                 Format::ETC2RGB8Unorm_sRGB,
+                                 Format::ETC2RGBA8Unorm,
+                                 Format::ETC2RGBA8Unorm_sRGB,
+                                 Format::EACR11Unorm,
+                                 Format::EACRG11Unorm })
+    {
+        CAPTURE(static_cast<uint32_t>(format));
+        CHECK(d3d12::dxgiFormat(format) == DXGI_FORMAT_UNKNOWN);
+        CHECK(d3d12::resourceFormat(format, TextureUsage::Sampled, false) == DXGI_FORMAT_UNKNOWN);
+        CHECK(d3d12::resourceFormat(format, TextureUsage::Sampled, true) == DXGI_FORMAT_UNKNOWN);
+        CHECK(d3d12::castableFormats(format).empty());
+        const FormatCapabilities caps = created->formatCapabilities(format);
+        CHECK_FALSE(caps.sampled);
+        CHECK_FALSE(caps.filterLinear);
+        CHECK_FALSE(caps.storageRead);
+        CHECK_FALSE(caps.storageWrite);
+        CHECK_FALSE(caps.colorAttachment);
+        CHECK_FALSE(caps.blend);
+        CHECK_FALSE(caps.depthAttachment);
+        CHECK_FALSE(caps.resolve);
+        CHECK_FALSE(caps.sparse);
+        CHECK(caps.sampleCounts == 1u);
+    }
+    destroyDevice(*created);
+}
+
 TEST_CASE("a sampled depth texture is created typeless and viewed per aspect", "[d3d12]")
 {
     CHECK(d3d12::resourceFormat(Format::D32Float, TextureUsage::Sampled | TextureUsage::DepthStencil, false) == DXGI_FORMAT_R32_TYPELESS);

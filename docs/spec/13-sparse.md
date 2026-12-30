@@ -1,17 +1,19 @@
 # 13. Sparse resources
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
-A sparse resource reserves address space without backing memory. `BufferUsage::Sparse`
-([memory and buffers](03-memory-and-buffers.md)) and `TextureUsage::Sparse`
-([textures and heaps](04-textures-and-heaps.md)) create one; its tiles are then mapped onto, and
-unmapped from, ranges of a `Heap` ([memory and buffers](03-memory-and-buffers.md)) by a queue
-operation, when `Capabilities::placementSparse` ([device](02-device.md)) reports support. Sparse
+A sparse resource reserves address space without backing memory. `BufferUsage::Sparse` ([memory and
+buffers](03-memory-and-buffers.md)) and `TextureUsage::Sparse` ([textures and
+heaps](04-textures-and-heaps.md)) create one; its tiles are then mapped onto, and unmapped from,
+ranges of a `Heap` ([memory and buffers](03-memory-and-buffers.md)) by a queue operation, when
+`Capabilities::placementSparse` ([device](02-device-part2.md#capabilities)) reports support. Sparse
 resources are native on all three APIs: placement sparse resources on Metal 4, reserved resources on
 D3D12, and sparse buffers and images on Vulkan. On Metal 4 they need
-`MTL::Device::supportsPlacementSparse`, which every Apple7 Mac and every Apple8 or newer GPU
-reports.
+`MTL::Device::supportsPlacementSparse`, which every Apple7 Mac and every Apple8 or newer GPU reports
+where the method exists, from macOS 26.4 and iOS 26.4; on an earlier system it reads `false` and the
+backend reports no sparse support (*unverified* there: no run has been on macOS 26.0 to 26.3 or on
+iOS).
 
 Tiles are 64 KiB on Metal 4 and D3D12. The Metal 4 backend creates sparse resources with a 64 KiB
 sparse page size (`MTL::SparsePageSize64`) and creates every `Memory::Gpu` heap able to back pages

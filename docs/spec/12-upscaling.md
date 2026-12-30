@@ -1,7 +1,7 @@
 # 12. Upscaling
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 An upscaler reconstructs a high-resolution image from a jittered low-resolution frame, its depth,
 its motion and the upscaler's private history. The interface fronts several vendor implementations
@@ -10,15 +10,17 @@ are backend business: public headers name no vendor type, and an implementation 
 into the backend or is not. `Device::capabilities().upscalers` ([device](02-device.md)) lists the
 kinds the device can create, each with the input scale range it reconstructs within.
 
-On Metal 4 the implementation is MetalFX, recorded between encoders. The D3D12 backend compiles FSR
-in always, loading the FidelityFX runtime beside the executable at device creation, and lists it
-when that runtime is present; DLSS and XeSS are compiled in only when the build opts into them
-(`--rojorhi_dlss=y`, `--rojorhi_xess=y`, both off by default), and each is then listed when its
-runtime beside the executable takes the device. `Upscaler` is a resource handle
-([fundamentals](01-fundamentals.md)) released with `Device::destroy`, deferred like any resource.
-Inputs and outputs are ordered by ordinary barriers ([synchronization](09-synchronization.md)); the
-implementation's own resources are synchronized by the backend. The vendor SDKs' threading rules and
-the application identity they take are in [part 2](12-upscaling-part2.md).
+On Metal 4 the implementation is MetalFX, recorded between encoders. An iOS simulator build has no
+MetalFX: it reports no upscaler and `createUpscaler` refuses with `Unsupported`. MetalFX on an iOS
+device is *unverified*. The D3D12 backend compiles FSR in always, loading the FidelityFX runtime
+beside the executable at device creation, and lists it when that runtime is present; DLSS and XeSS
+are compiled in only when the build opts into them (`--rojorhi_dlss=y`, `--rojorhi_xess=y`, both off
+by default), and each is then listed when its runtime beside the executable takes the device.
+`Upscaler` is a resource handle ([fundamentals](01-fundamentals.md)) released with
+`Device::destroy`, deferred like any resource. Inputs and outputs are ordered by ordinary barriers
+([synchronization](09-synchronization.md)); the implementation's own resources are synchronized by
+the backend. The vendor SDKs' threading rules and the application identity they take are in [part
+2](12-upscaling-part2.md).
 
 **Unverified identifiers.** The identifiers of the Vulkan column (FidelityFX, NGX and XeSS) and the
 FidelityFX SDK's Vulkan support are unverified against the SDK headers; cells that name them say

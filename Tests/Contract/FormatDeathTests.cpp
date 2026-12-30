@@ -20,7 +20,7 @@ TEST_CASE("VU-rojo-format-0001 a Format value is not an enumerator", "[contract]
 {
     ROJORHI_EXPECT_DEATH("VU-rojo-format-0001", [] {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
-        (void)device.formatCapabilities(static_cast<Format>(static_cast<uint32_t>(Format::BC7Unorm_sRGB) + 1));
+        (void)device.formatCapabilities(static_cast<Format>(static_cast<uint32_t>(Format::EACRG11Unorm) + 1));
     });
 }
 
@@ -80,22 +80,31 @@ TEST_CASE("VU-rojo-format-0003 a Storage view is made of RGB9E5Float without sto
     });
 }
 
-TEST_CASE("VU-rojo-format-0004 a block-compressed texture is not a multiple of 4 wide", "[contract][death]")
+TEST_CASE("VU-rojo-format-0003 a Sampled ASTC5x5Unorm texture is created on a device that does not report it", "[contract][death]")
 {
-    ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0003", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        core::coreOf(device).setFormatCapabilities(Format::ASTC5x5Unorm, FormatCapabilities{});
+        (void)device.createTexture({ .format = Format::ASTC5x5Unorm, .extent = { 5, 5, 1 }, .usage = TextureUsage::Sampled });
+    });
+}
+
+TEST_CASE("VU-rojo-format-0007 a BC texture is not a multiple of 4 wide", "[contract][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0007", [] {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         test::requireSampled(device, Format::BC1Unorm);
         (void)device.createTexture({ .format = Format::BC1Unorm, .extent = { 6, 8, 1 }, .usage = TextureUsage::Sampled });
     });
 }
 
-TEST_CASE("VU-rojo-format-0004 a BC7Unorm texture is not a multiple of 4 high", "[contract][death]")
+TEST_CASE("VU-rojo-format-0007 a BC7Unorm texture is not a multiple of 4 high", "[contract][death]")
 {
     if (const std::string_view pending = test::formatPending(Format::BC7Unorm); !pending.empty())
     {
         SKIP(pending);
     }
-    ROJORHI_EXPECT_DEATH("VU-rojo-format-0004", [] {
+    ROJORHI_EXPECT_DEATH("VU-rojo-format-0007", [] {
         Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
         test::requireSampled(device, Format::BC7Unorm);
         (void)device.createTexture({ .format = Format::BC7Unorm, .extent = { 8, 6, 1 }, .usage = TextureUsage::Sampled });

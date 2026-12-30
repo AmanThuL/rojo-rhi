@@ -231,7 +231,9 @@ namespace {
     // Chapter 15 allows one 8-bit step of error from the exact linear mean for sRGB filtering.
     constexpr float kSrgbMeanBound = 1.0f / 255.0f;
 
-    void checkCompressedViews(test::GpuKit& kit, Format linearFormat, Format srgbFormat, const std::array<uint8_t, 16>& block, const Float4& linear)
+    void checkCompressedViews(
+        test::GpuKit& kit, Format linearFormat, Format srgbFormat, std::span<const uint8_t> block, const Float4& linear, uint32_t blockEdge = kEdge
+    )
     {
         for (const Format format : { linearFormat, srgbFormat })
         {
@@ -245,8 +247,8 @@ namespace {
         const auto sampledAs = [&](Format format, Format viewFormat) {
             const Texture texture = test::requireCreated(
                 kit.device.createTexture(
-                    TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.compressedFamily" },
-                    std::array{ TextureData{ std::as_bytes(std::span(block)), block.size(), 0 } }
+                    TextureDesc{ .format = format, .extent = { blockEdge, blockEdge, 1 }, .usage = TextureUsage::Sampled, .label = "test.compressedFamily" },
+                    std::array{ TextureData{ std::as_bytes(block), block.size(), 0 } }
                 ),
                 "texture"
             );
@@ -520,6 +522,39 @@ TEST_CASE("AbiTextures texture2DMain samples a BC7 texture through its sRGB view
     constexpr std::array<uint8_t, 16> block{ 0x40, 0x20, 0, 0x0C, 0, 0x01, 0xC8, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     test::GpuKit kit;
     checkCompressedViews(kit, Format::BC7Unorm, Format::BC7Unorm_sRGB, block, { 128.0f / 255.0f, 192.0f / 255.0f, 64.0f / 255.0f, 200.0f / 255.0f });
+}
+
+TEST_CASE("AbiTextures texture2DMain samples an ASTC or ETC2 texture through its sRGB view and the reverse", "[conformance]")
+{
+    test::requireGpu();
+    // ASTC 2D LDR void-extent block: (85, 170, 51, 204) replicated to 16 bits gives exact c / 255 in UNORM and sRGB.
+    static constexpr std::array<uint8_t, 16> kAstc{ 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 85, 85, 170, 170, 51, 51, 204, 204 };
+    // ETC2 RGB8 individual mode (diff = 0, flip = 0): base (85, 170, 51), codeword 0, index 0 (+2) -> (87, 172, 53) / 255.
+    static constexpr std::array<uint8_t, 8> kEtc2Rgb{ 0x55, 0xAA, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    // Same ETC2 RGB8 block preceded by EAC alpha: base 84, multiplier 1, table 13, all indices 4 (mod 0) -> alpha 84 / 255.
+    static constexpr std::array<uint8_t, 16> kEtc2Rgba{ 84, 0x1D, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24, 0x55, 0xAA, 0x33, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    static constexpr Float4 kAstcColor{ 85.0f / 255.0f, 170.0f / 255.0f, 51.0f / 255.0f, 204.0f / 255.0f };
+    static constexpr Float4 kEtc2RgbColor{ 87.0f / 255.0f, 172.0f / 255.0f, 53.0f / 255.0f, 1.0f };
+    static constexpr Float4 kEtc2RgbaColor{ 87.0f / 255.0f, 172.0f / 255.0f, 53.0f / 255.0f, 84.0f / 255.0f };
+    struct Pair
+    {
+        Format linear;
+        Format srgb;
+        std::span<const uint8_t> block;
+        Float4 color;
+        uint32_t edge;
+    };
+    const Pair pair = GENERATE(
+        Pair{ Format::ASTC4x4Unorm, Format::ASTC4x4Unorm_sRGB, kAstc, kAstcColor, 4 },
+        Pair{ Format::ASTC5x5Unorm, Format::ASTC5x5Unorm_sRGB, kAstc, kAstcColor, 5 },
+        Pair{ Format::ASTC6x6Unorm, Format::ASTC6x6Unorm_sRGB, kAstc, kAstcColor, 6 },
+        Pair{ Format::ASTC8x8Unorm, Format::ASTC8x8Unorm_sRGB, kAstc, kAstcColor, 8 },
+        Pair{ Format::ETC2RGB8Unorm, Format::ETC2RGB8Unorm_sRGB, kEtc2Rgb, kEtc2RgbColor, 4 },
+        Pair{ Format::ETC2RGBA8Unorm, Format::ETC2RGBA8Unorm_sRGB, kEtc2Rgba, kEtc2RgbaColor, 4 }
+    );
+    CAPTURE(static_cast<uint32_t>(pair.linear), static_cast<uint32_t>(pair.srgb));
+    test::GpuKit kit;
+    checkCompressedViews(kit, pair.linear, pair.srgb, pair.block, pair.color, pair.edge);
 }
 
 TEST_CASE("AbiTextures texture2DArrayMain samples layer 1 of a 2D array", "[conformance]")

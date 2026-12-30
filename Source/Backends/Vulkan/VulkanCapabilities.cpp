@@ -260,7 +260,13 @@ namespace rojoRHI::vulkan {
         core::FormatTable table = core::formatCeilings();
         for (const FormatGuarantee& row : formatGuarantees())
         {
-            FormatCapabilities reported = nativeFormatCapabilities(query.formatFeatures[static_cast<size_t>(row.format)]);
+            const size_t index = static_cast<size_t>(row.format);
+            if (!formatFeatureEnabled(row.format, query.features))
+            {
+                table[index] = FormatCapabilities{};
+                continue;
+            }
+            FormatCapabilities reported = nativeFormatCapabilities(query.formatFeatures[index]);
             if (reported.colorAttachment || reported.depthAttachment)
             {
                 Result<uint32_t> counts = attachmentSampleCounts(impl.vki, impl.physical, row.native, reported.depthAttachment, reported.sampled);
@@ -270,7 +276,6 @@ namespace rojoRHI::vulkan {
                 }
                 reported.sampleCounts = *counts;
             }
-            const size_t index = static_cast<size_t>(row.format);
             table[index] = intersect(table[index], reported);
         }
         impl.core.setFormatTable(table);

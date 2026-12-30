@@ -1,7 +1,7 @@
 # 07. Command recording: draws, dispatches and scopes
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 pipeline binding, direct draws and dispatches, and debug scopes. A shader finds its data through
@@ -174,14 +174,15 @@ void CommandList::beginScope(std::string_view label) noexcept;
 
 Opens a scope: on a device created with `DeviceDesc::debugMarkers` or `enableCapture`, a debug group
 in captures, and on a device created with `DeviceDesc::scopeTimings` whose
-`Capabilities::scopeTimings` is `true` ([device](02-device.md#capabilities)), the first of a pair of
-GPU timestamps. Scopes nest, are valid inside and outside render passes, and every render pass forms
-its own scope; a scope with neither sends the driver nothing. The GPU time of each scope of a timing
-device is read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)), replacing per-pass
-timings. The Metal 4 backend labels each encoder after its enclosing scope on a device with debug
-markers. On a tile-based GPU, scopes nested inside one render pass may report coarse times. Where a
-queue cannot write timestamps (some D3D12 copy queues, some Vulkan transfer families), a scope on a
-`Copy` list carries a debug marker on a device with debug markers, without timing.
+`Capabilities::scopeTimings` is `true` ([device](02-device-part2.md#capabilities)), the first of a
+pair of GPU timestamps. Scopes nest, are valid inside and outside render passes, and every render
+pass forms its own scope; a scope with neither sends the driver nothing. The GPU time of each scope
+of a timing device is read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)),
+replacing per-pass timings. The Metal 4 backend labels each encoder after its enclosing scope on a
+device with debug markers. On a tile-based GPU, scopes nested inside one render pass may report
+coarse times. Where a queue cannot write timestamps (some D3D12 copy queues, some Vulkan transfer
+families), a scope on a `Copy` list carries a debug marker on a device with debug markers, without
+timing.
 
 #### Valid usage
 

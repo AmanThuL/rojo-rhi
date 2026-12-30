@@ -36,13 +36,14 @@ using namespace rojoRHI;
 using rojoRHI::test::UpscaleKit;
 
 namespace {
-    // With no encoder open and no barrier pending: `pushDebugGroup` with debug markers and the begin timestamp; the
-    // carrier's `computeCommandEncoder`, `setLabel` when the encoders carry labels, its queue barrier, `updateFence` and
-    // `endEncoding`; the scaler's fourteen setters (six textures, content width and height, two jitter offsets, two motion
-    // scales, pre-exposure, reset); `encodeToCommandBuffer`; the end timestamp and `popDebugGroup` with debug markers.
+    // With no encoder open and no barrier pending, and not counting the debug group (a case with debug markers counts its
+    // `pushDebugGroup` and `popDebugGroup` itself): the begin timestamp; the carrier's `computeCommandEncoder`, `setLabel`
+    // when the encoders carry labels, its queue barrier, `updateFence` and `endEncoding`; the scaler's fourteen setters (six
+    // textures, content width and height, two jitter offsets, two motion scales, pre-exposure, reset); `encodeToCommandBuffer`;
+    // and the end timestamp.
     uint64_t upscaleCalls(CommandList list)
     {
-        return test::debugGroup(list) + 1 + 4 + test::encoderLabel(list) + 14 + 1 + 1 + test::debugGroup(list);
+        return 1 + 4 + test::encoderLabel(list) + 14 + 1 + 1;
     }
 
     // Fails the case when a scope the list recorded holds no timestamp pair, since the pinned counts include both
@@ -258,11 +259,17 @@ TEST_CASE("a kind Metal cannot create is Unsupported and allocates nothing", "[m
 
 TEST_CASE("an upscale sends its debug group, a carrier encoder with the fence update, the scaler's setters and one encode", "[metal4]")
 {
-    UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true);
+    UpscaleKit kit(QueueType::Graphics, UpscaleKit::defaultDesc(), false, true, true);
+    // Debug markers are on, so the upscale pushes its group and pops it, and the carrier takes a label.
+    REQUIRE(CommandListImpl::of(kit.kit.list).state.markers);
+    REQUIRE(test::encoderLabel(kit.kit.list) == 1);
     const core::RecordCounts before = countsOf(kit.kit.list);
     kit.upscale();
     const core::RecordCounts& counts = countsOf(kit.kit.list);
-    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + upscaleCalls(kit.kit.list));
+    // The group's push, `upscaleCalls`, which holds the carrier's label, and the group's pop.
+    constexpr uint64_t kPush = 1;
+    constexpr uint64_t kPop = 1;
+    CHECK(counts.nativeRecordCalls == before.nativeRecordCalls + kPush + upscaleCalls(kit.kit.list) + kPop);
     CHECK(counts.encodersOpened == before.encodersOpened + 1);
     // The carrier's barrier waits for every earlier stage on the queue, an earlier frame's MetalFX work included.
     CHECK(counts.nativeBarriers == before.nativeBarriers + 1);
@@ -281,7 +288,7 @@ TEST_CASE("an upscale sends its debug group, a carrier encoder with the fence up
     // The copy's encoder ends; it took the compute wait on the first upscale's fence, and the carrier takes the render wait
     // still owed, so the second fence, which replaces the first, follows the first upscale's work.
     const core::RecordCounts& counts2 = countsOf(kit.kit.list);
-    CHECK(counts2.nativeRecordCalls == open.nativeRecordCalls + 1 + upscaleCalls(kit.kit.list) + 1);
+    CHECK(counts2.nativeRecordCalls == open.nativeRecordCalls + 1 + kPush + upscaleCalls(kit.kit.list) + kPop + 1);
     CHECK(barriersOf(kit.kit.list).owedFence == stateOf(kit.kit.device, other).fence);
     CHECK(barriersOf(kit.kit.list).owedFenceStages == (metal4::kComputeStages | metal4::kRenderStages));
     submitAndWait(kit);
@@ -475,6 +482,8 @@ TEST_CASE(
                                 .dstAccess = Access::ShaderRead };
     kit.kit.list.barrier(std::array{ before });
     REQUIRE(barriersOf(kit.kit.list).pendingDestination == (MTL::StageDispatch | MTL::StageFragment));
+    // Debug markers are off, so `upscaleCalls`, which counts no debug group, is the whole count.
+    REQUIRE(test::debugGroup(kit.kit.list) == 0);
     const core::RecordCounts start = countsOf(kit.kit.list);
     kit.upscale();
     // The carrier's one barrierAfterQueueStages, after every stage, covers the pending part on its dispatch and blit stages.

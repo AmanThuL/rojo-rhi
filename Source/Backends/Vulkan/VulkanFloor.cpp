@@ -295,6 +295,9 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_CORE_FEATURE(samplerAnisotropy, Enabled),
             // The BC formats of chapter 15's guaranteed table.
             ROJORHI_VULKAN_CORE_FEATURE(textureCompressionBC, ROJORHI_VULKAN_BEYOND_ANDROID),
+            // ASTC LDR and ETC2 (covering EAC) formats of chapter 15, reported per device.
+            ROJORHI_VULKAN_CORE_FEATURE(textureCompressionASTC_LDR, Optional),
+            ROJORHI_VULKAN_CORE_FEATURE(textureCompressionETC2, Optional),
             ROJORHI_VULKAN_CORE_FEATURE(shaderStorageImageExtendedFormats, Enabled),
             // A storage view is read without a declared format.
             ROJORHI_VULKAN_CORE_FEATURE(shaderStorageImageReadWithoutFormat, Enabled),
@@ -465,6 +468,20 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FORMAT(
                 BC7Unorm_sRGB, VK_FORMAT_BC7_SRGB_BLOCK, ROJORHI_VULKAN_DESKTOP_CELL, ROJORHI_VULKAN_DESKTOP_CELL, false, false, false, false, false
             ),
+            ROJORHI_VULKAN_FORMAT(ASTC4x4Unorm, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC4x4Unorm_sRGB, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC5x5Unorm, VK_FORMAT_ASTC_5x5_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC5x5Unorm_sRGB, VK_FORMAT_ASTC_5x5_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC6x6Unorm, VK_FORMAT_ASTC_6x6_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC6x6Unorm_sRGB, VK_FORMAT_ASTC_6x6_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC8x8Unorm, VK_FORMAT_ASTC_8x8_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ASTC8x8Unorm_sRGB, VK_FORMAT_ASTC_8x8_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ETC2RGB8Unorm, VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ETC2RGB8Unorm_sRGB, VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ETC2RGBA8Unorm, VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(ETC2RGBA8Unorm_sRGB, VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(EACR11Unorm, VK_FORMAT_EAC_R11_UNORM_BLOCK, false, false, false, false, false, false, false),
+            ROJORHI_VULKAN_FORMAT(EACRG11Unorm, VK_FORMAT_EAC_R11G11_UNORM_BLOCK, false, false, false, false, false, false, false),
         };
 #undef ROJORHI_VULKAN_FORMAT
 #undef ROJORHI_VULKAN_DESKTOP_CELL
@@ -670,6 +687,28 @@ namespace rojoRHI::vulkan {
     {
         const size_t index = static_cast<size_t>(format);
         return index == 0 || index > std::size(kFormats) ? VK_FORMAT_UNDEFINED : kFormats[index - 1].native;
+    }
+
+    bool formatFeatureEnabled(Format format, const FeatureChain& features)
+    {
+        switch (format)
+        {
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB:
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB:
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB:
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: return features.core.features.textureCompressionASTC_LDR != VK_FALSE;
+        case Format::ETC2RGB8Unorm:
+        case Format::ETC2RGB8Unorm_sRGB:
+        case Format::ETC2RGBA8Unorm:
+        case Format::ETC2RGBA8Unorm_sRGB:
+        case Format::EACR11Unorm:
+        case Format::EACRG11Unorm: return features.core.features.textureCompressionETC2 != VK_FALSE;
+        default: return true;
+        }
     }
 
     FormatCapabilities nativeFormatCapabilities(VkFormatFeatureFlags2 features)

@@ -57,13 +57,27 @@ namespace rojoRHI {
             return "unknown";
         }
 
-        const char* depthFormatName(Format format)
+        const char* formatName(Format format)
         {
             switch (format)
             {
             case Format::D16Unorm: return "D16Unorm";
             case Format::D32Float: return "D32Float";
             case Format::D32FloatS8: return "D32FloatS8";
+            case Format::ASTC4x4Unorm: return "ASTC4x4Unorm";
+            case Format::ASTC4x4Unorm_sRGB: return "ASTC4x4Unorm_sRGB";
+            case Format::ASTC5x5Unorm: return "ASTC5x5Unorm";
+            case Format::ASTC5x5Unorm_sRGB: return "ASTC5x5Unorm_sRGB";
+            case Format::ASTC6x6Unorm: return "ASTC6x6Unorm";
+            case Format::ASTC6x6Unorm_sRGB: return "ASTC6x6Unorm_sRGB";
+            case Format::ASTC8x8Unorm: return "ASTC8x8Unorm";
+            case Format::ASTC8x8Unorm_sRGB: return "ASTC8x8Unorm_sRGB";
+            case Format::ETC2RGB8Unorm: return "ETC2RGB8Unorm";
+            case Format::ETC2RGB8Unorm_sRGB: return "ETC2RGB8Unorm_sRGB";
+            case Format::ETC2RGBA8Unorm: return "ETC2RGBA8Unorm";
+            case Format::ETC2RGBA8Unorm_sRGB: return "ETC2RGBA8Unorm_sRGB";
+            case Format::EACR11Unorm: return "EACR11Unorm";
+            case Format::EACRG11Unorm: return "EACRG11Unorm";
             default: return "unknown";
             }
         }
@@ -111,9 +125,7 @@ namespace rojoRHI {
             return std::unexpected(
                 Error{
                     ErrorCategory::Unsupported,
-                    std::format(
-                        "the device cannot create the texture \"{}\" with format {} and type {}", label, depthFormatName(desc.format), typeName(desc.type)
-                    ),
+                    std::format("the device cannot create the texture \"{}\" with format {} and type {}", label, formatName(desc.format), typeName(desc.type)),
                 }
             );
         }
@@ -189,6 +201,20 @@ namespace rojoRHI::metal4 {
             return (usage & flag) != TextureUsage::None;
         }
 
+        bool isEtc2OrEac(Format format)
+        {
+            switch (format)
+            {
+            case Format::ETC2RGB8Unorm:
+            case Format::ETC2RGB8Unorm_sRGB:
+            case Format::ETC2RGBA8Unorm:
+            case Format::ETC2RGBA8Unorm_sRGB:
+            case Format::EACR11Unorm:
+            case Format::EACRG11Unorm: return true;
+            default: return false;
+            }
+        }
+
         MTL::TextureUsage textureUsage(Format format, TextureUsage usage)
         {
             MTL::TextureUsage native = MTL::TextureUsageUnknown;
@@ -235,8 +261,17 @@ namespace rojoRHI::metal4 {
     {
         // This predicate covers Metal's descriptor validation beyond the core checks. A missed rule still aborts in Metal.
         // The Metal Shading Language Specification, section 2.9, defines depth textures for 2D and cube types.
-        const bool oneOrThreeDimensional = desc.type == TextureType::Tex1D || desc.type == TextureType::Tex1DArray || desc.type == TextureType::Tex3D;
-        return !oneOrThreeDimensional || !core::isDepthFormat(desc.format);
+        // Probed on Apple M4 Pro (macOS 27.3.1): Metal aborts for every block-compressed format (BC, ASTC, ETC2, EAC) in 1D
+        // and 1D array textures, and for ETC2 and EAC in 3D textures. ASTC and BC work in 3D.
+        if (desc.type == TextureType::Tex1D || desc.type == TextureType::Tex1DArray)
+        {
+            return !core::isDepthFormat(desc.format) && !core::isBlockCompressed(desc.format);
+        }
+        if (desc.type == TextureType::Tex3D)
+        {
+            return !core::isDepthFormat(desc.format) && !isEtc2OrEac(desc.format);
+        }
+        return true;
     }
 
     MTL::TextureDescriptor* textureDescriptor(const TextureDesc& desc, bool placed)
@@ -328,6 +363,20 @@ namespace rojoRHI::metal4 {
         case Format::BC6HFloat: return MTL::PixelFormatBC6H_RGBFloat;
         case Format::BC7Unorm: return MTL::PixelFormatBC7_RGBAUnorm;
         case Format::BC7Unorm_sRGB: return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
+        case Format::ASTC4x4Unorm: return MTL::PixelFormatASTC_4x4_LDR;
+        case Format::ASTC4x4Unorm_sRGB: return MTL::PixelFormatASTC_4x4_sRGB;
+        case Format::ASTC5x5Unorm: return MTL::PixelFormatASTC_5x5_LDR;
+        case Format::ASTC5x5Unorm_sRGB: return MTL::PixelFormatASTC_5x5_sRGB;
+        case Format::ASTC6x6Unorm: return MTL::PixelFormatASTC_6x6_LDR;
+        case Format::ASTC6x6Unorm_sRGB: return MTL::PixelFormatASTC_6x6_sRGB;
+        case Format::ASTC8x8Unorm: return MTL::PixelFormatASTC_8x8_LDR;
+        case Format::ASTC8x8Unorm_sRGB: return MTL::PixelFormatASTC_8x8_sRGB;
+        case Format::ETC2RGB8Unorm: return MTL::PixelFormatETC2_RGB8;
+        case Format::ETC2RGB8Unorm_sRGB: return MTL::PixelFormatETC2_RGB8_sRGB;
+        case Format::ETC2RGBA8Unorm: return MTL::PixelFormatEAC_RGBA8;
+        case Format::ETC2RGBA8Unorm_sRGB: return MTL::PixelFormatEAC_RGBA8_sRGB;
+        case Format::EACR11Unorm: return MTL::PixelFormatEAC_R11Unorm;
+        case Format::EACRG11Unorm: return MTL::PixelFormatEAC_RG11Unorm;
         }
         return MTL::PixelFormatInvalid;
     }
@@ -374,6 +423,20 @@ namespace rojoRHI::metal4 {
         case MTL::PixelFormatBC6H_RGBFloat: return Format::BC6HFloat;
         case MTL::PixelFormatBC7_RGBAUnorm: return Format::BC7Unorm;
         case MTL::PixelFormatBC7_RGBAUnorm_sRGB: return Format::BC7Unorm_sRGB;
+        case MTL::PixelFormatASTC_4x4_LDR: return Format::ASTC4x4Unorm;
+        case MTL::PixelFormatASTC_4x4_sRGB: return Format::ASTC4x4Unorm_sRGB;
+        case MTL::PixelFormatASTC_5x5_LDR: return Format::ASTC5x5Unorm;
+        case MTL::PixelFormatASTC_5x5_sRGB: return Format::ASTC5x5Unorm_sRGB;
+        case MTL::PixelFormatASTC_6x6_LDR: return Format::ASTC6x6Unorm;
+        case MTL::PixelFormatASTC_6x6_sRGB: return Format::ASTC6x6Unorm_sRGB;
+        case MTL::PixelFormatASTC_8x8_LDR: return Format::ASTC8x8Unorm;
+        case MTL::PixelFormatASTC_8x8_sRGB: return Format::ASTC8x8Unorm_sRGB;
+        case MTL::PixelFormatETC2_RGB8: return Format::ETC2RGB8Unorm;
+        case MTL::PixelFormatETC2_RGB8_sRGB: return Format::ETC2RGB8Unorm_sRGB;
+        case MTL::PixelFormatEAC_RGBA8: return Format::ETC2RGBA8Unorm;
+        case MTL::PixelFormatEAC_RGBA8_sRGB: return Format::ETC2RGBA8Unorm_sRGB;
+        case MTL::PixelFormatEAC_R11Unorm: return Format::EACR11Unorm;
+        case MTL::PixelFormatEAC_RG11Unorm: return Format::EACRG11Unorm;
         default: return Format::Undefined;
         }
     }
@@ -392,13 +455,34 @@ namespace rojoRHI::metal4 {
         return clearColorOf(load == LoadOp::Clear && core::isUnsignedInteger(formatOf(texture->pixelFormat())), load, clear, clearUint);
     }
 
+    core::FormatTable withBCSupport(core::FormatTable table, bool supportsBC)
+    {
+        if (!supportsBC)
+        {
+            for (uint32_t value = 0; value < core::kFormatCount; ++value)
+            {
+                if (core::isBcFormat(static_cast<Format>(value)))
+                {
+                    table[value] = FormatCapabilities{};
+                }
+            }
+        }
+        return table;
+    }
+
     core::FormatTable metalFormatTable(MTL::Device* device)
     {
-        // Chapter 15 part 3 gives every BC format BC1's sampled and filterLinear row. The core ceiling supplies it,
-        // and checkFloor requires supportsBCTextureCompression. Sparse residency is reported per device below.
-        core::FormatTable table = core::formatCeilings();
+        // Chapter 15 part 3 gives every BC format BC1's sampled and filterLinear row. The core ceiling supplies it where the
+        // device reports supportsBCTextureCompression, which macOS's floor requires and iOS's does not; without it the BC
+        // formats report nothing. Sparse residency is reported per device below.
+        const bool bc = device->supportsBCTextureCompression();
+        core::FormatTable table = withBCSupport(core::formatCeilings(), bc);
         for (uint32_t value = 0; value < core::kFormatCount; ++value)
         {
+            if (!bc && core::isBcFormat(static_cast<Format>(value)))
+            {
+                continue; // Already reported as nothing; the device is not asked about a format it lacks.
+            }
             const MTL::PixelFormat native = pixelFormat(static_cast<Format>(value));
             if (native == MTL::PixelFormatInvalid)
             {

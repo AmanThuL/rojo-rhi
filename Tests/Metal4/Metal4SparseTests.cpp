@@ -115,9 +115,17 @@ TEST_CASE("the device reports placement sparse and every format it reports spars
             continue;
         }
         CAPTURE(value);
-        const bool expected = metal4::sparseTileExtent(native, MTL::TextureType2D, metal4::pixelFormat(format)).width != 0;
-        CHECK(device.formatCapabilities(format).sparse == expected);
-        if (!device.formatCapabilities(format).sparse)
+        const FormatCapabilities caps = device.formatCapabilities(format);
+        // A device without BC reports a BC format as nothing at all, and Metal is not asked for its tile.
+        if (!native->supportsBCTextureCompression() && !caps.sampled && core::formatCeiling(format).sampled)
+        {
+            CHECK_FALSE(caps.sparse);
+            continue;
+        }
+        const bool expected =
+            core::formatCeiling(format).sparse && metal4::sparseTileExtent(native, MTL::TextureType2D, metal4::pixelFormat(format)).width != 0;
+        CHECK(caps.sparse == expected);
+        if (!caps.sparse)
         {
             continue;
         }

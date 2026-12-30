@@ -21,6 +21,7 @@ namespace rojoRHI::core {
             ColorNoStorageRead, // The shared-exponent format (`RGB9E5Float`): writable in storage where reported, never storage-read.
             Uint,               // Read by `Load`, never filtered, blended or resolved.
             BlockCompressed,
+            BlockCompressedNoSparse, // ASTC, ETC2 and EAC: sampled and filtered only, never sparse (chapter 15).
             Depth,
         };
 
@@ -41,6 +42,20 @@ namespace rojoRHI::core {
             case Format::BC6HFloat:
             case Format::BC7Unorm:
             case Format::BC7Unorm_sRGB: return FormatClass::BlockCompressed;
+            case Format::ASTC4x4Unorm:
+            case Format::ASTC4x4Unorm_sRGB:
+            case Format::ASTC5x5Unorm:
+            case Format::ASTC5x5Unorm_sRGB:
+            case Format::ASTC6x6Unorm:
+            case Format::ASTC6x6Unorm_sRGB:
+            case Format::ASTC8x8Unorm:
+            case Format::ASTC8x8Unorm_sRGB:
+            case Format::ETC2RGB8Unorm:
+            case Format::ETC2RGB8Unorm_sRGB:
+            case Format::ETC2RGBA8Unorm:
+            case Format::ETC2RGBA8Unorm_sRGB:
+            case Format::EACR11Unorm:
+            case Format::EACRG11Unorm: return FormatClass::BlockCompressedNoSparse;
             case Format::D32Float:
             case Format::D32FloatS8:
             case Format::D16Unorm: return FormatClass::Depth;
@@ -67,6 +82,10 @@ namespace rojoRHI::core {
         }
         caps.sampled = true;
         caps.filterLinear = formatClass != FormatClass::Uint;
+        if (formatClass == FormatClass::BlockCompressedNoSparse)
+        {
+            return caps;
+        }
         caps.sparse = true;
         if (formatClass == FormatClass::BlockCompressed)
         {
@@ -133,6 +152,20 @@ namespace rojoRHI::core {
         case Format::BC6HFloat:
         case Format::BC7Unorm:
         case Format::BC7Unorm_sRGB: return { 4, 4, 16 };
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB: return { 4, 4, 16 };
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB: return { 5, 5, 16 };
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB: return { 6, 6, 16 };
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: return { 8, 8, 16 };
+        case Format::ETC2RGB8Unorm:
+        case Format::ETC2RGB8Unorm_sRGB:
+        case Format::EACR11Unorm: return { 4, 4, 8 };
+        case Format::ETC2RGBA8Unorm:
+        case Format::ETC2RGBA8Unorm_sRGB:
+        case Format::EACRG11Unorm: return { 4, 4, 16 };
         case Format::BGRA8Unorm:
         case Format::RGBA8Unorm:
         case Format::RGBA8Unorm_sRGB:
@@ -151,6 +184,12 @@ namespace rojoRHI::core {
     }
 
     bool isBlockCompressed(Format format)
+    {
+        const FormatClass formatClass = classOf(format);
+        return formatClass == FormatClass::BlockCompressed || formatClass == FormatClass::BlockCompressedNoSparse;
+    }
+
+    bool isBcFormat(Format format)
     {
         return classOf(format) == FormatClass::BlockCompressed;
     }
@@ -237,6 +276,18 @@ namespace rojoRHI::core {
         case Format::BC3Unorm_sRGB: return Format::BC3Unorm;
         case Format::BC7Unorm: return Format::BC7Unorm_sRGB;
         case Format::BC7Unorm_sRGB: return Format::BC7Unorm;
+        case Format::ASTC4x4Unorm: return Format::ASTC4x4Unorm_sRGB;
+        case Format::ASTC4x4Unorm_sRGB: return Format::ASTC4x4Unorm;
+        case Format::ASTC5x5Unorm: return Format::ASTC5x5Unorm_sRGB;
+        case Format::ASTC5x5Unorm_sRGB: return Format::ASTC5x5Unorm;
+        case Format::ASTC6x6Unorm: return Format::ASTC6x6Unorm_sRGB;
+        case Format::ASTC6x6Unorm_sRGB: return Format::ASTC6x6Unorm;
+        case Format::ASTC8x8Unorm: return Format::ASTC8x8Unorm_sRGB;
+        case Format::ASTC8x8Unorm_sRGB: return Format::ASTC8x8Unorm;
+        case Format::ETC2RGB8Unorm: return Format::ETC2RGB8Unorm_sRGB;
+        case Format::ETC2RGB8Unorm_sRGB: return Format::ETC2RGB8Unorm;
+        case Format::ETC2RGBA8Unorm: return Format::ETC2RGBA8Unorm_sRGB;
+        case Format::ETC2RGBA8Unorm_sRGB: return Format::ETC2RGBA8Unorm;
         default: return Format::Undefined;
         }
     }

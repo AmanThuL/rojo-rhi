@@ -1,7 +1,7 @@
 # 06. Pipelines: the graphics pipeline
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part of the pipelines chapter ([pipelines](06-pipelines.md)) defines the descriptor of a
 graphics pipeline. The state types it holds are in part 1, and `Device::createPipeline`, which

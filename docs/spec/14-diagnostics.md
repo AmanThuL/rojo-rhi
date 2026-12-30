@@ -1,7 +1,7 @@
 # 14. Diagnostics
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This chapter specifies four diagnostic channels: the validation tracker with its access
 declarations, counters and scope timings here, and programmatic capture in
@@ -284,10 +284,10 @@ retires, and that wait is the one point where retirement is already proven, so r
 stalls. Records are in submission order per queue, and within a command list in the order the
 scopes began, a parent before its children. The span is empty until a frame has retired, empty
 for a frame with no scopes, and always empty on a device created without `DeviceDesc::scopeTimings`
-or whose `Capabilities::scopeTimings` is `false` ([device](02-device.md#capabilities)). That bit
-gates no entry: `DeviceDesc::scopeTimings` asks before it can be read, so such a device is created
-all the same and reports nothing. The span is owned by the device, labels included, and invalidated
-by the next `Device::beginFrame`.
+or whose `Capabilities::scopeTimings` is `false` ([device](02-device-part2.md#capabilities)).
+That bit gates no entry: `DeviceDesc::scopeTimings` asks before it can be read, so such a device is
+created all the same and reports nothing. The span is owned by the device, labels included, and
+invalidated by the next `Device::beginFrame`.
 
 #### Valid usage
 - None.

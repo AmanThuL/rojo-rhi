@@ -318,23 +318,25 @@ TEST_CASE("a Store attachment costs no store-action call; DontCare and resolve a
 
 TEST_CASE("the render encoder is labelled after the pass, or after the innermost scope open inside it", "[metal4]")
 {
-    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
+    // Debug markers are on: without them no encoder carries a label.
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     test::moveNewTexture(list, target, Layout::ColorAttachment);
-    const uint64_t label = test::encoderLabel(list);
+    REQUIRE(test::encoderLabel(list) == 1);
     const std::array colors{ ColorAttachment{ .texture = target } };
     list.beginScope("test.outer");
     list.beginRenderPass(passOf(colors, {}, "test.pass"));
     // The scope opens the encoder before its own group goes on it.
     list.beginScope("test.a");
     const std::string actualLabel = renderLabel(list);
-    CHECK(actualLabel == std::string(label != 0 ? "test.pass" : ""));
+    CHECK(actualLabel == "test.pass");
+    // The scope's group is on the encoder, so the split has an open encoder to end.
     test::splitPassOrdered(list);
     list.beginScope("test.b");
     const std::string nestedLabel = renderLabel(list);
-    CHECK(nestedLabel == std::string(label != 0 ? "test.a" : ""));
+    CHECK(nestedLabel == "test.a");
     list.endScope();
     list.endScope();
     list.endRenderPass();
@@ -343,7 +345,7 @@ TEST_CASE("the render encoder is labelled after the pass, or after the innermost
     list.beginRenderPass(passOf(colors));
     list.beginScope({});
     const std::string unnamedLabel = renderLabel(list);
-    CHECK(unnamedLabel == std::string(label != 0 ? "rojorhi.pass.unnamed" : ""));
+    CHECK(unnamedLabel == "rojorhi.pass.unnamed");
     list.endScope();
     list.endRenderPass();
     list.endScope();
@@ -427,7 +429,7 @@ TEST_CASE("a split stores, ends and resumes with Load, re-pushing the open in-pa
     CHECK(counts4.encodersOpened == 2);
     CHECK(color->loadAction() == MTL::LoadActionLoad);
     const std::string actualLabel = renderLabel(list);
-    CHECK(actualLabel == std::string(label != 0 ? "test.b" : ""));
+    CHECK(actualLabel == "test.b");
     list.endScope();
     // The outer scope's end timestamp and pop; then the caller's DontCare, the pass's end timestamp and the pop of its
     // group. The encoder stays open, and the next beginRenderPass ends it.

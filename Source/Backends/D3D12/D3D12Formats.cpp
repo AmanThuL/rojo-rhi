@@ -189,6 +189,20 @@ namespace rojoRHI::d3d12 {
         case Format::BC6HFloat: return DXGI_FORMAT_BC6H_SF16;
         case Format::BC7Unorm: return DXGI_FORMAT_BC7_UNORM;
         case Format::BC7Unorm_sRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB:
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB:
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB:
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB:
+        case Format::ETC2RGB8Unorm:
+        case Format::ETC2RGB8Unorm_sRGB:
+        case Format::ETC2RGBA8Unorm:
+        case Format::ETC2RGBA8Unorm_sRGB:
+        case Format::EACR11Unorm:
+        case Format::EACRG11Unorm: return DXGI_FORMAT_UNKNOWN;
         }
         return DXGI_FORMAT_UNKNOWN;
     }

@@ -18,6 +18,7 @@
 
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
+#include <TargetConditionals.h>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -329,7 +330,8 @@ namespace rojoRHI::metal4 {
         uint64_t maxBufferLength = 0;            // The `maxBufferSize` limit; `maxAddrOffset` is one less.
         MTL::Size maxThreadsPerThreadgroup{};    // The `maxThreadsPerGroup` and `maxGroupSize` limits.
         uint64_t maxThreadgroupMemoryLength = 0; // The `maxGroupSharedMemory` limit.
-        bool bcTextureCompression = false;       // The floor's BC1 formats need it.
+        bool bcTextureCompression = false;       // What the device reports; `formatCapabilities` follows it on every platform.
+        bool requiresBC = TARGET_OS_OSX != 0;    // Whether the platform's floor refuses a device without BC; macOS only.
     };
 
     FloorReport floorReport(MTL::Device* device);

@@ -168,10 +168,13 @@ local function unreachable_after_stubs()
 end
 
 -- The NDK's clang warns under -Wextra about a designated initializer that leaves fields to their defaults, which the
--- library, the ImGui adapter and the tests do on purpose. An Android build turns that one warning off.
+-- library, the ImGui adapter and the tests do on purpose. An Android build turns that one warning off, and so does a
+-- Linux build with GCC, whose name for it is -Wmissing-field-initializers, as CMakeLists.txt does.
 local function quiet_designated_initializers()
     if is_plat("android") then
         add_cxxflags("-Wno-missing-designated-field-initializers")
+    elseif is_plat("linux") then
+        add_cxxflags("-Wno-missing-field-initializers", {tools = {"gcc", "gxx"}})
     end
 end
 
@@ -659,7 +662,7 @@ target("RojoRHITests")
                 "Gpu heaps require a memory type shared by buffers and every floor image format",
                 "Vulkan maps sampler filters and every address mode",
                 "Vulkan sampler defaults and explicit fields map to native values",
-                "Vulkan maps the BC3 to BC7 formats to native texel blocks",
+                "Vulkan maps the BC3 to BC7*",
                 "Vulkan refuses an image whose size exceeds maxResourceSize",
                 "Vulkan maps every attachment load and store operation",
                 "Vulkan chooses the clear value member by color format class",
@@ -789,8 +792,9 @@ target("RojoRHITests")
     end)
     -- Android and iOS binaries run under a device or simulator runner rather than xmake test, so the build writes
     -- every test registered above into entries.json beside the binary: its arguments, environment and time limit,
-    -- whether the build enables the validation layer, and the SHA-256 of the binary it was written for. On iOS the
-    -- build also stages Tests/Fixtures into Fixtures/ beside the binary. The hook runs after the link and any strip.
+    -- whether the build enables the validation layer, for a vulkan build its rojorhi_vulkan_features value, and the
+    -- SHA-256 of the binary it was written for. On iOS the build also stages Tests/Fixtures into Fixtures/ beside the
+    -- binary. The hook runs after the link and any strip.
     if is_plat("iphoneos") then
         set_values("rojorhi.fixtures_dir", path.join(component_dir, "Tests/Fixtures"))
     end
@@ -819,10 +823,13 @@ target("RojoRHITests")
                 entries[name] = {args = json.mark_as_array(table.wrap(test.runargs)), env = test.runenvs or {},
                                  timeout_ms = test.run_timeout or json.null}
             end
-            json.savefile(path.join(target:targetdir(), "entries.json"),
-                          {schema = 1, backend = get_config("rojorhi_backend"), mode = get_config("mode"),
-                           arch = target:arch(), validation = target:values("rojorhi.validation") == true,
-                           binary_sha256 = hash.sha256(target:targetfile()), entries = entries})
+            local manifest = {schema = 1, backend = get_config("rojorhi_backend"), mode = get_config("mode"),
+                              arch = target:arch(), validation = target:values("rojorhi.validation") == true,
+                              binary_sha256 = hash.sha256(target:targetfile()), entries = entries}
+            if manifest.backend == "vulkan" then
+                manifest.vulkan_features = get_config("rojorhi_vulkan_features") or "all"
+            end
+            json.savefile(path.join(target:targetdir(), "entries.json"), manifest)
         end)
     end
 

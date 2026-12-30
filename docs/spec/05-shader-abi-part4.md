@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
@@ -16,11 +16,13 @@ Metal 4 `noposition` line. It adds no entry to the interface.
 On Metal the rule packages each metallib into a RojoRHI shader library, `<name>.metal4lib`. Its
 text header, one LF-ended line each, holds the magic `rojorhi.metal4.shaderlibrary`,
 `abi <N>` with the value of `ROJORHI_SHADER_ABI_VERSION`, one `entry <name> <stage> <x> <y> <z>`
-line per entry point, optional `noposition` and `colorreads` lines, and `metallib <bytes>`;
-exactly that many metallib bytes follow, to the end of the file. The threadgroup size is the
-entry's `[numthreads]` as the compiler resolved it (`0 0 0`
-for vertex and fragment); the rule carries it because no size reaches a metallib. An entry point
-named `main` fails the build, because MSL renames it. The metallib targets macOS 26.
+line per entry point, optional `noposition` and `colorreads` lines, and `metallib <bytes>`; exactly
+that many metallib bytes follow, to the end of the file. The threadgroup size is the entry's
+`[numthreads]` as the compiler resolved it (`0 0 0` for vertex and fragment); the rule carries it
+because no size reaches a metallib. An entry point named `main` fails the build, because MSL renames
+it. On a macOS host with the Metal toolchain the metallib targets OS 26.0: iOS or the iOS simulator
+for an iOS build, macOS otherwise, compiled with that target's SDK and minimum-version flag,
+whatever macOS version builds it; an iOS library is *unverified*: built, never run on a device.
 `Device::loadShaderLibrary` (see [pipelines](06-pipelines.md)) checks the stamp.
 
 The metallib is compiled from the file's `<name>.metal`. In a file of several entries the pinned
@@ -110,7 +112,7 @@ D3D12 requires every slot to be set before a draw, whether or not a shader reads
 A `.vklib` or a `.nulllib` may carry one further line, `vertexwrites <name> ...`: in a `.vklib`
 between its `drawid` line and its `spirv` line, in a `.nulllib` after its `drawid` line. It names
 the vertex entries that write, the ones a pipeline may not use where
-[`Capabilities::vertexStageWrites`](02-device.md#capabilities) is false
+[`Capabilities::vertexStageWrites`](02-device-part2.md#capabilities) is false
 ([pipelines](06-pipelines-part3.md#graphicspipelinedesc)). The rule reads the fact from the SPIR-V
 module of each vertex entry, by static use in the entry's call tree: the entry is named when its
 code stores, copies memory or performs an atomic through a pointer that is not to the invocation's
@@ -149,15 +151,16 @@ malformed with one; a `.d3d12lib` and a `.metal4lib` carry none. The line change
 A `.vklib` of either floor, a `.d3d12lib` or a `.nulllib` may carry a `float16 <name> ...` line,
 since 1.4.1: after the `drawid` line, before or after either line above, and before the payload line
 where there is one. It names, in entry order, the entries of any stage that a pipeline may not use
-where [`Capabilities::float16`](02-device.md#capabilities) is false: those whose compiled code needs
-the device feature behind the bit ([16-bit floats](05-shader-abi-part5.md#16-bit-floating-point)).
-In a `.vklib` that is an entry whose SPIR-V module declares the `Float16` capability, and a
-`.nulllib`'s line is the `.vklib`'s. In a `.d3d12lib` it is an entry whose DXIL carries the native
-low precision flag, which an entry that keeps 16-bit integer operations carries too. So one entry may
-be named in one library and not in the other. The rule writes the line only where it names an entry,
-so any other library holds the bytes it held before the line existed, and the line changes no ABI
-version. An earlier RojoRHI refuses a library that has it. A reader takes the line without a name. A
-library without the line names no entry, on the Android floor too, so an entry of it that needs the
+where [`Capabilities::float16`](02-device-part2.md#capabilities) is false: those whose compiled code
+needs the device feature behind the bit
+([16-bit floats](05-shader-abi-part5.md#16-bit-floating-point)). In a `.vklib` that is an entry
+whose SPIR-V module declares the `Float16` capability, and a `.nulllib`'s line is the `.vklib`'s.
+In a `.d3d12lib` it is an entry whose DXIL carries the native low precision flag, which an entry
+that keeps 16-bit integer operations carries too. So one entry may be named in one library and not
+in the other. The rule writes the line only where it names an entry, so any other library holds the
+bytes it held before the line existed, and the line changes no ABI version. An earlier RojoRHI
+refuses a library that has it. A reader takes the line without a name. A library without the line
+names no entry, on the Android floor too, so an entry of it that needs the
 feature passes the check. On a device without the feature such an entry is undefined behaviour on
 Vulkan, which no tier detects; on D3D12 the pipeline's creation is expected to fail natively and
 return an error (*unverified*: no such device has been seen). Malformed are a `float16` line before
@@ -210,8 +213,8 @@ fused operation.
 The flags keep a multiply followed by an add as two rounded operations; they do not make results
 identical across targets. No output's time says which flags built it, so the rule records each
 file's policy beside its outputs in `<name>.precision`: the target's full name, the compiler's path
-and version, the `-I` directories in order, the Metal compiler's version with the macOS SDK's and
-the minimum macOS where the Metal toolchain exists, whether DXIL is built, the SHA-256 of
+and version, the `-I` directories in order, the Metal compiler's version with the target SDK's and
+the minimum OS of the target where the Metal toolchain exists, whether DXIL is built, the SHA-256 of
 `Tools/shader_library.py`, `Tools/metal_readonly_buffers.py` and `Tools/metal_wave_entries.py`,
 which shape a library's bytes, and the flags. A missing or different policy removes every output of
 the file, which are rebuilt and the record rewritten once all succeed; until then the record starts

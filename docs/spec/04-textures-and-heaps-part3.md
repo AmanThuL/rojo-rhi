@@ -1,7 +1,7 @@
 # 04. Textures and heaps: views and transient textures
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part of the textures-and-heaps chapter ([textures and heaps](04-textures-and-heaps.md))
 specifies texture views, `Device::createView`, `ViewIndex` and transient attachments. Samplers and
@@ -163,6 +163,6 @@ emulator has a lazily allocated memory type. On the RTX 3080 Ti a test treats an
 one and passes, with the fallback when that type is out of memory. No phone has run any of it.
 
 **Heap aliasing advice.** Where
-[`Capabilities::memorylessAttachments`](02-device.md#capabilities) is `false`, a renderer that
+[`Capabilities::memorylessAttachments`](02-device-part2.md#capabilities) is `false`, a renderer that
 places attachments in a heap uses more memory with `Transient`, which cannot be placed
 (`VU-rojo-heap-0008`). Read the capability first and keep the heap there.

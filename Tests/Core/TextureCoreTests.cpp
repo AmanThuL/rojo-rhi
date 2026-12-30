@@ -291,6 +291,7 @@ TEST_CASE("each 1.2 block-compressed format has its class, ceiling, layout and s
         CHECK(layout.blockHeight == 4);
         CHECK(layout.blockBytes == row.bytes);
         CHECK(core::isBlockCompressed(row.format));
+        CHECK(core::isBcFormat(row.format));
         CHECK_FALSE(core::isDepthFormat(row.format));
         CHECK_FALSE(core::hasStencilPlane(row.format));
         CHECK_FALSE(core::isUnsignedInteger(row.format));
@@ -308,4 +309,149 @@ TEST_CASE("each 1.2 block-compressed format has its class, ceiling, layout and s
         CHECK(ceiling.sparse);
         CHECK(ceiling.sampleCounts == 1);
     }
+}
+
+TEST_CASE("each 1.5.1 block format has its class, ceiling, layout and sRGB counterpart", "[core]")
+{
+    struct Row
+    {
+        Format format;
+        uint32_t edge;
+        uint32_t bytes;
+        Format counterpart;
+    };
+    constexpr std::array<Row, 14> rows{ {
+        { Format::ASTC4x4Unorm, 4, 16, Format::ASTC4x4Unorm_sRGB },
+        { Format::ASTC4x4Unorm_sRGB, 4, 16, Format::ASTC4x4Unorm },
+        { Format::ASTC5x5Unorm, 5, 16, Format::ASTC5x5Unorm_sRGB },
+        { Format::ASTC5x5Unorm_sRGB, 5, 16, Format::ASTC5x5Unorm },
+        { Format::ASTC6x6Unorm, 6, 16, Format::ASTC6x6Unorm_sRGB },
+        { Format::ASTC6x6Unorm_sRGB, 6, 16, Format::ASTC6x6Unorm },
+        { Format::ASTC8x8Unorm, 8, 16, Format::ASTC8x8Unorm_sRGB },
+        { Format::ASTC8x8Unorm_sRGB, 8, 16, Format::ASTC8x8Unorm },
+        { Format::ETC2RGB8Unorm, 4, 8, Format::ETC2RGB8Unorm_sRGB },
+        { Format::ETC2RGB8Unorm_sRGB, 4, 8, Format::ETC2RGB8Unorm },
+        { Format::ETC2RGBA8Unorm, 4, 16, Format::ETC2RGBA8Unorm_sRGB },
+        { Format::ETC2RGBA8Unorm_sRGB, 4, 16, Format::ETC2RGBA8Unorm },
+        { Format::EACR11Unorm, 4, 8, Format::Undefined },
+        { Format::EACRG11Unorm, 4, 16, Format::Undefined },
+    } };
+    for (const Row& row : rows)
+    {
+        CAPTURE(static_cast<uint32_t>(row.format));
+        const core::FormatLayout layout = core::formatLayout(row.format);
+        CHECK(layout.blockWidth == row.edge);
+        CHECK(layout.blockHeight == row.edge);
+        CHECK(layout.blockBytes == row.bytes);
+        CHECK(core::isBlockCompressed(row.format));
+        CHECK_FALSE(core::isBcFormat(row.format));
+        CHECK_FALSE(core::isDepthFormat(row.format));
+        CHECK_FALSE(core::hasStencilPlane(row.format));
+        CHECK_FALSE(core::isUnsignedInteger(row.format));
+        CHECK(core::srgbCounterpart(row.format) == row.counterpart);
+
+        const FormatCapabilities ceiling = core::formatCeiling(row.format);
+        CHECK(ceiling.sampled);
+        CHECK(ceiling.filterLinear);
+        CHECK_FALSE(ceiling.storageRead);
+        CHECK_FALSE(ceiling.storageWrite);
+        CHECK_FALSE(ceiling.colorAttachment);
+        CHECK_FALSE(ceiling.blend);
+        CHECK_FALSE(ceiling.resolve);
+        CHECK_FALSE(ceiling.depthAttachment);
+        CHECK_FALSE(ceiling.sparse);
+        CHECK(ceiling.sampleCounts == 1);
+    }
+    CHECK(core::isBcFormat(Format::BC1Unorm));
+    CHECK(core::isBcFormat(Format::BC1Unorm_sRGB));
+    CHECK_FALSE(core::isBcFormat(Format::RGBA8Unorm));
+}
+
+TEST_CASE("ASTC 5x5 and 6x6 textures accept non-multiple-of-4 extents and copy with their own block sizes", "[core]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    // 1024x1024 is not a multiple of 6, and 13x11 is not a multiple of 5 or 6.
+    CHECK(device.createTexture({ .format = Format::ASTC6x6Unorm, .extent = { 1024, 1024, 1 }, .usage = TextureUsage::Sampled }).has_value());
+    // 13x11 in 5x5 blocks: mip 0 is 3x3 blocks (48 B tight row, 144 B); mip 1 (6x5) is 2x1 blocks (32 B).
+    const std::array<std::byte, 144> fiveMip0Bytes{};
+    const std::array<std::byte, 32> fiveMip1Bytes{};
+    const std::array<TextureData, 2> fiveInitial{ { { fiveMip0Bytes, 48, 0 }, { fiveMip1Bytes, 32, 0 } } };
+    const Texture astc5 = test::requireCreated(
+        device.createTexture({ .format = Format::ASTC5x5Unorm, .extent = { 13, 11, 1 }, .mips = 2, .usage = TextureUsage::Sampled }, fiveInitial), "astc5"
+    );
+    const Texture astc6 = test::requireCreated(
+        device.createTexture({ .format = Format::ASTC6x6Unorm, .extent = { 13, 11, 1 }, .mips = 2, .usage = TextureUsage::Sampled }), "astc6"
+    );
+    const Texture astc6Aligned = test::requireCreated(
+        device.createTexture({ .format = Format::ASTC6x6Unorm, .extent = { 18, 12, 1 }, .usage = TextureUsage::Sampled }), "astc6 aligned"
+    );
+    const Buffer upload = test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Upload }), "upload");
+    const Buffer readback = test::requireCreated(device.createBuffer({ .size = 4096, .memory = Memory::Readback }), "readback");
+    // Exact buffer end for 5x5 (13x11 -> 3 block rows, last row has 3 * 16 = 48 bytes at pitch 256 from offset 512).
+    const Buffer exact = test::requireCreated(device.createBuffer({ .size = 512 + 2 * 256 + 48, .memory = Memory::Upload }), "exact buffer");
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    const std::array<TextureBarrier, 4> toCopy{ {
+        { .texture = astc5,
+          .range = { .baseMip = 0, .mipCount = 1 },
+          .srcStage = Stage::None,
+          .srcAccess = Access::None,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyWrite,
+          .oldLayout = Layout::ShaderRead,
+          .newLayout = Layout::CopyDst },
+        { .texture = astc5,
+          .range = { .baseMip = 1, .mipCount = 1 },
+          .srcStage = Stage::None,
+          .srcAccess = Access::None,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyRead,
+          .oldLayout = Layout::ShaderRead,
+          .newLayout = Layout::CopySrc },
+        { .texture = astc6,
+          .range = { .baseMip = 0, .mipCount = 1 },
+          .srcStage = Stage::None,
+          .srcAccess = Access::None,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyRead,
+          .oldLayout = Layout::Undefined,
+          .newLayout = Layout::CopySrc },
+        { .texture = astc6Aligned,
+          .srcStage = Stage::None,
+          .srcAccess = Access::None,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyWrite,
+          .oldLayout = Layout::Undefined,
+          .newLayout = Layout::CopyDst },
+    } };
+    list.barrier({}, {}, toCopy);
+    // 5x5 mip 0 (13x11): offset (5, 5), extent (8, 6) reaches mip edge (partial block); mip 1 is 6x5 (2x1 blocks).
+    list.copyBufferToTexture(upload, { .rowPitch = 256 }, astc5, TextureRegion{ .offset = { 5, 5, 0 }, .extent = { 8, 6, 1 } });
+    list.copyTextureToBuffer(astc5, TextureRegion{ .mip = 1, .extent = { 6, 5, 1 } }, readback, { .rowPitch = 256 });
+    // 6x6 mip 0 (13x11 = 3x2 blocks) copied to aligned (18x12 = 3x2 blocks), then an aligned offset block copy.
+    list.copyTexture(astc6, TextureRegion{ .extent = { 13, 11, 1 } }, astc6Aligned, TextureRegion{ .extent = { 18, 12, 1 } });
+    const std::array<TextureBarrier, 2> middle{ {
+        { .texture = astc5,
+          .range = { .baseMip = 0, .mipCount = 1 },
+          .srcStage = Stage::Copy,
+          .srcAccess = Access::CopyWrite,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyWrite,
+          .oldLayout = Layout::CopyDst,
+          .newLayout = Layout::CopyDst },
+        { .texture = astc6Aligned,
+          .srcStage = Stage::Copy,
+          .srcAccess = Access::CopyWrite,
+          .dstStage = Stage::Copy,
+          .dstAccess = Access::CopyRead,
+          .oldLayout = Layout::CopyDst,
+          .newLayout = Layout::CopySrc },
+    } };
+    list.barrier({}, {}, middle);
+    list.copyTextureToBuffer(astc6Aligned, TextureRegion{ .offset = { 6, 6, 0 }, .extent = { 12, 6, 1 } }, readback, { .offset = 512, .rowPitch = 256 });
+    list.copyBufferToTexture(exact, { .offset = 512, .rowPitch = 256 }, astc5, TextureRegion{ .extent = { 13, 11, 1 } });
+    list.end();
+    device.queue(QueueType::Graphics).submit(std::array{ list });
+    device.endFrame();
+    destroyDevice(device);
 }

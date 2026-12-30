@@ -16,6 +16,7 @@
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <Foundation/Foundation.hpp>
@@ -150,7 +151,7 @@ TEST_CASE("each color space with every image count and present mode configures t
             for (const uint32_t imageCount : { 2u, 3u })
             {
 #if !TARGET_OS_OSX
-                if (mode != PresentMode::Fifo)
+                if (mode != PresentMode::Fifo || space.colorSpace == ColorSpace::HDR10)
                 {
                     const Counters before = device.counters();
                     const Result<Swapchain> refused = device.createSwapchain(
@@ -163,7 +164,8 @@ TEST_CASE("each color space with every image count and present mode configures t
                     );
                     REQUIRE_FALSE(refused.has_value());
                     CHECK(refused.error().category == ErrorCategory::Unsupported);
-                    CHECK(refused.error().message.contains(mode == PresentMode::Mailbox ? "Mailbox" : "Immediate"));
+                    // A refused mode is named first; HDR10 with Fifo is refused for its color space.
+                    CHECK(refused.error().message.contains(mode == PresentMode::Mailbox ? "Mailbox" : mode == PresentMode::Immediate ? "Immediate" : "HDR10"));
                     CHECK(device.counters().cpuAllocations == before.cpuAllocations);
                     CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls);
                     continue;
@@ -208,7 +210,17 @@ TEST_CASE("each color space is created with its format on a metal layer", "[meta
         device.createSwapchain(SwapchainDesc{ .nativeSurface = linear, .format = Format::RGBA16Float, .colorSpace = ColorSpace::ExtendedLinear }).has_value()
     );
     void* const hdr10 = test::surface(2);
+#if TARGET_OS_OSX
     CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = hdr10, .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10 }).has_value());
+#else
+    // iOS refuses HDR10 and leaves the surface free for the next creation.
+    const Result<Swapchain> refused =
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = hdr10, .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10 });
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::Unsupported);
+    CHECK(refused.error().message.contains("HDR10"));
+    CHECK(device.createSwapchain(SwapchainDesc{ .nativeSurface = hdr10 }).has_value());
+#endif
     destroyDevice(device);
 }
 
@@ -218,13 +230,15 @@ TEST_CASE("a swapchain that states RGBA8Unorm is refused as Unsupported and leav
     CA::MetalLayer* layer = newLayer(256, 256);
     // Neither the refused format nor the one created below, so a configured layer is told from an untouched one.
     layer->setPixelFormat(MTL::PixelFormatRGBA16Float);
+    // Null on macOS; an iOS layer starts with the system default device.
+    MTL::Device* const deviceBefore = layer->device();
     const Counters before = device.counters();
     const Result<Swapchain> refused = device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = Format::RGBA8Unorm });
     REQUIRE_FALSE(refused.has_value());
     CHECK(refused.error().category == ErrorCategory::Unsupported);
     CHECK(refused.error().message.contains("RGBA8Unorm"));
     CHECK(layer->pixelFormat() == MTL::PixelFormatRGBA16Float);
-    CHECK(layer->device() == nullptr);
+    CHECK(layer->device() == deviceBefore);
     CHECK(device.counters().cpuAllocations == before.cpuAllocations);
     CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls);
     // A surface the refusal had bound would end this creation with VU-rojo-present-0006.
@@ -235,6 +249,55 @@ TEST_CASE("a swapchain that states RGBA8Unorm is refused as Unsupported and leav
     destroyDevice(device);
     releaseLayer(layer);
 }
+
+#if !TARGET_OS_OSX
+namespace {
+    // A request iOS refuses: the mode or the color space, with the format chapter 11 lists for it.
+    struct IosRefusal
+    {
+        PresentMode mode;
+        ColorSpace colorSpace;
+        Format format;
+        const char* word; // What the refusal names.
+    };
+} // namespace
+
+TEST_CASE("a swapchain that states Mailbox, Immediate or HDR10 is refused as Unsupported and leaves the layer as it was", "[metal4]")
+{
+    const IosRefusal refusal = GENERATE(
+        values<IosRefusal>({
+            { PresentMode::Mailbox, ColorSpace::SRGB, Format::BGRA8Unorm, "Mailbox" },
+            { PresentMode::Immediate, ColorSpace::SRGB, Format::BGRA8Unorm, "Immediate" },
+            { PresentMode::Fifo, ColorSpace::HDR10, Format::RGB10A2Unorm, "HDR10" },
+        })
+    );
+    CAPTURE(refusal.word);
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    CA::MetalLayer* layer = newLayer(256, 256);
+    // Neither the refused format nor the one created below, so a configured layer is told from an untouched one.
+    layer->setPixelFormat(MTL::PixelFormatRGBA16Float);
+    // Null on macOS; an iOS layer starts with the system default device.
+    MTL::Device* const deviceBefore = layer->device();
+    const Counters before = device.counters();
+    const Result<Swapchain> refused =
+        device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = refusal.format, .colorSpace = refusal.colorSpace, .mode = refusal.mode });
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().category == ErrorCategory::Unsupported);
+    CHECK(refused.error().message.contains(refusal.word));
+    CHECK(layer->pixelFormat() == MTL::PixelFormatRGBA16Float);
+    CHECK(layer->device() == deviceBefore);
+    CHECK_FALSE(wantsExtendedDynamicRange(layer));
+    CHECK(device.counters().cpuAllocations == before.cpuAllocations);
+    CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls);
+    // A surface the refusal had bound would end this creation with VU-rojo-present-0006.
+    const Swapchain swapchain = test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+    CHECK(layer->pixelFormat() == MTL::PixelFormatBGRA8Unorm);
+    CHECK(device.counters().nativeCreateCalls == before.nativeCreateCalls + 1);
+    device.destroy(swapchain);
+    destroyDevice(device);
+    releaseLayer(layer);
+}
+#endif
 
 TEST_CASE("a swapchain takes its extent from the layer's drawable size", "[metal4]")
 {
@@ -694,3 +757,35 @@ TEST_CASE("VU-rojo-present-0006 an RGBA8Unorm swapchain is requested on the laye
         (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = Format::RGBA8Unorm });
     });
 }
+
+#if !TARGET_OS_OSX
+TEST_CASE("VU-rojo-present-0006 a Mailbox swapchain is requested on the layer of a live swapchain", "[metal4][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        CA::MetalLayer* layer = newLayer(256, 256);
+        (void)test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+        (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .mode = PresentMode::Mailbox });
+    });
+}
+
+TEST_CASE("VU-rojo-present-0006 an Immediate swapchain is requested on the layer of a live swapchain", "[metal4][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        CA::MetalLayer* layer = newLayer(256, 256);
+        (void)test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+        (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .mode = PresentMode::Immediate });
+    });
+}
+
+TEST_CASE("VU-rojo-present-0006 an HDR10 swapchain is requested on the layer of a live swapchain", "[metal4][death]")
+{
+    ROJORHI_EXPECT_DEATH("VU-rojo-present-0006", [] {
+        Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+        CA::MetalLayer* layer = newLayer(256, 256);
+        (void)test::requireCreated(device.createSwapchain(SwapchainDesc{ .nativeSurface = layer }), "swapchain");
+        (void)device.createSwapchain(SwapchainDesc{ .nativeSurface = layer, .format = Format::RGB10A2Unorm, .colorSpace = ColorSpace::HDR10 });
+    });
+}
+#endif

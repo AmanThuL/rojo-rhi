@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 5
-#define ROJORHI_VERSION_PATCH 0
+#define ROJORHI_VERSION_PATCH 1
 
 namespace rojoRHI {
     // Fundamentals
@@ -254,6 +254,20 @@ namespace rojoRHI {
         BC6HFloat,
         BC7Unorm,
         BC7Unorm_sRGB,
+        ASTC4x4Unorm,
+        ASTC4x4Unorm_sRGB,
+        ASTC5x5Unorm,
+        ASTC5x5Unorm_sRGB,
+        ASTC6x6Unorm,
+        ASTC6x6Unorm_sRGB,
+        ASTC8x8Unorm,
+        ASTC8x8Unorm_sRGB,
+        ETC2RGB8Unorm,
+        ETC2RGB8Unorm_sRGB,
+        ETC2RGBA8Unorm,
+        ETC2RGBA8Unorm_sRGB,
+        EACR11Unorm,
+        EACRG11Unorm,
     };
 
     // Compare operations

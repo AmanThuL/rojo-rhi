@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.5.0.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.5.1.
 
 ## API reference
 
@@ -16,10 +16,9 @@
   and the version macros.
 - [02. Device](docs/spec/02-device.md): The `Device` owns every resource, queue and frame slot
   RojoRHI creates.
-- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies `Backend`, the
-  enumeration that names a build's backend, the frame calls and deferred destruction; the device's
-  creation and teardown, its capabilities and the frame model are in [part
-  1](docs/spec/02-device.md).
+- [02. Device (part 2)](docs/spec/02-device-part2.md): This part specifies `Capabilities`,
+  `Backend`, the frame calls and deferred destruction; the device's creation and teardown,
+  `Device::capabilities` and the frame model are in [part 1](docs/spec/02-device.md).
 - [03. Memory and buffers](docs/spec/03-memory-and-buffers.md): This chapter specifies memory
   classes, buffers, buffer addresses, per-frame data and residency; placement heaps continue in
   [part 2](docs/spec/03-memory-and-buffers-part2.md).
@@ -123,8 +122,8 @@
 - [A. Cost summary](docs/spec/A-cost-summary.md): This appendix lists every entry of the reference
   with the cost class its `Cost` row gives on each backend, and the capability bits that gate the
   entry or one of its options through valid-usage rules
-  ([device](docs/spec/02-device.md#capabilities)), or none; the project's build fails a missing,
-  extra or disagreeing row.
+  ([device](docs/spec/02-device-part2.md#capabilities)), or none; the project's build fails a
+  missing, extra or disagreeing row.
 - [B. Reserved: ray tracing](docs/spec/B-reserved-ray-tracing.md): This version contains no
   ray-tracing interface: no acceleration-structure type, no build command, no shader intrinsic and
   no capability bit.
@@ -147,9 +146,9 @@
 - 02. Device: [`DeviceDesc`](docs/spec/02-device.md#devicedesc),
   [`createDevice`](docs/spec/02-device.md#createdevice),
   [`destroyDevice`](docs/spec/02-device.md#destroydevice),
-  [`Capabilities`](docs/spec/02-device.md#capabilities),
   [`Device::capabilities`](docs/spec/02-device.md#devicecapabilities)
-- 02. Device (part 2): [`Backend`](docs/spec/02-device-part2.md#backend),
+- 02. Device (part 2): [`Capabilities`](docs/spec/02-device-part2.md#capabilities),
+  [`Backend`](docs/spec/02-device-part2.md#backend),
   [`Device::beginFrame`](docs/spec/02-device-part2.md#devicebeginframe),
   [`Device::endFrame`](docs/spec/02-device-part2.md#deviceendframe),
   [`Device::destroy`](docs/spec/02-device-part2.md#devicedestroy)
@@ -318,5 +317,5 @@
 
 ## Agent documents
 
-- [Valid usage rules](docs/agents/valid-usage.md): all 363 rules, a page for each family.
+- [Valid usage rules](docs/agents/valid-usage.md): all 364 rules, a page for each family.
 - [Consumer instructions](docs/agents/consumer-agents.md): a block for a consumer's `AGENTS.md`.

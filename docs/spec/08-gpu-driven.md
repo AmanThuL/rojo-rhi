@@ -1,7 +1,7 @@
 # 08. GPU-driven rendering
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 GPU-driven work reads its arguments from GPU memory when it executes. A shader, usually a culling
 pass, writes argument records and optionally a draw count; a barrier orders those writes before the
@@ -20,8 +20,8 @@ Rules shared by every entry in this chapter:
   32-bit integer, so a record has the same natural layout on every target and needs 4-byte
   alignment.
 - A null `count` means exactly `maxCount` draws. A non-null `count`, valid only where
-  `Capabilities::indirectDrawCount` is true ([device](02-device.md#capabilities)), names one `uint32`
-  read when the command executes, and the command issues `min(count, maxCount)` draws.
+  `Capabilities::indirectDrawCount` is true ([device](02-device-part2.md#capabilities)), names one
+  `uint32` read when the command executes, and the command issues `min(count, maxCount)` draws.
 - A GPU write on the same queue to the records or the count is ordered before the command by a
   barrier whose destination stage and destination access are both `IndirectArgs`
   ([synchronization](09-synchronization.md)). CPU writes are visible through submission, and

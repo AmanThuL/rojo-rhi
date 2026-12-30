@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -138,6 +138,14 @@ Notes on the floor:
   lanes, not how many threads the last wave of a group holds. A program sizes its work by the
   smallest and assumes no size inside the range. On Metal 4 a compute pipeline whose
   `threadExecutionWidth` is outside the range is created, with one warning.
+
+#### The iOS floor
+
+Metal 4 on iOS has a provisional floor (*unverified*: no device has run it). It is the desktop floor
+above except that BC is reported per device, not required. Four checks are not guaranteed for
+iPhones and may fail there: `maxBufferLength` of at least 2^32, `maxArgumentBufferSamplerCount` of
+at least 996, `readWriteTextureSupport` tier 2 and a threadgroup size of at least 1,024 x 1,024 x
+64.
 
 #### The Android floor
 

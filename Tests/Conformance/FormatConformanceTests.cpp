@@ -26,11 +26,12 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
 
-// The texel checks use a 4 by 4 texture (one block for a BC format). The left two columns hold one value
+// The texel checks use a 4 by 4 texture (one block for a 4x4 block format, or two blocks wide by one block tall for ASTC). The left two columns hold one value
 // and the right two hold another. Uncompressed 8-, 10- and 2-bit unorm channels use multiples of 1/3, and uncompressed
 // float channels use small binary fractions. The 16-bit unorm codes have distinct bytes and change on an 8-bit round trip. Uploads are
 // checked byte for byte, and float conversions to 16-bit unorm may produce either code bracketing the float input.
@@ -55,13 +56,32 @@ namespace {
 
     // Every format the interface names.
     constexpr std::array kFormats{
-        Format::BGRA8Unorm,   Format::RGBA8Unorm,    Format::RGBA8Unorm_sRGB, Format::RGBA16Float,  Format::RG16Float,   Format::R8Unorm,
-        Format::BC1Unorm,     Format::BC1Unorm_sRGB, Format::D32Float,        Format::R16Float,     Format::R32Float,    Format::D32FloatS8,
-        Format::RGB10A2Unorm, Format::R8Uint,        Format::R16Uint,         Format::R32Uint,      Format::RG16Uint,    Format::RG32Uint,
-        Format::RGBA8Uint,    Format::RGBA16Uint,    Format::RGBA32Uint,      Format::RG8Unorm,     Format::R16Unorm,    Format::RG16Unorm,
-        Format::RGBA16Unorm,  Format::RG32Float,     Format::RGBA32Float,     Format::RG11B10Float, Format::RGB9E5Float, Format::D16Unorm,
-        Format::BC3Unorm,     Format::BC3Unorm_sRGB, Format::BC4Unorm,        Format::BC5Unorm,     Format::BC6HUfloat,  Format::BC6HFloat,
-        Format::BC7Unorm,     Format::BC7Unorm_sRGB,
+        Format::BGRA8Unorm,      Format::RGBA8Unorm,
+        Format::RGBA8Unorm_sRGB, Format::RGBA16Float,
+        Format::RG16Float,       Format::R8Unorm,
+        Format::BC1Unorm,        Format::BC1Unorm_sRGB,
+        Format::D32Float,        Format::R16Float,
+        Format::R32Float,        Format::D32FloatS8,
+        Format::RGB10A2Unorm,    Format::R8Uint,
+        Format::R16Uint,         Format::R32Uint,
+        Format::RG16Uint,        Format::RG32Uint,
+        Format::RGBA8Uint,       Format::RGBA16Uint,
+        Format::RGBA32Uint,      Format::RG8Unorm,
+        Format::R16Unorm,        Format::RG16Unorm,
+        Format::RGBA16Unorm,     Format::RG32Float,
+        Format::RGBA32Float,     Format::RG11B10Float,
+        Format::RGB9E5Float,     Format::D16Unorm,
+        Format::BC3Unorm,        Format::BC3Unorm_sRGB,
+        Format::BC4Unorm,        Format::BC5Unorm,
+        Format::BC6HUfloat,      Format::BC6HFloat,
+        Format::BC7Unorm,        Format::BC7Unorm_sRGB,
+        Format::ASTC4x4Unorm,    Format::ASTC4x4Unorm_sRGB,
+        Format::ASTC5x5Unorm,    Format::ASTC5x5Unorm_sRGB,
+        Format::ASTC6x6Unorm,    Format::ASTC6x6Unorm_sRGB,
+        Format::ASTC8x8Unorm,    Format::ASTC8x8Unorm_sRGB,
+        Format::ETC2RGB8Unorm,   Format::ETC2RGB8Unorm_sRGB,
+        Format::ETC2RGBA8Unorm,  Format::ETC2RGBA8Unorm_sRGB,
+        Format::EACR11Unorm,     Format::EACRG11Unorm,
     };
 
     struct ReadRoot
@@ -106,6 +126,7 @@ namespace {
     Traits traitsOf(Format format)
     {
         constexpr std::array<uint32_t, 4> kEightBits{ 255, 255, 255, 255 };
+        constexpr std::array<uint32_t, 4> kElevenBits{ 2047, 2047, 2047, 2047 };
         constexpr std::array<uint32_t, 4> kSixteenBits{ 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
         constexpr std::array<uint32_t, 4> kThirtyTwoBits{ 0xFFFF'FFFF, 0xFFFF'FFFF, 0xFFFF'FFFF, 0xFFFF'FFFF };
         switch (format)
@@ -148,6 +169,20 @@ namespace {
         case Format::BC6HFloat: return { "BC6HFloat", Encoding::Float, 3, {}, true };
         case Format::BC7Unorm: return { "BC7Unorm", Encoding::Unorm, 4, kEightBits, true };
         case Format::BC7Unorm_sRGB: return { "BC7Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ASTC4x4Unorm: return { "ASTC4x4Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ASTC4x4Unorm_sRGB: return { "ASTC4x4Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ASTC5x5Unorm: return { "ASTC5x5Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ASTC5x5Unorm_sRGB: return { "ASTC5x5Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ASTC6x6Unorm: return { "ASTC6x6Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ASTC6x6Unorm_sRGB: return { "ASTC6x6Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ASTC8x8Unorm: return { "ASTC8x8Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ASTC8x8Unorm_sRGB: return { "ASTC8x8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ETC2RGB8Unorm: return { "ETC2RGB8Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ETC2RGB8Unorm_sRGB: return { "ETC2RGB8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ETC2RGBA8Unorm: return { "ETC2RGBA8Unorm", Encoding::Unorm, 4, kEightBits, true };
+        case Format::ETC2RGBA8Unorm_sRGB: return { "ETC2RGBA8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::EACR11Unorm: return { "EACR11Unorm", Encoding::Unorm, 1, kElevenBits, true };
+        case Format::EACRG11Unorm: return { "EACRG11Unorm", Encoding::Unorm, 2, kElevenBits, true };
         case Format::Undefined: break;
         }
         FAIL_CHECK("no traits for Format::Undefined");
@@ -234,6 +269,70 @@ namespace {
         return actual == lower || actual == upper;
     }
 
+    bool isAstc(Format format)
+    {
+        switch (format)
+        {
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB:
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB:
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB:
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: return true;
+        default: return false;
+        }
+    }
+
+    uint32_t blockEdgeOf(Format format)
+    {
+        switch (format)
+        {
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB: return 5;
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB: return 6;
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: return 8;
+        default: return 4;
+        }
+    }
+
+    constexpr std::array<uint8_t, 4> kAstcLeft{ 16, 204, 34, 84 };
+    constexpr std::array<uint8_t, 4> kAstcRight{ 238, 18, 206, 188 };
+
+    // ASTC 2D LDR constant-color void-extent block (Khronos Data Format Spec): bits [8:0] = 0x1FC, bit 9 = 0 (LDR),
+    // bits [11:10] = 0b11 (2D), bits [63:12] = all 1s (min/max s/t = 0x1FFF), then R, G, B, A as little-endian UNORM16.
+    // Replicating each 8-bit code c into c * 0x0101 makes both c16 / 65535 (UNORM) and (c16 >> 8) / 255 (sRGB) equal c / 255.
+    constexpr std::array<uint8_t, 16> makeAstcVoidExtent(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
+    {
+        return { 0xFC, 0xFD, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, r, r, g, g, b, b, a, a };
+    }
+
+    // ETC2 RGB8 individual mode (diff = 0, flip = 0): bytes 0..2 hold 4-bit (R1|R2), (G1|G2), (B1|B2), expanded to
+    // c * 17. Byte 3 selects codeword 0 ({+2, +8, -2, -8}) for both sub-blocks; all index bits 0 select modifier +2.
+    // With flip = 0, sub-block 1 (high nibbles) covers columns 0..1 and sub-block 2 (low nibbles) covers columns 2..3.
+    constexpr std::array<uint8_t, 8> makeEtc2Rgb(uint8_t r1, uint8_t g1, uint8_t b1, uint8_t r2, uint8_t g2, uint8_t b2)
+    {
+        return { static_cast<uint8_t>((r1 << 4) | r2), static_cast<uint8_t>((g1 << 4) | g2), static_cast<uint8_t>((b1 << 4) | b2), 0, 0, 0, 0, 0 };
+    }
+
+    // EAC 8-byte block (big-endian): table 13 (low nibble 0xD: {-1, -2, -3, -10, 0, 1, 2, 9}). Pixels are stored
+    // column-major (i = 4*x + y), 3 bits MSB-first across bytes 2..7, so bytes 2..4 hold columns 0..1 and bytes 5..7
+    // hold columns 2..3. Index 4 (0b100 -> 0x92, 0x49, 0x24) selects modifier 0; index 7 (0b111 -> 0xFF, 0xFF, 0xFF)
+    // selects modifier +9. When `split` is false every texel uses modifier 0 (base for 8-bit alpha, base * 8 + 4 for
+    // 11-bit unsigned); when `split` is true with multiplier 8, columns 2..3 add 9 * 8 = 72 (alpha) or 9 * 8 * 8 = 576 (11-bit).
+    constexpr std::array<uint8_t, 8> makeEacBlock(uint8_t base, uint8_t multiplier = 1, bool split = false)
+    {
+        const auto mulTable = static_cast<uint8_t>((multiplier << 4) | 0x0D);
+        if (split)
+        {
+            return { base, mulTable, 0x92, 0x49, 0x24, 0xFF, 0xFF, 0xFF };
+        }
+        return { base, mulTable, 0x92, 0x49, 0x24, 0x92, 0x49, 0x24 };
+    }
+
     Float4 blockValueOf(Format format, bool right)
     {
         const float code170 = right ? 170.0f / 255.0f : 0.0f;
@@ -251,6 +350,38 @@ namespace {
         // The green endpoint's 10-bit code 0x300 expands to half 0x5D0F unsigned or 0xBE1F signed.
         case Format::BC6HUfloat: return { 0.0f, right ? 0x1.43cp+8f : 0.0f, 0.0f, 1.0f };
         case Format::BC6HFloat: return { 0.0f, right ? -0x1.87cp+0f : 0.0f, 0.0f, 1.0f };
+        // Void-extent channels are kAstcLeft = (16, 204, 34, 84) on the left block and kAstcRight = (238, 18, 206, 188) on
+        // the right block, replicated to 16 bits for exact c / 255 in UNORM and sRGB. Linear means (0.430, 0.305, 0.317)
+        // exceed decodeSrgb of encoded means (0.212, 0.159, 0.188) by 0.218, 0.146 and 0.129 (each > 32 * kSrgbMeanBound).
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB:
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB:
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB:
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: {
+            const std::array<uint8_t, 4> c = right ? kAstcRight : kAstcLeft;
+            return {
+                static_cast<float>(c[0]) / 255.0f, static_cast<float>(c[1]) / 255.0f, static_cast<float>(c[2]) / 255.0f, static_cast<float>(c[3]) / 255.0f
+            };
+        }
+        // Individual-mode ETC2 RGB8 (diff = 0, flip = 0): left sub-block base (0, 170, 34) + 2 = (2, 172, 36);
+        // right sub-block base (204, 0, 238) + 2 = (206, 2, 240); alpha is 1. Linear means (0.309, 0.207, 0.445) exceed
+        // decodeSrgb of encoded means (0.138, 0.095, 0.254) by 0.170, 0.111 and 0.190 (each > 28 * kSrgbMeanBound).
+        case Format::ETC2RGB8Unorm:
+        case Format::ETC2RGB8Unorm_sRGB:
+            return right ? Float4{ 206.0f / 255.0f, 2.0f / 255.0f, 240.0f / 255.0f, 1.0f } : Float4{ 2.0f / 255.0f, 172.0f / 255.0f, 36.0f / 255.0f, 1.0f };
+        // Same ETC2 RGB8 block preceded by makeEacBlock(84, 8, true): left index 4 (mod 0) gives 84, right index 7
+        // (mod +9) gives 84 + 9 * 8 = 156.
+        case Format::ETC2RGBA8Unorm:
+        case Format::ETC2RGBA8Unorm_sRGB:
+            return right ? Float4{ 206.0f / 255.0f, 2.0f / 255.0f, 240.0f / 255.0f, 156.0f / 255.0f }
+                         : Float4{ 2.0f / 255.0f, 172.0f / 255.0f, 36.0f / 255.0f, 84.0f / 255.0f };
+        // makeEacBlock(170, 8, true): left 170 * 8 + 4 = 1364, right 1364 + 9 * 8 * 8 = 1940 (mean 1652 / 2047).
+        case Format::EACR11Unorm: return { (right ? 1940.0f : 1364.0f) / 2047.0f, 0.0f, 0.0f, 1.0f };
+        // Green uses makeEacBlock(84, 8, true): left 84 * 8 + 4 = 676, right 676 + 9 * 8 * 8 = 1252 (mean 964 / 2047).
+        case Format::EACRG11Unorm: return { (right ? 1940.0f : 1364.0f) / 2047.0f, (right ? 1252.0f : 676.0f) / 2047.0f, 0.0f, 1.0f };
         default: FAIL_CHECK("the format packs no block"); return {};
         }
     }
@@ -440,6 +571,10 @@ namespace {
         // BC7 mode 6 uses 7-bit RGBA endpoints and zero p-bits, giving green 170 and alpha 84 at the second endpoint.
         // Both blocks select indices 0, 0, 15, 15 per row, with one fewer bit for the first texel.
         constexpr std::array<uint8_t, 16> kRgba{ 0x40, 0x00, 0x00, 0x50, 0x05, 0x00, 0x00, 0x2A, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
+        constexpr std::array<uint8_t, 16> kAstc = makeAstcVoidExtent(kAstcLeft[0], kAstcLeft[1], kAstcLeft[2], kAstcLeft[3]);
+        constexpr std::array<uint8_t, 8> kEtc2Rgb = makeEtc2Rgb(0x0, 0xA, 0x2, 0xC, 0x0, 0xE);
+        constexpr std::array<uint8_t, 8> kEacAlpha84 = makeEacBlock(84, 8, true);
+        constexpr std::array<uint8_t, 8> kEac170 = makeEacBlock(170, 8, true);
         switch (format)
         {
         case Format::BC1Unorm:
@@ -458,6 +593,26 @@ namespace {
         case Format::BC6HFloat: append(bytes, kHdr); break;
         case Format::BC7Unorm:
         case Format::BC7Unorm_sRGB: append(bytes, kRgba); break;
+        case Format::ASTC4x4Unorm:
+        case Format::ASTC4x4Unorm_sRGB:
+        case Format::ASTC5x5Unorm:
+        case Format::ASTC5x5Unorm_sRGB:
+        case Format::ASTC6x6Unorm:
+        case Format::ASTC6x6Unorm_sRGB:
+        case Format::ASTC8x8Unorm:
+        case Format::ASTC8x8Unorm_sRGB: append(bytes, kAstc); break;
+        case Format::ETC2RGB8Unorm:
+        case Format::ETC2RGB8Unorm_sRGB: append(bytes, kEtc2Rgb); break;
+        case Format::ETC2RGBA8Unorm:
+        case Format::ETC2RGBA8Unorm_sRGB:
+            append(bytes, kEacAlpha84);
+            append(bytes, kEtc2Rgb);
+            break;
+        case Format::EACR11Unorm: append(bytes, kEac170); break;
+        case Format::EACRG11Unorm:
+            append(bytes, kEac170);
+            append(bytes, kEacAlpha84);
+            break;
         default: FAIL("the format packs no block");
         }
     }
@@ -575,7 +730,10 @@ namespace {
                 continue;
             }
             const double read = srgbColor(traits, channel) ? encodeSrgb(actual[channel]) : actual[channel];
-            agrees = agrees && std::fabs(read - stored[channel]) <= 0.5 / traits.maxCode[channel];
+            // 11-bit EAC uses one step (1/2047) to cover val/2047, val/2048 and 16-bit scaling while rejecting any wrong
+            // codeword or modifier (the nearest wrong modifier with multiplier 1 differs by 8/2047).
+            const double tolerance = traits.maxCode[channel] == 2047 ? 1.0 / 2047.0 : 0.5 / traits.maxCode[channel];
+            agrees = agrees && std::fabs(read - stored[channel]) <= tolerance;
         }
         return describe(actual, visibleOf(format, stored), agrees);
     }
@@ -629,7 +787,8 @@ namespace {
             }
             else if (traits.maxCode[channel] != 0)
             {
-                agrees = agrees && std::fabs(static_cast<double>(actual[channel]) - mean[channel]) <= 0.5 / traits.maxCode[channel];
+                const double tolerance = traits.maxCode[channel] == 2047 ? 1.0 / 2047.0 : 0.5 / traits.maxCode[channel];
+                agrees = agrees && std::fabs(static_cast<double>(actual[channel]) - mean[channel]) <= tolerance;
             }
             else
             {
@@ -824,6 +983,21 @@ namespace {
     // initial data.
     Texture filledTexture(test::GpuKit& kit, const Oracle& oracle, Format format, TextureUsage usage = TextureUsage::None)
     {
+        if (isAstc(format))
+        {
+            // Two void-extent blocks side by side ({ 2 * edge, edge, 1 }) so the left and right halves differ.
+            std::vector<std::byte> bytes;
+            append(bytes, makeAstcVoidExtent(kAstcLeft[0], kAstcLeft[1], kAstcLeft[2], kAstcLeft[3]));
+            append(bytes, makeAstcVoidExtent(kAstcRight[0], kAstcRight[1], kAstcRight[2], kAstcRight[3]));
+            const uint32_t edge = blockEdgeOf(format);
+            const std::array initial{ TextureData{ .bytes = bytes, .bytesPerRow = bytes.size() } };
+            return test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .format = format, .extent = { 2 * edge, edge, 1 }, .usage = TextureUsage::Sampled | usage, .label = "test.format" }, initial
+                ),
+                "texture"
+            );
+        }
         if (!isDepth(format))
         {
             const std::vector<std::byte> bytes = imageOf(format);
@@ -1081,7 +1255,8 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     appendBlock(image, format);
     const size_t rowBytes = image.size();
     appendBlock(image, format);
-    // The last byte holds only texel indices in each fixture, so flipping its bits makes a second valid block.
+    // Flipping the last byte makes a second valid block: it changes texel indices in BC, ETC2 and EAC fixtures and the
+    // high byte of alpha in ASTC void-extent fixtures.
     image.back() ^= std::byte{ 0xFF };
 
     constexpr uint32_t kPitch = 256;
@@ -1089,7 +1264,8 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     std::memcpy(padded.data(), image.data(), rowBytes);
     std::memcpy(padded.data() + kPitch, image.data() + rowBytes, rowBytes);
     const Buffer upload = kit.buffer(padded.size(), Memory::Upload, BufferUsage::None, padded);
-    const TextureRegion region{ .extent = { kEdge, 2 * kEdge, 1 } };
+    const uint32_t blockEdge = blockEdgeOf(format);
+    const TextureRegion region{ .extent = { blockEdge, 2 * blockEdge, 1 } };
     const Result<Texture> copyResult =
         kit.device.createTexture(TextureDesc{ .format = format, .extent = region.extent, .usage = TextureUsage::Sampled, .label = "test.blockRowsCopy" });
     REQUIRE(copyResult.has_value());
@@ -1159,8 +1335,10 @@ TEST_CASE("a linearly filtered format returns the mean of the two texels a sampl
     const Oracle oracle(kit);
     const Texture texture = filledTexture(kit, oracle, format);
     const ViewIndex view = sampledView(kit.device, texture, format);
-    // The centre of the texture lies halfway between columns 1 and 2 and between rows 1 and 2, which hold the same values.
-    const ReadRoot root{ .sampler = oracle.sampler(SamplerFilter::Linear), .at = { 0.5f, 0.5f } };
+    // For 4x4 textures the centre lies halfway between columns 1 and 2 (rows 1 and 2 match). For two-block-wide ASTC
+    // textures ({ 2 * edge, edge, 1 }), u = edge / (2 * edge) = 0.5 lies on the common edge between the two blocks.
+    const uint32_t width = isAstc(format) ? 2 * blockEdgeOf(format) : kEdge;
+    const ReadRoot root{ .sampler = oracle.sampler(SamplerFilter::Linear), .at = { static_cast<float>(width / 2) / static_cast<float>(width), 0.5f } };
     const std::string difference = mismatchMean(format, floatsOf(oracle.read("sampleAtMain", view, root, 1)[0]), leftOf(format), rightOf(format));
     INFO(difference);
     CHECK(difference.empty());
@@ -1492,4 +1670,248 @@ TEST_CASE("a depth format keeps a cleared and a drawn depth for copies and sampl
     }
     const ViewIndex view = sampledView(kit.device, texture, format);
     checkTexels(format, oracle.read("sampleTexelsMain", view, ReadRoot{ .sampler = oracle.sampler(SamplerFilter::Nearest) }, kTexels), TexelSource::RenderPass);
+}
+
+TEST_CASE("ASTC 5x5, 6x6 and 8x8, ETC2 and EAC preserve distinct blocks at non-multiple extents across copies, mips and sampling", "[conformance]")
+{
+    test::requireGpu();
+    const Format format = GENERATE(
+        Format::ASTC5x5Unorm,
+        Format::ASTC5x5Unorm_sRGB,
+        Format::ASTC6x6Unorm,
+        Format::ASTC6x6Unorm_sRGB,
+        Format::ASTC8x8Unorm,
+        Format::ASTC8x8Unorm_sRGB,
+        Format::ETC2RGB8Unorm,
+        Format::ETC2RGBA8Unorm,
+        Format::EACR11Unorm,
+        Format::EACRG11Unorm
+    );
+    CAPTURE(traitsOf(format).name);
+    test::GpuKit kit;
+    requireReported(kit.device.formatCapabilities(format).sampled, format, "sampled");
+    const Oracle oracle(kit);
+    const uint32_t sampler = oracle.sampler(SamplerFilter::Nearest);
+    const uint32_t edge = blockEdgeOf(format);
+    const uint32_t blockBytes = (format == Format::ETC2RGB8Unorm || format == Format::EACR11Unorm) ? 8u : 16u;
+    constexpr uint32_t kWidth = 19;
+    constexpr uint32_t kHeight = 17;
+    constexpr uint32_t kMips = 3;
+    const auto divCeil = [](uint32_t value, uint32_t divisor) { return (value + divisor - 1) / divisor; };
+    const auto alignUp = [](uint64_t value, uint64_t alignment) { return (value + alignment - 1) / alignment * alignment; };
+    const auto mipDim = [](uint32_t base, uint32_t mip) { return std::max(base >> mip, 1u); };
+    // Encodes a distinct constant-color block for each id in [0, 31], using values the format holds without clamping.
+    const auto encodeBlock = [](Format fmt, uint32_t id, std::vector<std::byte>& out) -> Float4 {
+        if (isAstc(fmt))
+        {
+            const std::array<uint8_t, 4> c{
+                static_cast<uint8_t>(19 + id * 10),
+                static_cast<uint8_t>(41 + id * 9),
+                static_cast<uint8_t>(73 + id * 7),
+                static_cast<uint8_t>(101 + id * 6),
+            };
+            append(out, makeAstcVoidExtent(c[0], c[1], c[2], c[3]));
+            return {
+                static_cast<float>(c[0]) / 255.0f, static_cast<float>(c[1]) / 255.0f, static_cast<float>(c[2]) / 255.0f, static_cast<float>(c[3]) / 255.0f
+            };
+        }
+        if (fmt == Format::ETC2RGB8Unorm || fmt == Format::ETC2RGBA8Unorm)
+        {
+            // (r4, g4) uniquely identifies id in [0, 31]; every 4-bit value stays <= 14 so base + 2 never clamps.
+            const auto r4 = static_cast<uint8_t>(id % 8);
+            const auto g4 = static_cast<uint8_t>((id / 8) * 3 + 1);
+            const auto b4 = static_cast<uint8_t>((id * 3 + 2) % 15);
+            uint8_t alpha = 255;
+            if (fmt == Format::ETC2RGBA8Unorm)
+            {
+                alpha = static_cast<uint8_t>(25 + id * 7);
+                append(out, makeEacBlock(alpha));
+            }
+            append(out, makeEtc2Rgb(r4, g4, b4, r4, g4, b4));
+            return { static_cast<float>(r4 * 17 + 2) / 255.0f,
+                     static_cast<float>(g4 * 17 + 2) / 255.0f,
+                     static_cast<float>(b4 * 17 + 2) / 255.0f,
+                     static_cast<float>(alpha) / 255.0f };
+        }
+        const auto rBase = static_cast<uint8_t>(11 + id * 7);
+        append(out, makeEacBlock(rBase));
+        if (fmt == Format::EACRG11Unorm)
+        {
+            const auto gBase = static_cast<uint8_t>(233 - id * 6);
+            append(out, makeEacBlock(gBase));
+            return { static_cast<float>(rBase * 8 + 4) / 2047.0f, static_cast<float>(gBase * 8 + 4) / 2047.0f, 0.0f, 1.0f };
+        }
+        return { static_cast<float>(rBase * 8 + 4) / 2047.0f, 0.0f, 0.0f, 1.0f };
+    };
+
+    // Build distinct constant-color blocks for every block position of all three mips (19x17, 9x8, 4x4).
+    std::array<std::vector<std::byte>, kMips> mipBytes;
+    std::array<std::vector<Float4>, kMips> mipColors;
+    std::array<std::vector<std::byte>, kMips> initialStorage;
+    std::array<TextureData, kMips> initialData;
+    uint32_t nextId = 0;
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        const uint32_t bw = divCeil(mipDim(kWidth, mip), edge);
+        const uint32_t bh = divCeil(mipDim(kHeight, mip), edge);
+        const uint64_t tightRow = uint64_t{ bw } * blockBytes;
+        const uint64_t paddedRow = tightRow + blockBytes;
+        mipBytes[mip].reserve(tightRow * bh);
+        initialStorage[mip].assign(paddedRow * bh, std::byte{ 0 });
+        for (uint32_t by = 0; by < bh; ++by)
+        {
+            for (uint32_t bx = 0; bx < bw; ++bx)
+            {
+                const size_t offset = mipBytes[mip].size();
+                mipColors[mip].push_back(encodeBlock(format, nextId++, mipBytes[mip]));
+                std::memcpy(initialStorage[mip].data() + by * paddedRow + bx * blockBytes, mipBytes[mip].data() + offset, blockBytes);
+            }
+        }
+        initialData[mip] = TextureData{ .bytes = initialStorage[mip], .bytesPerRow = paddedRow };
+    }
+
+    const TextureDesc desc{ .format = format, .extent = { kWidth, kHeight, 1 }, .mips = kMips, .usage = TextureUsage::Sampled, .label = "test.blockNonMul" };
+    const Texture initialized = test::requireCreated(kit.device.createTexture(desc, initialData), "initialized");
+    const Texture copied = test::requireCreated(kit.device.createTexture(desc), "copied");
+    const Texture destination = test::requireCreated(kit.device.createTexture(desc), "destination");
+    const Texture aligned = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = format,
+                         .extent = { divCeil(kWidth, edge) * edge, divCeil(kHeight, edge) * edge, 1 },
+                         .usage = TextureUsage::Sampled,
+                         .label = "test.blockAligned" }
+        ),
+        "aligned"
+    );
+    const Texture roundTripped = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = format, .extent = { kWidth, kHeight, 1 }, .usage = TextureUsage::Sampled, .label = "test.blockRoundTrip" }
+        ),
+        "roundTripped"
+    );
+
+    constexpr uint32_t kPitch = 256;
+    std::array<uint64_t, kMips> mipOffsets{};
+    uint64_t uploadSize = 512;
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        uploadSize = alignUp(uploadSize, 512);
+        mipOffsets[mip] = uploadSize;
+        uploadSize += uint64_t{ divCeil(mipDim(kHeight, mip), edge) } * kPitch;
+    }
+    std::vector<std::byte> uploadBytes(uploadSize, std::byte{ 0 });
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        const uint32_t bw = divCeil(mipDim(kWidth, mip), edge);
+        const uint32_t bh = divCeil(mipDim(kHeight, mip), edge);
+        const uint64_t tightRow = uint64_t{ bw } * blockBytes;
+        for (uint32_t by = 0; by < bh; ++by)
+        {
+            std::memcpy(uploadBytes.data() + mipOffsets[mip] + by * kPitch, mipBytes[mip].data() + by * tightRow, tightRow);
+        }
+    }
+    const Buffer upload = kit.buffer(uploadSize, Memory::Upload, BufferUsage::None, uploadBytes);
+
+    CommandList list = kit.list(QueueType::Graphics, "test.blockCopies");
+    test::transition(list, initialized, Layout::ShaderRead, Layout::CopySrc);
+    test::transition(list, copied, Layout::Undefined, Layout::CopyDst);
+    test::transition(list, destination, Layout::Undefined, Layout::CopyDst);
+    test::transition(list, aligned, Layout::Undefined, Layout::CopyDst);
+    test::transition(list, roundTripped, Layout::Undefined, Layout::CopyDst);
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        list.copyBufferToTexture(
+            upload,
+            BufferTextureLayout{ .offset = mipOffsets[mip], .rowPitch = kPitch },
+            copied,
+            TextureRegion{ .mip = mip, .extent = { mipDim(kWidth, mip), mipDim(kHeight, mip), 1 } }
+        );
+    }
+    test::transition(list, copied, Layout::CopyDst, Layout::CopySrc);
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        const TextureRegion region{ .mip = mip, .extent = { mipDim(kWidth, mip), mipDim(kHeight, mip), 1 } };
+        list.copyTexture(copied, region, destination, region);
+    }
+    list.copyTexture(
+        copied,
+        TextureRegion{ .extent = { kWidth, kHeight, 1 } },
+        aligned,
+        TextureRegion{ .extent = { divCeil(kWidth, edge) * edge, divCeil(kHeight, edge) * edge, 1 } }
+    );
+    test::transition(list, aligned, Layout::CopyDst, Layout::CopySrc);
+    list.copyTexture(
+        aligned,
+        TextureRegion{ .extent = { divCeil(kWidth, edge) * edge, divCeil(kHeight, edge) * edge, 1 } },
+        roundTripped,
+        TextureRegion{ .extent = { kWidth, kHeight, 1 } }
+    );
+    test::transition(list, destination, Layout::CopyDst, Layout::CopyDst);
+    // Clamp the destination block to mip 0 so ASTC 8x8's block (2, 1) stops at width 19 instead of 24.
+    const uint32_t movedW = std::min(edge, kWidth - 2 * edge);
+    const uint32_t movedH = std::min(edge, kHeight - edge);
+    list.copyTexture(
+        aligned,
+        TextureRegion{ .offset = { edge, edge, 0 }, .extent = { edge, edge, 1 } },
+        destination,
+        TextureRegion{ .offset = { 2 * edge, edge, 0 }, .extent = { movedW, movedH, 1 } }
+    );
+    test::transition(list, destination, Layout::CopyDst, Layout::CopySrc);
+    test::transition(list, roundTripped, Layout::CopyDst, Layout::CopySrc);
+    kit.run(std::array{ list });
+
+    std::vector<std::byte> expectedDestMip0 = mipBytes[0];
+    const uint32_t bw0 = divCeil(kWidth, edge);
+    std::memcpy(expectedDestMip0.data() + (1 * bw0 + 2) * blockBytes, mipBytes[0].data() + (1 * bw0 + 1) * blockBytes, blockBytes);
+    for (uint32_t mip = 0; mip < kMips; ++mip)
+    {
+        CAPTURE(mip);
+        const TextureRegion region{ .mip = mip, .extent = { mipDim(kWidth, mip), mipDim(kHeight, mip), 1 } };
+        CHECK(kit.readTexture(initialized, region, format) == mipBytes[mip]);
+        CHECK(kit.readTexture(copied, region, format) == mipBytes[mip]);
+        CHECK(kit.readTexture(destination, region, format) == (mip == 0 ? expectedDestMip0 : mipBytes[mip]));
+    }
+    CHECK(kit.readTexture(roundTripped, TextureRegion{ .extent = { kWidth, kHeight, 1 } }, format) == mipBytes[0]);
+
+    CommandList toRead = kit.list(QueueType::Graphics, "test.blockToRead");
+    test::transition(toRead, initialized, Layout::CopySrc, Layout::ShaderRead);
+    test::transition(toRead, copied, Layout::CopySrc, Layout::ShaderRead);
+    test::transition(toRead, destination, Layout::CopySrc, Layout::ShaderRead);
+    kit.run(std::array{ toRead });
+
+    const auto checkSamples = [&](Texture texture, bool movedBlock) {
+        for (uint32_t mip = 0; mip < kMips; ++mip)
+        {
+            const uint32_t mipW = mipDim(kWidth, mip);
+            const uint32_t mipH = mipDim(kHeight, mip);
+            const uint32_t bw = divCeil(mipW, edge);
+            const uint32_t bh = divCeil(mipH, edge);
+            const ViewIndex view =
+                test::requireCreated(kit.device.createView(texture, TextureViewDesc{ .range = { .baseMip = mip, .mipCount = 1 } }), "mip view");
+            for (uint32_t by = 0; by < bh; ++by)
+            {
+                for (uint32_t bx = 0; bx < bw; ++bx)
+                {
+                    const uint32_t colorIndex = (movedBlock && mip == 0 && bx == 2 && by == 1) ? (1 * bw + 1) : (by * bw + bx);
+                    const Float4& expected = mipColors[mip][colorIndex];
+                    const std::array<std::pair<uint32_t, uint32_t>, 2> corners{ {
+                        { bx * edge, by * edge },
+                        { std::min((bx + 1) * edge - 1, mipW - 1), std::min((by + 1) * edge - 1, mipH - 1) },
+                    } };
+                    for (const auto [x, y] : corners)
+                    {
+                        const ReadRoot root{ .sampler = sampler,
+                                             .at = { (static_cast<float>(x) + 0.5f) / static_cast<float>(mipW),
+                                                     (static_cast<float>(y) + 0.5f) / static_cast<float>(mipH) } };
+                        const std::string diff = mismatch(format, floatsOf(oracle.read("sampleAtMain", view, root, 1)[0]), expected, TexelSource::Upload);
+                        INFO(std::format("mip {} block ({}, {}) texel ({}, {}): {}", mip, bx, by, x, y, diff));
+                        CHECK(diff.empty());
+                    }
+                }
+            }
+        }
+    };
+    checkSamples(initialized, false);
+    checkSamples(copied, false);
+    checkSamples(destination, true);
 }

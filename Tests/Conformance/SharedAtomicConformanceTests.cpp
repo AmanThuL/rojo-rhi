@@ -267,7 +267,7 @@ namespace {
         std::unordered_map<uint32_t, uint32_t> successor;
         successor.reserve(exchanges.size());
         bool unique = true;
-        for (const auto [returned, written] : exchanges)
+        for (const auto& [returned, written] : exchanges)
         {
             if (returned == written)
             {

@@ -686,7 +686,7 @@ TEST_CASE("planBlockCopyScratchGroups splits oversized block-compressed mip-edge
     CHECK(read.imageExtent.depth == 1);
 }
 
-TEST_CASE("Vulkan maps the BC3 to BC7 formats to native texel blocks", "[vulkan]")
+TEST_CASE("Vulkan maps the BC3 to BC7, ASTC, ETC2 and EAC formats to native texel blocks", "[vulkan]")
 {
     CHECK(vulkan::nativeFormat(Format::BC3Unorm) == VK_FORMAT_BC3_UNORM_BLOCK);
     CHECK(vulkan::nativeFormat(Format::BC3Unorm_sRGB) == VK_FORMAT_BC3_SRGB_BLOCK);
@@ -696,6 +696,40 @@ TEST_CASE("Vulkan maps the BC3 to BC7 formats to native texel blocks", "[vulkan]
     CHECK(vulkan::nativeFormat(Format::BC6HFloat) == VK_FORMAT_BC6H_SFLOAT_BLOCK);
     CHECK(vulkan::nativeFormat(Format::BC7Unorm) == VK_FORMAT_BC7_UNORM_BLOCK);
     CHECK(vulkan::nativeFormat(Format::BC7Unorm_sRGB) == VK_FORMAT_BC7_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC4x4Unorm) == VK_FORMAT_ASTC_4x4_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC4x4Unorm_sRGB) == VK_FORMAT_ASTC_4x4_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC5x5Unorm) == VK_FORMAT_ASTC_5x5_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC5x5Unorm_sRGB) == VK_FORMAT_ASTC_5x5_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC6x6Unorm) == VK_FORMAT_ASTC_6x6_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC6x6Unorm_sRGB) == VK_FORMAT_ASTC_6x6_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC8x8Unorm) == VK_FORMAT_ASTC_8x8_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ASTC8x8Unorm_sRGB) == VK_FORMAT_ASTC_8x8_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ETC2RGB8Unorm) == VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ETC2RGB8Unorm_sRGB) == VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ETC2RGBA8Unorm) == VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::ETC2RGBA8Unorm_sRGB) == VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::EACR11Unorm) == VK_FORMAT_EAC_R11_UNORM_BLOCK);
+    CHECK(vulkan::nativeFormat(Format::EACRG11Unorm) == VK_FORMAT_EAC_R11G11_UNORM_BLOCK);
+}
+
+TEST_CASE("Vulkan copy helpers compute block-size strides for ASTC 5x5 and 6x6", "[vulkan]")
+{
+    const TextureRegion src{ .mip = 0, .layer = 0, .layers = 1, .offset = { 0, 0, 0 }, .extent = { 13, 11, 1 } };
+    const TextureRegion dst{ .mip = 0, .layer = 0, .layers = 1, .offset = { 0, 0, 0 }, .extent = { 15, 15, 1 } };
+    // 13x11 in 5x5 blocks is 3x3 blocks of 16 B = 144 B total, 48 B a block row; 15x15 is also 3x3 blocks.
+    const std::vector<vulkan::BlockCopyGroup> five = vulkan::planBlockCopyScratchGroups(Format::ASTC5x5Unorm, src, dst, 64);
+    REQUIRE(five.size() == 3);
+    CHECK(five[0].src.offset.y == 0);
+    CHECK(five[0].src.extent.height == 5);
+    CHECK(five[2].src.offset.y == 10);
+    CHECK(five[2].src.extent.height == 1);
+    CHECK(five[2].dst.extent.height == 5);
+    CHECK(five[2].bytes == 48);
+
+    // 13x11 in 6x6 blocks is 3x2 blocks of 16 B; rowPitch 256 -> 16 blocks * 6 texels = 96 texel row length.
+    const VkDeviceMemoryImageCopyKHR copy = vulkan::memoryImageCopy(0x1000, Format::ASTC6x6Unorm, { .rowPitch = 256 }, src, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(copy.addressRowLength == 96);
+    CHECK(copy.addressRange.size == 256 + 48);
 }
 
 TEST_CASE("buffer-to-image address copies require absolute texel-block alignment", "[vulkan]")

@@ -1,6 +1,89 @@
 # Changelog
 
-## Unreleased
+## 1.5.1 (2026-12-30)
+
+- Interface: appends fourteen `Format` enumerators (`ASTC4x4Unorm`, `ASTC4x4Unorm_sRGB`,
+  `ASTC5x5Unorm`, `ASTC5x5Unorm_sRGB`, `ASTC6x6Unorm`, `ASTC6x6Unorm_sRGB`, `ASTC8x8Unorm`,
+  `ASTC8x8Unorm_sRGB`, `ETC2RGB8Unorm`, `ETC2RGB8Unorm_sRGB`, `ETC2RGBA8Unorm`,
+  `ETC2RGBA8Unorm_sRGB`, `EACR11Unorm` and `EACRG11Unorm`), retires `VU-rojo-format-0004` and adds
+  `VU-rojo-format-0007`. `ROJORHI_VERSION_*` is 1.5.1.
+- Shader ABI: unchanged.
+- `ROJORHI_SHADER_ABI_VERSION` stays 4, so shader libraries packaged with 1.5.0 still load; the pins
+  of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- iOS is not a supported platform. The iOS changes below were compiled and never run on a device. No
+  iOS example exists, and no presentation on iOS is claimed.
+- In the iOS 27.3 simulator (iPhone 18 Pro), where no Metal 4 device opens, the Null backend's
+  suites pass: contract (792 pass, 1 skipped), death (701 pass, 1 skipped, 2 fail as expected),
+  ImGui adapter (14 pass, 1 skipped) and ABI (13 pass, 4 skipped). So do the Metal 4 build's ABI
+  cases (13 pass, 4 skipped) and the cases that need no device (3 pass).
+- On iOS, Metal 4 no longer requires BC textures: `Device::formatCapabilities` reports them per
+  device, and all ten BC formats report nothing where the device has none. macOS still requires BC.
+- On iOS, a Metal 4 swapchain refuses `ColorSpace::HDR10` with `Unsupported`: Apple names 16-bit
+  float and 10-bit BGRA buffers for extended range there, not its format, `RGB10A2Unorm`.
+- The fourteen ASTC, ETC2 and EAC formats are reported per device through
+  `Device::formatCapabilities`, with no floor requirement and no new capability bit. They are
+  sampled and linearly filtered only, never sparse. Metal 4 reports all fourteen and returns
+  `Unsupported` for 1D and 1D array textures in any of them (and in BC formats, in Release builds
+  too, where a Debug check already stopped them) and for 3D textures in ETC2 and EAC (ASTC is
+  accepted in 3D); Vulkan reports each family where its optional feature
+  (`textureCompressionASTC_LDR`, or `textureCompressionETC2` for ETC2 and EAC) is enabled; D3D12 has
+  none and reports every capability `false`. Copy row math and `VU-rojo-cmd-0040` use each format's
+  block size; `VU-rojo-format-0007` replaces `VU-rojo-format-0004` and binds BC alone.
+- For the fourteen new formats, no phone and no iOS device has run them. Metal 4 (Apple M4 Pro,
+  macOS 27.3.1) passes every conformance case that uses them (Debug and Release); Vulkan (RTX 3080
+  Ti) and D3D12 skip. On Vulkan they are *unverified*: only a local build sampled them, on Intel UHD
+  Graphics 770 (driver 101.7088, Windows), a GPU the floor refuses (no
+  `shaderStorageImageReadWithoutFormat`): six cases pass, no validation message. The `x86_64`
+  Android emulator (2026-12-29, RTX 3080 Ti host) reports them, but creating one freezes it or ends
+  its process, so an app using them may hang it. It decodes them in software; the cause is not
+  known. Its other cases pass, and with the `floor` feature set these skip. The `arm64` image was
+  not tried.
+- The xmake build on Linux with GCC no longer prints `-Wmissing-field-initializers` warnings for the
+  library and the ImGui adapter, as the CMake build already did not.
+- The reference states where Metal 4 has placement sparse resources: from macOS 26.4 and iOS 26.4.
+  It promised them on every Apple8 device, which was wrong on macOS 26.0 to 26.3 too, where
+  `Capabilities::placementSparse` should read `false`; no run has been on macOS 26.0 to 26.3 or on
+  iOS. No behaviour changes.
+- Known issue, in this and earlier releases: on Metal 4, on a device created with
+  `DeviceDesc::scopeTimings`, a render pass that holds several timed scopes may report no time for
+  its later scopes and for itself. A scope opened after a pass's first draw may report a duration of
+  zero, even in a pass with few scopes (seen on one Apple M4 Pro). The picture is right.
+- Known issue, in this and earlier releases: on every backend, after `setMessageCallback` returns,
+  the callback it replaced may still be called. Keep that callback and its `user` valid until the
+  process ends; the reference is wrong on this.
+- **How 1.5.1 was measured.** Speed was not measured again for 1.5.1, and no speed claim is made.
+  Accurate measurement is paused for now. 1.5.1 changed timed files: the format tables of the core
+  and all three backends, and the build files. The device object holds the format table, so the
+  fields behind it moved, in functions a benchmark times too.
+  - **A rough check** of the formats' change found no clear slowdown on any backend. It ran the ten
+    workloads on Metal 4 (Apple M4 Pro), D3D12 and Vulkan (both NVIDIA GeForce RTX 3080 Ti), 12
+    pairs a row, on machines in normal use. Every pair ran the old build before the new one, where
+    the project's record asks for an alternating order; on Metal 4, one build checked against itself
+    on three rows gave no mark in either order. Clear means slower in at least 10 of 12 pairs, with
+    a median difference above both 5% and 0.5 ns an operation. On Metal 4 one row, the render pass
+    at 100 a list, was marked at first; the mark did not hold when repeated with fresh copies of
+    both programs. The check is no evidence for a budget.
+  - **The other changes** were not timed. The iOS change differs on macOS only in device and
+    swapchain creation, by a comparison of the compiled code, and no benchmark times those. The GCC
+    change affects Linux builds alone.
+  - **The latest nightly comparison**, of 2026-12-29, ran at 1.5.0's own commit and holds none of
+    1.5.1's changes. A margin is a fifth of a row's budget, in ns an operation. Two rows read slower
+    than their margins twice. No cause is known, and they are not settled:
+    - Metal 4's submission at 100 a list read +6.87 and +3.44 ns against a margin of 3.02. Native
+      code, with no RojoRHI in it, slowed more, by +14.01 and +11.20 ns.
+    - Vulkan's counted indirect draw at 1,000 draws read +1.01 and +2.56 ns against 1.00. The code
+      this benchmark runs had not changed since 1.4.4, whose night read it inside (+0.21 ns).
+  - Vulkan's dispatch and global barrier at 1,000 a list, listed for 1.4.4 and 1.5.0, read above its
+    margin of 4.52 ns once (+5.56) and then inside it by 0.01 ns (+4.51). It is not counted either
+    way.
+  - **Inside only by a slower move accepted earlier:** Vulkan's render pass at 100 a list (+8.25 ns,
+    margin 7.63, up to 10.62 ns accepted for 1.3.0) and at 1,000 a list (+14.31 ns, margin 7.01, up
+    to 10.30 ns accepted for 1.3.0); and D3D12's counted indirect draw at 1,000 draws (+3.39 ns,
+    margin 1.00, up to 3.5 ns accepted for 1.4.1). The margin is counted on top of the accepted
+    move.
+  - Vulkan's 256-byte upload at 100 a list, listed for 1.4.4 and 1.5.0, read inside (+0.75 ns
+    against 1.00). Two Vulkan rows and two D3D12 rows read faster than their margins; no gain is
+    claimed. Metal 4's render pass at 100 a list and above was not read.
 
 ## 1.5.0 (2026-12-28)
 

@@ -40,6 +40,15 @@ namespace rojoRHI {
         // Chapter 11's one second; `nextDrawable` keeps Core Animation's own one-second timeout on top of it.
         constexpr std::chrono::seconds kAcquireDeadline{ 1 };
 
+        // A refusal that counts no creation and leaves the layer alone. Registering checks VU-rojo-present-0006: the surface of a
+        // live swapchain is misuse, not a refusal.
+        Result<Swapchain> refuseSwapchain(DeviceImpl& impl, core::SwapchainCore& state, std::string message)
+        {
+            impl.core.addSwapchain(state);
+            impl.core.removeSwapchain(state);
+            return std::unexpected(Error{ ErrorCategory::Unsupported, std::move(message) });
+        }
+
         // Null for a value that is no enumerator.
         CFStringRef colorSpaceName(ColorSpace colorSpace)
         {
@@ -208,34 +217,39 @@ namespace rojoRHI {
         // The core checks the surface before anything reads it as a layer; the extent comes from the layer afterwards.
         // The core admits RGBA8Unorm for SRGB, but Apple's CAMetalLayer.pixelFormat page does not list it for a layer, so no
         // creation of it is attempted and `nativeCreateCalls` counts none. iOS has no display-sync control, so modes other
-        // than Fifo are refused the same way.
+        // than Fifo are refused the same way. HDR10 is refused there too: its format is RGB10A2Unorm, and Apple names
+        // 16-bit float and 10-bit BGRA buffers for extended range on iOS (WWDC22, session 10113), not that format.
 #if TARGET_OS_OSX
         constexpr bool modeListed = true;
+        constexpr bool colorSpaceListed = true;
 #else
         const bool modeListed = desc.mode == PresentMode::Fifo;
+        const bool colorSpaceListed = desc.colorSpace != ColorSpace::HDR10;
 #endif
-        const bool listed = desc.format != Format::RGBA8Unorm && modeListed;
+        const bool listed = desc.format != Format::RGBA8Unorm && modeListed && colorSpaceListed;
         core::SwapchainCore state = core::prepareSwapchain(impl.core, desc, {}, listed);
         if (desc.format == Format::RGBA8Unorm)
         {
-            // Registering checks VU-rojo-present-0006: the surface of a live swapchain is misuse, not a refusal.
-            impl.core.addSwapchain(state);
-            impl.core.removeSwapchain(state);
-            return std::unexpected(
-                Error{ ErrorCategory::Unsupported,
-                       "Apple does not list RGBA8Unorm among a CAMetalLayer's formats; state Capabilities::sdrSwapchainFormat, BGRA8Unorm" }
+            return refuseSwapchain(
+                impl, state, "Apple does not list RGBA8Unorm among a CAMetalLayer's formats; state Capabilities::sdrSwapchainFormat, BGRA8Unorm"
             );
         }
 #if !TARGET_OS_OSX
         if (!modeListed)
         {
-            // Registering checks VU-rojo-present-0006: the surface of a live swapchain is misuse, not a refusal.
-            impl.core.addSwapchain(state);
-            impl.core.removeSwapchain(state);
-            return std::unexpected(
-                Error{
-                    ErrorCategory::Unsupported,
-                    std::format("PresentMode::{} is unavailable on iOS, which has no display-sync control; use PresentMode::Fifo", presentModeName(desc.mode)) }
+            return refuseSwapchain(
+                impl,
+                state,
+                std::format("PresentMode::{} is unavailable on iOS, which has no display-sync control; use PresentMode::Fifo", presentModeName(desc.mode))
+            );
+        }
+        if (!colorSpaceListed)
+        {
+            return refuseSwapchain(
+                impl,
+                state,
+                "ColorSpace::HDR10 is unavailable on iOS, where Apple does not document RGB10A2Unorm, its format, for a CAMetalLayer; use ColorSpace::SRGB or "
+                "ColorSpace::ExtendedLinear"
             );
         }
 #endif

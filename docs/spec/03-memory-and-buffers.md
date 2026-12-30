@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -83,8 +83,8 @@ Every `Gpu` and `Upload` buffer is shader-readable by address, and copy roles fo
 class ([`Memory`](#memory)), so `BufferUsage` carries only what a backend must know at creation.
 Tiles of a `Sparse` buffer are mapped through [sparse resources](13-sparse.md). Sparse support is
 reported by [`Device::capabilities`](02-device.md#devicecapabilities): on Metal 4 it is
-`MTL::Device::supportsPlacementSparse()`, guaranteed on Apple8 and every Apple7 Mac but not on
-every Apple7 GPU.
+`MTL::Device::supportsPlacementSparse()`, whose devices and systems [sparse
+resources](13-sparse.md) names.
 
 On Vulkan every `VkBuffer` is created with the index, indirect, storage, transfer and device-address
 usages, whatever the `BufferUsage`, because a command checks the usage of the buffer behind its

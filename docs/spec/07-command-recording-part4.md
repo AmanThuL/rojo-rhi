@@ -1,7 +1,7 @@
 # 07. Command recording: render passes
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 `CommandList::clearTexture`, the calls that begin and end a render pass and, since 1.4.3, a
@@ -101,9 +101,9 @@ unbinds the pipeline. The next compute or copy command opens a new Metal 4 compu
 
 Since 1.4.3 a fragment can read, at its own pixel, what earlier draws of the open render pass wrote
 to a color attachment of that pass, where
-[`Capabilities::colorAttachmentRead`](02-device.md#capabilities) is true. A renderer uses it to
-keep on a tile-based GPU, in one pass, what would otherwise be a pass that writes a target, a pass
-that samples it and a pass that goes on writing it. Four things state a read:
+[`Capabilities::colorAttachmentRead`](02-device-part2.md#capabilities) is true. A renderer uses it
+to keep on a tile-based GPU, in one pass, what would otherwise be a pass that writes a target, a
+pass that samples it and a pass that goes on writing it. Four things state a read:
 
 - **The texture** has `TextureUsage::AttachmentRead` beside `RenderTarget`
   ([textures](04-textures-and-heaps.md#textureusage)), and a barrier before the pass moves the

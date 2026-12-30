@@ -157,9 +157,14 @@ namespace rojoRHI::test {
         return false;
     }
 
-    bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace)
+    bool colorSpaceMayBeRefused(Device, void*, Format, ColorSpace colorSpace)
     {
+#if TARGET_OS_OSX
+        (void)colorSpace;
         return false;
+#else
+        return colorSpace == ColorSpace::HDR10;
+#endif
     }
 
     bool presentModeMayBeRefused(Device, void*, PresentMode mode)

@@ -1,7 +1,7 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 copies, fills and `ClearValue`; `CommandList::clearTexture` is in
@@ -194,7 +194,7 @@ copy-compatible: the stored bits move unchanged.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to texture), one call per layer, or one over the depth when either texture is 3D; the size counts whole blocks | `CopyTextureRegion` | `vkCmdCopyImage2`; when the two extents differ in texels at a mip edge of a block-compressed format, `vkCmdCopyImageToBuffer2` into frame-arena scratch, a barrier, then `vkCmdCopyBufferToImage2` |
+| Call | `MTL4::ComputeCommandEncoder::copyFromTexture` (texture to texture), one call per layer, or one over the depth when either texture is 3D. A region that `VU-rojo-cmd-0040` allows to end at its mip's edge is rounded up by the backend to whole blocks, 5x5, 6x6 and 8x8 included, because Metal's debug layer refuses any other size between two textures of different extents; shown by the conformance case "ASTC 5x5, 6x6 and 8x8, ETC2 and EAC preserve distinct blocks at non-multiple extents across copies, mips and sampling" | `CopyTextureRegion` | `vkCmdCopyImage2`; when the two extents differ in texels at a mip edge of a block-compressed format, `vkCmdCopyImageToBuffer2` into frame-arena scratch, a barrier, then `vkCmdCopyBufferToImage2` |
 | Cost | native | native | cheap: a block-compressed mip edge takes, for each frame-arena page of scratch, two copies and a barrier; every other copy is native |
 
 ### `CommandList::fillBuffer`

@@ -556,6 +556,12 @@ namespace rojoRHI::vulkan {
 
     VkFormat nativeFormat(Format format);
 
+    // True when the optional device feature covering `format` is enabled (true for formats with no optional feature
+    // gate). ASTC LDR requires `textureCompressionASTC_LDR`; ETC2 and EAC require `textureCompressionETC2`. BC stays
+    // ungated because without `textureCompressionBC` a device may still sample single BC formats, as the format's own
+    // features say.
+    bool formatFeatureEnabled(Format format, const FeatureChain& features);
+
     // Storage reads and writes count only without a declared format, since a heap image is declared without one.
     FormatCapabilities nativeFormatCapabilities(VkFormatFeatureFlags2 features);
 

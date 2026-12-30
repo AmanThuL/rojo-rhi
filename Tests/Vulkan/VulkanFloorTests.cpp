@@ -281,7 +281,9 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
                                                   "fillModeNonSolid",
                                                   "multiDrawIndirect",
                                                   "shaderFloat16",
+                                                  "textureCompressionASTC_LDR",
                                                   "textureCompressionBC",
+                                                  "textureCompressionETC2",
                                                   "unifiedImageLayouts",
                                                   "vertexPipelineStoresAndAtomics" }
     );
@@ -463,6 +465,99 @@ TEST_CASE("the Vulkan floor is met without shaderFloat16, which it never require
     FloorQuery query = passingQuery();
     feature->set(query.features, VK_FALSE);
     CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+TEST_CASE("ASTC LDR and ETC2 are optional features that gate their format families independently", "[vulkan]")
+{
+    constexpr std::array astcFormats{ Format::ASTC4x4Unorm, Format::ASTC4x4Unorm_sRGB, Format::ASTC5x5Unorm, Format::ASTC5x5Unorm_sRGB,
+                                      Format::ASTC6x6Unorm, Format::ASTC6x6Unorm_sRGB, Format::ASTC8x8Unorm, Format::ASTC8x8Unorm_sRGB };
+    constexpr std::array etc2Formats{ Format::ETC2RGB8Unorm,       Format::ETC2RGB8Unorm_sRGB, Format::ETC2RGBA8Unorm,
+                                      Format::ETC2RGBA8Unorm_sRGB, Format::EACR11Unorm,        Format::EACRG11Unorm };
+    for (const std::string_view name : { "VkPhysicalDeviceFeatures::textureCompressionASTC_LDR", "VkPhysicalDeviceFeatures::textureCompressionETC2" })
+    {
+        CAPTURE(name);
+        const auto feature = std::ranges::find(floorFeatures(), name, &FloorFeature::name);
+        REQUIRE(feature != floorFeatures().end());
+        CHECK(feature->need == FeatureNeed::Optional);
+    }
+    FloorQuery query = passingQuery();
+    query.features.core.features.textureCompressionASTC_LDR = VK_FALSE;
+    query.features.core.features.textureCompressionETC2 = VK_FALSE;
+    for (const Format format : astcFormats)
+    {
+        query.formatFeatures[static_cast<size_t>(format)] = 0;
+    }
+    for (const Format format : etc2Formats)
+    {
+        query.formatFeatures[static_cast<size_t>(format)] = 0;
+    }
+    CHECK(checkFloor("Test GPU", query).has_value());
+
+    for (const bool astc : { false, true })
+    {
+        for (const bool etc2 : { false, true })
+        {
+            CAPTURE(astc, etc2);
+            FeatureChain features;
+            features.core.features.textureCompressionASTC_LDR = astc ? VK_TRUE : VK_FALSE;
+            features.core.features.textureCompressionETC2 = etc2 ? VK_TRUE : VK_FALSE;
+            for (const Format format : astcFormats)
+            {
+                CAPTURE(static_cast<uint32_t>(format));
+                CHECK(formatFeatureEnabled(format, features) == astc);
+            }
+            for (const Format format : etc2Formats)
+            {
+                CAPTURE(static_cast<uint32_t>(format));
+                CHECK(formatFeatureEnabled(format, features) == etc2);
+            }
+            CHECK(formatFeatureEnabled(Format::RGBA8Unorm, features));
+            CHECK(formatFeatureEnabled(Format::BC1Unorm, features));
+        }
+    }
+}
+
+TEST_CASE("reportCapabilities gates ASTC and ETC2 format capabilities by their optional features", "[vulkan]")
+{
+    constexpr std::array kAstcFormats{ Format::ASTC4x4Unorm, Format::ASTC4x4Unorm_sRGB, Format::ASTC5x5Unorm, Format::ASTC5x5Unorm_sRGB,
+                                       Format::ASTC6x6Unorm, Format::ASTC6x6Unorm_sRGB, Format::ASTC8x8Unorm, Format::ASTC8x8Unorm_sRGB };
+    constexpr std::array kEtc2Formats{ Format::ETC2RGB8Unorm,       Format::ETC2RGB8Unorm_sRGB, Format::ETC2RGBA8Unorm,
+                                       Format::ETC2RGBA8Unorm_sRGB, Format::EACR11Unorm,        Format::EACRG11Unorm };
+    constexpr VkFormatFeatureFlags2 kSampledLinear = VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    for (const bool astc : { false, true })
+    {
+        for (const bool etc2 : { false, true })
+        {
+            CAPTURE(astc, etc2);
+            DeviceImpl impl(DeviceDesc{});
+            impl.floor.features.core.features.textureCompressionASTC_LDR = astc ? VK_TRUE : VK_FALSE;
+            impl.floor.features.core.features.textureCompressionETC2 = etc2 ? VK_TRUE : VK_FALSE;
+            for (const Format format : kAstcFormats)
+            {
+                impl.floor.formatFeatures[static_cast<size_t>(format)] = kSampledLinear;
+            }
+            for (const Format format : kEtc2Formats)
+            {
+                impl.floor.formatFeatures[static_cast<size_t>(format)] = kSampledLinear;
+            }
+            // With no reported attachment formats, reporting capabilities makes no native queries.
+            REQUIRE(reportCapabilities(impl).has_value());
+            for (const Format format : kAstcFormats)
+            {
+                CAPTURE(static_cast<uint32_t>(format));
+                const FormatCapabilities caps = impl.core.formatCapabilities(format);
+                CHECK(caps.sampled == astc);
+                CHECK(caps.filterLinear == astc);
+            }
+            for (const Format format : kEtc2Formats)
+            {
+                CAPTURE(static_cast<uint32_t>(format));
+                const FormatCapabilities caps = impl.core.formatCapabilities(format);
+                CHECK(caps.sampled == etc2);
+                CHECK(caps.filterLinear == etc2);
+            }
+        }
+    }
 }
 
 TEST_CASE("the Vulkan floor names each limit it checks past its bound", "[vulkan]")

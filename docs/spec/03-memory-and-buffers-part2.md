@@ -1,7 +1,7 @@
 # 03. Memory and buffers (part 2)
 
 **Status**: Accepted
-**API version**: 1.5.0
+**API version**: 1.5.1
 
 This part specifies placement heaps; memory classes, buffers, addresses, per-frame data and
 residency are in [part 1](03-memory-and-buffers.md). Placement serves transient aliasing, whose
@@ -85,8 +85,8 @@ Passed to [`Device::createBuffer`](03-memory-and-buffers.md#devicecreatebuffer) 
 created. A heap outlives every resource placed in it, as `VU-rojo-device-0008` of
 [`Device::destroy`](02-device-part2.md#devicedestroy) requires. Since 1.4.4, a `Transient` texture
 is dedicated only; a renderer that aliases attachments in a heap reads
-[`Capabilities::memorylessAttachments`](02-device.md#capabilities) before choosing `Transient` and
-keeps its heap where that bit is `false`.
+[`Capabilities::memorylessAttachments`](02-device-part2.md#capabilities) before choosing `Transient`
+and keeps its heap where that bit is `false`.
 #### Valid usage
 - `VU-rojo-heap-0003` When `heap` is not null, `offset` plus `req.size` is at most the heap's size.
 - `VU-rojo-heap-0004` When `heap` is not null and `req.size` is not 0, `offset` is a multiple of
