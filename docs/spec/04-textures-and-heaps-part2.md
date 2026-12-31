@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part specifies samplers and caller-owned index ranges; textures are in
 [part 1](04-textures-and-heaps.md), and views, the view heap and transient textures are in

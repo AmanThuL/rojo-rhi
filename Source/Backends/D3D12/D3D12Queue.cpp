@@ -7,6 +7,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Base/Assert.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
 #include "Core/Fences.h"
@@ -63,9 +64,26 @@ namespace rojoRHI {
             if (!lists.empty())
             {
                 queue.executing.clear();
-                for (const CommandList list : lists)
+                if (queue.type == QueueType::Compute)
                 {
-                    queue.executing.push_back(CommandListImpl::of(list).state.list.get());
+                    uint32_t swapchainNotes = 0;
+                    for (const CommandList list : lists)
+                    {
+                        const d3d12::ListState& state = CommandListImpl::of(list).state;
+                        queue.executing.push_back(state.list.get());
+                        swapchainNotes |= state.swapchainInlineCount;
+                    }
+                    if (swapchainNotes != 0) [[unlikely]]
+                    {
+                        d3d12::orderPresentAcquires(device, queue, lists);
+                    }
+                }
+                else
+                {
+                    for (const CommandList list : lists)
+                    {
+                        queue.executing.push_back(CommandListImpl::of(list).state.list.get());
+                    }
                 }
                 queue.native->ExecuteCommandLists(static_cast<UINT>(queue.executing.size()), queue.executing.data());
                 core::DeviceCounts::add(core.counts().nativeSubmitCalls);
@@ -104,6 +122,71 @@ namespace rojoRHI::d3d12 {
         // Sixty seconds, the benchmark harness's frame wait; past it a drain reports the submission and every later one
         // `failed`.
         constexpr uint64_t kDrainTimeoutNs = 60'000'000'000;
+
+        // Lazily creates a frame slot's direct allocator and list for present-order clears; each counts one
+        // `nativeCreateCalls`, matching the command list pools.
+        PresentOrderSlot& ensurePresentOrderSlot(DeviceImpl& impl, uint32_t slot)
+        {
+            PresentOrderSlot& entry = impl.presentOrder.slots[slot];
+            if (entry.list)
+            {
+                return entry;
+            }
+            const std::string name = std::format("rojorhi.present.order.{}", slot);
+            requireSucceeded(
+                impl,
+                impl.device()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(entry.allocator.put())),
+                std::format("ID3D12Device::CreateCommandAllocator for \"{}\"", name)
+            );
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            setName(entry.allocator.get(), name);
+            requireSucceeded(
+                impl,
+                impl.device()->CreateCommandList1(0, D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_FLAG_NONE, IID_PPV_ARGS(entry.list.put())),
+                std::format("ID3D12Device4::CreateCommandList1 for \"{}\"", name)
+            );
+            core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
+            setName(entry.list.get(), name);
+            return entry;
+        }
+
+        // Transitions an acquired back buffer from UNDEFINED to RENDER_TARGET, clears it, and returns it to COMMON.
+        // The clear lets DXGI attach its back-buffer wait to the direct queue before the Compute barrier runs.
+        void recordPresentAcquireClear(ID3D12GraphicsCommandList9* list, const TexturePayload& image)
+        {
+            D3D12_TEXTURE_BARRIER barrier = {};
+            barrier.SyncBefore = D3D12_BARRIER_SYNC_NONE;
+            barrier.SyncAfter = D3D12_BARRIER_SYNC_RENDER_TARGET;
+            barrier.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS;
+            barrier.AccessAfter = D3D12_BARRIER_ACCESS_RENDER_TARGET;
+            barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED;
+            barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+            barrier.pResource = image.resource;
+            barrier.Subresources.IndexOrFirstMipLevel = 0;
+            barrier.Subresources.NumMipLevels = 1;
+            barrier.Subresources.FirstArraySlice = 0;
+            barrier.Subresources.NumArraySlices = 1;
+            barrier.Subresources.FirstPlane = 0;
+            barrier.Subresources.NumPlanes = 1;
+            barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+            D3D12_BARRIER_GROUP group = {};
+            group.Type = D3D12_BARRIER_TYPE_TEXTURE;
+            group.NumBarriers = 1;
+            group.pTextureBarriers = &barrier;
+            list->Barrier(1, &group);
+
+            constexpr FLOAT kClearColor[4] = {};
+            list->ClearRenderTargetView(targetView(image, 0, 0), kClearColor, 0, nullptr);
+
+            barrier.SyncBefore = D3D12_BARRIER_SYNC_RENDER_TARGET;
+            barrier.SyncAfter = D3D12_BARRIER_SYNC_NONE;
+            barrier.AccessBefore = D3D12_BARRIER_ACCESS_RENDER_TARGET;
+            barrier.AccessAfter = D3D12_BARRIER_ACCESS_NO_ACCESS;
+            barrier.LayoutBefore = D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+            barrier.LayoutAfter = D3D12_BARRIER_LAYOUT_COMMON;
+            barrier.Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE;
+            list->Barrier(1, &group);
+        }
 
         UINT firstQuery(uint64_t pair)
         {
@@ -208,6 +291,70 @@ namespace rojoRHI::d3d12 {
             timing.callback(timing.user, time);
         }
     } // namespace
+
+    void PresentOrder::reset(DeviceImpl& impl, uint32_t slot)
+    {
+        ROJORHI_INTERNAL_ASSERT(slot < slots.size(), "a frame slot beyond the three a device may use has no present-order slot");
+        PresentOrderSlot& entry = slots[slot];
+        if (!entry.used)
+        {
+            return;
+        }
+        requireSucceeded(impl, entry.allocator->Reset(), "ID3D12CommandAllocator::Reset for rojorhi.present.order");
+        core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
+        entry.used = false;
+    }
+
+    void orderPresentAcquires(DeviceImpl& device, QueueImpl& queue, std::span<const CommandList> lists)
+    {
+        PresentOrderSlot* slot = nullptr;
+        core::DeviceCounts& counts = device.core.counts();
+        const auto visit = [&](const SwapchainBarrierNote& note) {
+            if (!note.payload->pendingAcquire.exchange(false, std::memory_order_acq_rel) || !note.fromUndefined)
+            {
+                return;
+            }
+            if (slot == nullptr)
+            {
+                // The frame slot matches ListPools; endFrame signals the frame fence on Graphics after this clear
+                // executes there, so reuseSlot resets the allocator only after the clear completes.
+                const uint32_t frameSlot = static_cast<uint32_t>(device.core.frameNumber() % device.core.framesInFlight());
+                slot = &ensurePresentOrderSlot(device, frameSlot);
+                // Re-opening the closed list leaves earlier commands of this frame live in the allocator.
+                requireSucceeded(device, slot->list->Reset(slot->allocator.get(), nullptr), "ID3D12GraphicsCommandList::Reset for rojorhi.present.order");
+                slot->used = true;
+            }
+            recordPresentAcquireClear(slot->list.get(), *note.payload);
+        };
+        for (const CommandList list : lists)
+        {
+            const ListState& state = CommandListImpl::of(list).state;
+            const SwapchainBarrierNotes& notes = state.swapchainBarriers;
+            for (uint32_t i = 0; i < state.swapchainInlineCount; ++i)
+            {
+                visit(notes.inlineEntries[i]);
+            }
+            for (const SwapchainBarrierNote& note : notes.overflow)
+            {
+                visit(note);
+            }
+        }
+        if (slot == nullptr)
+        {
+            return;
+        }
+        requireSucceeded(device, slot->list->Close(), "ID3D12GraphicsCommandList::Close for rojorhi.present.order");
+        ID3D12CommandList* const clearLists[] = { slot->list.get() };
+        ID3D12CommandQueue* graphics = device.queues[static_cast<size_t>(QueueType::Graphics)].native.get();
+        graphics->ExecuteCommandLists(1, clearLists);
+        // Compute submits are serialized by the caller, so `value` needs no mutex.
+        const uint64_t value = ++device.presentOrder.value;
+        ID3D12Fence* fence = device.presentOrder.fence.get();
+        requireSucceeded(device, graphics->Signal(fence, value), "ID3D12CommandQueue::Signal of rojorhi.present.order");
+        requireSucceeded(device, queue.native->Wait(fence, value), "ID3D12CommandQueue::Wait for rojorhi.present.order");
+        // One direct ExecuteCommandLists, one Signal and one Wait.
+        core::DeviceCounts::add(counts.nativeSubmitCalls, 3);
+    }
 
     void setSubmitTiming(Queue queue, SubmitTimingCallback callback, void* user)
     {

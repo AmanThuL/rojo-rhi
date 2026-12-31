@@ -17,7 +17,7 @@
 // Version
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 5
-#define ROJORHI_VERSION_PATCH 1
+#define ROJORHI_VERSION_PATCH 2
 
 namespace rojoRHI {
     // Fundamentals
@@ -133,7 +133,8 @@ namespace rojoRHI {
 
     using MessageCallback = void (*)(MessageSeverity severity, std::string_view message, void* user);
 
-    // Free-threaded. A callback replaced by this call may still be running when it returns.
+    // Free-threaded. The caller keeps the callback and its user valid until the process ends,
+    // even once replaced or cleared: the old callback may still be called from any thread after this call returns.
     void setMessageCallback(MessageCallback callback, void* user) noexcept;
 
     // Device

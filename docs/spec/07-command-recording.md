@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -211,7 +211,7 @@ target, never a resolve target.
 | Call | `MTL::RenderPassColorAttachmentDescriptor` (`setLevel`, `setSlice`, `setResolveTexture`) | `D3D12_RENDER_PASS_RENDER_TARGET_DESC` with a CPU render-target view | `VkRenderingAttachmentInfo`, resolve mode average |
 | Resolve layout | layouts ignored | resolve target moved to `RESOLVE_DEST` and back by backend barriers | `COLOR_ATTACHMENT_OPTIMAL` |
 | `readInPass` | nothing: the attachment is declared as before | unavailable: no texture has the usage | the attachment's `imageLayout` is `VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ`; the one image view carries the color attachment and the input attachment usage |
-| `Transient` | `Clear` or `DontCare` and `DontCare` (or resolve); allocates ordinary `Memory::Gpu` storage | same | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
+| `Transient` | `Clear` or `DontCare` and `DontCare` (or resolve); `MTL::StorageModeMemoryless` | `Clear` or `DontCare` and `DontCare` (or resolve); ordinary `Memory::Gpu` storage | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
 | Cost | native | cheap: backend-cached view per subresource and the resolve barriers | cheap: backend-cached image view per subresource |
 
 ### `DepthAttachment`
@@ -249,7 +249,7 @@ a stencil plane (`Format::D32FloatS8`).
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Call | `MTL::RenderPassDepthAttachmentDescriptor` and `MTL::RenderPassStencilAttachmentDescriptor` | `D3D12_RENDER_PASS_DEPTH_STENCIL_DESC` with a CPU depth-stencil view | `VkRenderingAttachmentInfo` for depth and for stencil |
-| `Transient` | `Clear` or `DontCare` and `DontCare`; allocates ordinary `Memory::Gpu` storage | same | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
+| `Transient` | `Clear` or `DontCare` and `DontCare`; `MTL::StorageModeMemoryless` | `Clear` or `DontCare` and `DontCare`; ordinary `Memory::Gpu` storage | `VK_ATTACHMENT_LOAD_OP_CLEAR` or `DONT_CARE` and `VK_ATTACHMENT_STORE_OP_DONT_CARE` on a transient image |
 | Cost | native | cheap: backend-cached view per subresource | cheap: backend-cached image view per subresource |
 
 ### `RenderPassDesc`

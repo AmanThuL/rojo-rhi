@@ -130,6 +130,32 @@ namespace rojoRHI::d3d12 {
         std::array<uint64_t, 3> m_seen = {};
     };
 
+    struct PresentOrderSlot
+    {
+        Com<ID3D12CommandAllocator> allocator;
+        Com<ID3D12GraphicsCommandList9> list;
+        bool used = false; // Recorded into since the slot's allocator was last reset.
+    };
+
+    // Orders Compute barriers from `Undefined` on freshly acquired swapchain images after DXGI's direct-queue
+    // back-buffer synchronization by clearing those images on the direct queue, signalling `fence`, and waiting on
+    // Compute. Each frame slot owns one allocator and one list created on first use; `reuseSlot` resets a used allocator
+    // once the frame fence proves the slot's work complete.
+    struct PresentOrder
+    {
+        Com<ID3D12Fence> fence;
+        // Touched only by Compute submits, which the caller serializes, so no mutex is needed.
+        uint64_t value = 0;
+        std::array<PresentOrderSlot, kMaxFrameSlots> slots = {};
+
+        void reset(DeviceImpl& impl, uint32_t slot);
+    };
+
+    // For a Compute submission whose lists noted swapchain images: clears `pendingAcquire` on each, records a direct
+    // clear for each whose flag was set and whose first noted barrier started from `Undefined`, executes them on the
+    // direct queue, signals `rojorhi.present.order` once, and waits for it on `queue`.
+    void orderPresentAcquires(DeviceImpl& device, QueueImpl& queue, std::span<const CommandList> lists);
+
     Result<void> createQueues(DeviceImpl& impl);
 
     void idleQueues(DeviceImpl& impl);
@@ -270,6 +296,7 @@ namespace rojoRHI {
         d3d12::MessageRouter messages;
         d3d12::DeviceFeatures features;
         std::array<QueueImpl, 3> queues = {}; // Indexed by `QueueType`.
+        d3d12::PresentOrder presentOrder;
         d3d12::FrameState frames;
         d3d12::Presentation presentation;
         d3d12::DescriptorHeaps descriptors;

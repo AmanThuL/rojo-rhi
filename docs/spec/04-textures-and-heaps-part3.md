@@ -1,7 +1,7 @@
 # 04. Textures and heaps: views and transient textures
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part of the textures-and-heaps chapter ([textures and heaps](04-textures-and-heaps.md))
 specifies texture views, `Device::createView`, `ViewIndex` and transient attachments. Samplers and
@@ -139,28 +139,42 @@ dedicated unmapped lazily allocated allocation where an eligible type is accepte
 device-local lazily allocated, then lazily allocated; types with excluded properties, protected
 or AMD debug flags, do not count), falling back on absence or `OutOfMemory` to the ordinary
 `Memory::Gpu` allocator (block suballocation, or a dedicated allocation when required,
-preferred, or over half a block). In 1.4.4, Metal 4 and D3D12 allocate ordinary `Memory::Gpu`
-storage; Null keeps only the texture record, with no backing storage.
-[`Counters::gpuAllocations`](14-diagnostics.md#counters) counts its native memory object like any
-other texture's; `Counters` reports no texture byte count. On Vulkan, budget-headroom steering
+preferred, or over half a block). From 1.5.2, Metal 4 requests `MTL::StorageModeMemoryless` for a
+`Transient` texture, which saves the memory where the device leaves it unbacked (before 1.5.2 it
+allocated ordinary `Memory::Gpu` storage and reported `Capabilities::memorylessAttachments`
+`false`; iOS is *unverified*). D3D12 allocates ordinary
+`Memory::Gpu` storage; Null keeps only the texture record, with no backing storage.
+[`Counters::gpuAllocations`](14-diagnostics.md#counters) counts a `Transient` texture even where
+it has no memory, like any other texture; `Counters` reports no texture byte count. On Vulkan,
+budget-headroom steering
 checks `VkMemoryRequirements::size` for a dedicated lazy or dedicated fallback allocation, skips
 the query when reusing an existing block, and checks the new block's size when opening one.
 
 **Warnings.** A `Transient` texture **may** take no memory; the interface never promises that it
 does. On Vulkan, a driver may back lazily allocated memory whenever it needs to; the lazily
 allocated path has run on no device (*unverified*), and whether a phone leaves it unbacked or when
-it backs it is *unverified*. A pass with very much geometry may run slower, or fail: a native
-Metal 4 program on an Apple M4 Pro ran slower with one memoryless target than with private targets
-from a few million triangles (51.9 ms against 32.9 ms at 16 million) and failed at 256 million
-(tiny discarded triangles; cause not shown; nothing of the kind is measured on Vulkan).
+it backs it is *unverified*. A pass with very much geometry may run slower or be lost (measured with
+tiny discarded triangles on an Apple M4 Pro; the error Metal reported there was a timeout, the cause
+is not shown, and how much geometry a slower device takes is *unverified*; nothing of the kind is
+measured on Vulkan). As measured through RojoRHI there, a lost pass produces none of its output,
+stored targets and buffers written in the pass included; its fence is signalled as usual, and later
+submissions work. Release builds report nothing; in a Debug build, a device created with
+`DeviceDesc::validation` reports a failed commit's `MTL4::CommitFeedback` error through the message
+callback at `Error` severity, perhaps after the fence is signalled.
 
-**What ran where, in 1.4.4.** The rules have a death test each, on Null and on Metal 4. The
-conformance cases, with ordinary `Memory::Gpu` storage behind the texture, pass on Metal 4 (Apple M4
-Pro), on D3D12 and on Vulkan with both descriptor bindings (NVIDIA GeForce RTX 3080 Ti), and on the
-Android x86_64 emulator; the case that reads the attachment in its pass skips on D3D12 and on the
-emulator, where `Capabilities::colorAttachmentRead` is `false`. Neither the RTX 3080 Ti nor the
-emulator has a lazily allocated memory type. On the RTX 3080 Ti a test treats an ordinary type as
-one and passes, with the fallback when that type is out of memory. No phone has run any of it.
+**What ran where.** The rules have a death test each, on Null and on Metal 4. In 1.4.4, the
+conformance cases ran on ordinary `Memory::Gpu` storage on Metal 4 (Apple M4 Pro), on D3D12 and on
+Vulkan with both descriptor bindings (NVIDIA GeForce RTX 3080 Ti), and on the Android x86_64
+emulator; the case that reads the attachment in its pass skips on D3D12 and on the emulator, where
+`Capabilities::colorAttachmentRead` is `false`. Neither the RTX 3080 Ti nor the emulator has a
+lazily allocated memory type. On the RTX 3080 Ti a test treats an ordinary type as one and passes,
+with the fallback when that type is out of memory. No phone, no iOS device, and no other Apple GPU
+has run any of it. For 1.5.2 the conformance cases pass on Metal 4 with memoryless storage (Apple
+M4 Pro), also with counted draws after a direct draw in the pass and with scopes inside it, which
+write no timestamp on Metal 4 (Apple's header says a precise timestamp may split an encoder, which
+in the middle of a pass could lose attachments that have no memory); the pass's own timestamps on
+other Apple GPUs and iOS are *unverified*. The heavy-geometry result on Apple
+M4 Pro is from RojoRHI as well as the native Metal 4 program.
 
 **Heap aliasing advice.** Where
 [`Capabilities::memorylessAttachments`](02-device-part2.md#capabilities) is `false`, a renderer that

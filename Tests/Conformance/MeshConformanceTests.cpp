@@ -100,7 +100,7 @@ namespace {
     // Four float channels per texel; an `R32Float` target keeps only the first.
     struct Image
     {
-        explicit Image(Format targetFormat) : format(targetFormat)
+        explicit Image(Format targetFormat, uint32_t targetHeight = kEdge) : format(targetFormat), texels(size_t{ kEdge } * targetHeight)
         {
         }
 
@@ -142,7 +142,7 @@ namespace {
         }
 
         Format format;
-        std::vector<std::array<float, 4>> texels = std::vector<std::array<float, 4>>(size_t{ kEdge } * kEdge);
+        std::vector<std::array<float, 4>> texels;
     };
 
     std::string differences(const std::vector<std::byte>& actual, const Image& expected)
@@ -232,13 +232,13 @@ namespace {
             return *made;
         }
 
-        Texture target(Format format) const
+        Texture target(Format format, uint32_t height = kEdge) const
         {
             return test::requireCreated(
                 kit.device.createTexture(
                     TextureDesc{ .type = TextureType::Tex2D,
                                  .format = format,
-                                 .extent = { kEdge, kEdge, 1 },
+                                 .extent = { kEdge, height, 1 },
                                  .usage = TextureUsage::RenderTarget,
                                  .label = "test.target" }
                 ),
@@ -256,9 +256,9 @@ namespace {
             list.setScissor(kFullRect);
         }
 
-        std::vector<std::byte> read(Texture texture, Format format) const
+        std::vector<std::byte> read(Texture texture, Format format, uint32_t height = kEdge) const
         {
-            return kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format);
+            return kit.readTexture(texture, TextureRegion{ .extent = { kEdge, height, 1 } }, format);
         }
 
         Buffer count(uint32_t value) const
@@ -631,4 +631,313 @@ TEST_CASE("a mesh record with no groups in x, y or z draws nothing where the lis
     const std::string difference = differences(oracle.read(target, format), drawnImage(emptied, kRecords, Image(format)));
     INFO(difference);
     CHECK(difference.empty());
+}
+
+TEST_CASE("a counted mesh draw between plain mesh draws observes count and attachment contents", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireMeshTasksIndirect(kit.device);
+    test::requireIndirectDrawCount(kit.device);
+    const Oracle oracle(kit);
+    // Two extra rows keep the plain draws' pixels outside rows 0 to 255 even when 65,536 records cover all of them.
+    constexpr uint32_t kTallHeight = kEdge + 2;
+    constexpr Rect2D kTallRect{ 0, 0, kEdge, kTallHeight };
+    constexpr std::array<uint32_t, 3> kWanted{ 1u, 1024u, 65536u };
+    constexpr std::array<CountKind, 4> kKinds{ CountKind::Zero, CountKind::Quarter, CountKind::Full, CountKind::Above };
+
+    const std::array<Format, 2> formats{ Format::RGBA16Float, Format::R32Float };
+    std::array<Pipeline, 2> pipelines{};
+    std::array<Texture, 2> targets{};
+    std::array<bool, 2> ready{};
+    for (size_t f = 0; f < formats.size(); ++f)
+    {
+        pipelines[f] = oracle.pipeline(formats[f]);
+        targets[f] = oracle.target(formats[f], kTallHeight);
+    }
+
+    for (const uint32_t wanted : kWanted)
+    {
+        const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+        const Format format = formatFor(maxCount);
+        const size_t f = format == Format::RGBA16Float ? 0u : 1u;
+        // Use a non-zero drawId for a single-record draw so a dropped identifier cannot match the direct draw's zero.
+        const uint32_t firstDrawId = maxCount == 1 ? 5u : 0u;
+        // A single task group per record keeps every drawId in [0, 65535] on its own unique pixel.
+        std::vector<DrawMeshTasksIndirectArgs> records;
+        records.reserve(maxCount);
+        for (uint32_t i = 0; i < maxCount; ++i)
+        {
+            records.push_back(DrawMeshTasksIndirectArgs{ .drawId = firstDrawId + drawIdOf(i, maxCount), .x = 1, .y = 1, .z = 1 });
+        }
+        const Buffer args = kit.buffer(records.size() * sizeof(DrawMeshTasksIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records)));
+
+        for (const CountKind kind : kKinds)
+        {
+            const uint32_t count = countOf(kind, maxCount);
+            const uint32_t drawn = std::min(count, maxCount);
+            const Buffer countBuffer = oracle.count(count);
+            CAPTURE(maxCount, nameOf(kind), count, drawn);
+
+            CommandList list = kit.list(QueueType::Graphics, "test.meshBetweenPlain");
+            test::transition(list, targets[f], ready[f] ? Layout::CopySrc : Layout::Undefined, Layout::ColorAttachment);
+            ready[f] = true;
+            const std::array colors{ ColorAttachment{ .texture = targets[f], .load = LoadOp::Clear } };
+            list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kTallRect, .label = "test.meshBetweenPlain" });
+            list.setPipeline(pipelines[f]);
+            list.setViewport(Viewport{ .y = static_cast<float>(kEdge), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+            list.setScissor(Rect2D{ 0, kEdge, kEdge, 1 });
+            list.drawMeshTasks(1, 1, 1);
+            list.setViewport(kFull);
+            list.setScissor(kFullRect);
+            list.drawMeshTasksIndirect(kit.device.address(args), maxCount, kit.device.address(countBuffer));
+            list.setViewport(Viewport{ .y = static_cast<float>(kEdge + 1), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+            list.setScissor(Rect2D{ 0, kEdge + 1, kEdge, 1 });
+            list.drawMeshTasks(1, 1, 1);
+            list.endRenderPass();
+            test::transition(list, targets[f], Layout::ColorAttachment, Layout::CopySrc);
+            kit.run(std::array{ list });
+
+            // MeshOracle's fragment entry decodes cell = x + 256 * y into (cell % 4096 + 1, cell / 16384 + 1).
+            Image expected(format, kTallHeight);
+            const auto setCell = [&](uint32_t cell) {
+                expected.set(cell, { static_cast<float>(cell % kPlaneCells + 1), static_cast<float>(cell / kGroupCells + 1), 0.0f, 1.0f });
+            };
+            setCell(kEdge * kEdge);
+            for (uint32_t i = 0; i < drawn; ++i)
+            {
+                setCell(records[i].drawId);
+            }
+            setCell(kEdge * (kEdge + 1));
+            const std::string difference = differences(oracle.read(targets[f], format, kTallHeight), expected);
+            INFO(difference);
+            CHECK(difference.empty());
+            kit.nextFrame();
+        }
+    }
+}
+
+TEST_CASE("a mesh-only pass with a plain mesh draw first executes later counted mesh draws written by an earlier dispatch", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireMeshTasksIndirect(kit.device);
+    test::requireIndirectDrawCount(kit.device);
+    const Oracle oracle(kit);
+    const ShaderLibrary rawLibrary =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("AbiRawAccess"), "AbiRawAccess"), "raw access library");
+    const Pipeline writer =
+        test::requireCreated(kit.device.createPipeline(ComputePipelineDesc{ .compute = { rawLibrary, "rawAccessMain" }, .label = "test.rawMesh" }), "writer");
+    const Format format = Format::RGBA16Float;
+    const Pipeline meshPipe = oracle.pipeline(format);
+    const Texture target = oracle.target(format);
+    struct RawRoot
+    {
+        Addr input;
+        Addr output;
+        Addr unused0;
+        Addr unused1;
+        std::array<uint32_t, 4> unusedTail{};
+    };
+    constexpr size_t kRawBytes = 64 * 16; // One threadgroup of rawAccessMain.
+    const auto subtractOne = [](std::span<std::byte> bytes) {
+        for (size_t offset = 0; offset < bytes.size(); offset += sizeof(uint32_t))
+        {
+            uint32_t word = 0;
+            std::memcpy(&word, bytes.data() + offset, sizeof(word));
+            word -= 1u;
+            std::memcpy(bytes.data() + offset, &word, sizeof(word));
+        }
+    };
+    bool ready = false;
+
+    for (const uint32_t wanted : { 1u, 16u })
+    {
+        const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+        const uint32_t drawn = maxCount == 1 ? 1u : 11u;
+        const uint32_t firstId = maxCount == 1 ? 9u : 32u;
+        std::vector<DrawMeshTasksIndirectArgs> recs;
+        for (uint32_t i = 0; i < maxCount; ++i)
+        {
+            recs.push_back(DrawMeshTasksIndirectArgs{ .drawId = firstId + i, .x = 1, .y = 1, .z = 1 });
+        }
+        std::vector<std::byte> srcWords(kRawBytes, std::byte{ 0 });
+        std::memcpy(srcWords.data(), recs.data(), recs.size() * sizeof(DrawMeshTasksIndirectArgs));
+        subtractOne(srcWords);
+        std::vector<std::byte> srcCount(kRawBytes, std::byte{ 0 });
+        std::memcpy(srcCount.data(), &drawn, sizeof(drawn));
+        subtractOne(srcCount);
+
+        const Buffer inRecords = kit.buffer(kRawBytes, Memory::Gpu, BufferUsage::None, srcWords);
+        const Buffer outRecords = kit.buffer(kRawBytes, Memory::Gpu, BufferUsage::IndirectArgs | BufferUsage::ShaderWrite);
+        const Buffer inCount = kit.buffer(kRawBytes, Memory::Gpu, BufferUsage::None, srcCount);
+        const Buffer outCount = kit.buffer(kRawBytes, Memory::Gpu, BufferUsage::IndirectArgs | BufferUsage::ShaderWrite);
+        CAPTURE(maxCount, drawn);
+
+        CommandList list = kit.list(QueueType::Graphics, "test.dispatchToMeshInPass");
+        list.setPipeline(writer);
+        list.pushRoot(RawRoot{ .input = kit.device.address(inRecords), .output = kit.device.address(outRecords) });
+        list.dispatch(1, 1, 1);
+        list.pushRoot(RawRoot{ .input = kit.device.address(inCount), .output = kit.device.address(outCount) });
+        list.dispatch(1, 1, 1);
+        const std::array barriers{
+            BufferBarrier{ .buffer = outRecords,
+                           .srcStage = Stage::ComputeShader,
+                           .srcAccess = Access::ShaderWrite,
+                           .dstStage = Stage::IndirectArgs,
+                           .dstAccess = Access::IndirectArgs },
+            BufferBarrier{ .buffer = outCount,
+                           .srcStage = Stage::ComputeShader,
+                           .srcAccess = Access::ShaderWrite,
+                           .dstStage = Stage::IndirectArgs,
+                           .dstAccess = Access::IndirectArgs },
+        };
+        list.barrier({}, barriers);
+        test::transition(list, target, ready ? Layout::CopySrc : Layout::Undefined, Layout::ColorAttachment);
+        ready = true;
+        // Only mesh pipelines are bound in this pass.
+        const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kFullRect, .label = "test.dispatchToMeshInPass" });
+        list.setPipeline(meshPipe);
+        list.setViewport(Viewport{ .y = 64.0f, .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+        list.setScissor(Rect2D{ 0, 64, 1, 1 });
+        list.drawMeshTasks(1, 1, 1);
+        list.setViewport(kFull);
+        list.setScissor(kFullRect);
+        list.drawMeshTasksIndirect(kit.device.address(outRecords), maxCount, kit.device.address(outCount));
+        list.endRenderPass();
+        test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+        kit.run(std::array{ list });
+
+        Image expected(format);
+        const auto setCell = [&](uint32_t cell) {
+            expected.set(cell, { static_cast<float>(cell % kPlaneCells + 1), static_cast<float>(cell / kGroupCells + 1), 0.0f, 1.0f });
+        };
+        setCell(64 * kEdge);
+        for (uint32_t i = 0; i < drawn; ++i)
+        {
+            setCell(firstId + i);
+        }
+        const std::string difference = differences(oracle.read(target, format), expected);
+        INFO(difference);
+        CHECK(difference.empty());
+        kit.nextFrame();
+    }
+    kit.device.destroy(rawLibrary);
+}
+
+TEST_CASE("two consecutive queued counted mesh draws preserve replay order at a shared pixel", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireMeshTasksIndirect(kit.device);
+    test::requireIndirectDrawCount(kit.device);
+    constexpr uint32_t kTexels = 16;
+    constexpr uint32_t kTexelBase = 100;
+    const ShaderLibrary library =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("MeshRootOracle"), "MeshRootOracle"), "shader library");
+    const Format format = Format::RGBA16Float;
+    const std::array targets{ ColorTarget{ .format = format } };
+    const Pipeline pipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .task = { library, "rootTaskMain" },
+                                  .mesh = { library, "rootMeshMain" },
+                                  .fragment = { library, "rootFragmentMain" },
+                                  .colors = targets,
+                                  .label = "test.meshOrder" }
+        ),
+        "pipeline"
+    );
+    std::array<float, kTexels> row{};
+    for (uint32_t i = 0; i < kTexels; ++i)
+    {
+        row[i] = static_cast<float>(kTexelBase + i);
+    }
+    const std::array data{ TextureData{ std::as_bytes(std::span(row)), sizeof(row), 0 } };
+    const Texture sampled = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::R32Float, .extent = { kTexels, 1, 1 }, .usage = TextureUsage::Sampled, .label = "test.meshOrderRow" }, data
+        ),
+        "sampled texture"
+    );
+    const ViewIndex view = test::requireCreated(kit.device.createView(sampled, {}), "view");
+    const SamplerIndex sampler = test::requireCreated(
+        kit.device.createSampler(SamplerDesc{ .filter = SamplerFilter::Nearest, .mipFilter = SamplerFilter::Nearest, .address = SamplerAddress::ClampToEdge }),
+        "sampler"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = format, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.meshOrderTarget" }
+        ),
+        "target texture"
+    );
+    const std::array<MeshRoot, 3> roots{
+        MeshRoot{ .view = static_cast<uint32_t>(view),
+                  .sampler = static_cast<uint32_t>(sampler),
+                  .taskBias = 100,
+                  .meshShift = 64 * kEdge,
+                  .fragmentBias = 10,
+                  .pad = {} },
+        MeshRoot{
+            .view = static_cast<uint32_t>(view), .sampler = static_cast<uint32_t>(sampler), .taskBias = 200, .meshShift = 0, .fragmentBias = 20, .pad = {} },
+        MeshRoot{
+            .view = static_cast<uint32_t>(view), .sampler = static_cast<uint32_t>(sampler), .taskBias = 300, .meshShift = 0, .fragmentBias = 30, .pad = {} },
+    };
+    const auto rootColor = [&](const MeshRoot& root, uint32_t drawId) {
+        return std::array<float, 4>{
+            static_cast<float>(drawId + 1), static_cast<float>(root.taskBias + kTexelBase + drawId % kTexels), static_cast<float>(1 + root.fragmentBias), 1.0f
+        };
+    };
+    bool ready = false;
+    for (const uint32_t wanted : { 1u, 8u })
+    {
+        const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+        const uint32_t firstCount = maxCount == 1 ? 1u : std::min(6u, maxCount);
+        const uint32_t secondCount = maxCount == 1 ? 1u : std::min(4u, maxCount);
+        std::vector<DrawMeshTasksIndirectArgs> recs = meshRecords(maxCount, 10, true);
+        // Each task group in x draws its own pixel at drawId + kGroupCells * group.x; keep one group in x for the shared pixels.
+        for (DrawMeshTasksIndirectArgs& rec : recs)
+        {
+            rec.x = 1;
+        }
+        const Buffer args = kit.buffer(recs.size() * sizeof(DrawMeshTasksIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(recs)));
+        const Buffer firstCountBuf = kit.buffer(sizeof(uint32_t), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&firstCount, 1)));
+        const Buffer secondCountBuf = kit.buffer(sizeof(uint32_t), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&secondCount, 1)));
+        CAPTURE(maxCount, firstCount, secondCount);
+
+        CommandList list = kit.list(QueueType::Graphics, "test.meshConsecutiveOrder");
+        test::transition(list, target, ready ? Layout::CopySrc : Layout::Undefined, Layout::ColorAttachment);
+        ready = true;
+        const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kFullRect, .label = "test.meshConsecutiveOrder" });
+        list.setPipeline(pipeline);
+        list.setViewport(kFull);
+        list.setScissor(kFullRect);
+        list.pushRoot(roots[0]);
+        list.drawMeshTasks(1, 1, 1);
+        // Two consecutive queued counted mesh draws hit the same drawIds with different roots; the second must win.
+        list.pushRoot(roots[1]);
+        list.drawMeshTasksIndirect(kit.device.address(args), maxCount, kit.device.address(firstCountBuf));
+        list.pushRoot(roots[2]);
+        list.drawMeshTasksIndirect(kit.device.address(args), maxCount, kit.device.address(secondCountBuf));
+        list.endRenderPass();
+        test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+        kit.run(std::array{ list });
+
+        Image expected(format);
+        expected.set(roots[0].meshShift, rootColor(roots[0], 0));
+        for (uint32_t i = 0; i < firstCount; ++i)
+        {
+            expected.set(recs[i].drawId, rootColor(roots[1], recs[i].drawId));
+        }
+        for (uint32_t i = 0; i < secondCount; ++i)
+        {
+            expected.set(recs[i].drawId, rootColor(roots[2], recs[i].drawId));
+        }
+        const std::string difference = differences(kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format), expected);
+        INFO(difference);
+        CHECK(difference.empty());
+        kit.nextFrame();
+    }
+    kit.device.destroy(library);
 }

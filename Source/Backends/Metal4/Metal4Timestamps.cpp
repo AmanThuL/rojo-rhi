@@ -40,6 +40,12 @@ namespace rojoRHI::metal4 {
             return *static_cast<DeviceImpl*>(list.device->retireHooks().context);
         }
 
+        // A heap entry, as neither `core::kNoTimestamp` nor `kScopeInPass` is.
+        bool isEntry(uint32_t index)
+        {
+            return index < kSlotEntries;
+        }
+
         // Marks the begin entry written; `core::kNoTimestamp` when the pass owes none.
         uint32_t takePassBegin(CommandListImpl& list)
         {
@@ -203,7 +209,7 @@ namespace rojoRHI::metal4 {
         {
             for (const core::ScopeRecord& record : records)
             {
-                if (record.timestamp != core::kNoTimestamp)
+                if (isEntry(record.timestamp))
                 {
                     if (const std::optional<uint64_t> begin = tick(state, record.timestamp))
                     {
@@ -214,6 +220,13 @@ namespace rojoRHI::metal4 {
         }
         for (size_t i = 0; i < records.size(); ++i)
         {
+            if (records[i].timestamp == kScopeInPass)
+            {
+                // Timed by its pass alone: no capacity or refusal lost its time, so it is not counted as untimed.
+                report[i].gpuMilliseconds = 0.0;
+                report[i].gpuBeginMilliseconds = 0.0;
+                continue;
+            }
             if (records[i].timestamp == core::kNoTimestamp)
             {
                 ++state.untimed;
@@ -263,8 +276,7 @@ namespace rojoRHI::metal4 {
         const std::string unwritten = state.unwritten > 0 ? std::format("{} claimed timestamp pair(s) were never written", state.unwritten) : std::string();
         if (state.untimed > 0)
         {
-            // Scopes go untimed past the slot's capacity, for a heap Metal refused, and wherever no timestamp is written for
-            // a scope; only the first two are known here.
+            // Scopes go untimed past the slot's capacity and for a heap Metal refused; a scope inside a pass is no such scope.
             bool refusedUsed = false;
             for (uint32_t number = 0; number * kHeapEntries < entries; ++number)
             {
@@ -334,11 +346,19 @@ namespace rojoRHI::metal4 {
         return pair;
     }
 
+    void noteScopeInPass(CommandListImpl& list)
+    {
+        // A device that times no scope keeps `core::kNoTimestamp` in every record, as `claimPair` does.
+        const uint32_t index = deviceOf(list.core).core.timesScopes() ? kScopeInPass : core::kNoTimestamp;
+        list.core.scopeLog.back().timestamp = index;
+        list.state.scopeTimestamps.push_back(index);
+    }
+
     uint32_t popPairEnd(CommandListImpl& list)
     {
         const uint32_t pair = list.state.scopeTimestamps.back();
         list.state.scopeTimestamps.pop_back();
-        return pair == core::kNoTimestamp ? core::kNoTimestamp : pair + 1;
+        return isEntry(pair) ? pair + 1 : core::kNoTimestamp;
     }
 
     void writeBetweenEncoders(CommandListImpl& list, uint32_t index)
@@ -360,8 +380,8 @@ namespace rojoRHI::metal4 {
             return;
         }
         const Timestamps& timestamps = deviceOf(list.core).timestamps;
-        // Metal may never write a timestamp after the fragment stage of an encoder that draws nothing, so until the encoder
-        // holds a draw the write follows its vertex stage, as the pass's begin does, and lands at the encoder's start.
+        // Metal may never write a timestamp after the fragment stage of an encoder that draws nothing, so when the encoder
+        // holds no draw the write follows its vertex stage, as the pass's begin does, and lands at the encoder's start.
         const MTL::RenderStages stage = list.encoders.holdsWork() ? MTL::RenderStageFragment : MTL::RenderStageVertex;
         // Unlike the command buffer's write, an encoder's autoreleases nothing, with or without the validation layer, so it
         // opens no pool.
@@ -388,29 +408,30 @@ namespace rojoRHI {
         CommandListImpl& list = CommandListImpl::of(*this);
         core::beginScope(list.core, label);
         metal4::ListState& state = list.state;
+        if (list.draw.passOpen)
+        {
+            // A scope inside a pass is not timed: the pass keeps its pair. Without a debug marker it opens no encoder, flushes
+            // no queued counted draw and sends Metal nothing.
+            metal4::noteScopeInPass(list);
+            if (!state.markers)
+            {
+                return;
+            }
+            // The group goes on the render encoder, which opens now if it has not, under the enclosing label.
+            MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
+            NS::String* string = state.makeGroupLabel(list.core.scopeLog.back().label, "rojorhi.scope.unnamed");
+            {
+                const metal4::AutoreleasePool pool;
+                encoder->pushDebugGroup(string);
+            }
+            core::noteNativeCall(list.core);
+            state.scopeLabels.push_back(string);
+            return;
+        }
         const uint32_t pair = metal4::claimPair(list);
         // A scope with no debug marker and no timestamp sends Metal nothing, and leaves the open encoder open.
         if (!state.markers && pair == core::kNoTimestamp)
         {
-            return;
-        }
-        if (list.draw.passOpen)
-        {
-            // Inside a pass the group and the timestamps go on the render encoder, which opens now if it has not, under the
-            // enclosing label. A split ends the encoder and pushes the group again on the resumed one, but writes no timestamp.
-            MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
-            if (state.markers)
-            {
-                NS::String* string = state.makeGroupLabel(list.core.scopeLog.back().label, "rojorhi.scope.unnamed");
-                {
-                    const metal4::AutoreleasePool pool;
-                    encoder->pushDebugGroup(string);
-                }
-                core::noteNativeCall(list.core);
-                state.scopeLabels.push_back(string);
-                ++list.draw.passGroups;
-            }
-            metal4::writeInPass(list, encoder, pair);
             return;
         }
         // The debug group and the timestamp go on the command buffer, which takes them only between encoders.
@@ -435,24 +456,21 @@ namespace rojoRHI {
         core::endScope(list.core);
         metal4::ListState& state = list.state;
         const uint32_t end = metal4::popPairEnd(list);
-        if (!state.markers && end == core::kNoTimestamp)
-        {
-            return;
-        }
-        // A scope ends on the side of the pass boundary it began on (VU-rojo-cmd-0033): one ending inside a pass writes its end
-        // timestamp on the render encoder open now, which a split may have resumed since the scope began.
+        // A scope ends on the side of the pass boundary it began on (VU-rojo-cmd-0033).
         if (list.draw.passOpen)
         {
-            MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
-            metal4::writeInPass(list, encoder, end);
-            if (state.markers)
+            if (!state.markers)
             {
-                encoder->popDebugGroup();
-                core::noteNativeCall(list.core);
-                state.scopeLabels.back()->release();
-                state.scopeLabels.pop_back();
-                --list.draw.passGroups;
+                return;
             }
+            metal4::ensureRender(list)->popDebugGroup();
+            core::noteNativeCall(list.core);
+            state.scopeLabels.back()->release();
+            state.scopeLabels.pop_back();
+            return;
+        }
+        if (!state.markers && end == core::kNoTimestamp)
+        {
             return;
         }
         list.encoders.close(list.core);

@@ -119,6 +119,10 @@ namespace rojoRHI::d3d12 {
         uint32_t targetDepth = 1;  // Depth slices of mip 0 for a 3D texture; 1 otherwise.
         Format format = Format::Undefined;
         bool unsignedInteger = false; // The format is an unsigned-integer one, whose clears take the integer value.
+        bool swapchainImage = false;
+        // Set by `Swapchain::acquire` and cleared by the first Compute `Queue::submit` that notes the image.
+        // Atomic because `acquire` and a Compute `submit` hold no common lock.
+        std::atomic<bool> pendingAcquire = false;
         TextureType type = TextureType::Tex2D;
         TextureUsage usage = TextureUsage::None;
         uint32_t width = 1;

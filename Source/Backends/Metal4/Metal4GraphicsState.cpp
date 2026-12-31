@@ -184,10 +184,8 @@ namespace rojoRHI {
         }
 
         // Inlined into `setPipeline` so a bind on the open render encoder makes no call to reach it.
-        [[gnu::always_inline]] inline void applyPipelineNow(CommandListImpl& list, const metal4::PipelineState& pipeline)
+        [[gnu::always_inline]] inline void applyPipelineNow(CommandListImpl& list, MTL4::RenderCommandEncoder* encoder, const metal4::PipelineState& pipeline)
         {
-            // The encoder is read once: the setters below leave it open.
-            MTL4::RenderCommandEncoder* encoder = openEncoder(list);
             setRenderState(list, encoder, &pipeline);
             setDepthStencil(list, encoder, pipeline.depthStencil, pipeline.boundDepthStencil);
             setCull(list, encoder, pipeline.cull);
@@ -231,14 +229,14 @@ namespace rojoRHI {
         // Otherwise a state command joins the prefix.
         bool appliesNow(const CommandListImpl& list)
         {
-            return list.encoders.renderEncoder() != nullptr;
+            return list.encoders.directRenderEncoder() != nullptr;
         }
     } // namespace
 
     namespace metal4 {
         void applyPipeline(CommandListImpl& list, const PipelineState& pipeline)
         {
-            applyPipelineNow(list, pipeline);
+            applyPipelineNow(list, openEncoder(list), pipeline);
         }
 
         void applyDepthBias(CommandListImpl& list, const DepthBias& bias)
@@ -265,39 +263,17 @@ namespace rojoRHI {
             list.draw.tableRoot = address;
         }
 
-        void restoreHeld(CommandListImpl& list, const RenderHeld& previous)
+        void replayPrefix(CommandListImpl& list, const PipelineState* restorePipeline)
         {
-            MTL4::RenderCommandEncoder* encoder = openEncoder(list);
-            if (previous.pipeline != nullptr)
-            {
-                setRenderState(list, encoder, previous.pipeline);
-            }
-            // The new encoder holds Metal's default, so only a state that tests something is sent, and it is its own bound one.
-            setDepthStencil(list, encoder, previous.depthStencil, previous.depthStencil);
-            setCull(list, encoder, previous.cull);
-            setWinding(list, encoder, previous.winding);
-            setFill(list, encoder, previous.fill);
-            setDepthClip(list, encoder, previous.depthClip);
-            applyDepthBias(list, previous.bias);
-            if (previous.viewportKnown)
-            {
-                applyViewport(list, previous.viewport);
-            }
-            if (previous.scissorKnown)
-            {
-                applyScissor(list, previous.scissor);
-            }
-            applyStencilReference(list, previous.stencilReference);
-            applyBlendColor(list, previous.blendColor);
-        }
-
-        void replayPrefix(CommandListImpl& list)
-        {
+            bool needsPipeline = restorePipeline != nullptr;
             for (const PrefixCommand& command : list.draw.prefix)
             {
                 switch (command.kind)
                 {
-                case PrefixKind::Pipeline: applyPipeline(list, *command.pipeline); break;
+                case PrefixKind::Pipeline:
+                    needsPipeline = false;
+                    applyPipeline(list, *command.pipeline);
+                    break;
                 case PrefixKind::Viewport: applyViewport(list, command.viewport); break;
                 case PrefixKind::Scissor: applyScissor(list, command.scissor); break;
                 case PrefixKind::StencilReference: applyStencilReference(list, command.stencilReference); break;
@@ -307,8 +283,19 @@ namespace rojoRHI {
                 case PrefixKind::DrawIndirect:
                 case PrefixKind::IndexedIndirect:
                 case PrefixKind::MeshExecute:
-                case PrefixKind::MeshIndirect: replayCounted(list, command); break;
+                case PrefixKind::MeshIndirect:
+                    if (needsPipeline)
+                    {
+                        applyPipeline(list, *restorePipeline);
+                        needsPipeline = false;
+                    }
+                    replayCounted(list, command);
+                    break;
                 }
+            }
+            if (needsPipeline)
+            {
+                applyPipeline(list, *restorePipeline);
             }
             list.draw.clearPrefix();
         }
@@ -351,9 +338,9 @@ namespace rojoRHI {
         }
         draw.pipeline = state;
         draw.topology = state->listType;
-        if (appliesNow(list))
+        if (MTL4::RenderCommandEncoder* encoder = list.encoders.directRenderEncoder(); encoder != nullptr)
         {
-            applyPipelineNow(list, *state);
+            applyPipelineNow(list, encoder, *state);
             return;
         }
         metal4::PrefixCommand command{ .kind = metal4::PrefixKind::Pipeline };
@@ -458,8 +445,6 @@ namespace rojoRHI::metal4 {
         colors.clear();
         depth = {};
         passOpen = false;
-        resuming = false;
-        passGroups = 0;
         passBegin = core::kNoTimestamp;
         pipeline = nullptr;
         topology = MTL::PrimitiveTypeTriangle;
@@ -490,6 +475,7 @@ namespace rojoRHI::metal4 {
     void DrawState::clearPrefix()
     {
         prefix.clear();
+        setups.clear();
         prefixLatest = {};
     }
 
@@ -530,17 +516,7 @@ namespace rojoRHI::metal4 {
         // destruction, which retires after `end`, so no texture is freed here and nothing here needs an autorelease pool.
         for (uint32_t i = 0; i < descriptorColors; ++i)
         {
-            HeldAttachment& held = colorHeld[i];
-            if (held.texture != nullptr)
-            {
-                colorAttachments[i]->setTexture(nullptr);
-                held.texture = nullptr;
-            }
-            if (held.resolve != nullptr)
-            {
-                colorAttachments[i]->setResolveTexture(nullptr);
-                held.resolve = nullptr;
-            }
+            clearColorAttachment(colorAttachments[i], colorHeld[i]);
         }
         descriptorColors = 0;
         if (depthHeld.texture != nullptr)

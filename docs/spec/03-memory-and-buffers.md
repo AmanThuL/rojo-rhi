@@ -1,7 +1,7 @@
 # 03. Memory and buffers
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This chapter specifies memory classes, buffers, buffer addresses, per-frame data and residency;
 placement heaps continue in [part 2](03-memory-and-buffers-part2.md). A buffer is memory with an
@@ -20,7 +20,7 @@ its whole life, and no entry exposes residency control.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Mechanism | one device-wide `MTL::ResidencySet`: `MTL::ResidencySet::addAllocation` on create, `MTL::ResidencySet::removeAllocation` on retirement, `MTL::ResidencySet::commit` on the next submit after a change; attached once with `MTL4::CommandQueue::addResidencySet` | committed and placed resources are resident implicitly; no `MakeResident` or `Evict` call is exposed | allocations are resident; no residency control is exposed |
+| Mechanism | one device-wide `MTL::ResidencySet`: `MTL::ResidencySet::addAllocation` on create (except for a `Transient` texture), `MTL::ResidencySet::removeAllocation` on retirement, `MTL::ResidencySet::commit` on the next submit after a change; attached once with `MTL4::CommandQueue::addResidencySet` | committed and placed resources are resident implicitly; no `MakeResident` or `Evict` call is exposed | allocations are resident; no residency control is exposed |
 | Cost | cheap: one set commit per submit that follows a change | native | native |
 
 On Metal 4 every resource a shader can reach must sit in a committed residency set, including
@@ -62,7 +62,7 @@ destination only. A fill destination is a `Gpu` buffer created with `BufferUsage
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| `Gpu` | `MTL::StorageModePrivate` | `D3D12_HEAP_TYPE_DEFAULT` | `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT`; a dedicated `TextureUsage::Transient` texture instead prefers lazily allocated memory ([textures and heaps](04-textures-and-heaps-part3.md#transient-textures)) |
+| `Gpu` | `MTL::StorageModePrivate`; `MTL::StorageModeMemoryless` for `TextureUsage::Transient` ([textures and heaps](04-textures-and-heaps-part3.md#transient-textures)) | `D3D12_HEAP_TYPE_DEFAULT` | `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT`; a dedicated `TextureUsage::Transient` texture instead prefers lazily allocated memory ([textures and heaps](04-textures-and-heaps-part3.md#transient-textures)) |
 | `Upload` | `MTL::StorageModeShared`, `MTL::CPUCacheModeDefaultCache` | `D3D12_HEAP_TYPE_GPU_UPLOAD` when reported, else `D3D12_HEAP_TYPE_UPLOAD` | a `DEVICE_LOCAL \| HOST_VISIBLE \| HOST_COHERENT` type on the largest device-local heap, else `HOST_VISIBLE \| HOST_COHERENT` in system memory; an `Upload` buffer that needs new memory while that heap is over its budget is in system memory; never a non-coherent type |
 | `Readback` | `MTL::StorageModeShared` | `D3D12_HEAP_TYPE_READBACK` | `HOST_VISIBLE \| HOST_COHERENT \| HOST_CACHED`, else `HOST_VISIBLE \| HOST_COHERENT`; never a non-coherent type |
 | Cost | native: unified memory | cheap: `GPU_UPLOAD` where reported, `UPLOAD` otherwise. On an RTX 3080 Ti under resizable BAR with an i9-14900K, CPU writes into `GPU_UPLOAD` ran at about 10.5 GB/s (6.5, 24.2 and 390 ns for 64, 256 and 4,096 bytes) against 16 to 46 GB/s into `UPLOAD` (4.0, 6.5 and 89 ns); a 64-byte root for each draw cost the same in both, and a 1 MiB table uploaded every frame cost about 60 to 70 µs more. Where the GPU read what was written its span was 31 to 81% shorter from `GPU_UPLOAD` | cheap: device-local host-visible type when present, else host-visible |

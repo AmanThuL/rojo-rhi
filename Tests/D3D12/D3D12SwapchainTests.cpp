@@ -5,12 +5,16 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/DeviceCore.h"
+#include "Core/Recording.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
 #include "D3D12Presentation.h"
+#include "D3D12QueueGate.h"
 #include "D3D12Resources.h"
 #include "Support/Backend.h"
+#include "Support/D3D12/D3D12Readback.h"
 #include "Support/D3D12/D3D12SwapchainProxy.h"
+#include "Support/D3D12/D3D12Waits.h"
 #include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -411,7 +415,7 @@ TEST_CASE("a compute barrier on an acquired image presents with no reported warn
             barrier.end();
             const std::array done{ FenceValue{ *computeDone, ++fenceValue } };
             compute.submit(std::array{ barrier }, {}, done);
-            // Submission folds the list's recording counts into the device counters.
+            // Submission folds the list's barrier only; the backend's direct clear list counts neither its barriers nor its clear.
             CHECK(device.counters().nativeBarriers - barriers == 1u);
 
             CommandList render = device.acquireCommandList(QueueType::Graphics, "test.graphics");
@@ -429,6 +433,661 @@ TEST_CASE("a compute barrier on an acquired image presents with no reported warn
     ownedDevice.reset();
     // This checks warnings and errors relayed from the debug layer, including GPU-based validation when enabled.
     // It excludes informational messages and the IDs filtered by the relay.
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("a compute barrier from Undefined on an acquired image clears and waits on Graphics", "[d3d12]")
+{
+    // Shows that a first Compute barrier from Undefined records one direct clear, one signal and one wait, and gates Compute behind Graphics.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    Swapchain swapchain =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    REQUIRE(image.bits != 0);
+    CommandList barrier = device.acquireCommandList(QueueType::Compute, "test.compute");
+    barrier.barrier({}, {}, std::array{ TextureBarrier{ .texture = image, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+    barrier.end();
+    const uint64_t listRecords = core::coreOf(barrier).counts.nativeRecordCalls;
+    const uint64_t listBarriers = core::coreOf(barrier).counts.nativeBarriers;
+
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(device);
+    test::holdQueue(device, QueueType::Graphics, gate.get());
+    const Counters before = device.counters();
+    const std::array doneValue{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ barrier }, {}, doneValue);
+    const Counters after = device.counters();
+    // Compute ExecuteCommandLists + caller signal + direct ExecuteCommandLists + present-order signal + Compute wait.
+    CHECK(after.nativeSubmitCalls - before.nativeSubmitCalls == 5u);
+    // The backend's direct clear list counts neither its barriers nor its clear.
+    CHECK(after.nativeBarriers - before.nativeBarriers == listBarriers);
+    CHECK(after.nativeRecordCalls - before.nativeRecordCalls == listRecords);
+    CHECK(after.nativeCreateCalls - before.nativeCreateCalls == 2u);
+
+    CHECK(device.completedValue(*done) == 0u);
+    CHECK_FALSE(device.wait({ *done, 1 }, 20'000'000));
+    REQUIRE(SUCCEEDED(gate->Signal(1)));
+    REQUIRE(device.wait({ *done, 1 }, test::kCaseWaitNs));
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, image, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, doneValue);
+    graphics.present(swapchain);
+    device.endFrame();
+
+    gate.reset();
+    device.destroy(swapchain);
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("a compute barrier from Undefined after an unrelated Graphics submit still clears and waits on Graphics", "[d3d12]")
+{
+    // Shows that an unrelated Graphics submit does not suppress the backend's clear, signal or wait for the Compute barrier.
+    constexpr uint64_t kFillSize = 256;
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    const Result<Buffer> scratch = device.createBuffer(BufferDesc{ .size = kFillSize, .usage = BufferUsage::ShaderWrite, .label = "test.scratch" });
+    REQUIRE(scratch.has_value());
+    Swapchain swapchain =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    REQUIRE(image.bits != 0);
+    CommandList fill = device.acquireCommandList(QueueType::Graphics, "test.fill");
+    fill.fillBuffer(*scratch, 0, kFillSize, 0);
+    fill.end();
+    graphics.submit(std::array{ fill });
+
+    CommandList barrier = device.acquireCommandList(QueueType::Compute, "test.compute");
+    barrier.barrier({}, {}, std::array{ TextureBarrier{ .texture = image, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+    barrier.end();
+    const uint64_t listRecords = core::coreOf(barrier).counts.nativeRecordCalls;
+    const uint64_t listBarriers = core::coreOf(barrier).counts.nativeBarriers;
+
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(device);
+    test::holdQueue(device, QueueType::Graphics, gate.get());
+    const Counters before = device.counters();
+    const std::array doneValue{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ barrier }, {}, doneValue);
+    const Counters after = device.counters();
+    CHECK(after.nativeSubmitCalls - before.nativeSubmitCalls == 5u);
+    CHECK(after.nativeBarriers - before.nativeBarriers == listBarriers);
+    CHECK(after.nativeRecordCalls - before.nativeRecordCalls == listRecords);
+    CHECK(after.nativeCreateCalls - before.nativeCreateCalls == 2u);
+
+    CHECK(device.completedValue(*done) == 0u);
+    CHECK_FALSE(device.wait({ *done, 1 }, 20'000'000));
+    REQUIRE(SUCCEEDED(gate->Signal(1)));
+    REQUIRE(device.wait({ *done, 1 }, test::kCaseWaitNs));
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, image, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, doneValue);
+    graphics.present(swapchain);
+    device.endFrame();
+
+    gate.reset();
+    device.destroy(*scratch);
+    device.destroy(swapchain);
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("a second compute barrier from Undefined after the same acquire adds no clear, signal or wait", "[d3d12]")
+{
+    // Shows that the acquire flag is cleared on the first Compute submit so a later Compute discard from Undefined adds nothing.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    Swapchain swapchain =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    REQUIRE(image.bits != 0);
+
+    CommandList first = device.acquireCommandList(QueueType::Compute, "test.first");
+    first.barrier(
+        {}, {}, std::array{ TextureBarrier{ .texture = image, .dstStage = Stage::ComputeShader, .oldLayout = Layout::Undefined, .newLayout = Layout::General } }
+    );
+    first.end();
+    const uint64_t firstRecords = core::coreOf(first).counts.nativeRecordCalls;
+    const uint64_t firstBarriers = core::coreOf(first).counts.nativeBarriers;
+    const Counters beforeFirst = device.counters();
+    compute.submit(std::array{ first }, {}, std::array{ FenceValue{ *done, 1 } });
+    const Counters afterFirst = device.counters();
+    CHECK(afterFirst.nativeSubmitCalls - beforeFirst.nativeSubmitCalls == 5u);
+    CHECK(afterFirst.nativeBarriers - beforeFirst.nativeBarriers == firstBarriers);
+    CHECK(afterFirst.nativeRecordCalls - beforeFirst.nativeRecordCalls == firstRecords);
+    CHECK(afterFirst.nativeCreateCalls - beforeFirst.nativeCreateCalls == 2u);
+
+    CommandList second = device.acquireCommandList(QueueType::Compute, "test.second");
+    second.barrier(
+        {},
+        {},
+        std::array{ TextureBarrier{ .texture = image,
+                                    .srcStage = Stage::ComputeShader,
+                                    .dstStage = Stage::ComputeShader,
+                                    .oldLayout = Layout::Undefined,
+                                    .newLayout = Layout::General } }
+    );
+    second.end();
+    const uint64_t secondRecords = core::coreOf(second).counts.nativeRecordCalls;
+    const uint64_t secondBarriers = core::coreOf(second).counts.nativeBarriers;
+    const Counters beforeSecond = device.counters();
+    const std::array secondDone{ FenceValue{ *done, 2 } };
+    compute.submit(std::array{ second }, {}, secondDone);
+    const Counters afterSecond = device.counters();
+    CHECK(afterSecond.nativeSubmitCalls - beforeSecond.nativeSubmitCalls == 2u);
+    CHECK(afterSecond.nativeBarriers - beforeSecond.nativeBarriers == secondBarriers);
+    CHECK(afterSecond.nativeRecordCalls - beforeSecond.nativeRecordCalls == secondRecords);
+    CHECK(afterSecond.nativeCreateCalls == beforeSecond.nativeCreateCalls);
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, image, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, secondDone);
+    graphics.present(swapchain);
+    device.endFrame();
+
+    REQUIRE(device.wait({ *done, 2 }, test::kCaseWaitNs));
+    device.destroy(swapchain);
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("a compute barrier not from Undefined after a Graphics write adds nothing and preserves the image", "[d3d12]")
+{
+    // Shows that a non-Undefined Compute barrier ordered after a render pass or resolve clears nothing and leaves the rendered texels intact.
+    const bool resolve = GENERATE(false, true);
+    CAPTURE(resolve);
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    if (resolve)
+    {
+        const FormatCapabilities caps = device.formatCapabilities(Format::RGBA8Unorm);
+        if (!caps.resolve || (caps.sampleCounts & 4u) == 0)
+        {
+            destroyDevice(device);
+            SKIP("device does not support 4x multisampled resolve for RGBA8Unorm");
+        }
+    }
+    const Result<Fence> graphicsDone = device.createFence(0, "test.graphicsDone");
+    const Result<Fence> computeDone = device.createFence(0, "test.computeDone");
+    REQUIRE((graphicsDone.has_value() && computeDone.has_value()));
+    Swapchain swapchain = makeSwapchain(
+        device, SwapchainDesc{ .nativeSurface = test::surface(0), .format = Format::RGBA8Unorm, .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" }
+    );
+    const Extent2D extent = SwapchainImpl::of(swapchain).core.extent;
+    Texture multisample = {};
+    if (resolve)
+    {
+        Result<Texture> created = device.createTexture(
+            TextureDesc{ .format = Format::RGBA8Unorm,
+                         .extent = { extent.width, extent.height, 1 },
+                         .samples = 4,
+                         .usage = TextureUsage::RenderTarget,
+                         .label = "test.msaa" }
+        );
+        REQUIRE(created.has_value());
+        multisample = *created;
+    }
+    Queue graphics = device.queue(QueueType::Graphics);
+    Queue compute = device.queue(QueueType::Compute);
+
+    // Exact RGBA8 bytes: 51, 102, 153, 204.
+    constexpr ClearColor kClear{ 0.2f, 0.4f, 0.6f, 0.8f };
+    constexpr std::array<std::byte, 4> kExpected = { std::byte{ 51 }, std::byte{ 102 }, std::byte{ 153 }, std::byte{ 204 } };
+
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    REQUIRE(image.bits != 0);
+    CommandList render = device.acquireCommandList(QueueType::Graphics, "test.render");
+    if (resolve)
+    {
+        test::transition(render, multisample, Layout::Undefined, Layout::ColorAttachment);
+        test::transition(render, image, Layout::Undefined, Layout::ColorAttachment);
+        const std::array colors{ ColorAttachment{
+            .texture = multisample, .load = LoadOp::Clear, .store = StoreOp::DontCare, .clear = kClear, .resolve = image } };
+        render.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, extent.width, extent.height }, .label = "test.resolve" });
+    }
+    else
+    {
+        test::transition(render, image, Layout::Undefined, Layout::ColorAttachment);
+        const std::array colors{ ColorAttachment{ .texture = image, .load = LoadOp::Clear, .store = StoreOp::Store, .clear = kClear } };
+        render.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, extent.width, extent.height }, .label = "test.render" });
+    }
+    render.endRenderPass();
+    test::transition(render, image, Layout::ColorAttachment, Layout::General);
+    render.end();
+    const std::array graphicsValue{ FenceValue{ *graphicsDone, 1 } };
+    graphics.submit(std::array{ render }, {}, graphicsValue);
+
+    CommandList barrier = device.acquireCommandList(QueueType::Compute, "test.compute");
+    barrier.barrier({}, {}, std::array{ TextureBarrier{ .texture = image, .oldLayout = Layout::General, .newLayout = Layout::General } });
+    barrier.end();
+    const uint64_t listRecords = core::coreOf(barrier).counts.nativeRecordCalls;
+    const uint64_t listBarriers = core::coreOf(barrier).counts.nativeBarriers;
+    const Counters before = device.counters();
+    const std::array computeValue{ FenceValue{ *computeDone, 1 } };
+    compute.submit(std::array{ barrier }, graphicsValue, computeValue);
+    const Counters after = device.counters();
+    // Caller wait + Compute ExecuteCommandLists + caller signal; no backend clear, signal or wait.
+    CHECK(after.nativeSubmitCalls - before.nativeSubmitCalls == 3u);
+    CHECK(after.nativeBarriers - before.nativeBarriers == listBarriers);
+    CHECK(after.nativeRecordCalls - before.nativeRecordCalls == listRecords);
+    CHECK(after.nativeCreateCalls == before.nativeCreateCalls);
+
+    REQUIRE(device.wait({ *computeDone, 1 }, test::kCaseWaitNs));
+    const auto* payload = static_cast<const d3d12::TexturePayload*>(DeviceImpl::of(device).core.pool<Texture>().native(image));
+    REQUIRE(payload != nullptr);
+    // VU-rojo-present-0012 forbids public copies from a swapchain image, so read the idle back buffer natively.
+    const std::vector<std::byte> pixels = test::readNativeTexture(DeviceImpl::of(device), payload->resource, 0, D3D12_BARRIER_LAYOUT_COMMON);
+    const size_t texelCount = size_t{ extent.width } * extent.height;
+    REQUIRE(pixels.size() == texelCount * 4);
+    size_t mismatches = 0;
+    for (size_t i = 0; i < texelCount; ++i)
+    {
+        if (pixels[i * 4] != kExpected[0] || pixels[i * 4 + 1] != kExpected[1] || pixels[i * 4 + 2] != kExpected[2] || pixels[i * 4 + 3] != kExpected[3])
+        {
+            ++mismatches;
+        }
+    }
+    CHECK(mismatches == 0u);
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, image, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, computeValue);
+    graphics.present(swapchain);
+    device.endFrame();
+
+    if (multisample.bits != 0)
+    {
+        device.destroy(multisample);
+    }
+    device.destroy(swapchain);
+    device.destroy(*computeDone);
+    device.destroy(*graphicsDone);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("three swapchains in one compute list record three clears with one signal and one wait", "[d3d12]")
+{
+    // Shows that spilling past the two inline swapchain notes drops no image and still orders the submission with one signal and one wait.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    std::array<Swapchain, 3> swapchains = {};
+    for (uint32_t i = 0; i < swapchains.size(); ++i)
+    {
+        swapchains[i] = makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(i), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+    }
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    std::array<Texture, 3> images = {};
+    std::array<TextureBarrier, 3> barriers = {};
+    for (size_t i = 0; i < swapchains.size(); ++i)
+    {
+        images[i] = swapchains[i].acquire();
+        REQUIRE(images[i].bits != 0);
+        barriers[i] = TextureBarrier{ .texture = images[i], .oldLayout = Layout::Undefined, .newLayout = Layout::General };
+    }
+    CommandList list = device.acquireCommandList(QueueType::Compute, "test.compute");
+    list.barrier({}, {}, barriers);
+    list.end();
+    const uint64_t listRecords = core::coreOf(list).counts.nativeRecordCalls;
+    const uint64_t listBarriers = core::coreOf(list).counts.nativeBarriers;
+    const Counters before = device.counters();
+    const std::array doneValue{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ list }, {}, doneValue);
+    const Counters after = device.counters();
+    // One direct ExecuteCommandLists, one signal and one wait across all three cleared back buffers.
+    CHECK(after.nativeSubmitCalls - before.nativeSubmitCalls == 5u);
+    CHECK(after.nativeBarriers - before.nativeBarriers == listBarriers);
+    CHECK(after.nativeRecordCalls - before.nativeRecordCalls == listRecords);
+    CHECK(after.nativeCreateCalls - before.nativeCreateCalls == 2u);
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    for (const Texture image : images)
+    {
+        test::transition(present, image, Layout::General, Layout::Present);
+    }
+    present.end();
+    graphics.submit(std::array{ present }, doneValue);
+    for (const Swapchain swapchain : swapchains)
+    {
+        graphics.present(swapchain);
+    }
+    device.endFrame();
+
+    REQUIRE(device.wait({ *done, 1 }, test::kCaseWaitNs));
+    for (const Swapchain swapchain : swapchains)
+    {
+        device.destroy(swapchain);
+    }
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("an unflagged compute list, including a reused list on an ordinary texture, adds no clear, signal or wait", "[d3d12]")
+{
+    // Shows that acquiring a pooled Compute list resets its swapchain notes and ordinary barriers trigger no present-order work.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    const Result<Texture> ordinary = device.createTexture(
+        TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 64, 64, 1 }, .usage = TextureUsage::Storage | TextureUsage::Sampled, .label = "test.ordinary" }
+    );
+    REQUIRE(ordinary.has_value());
+    Swapchain swapchain =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchain" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    // Frame 1 populates slot 1's Compute list with a swapchain note.
+    device.beginFrame();
+    const Texture image = swapchain.acquire();
+    REQUIRE(image.bits != 0);
+    CommandList flagged = device.acquireCommandList(QueueType::Compute, "test.flagged");
+    ID3D12GraphicsCommandList9* const firstNative = CommandListImpl::of(flagged).state.list.get();
+    flagged.barrier({}, {}, std::array{ TextureBarrier{ .texture = image, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+    flagged.end();
+    const uint64_t flaggedRecords = core::coreOf(flagged).counts.nativeRecordCalls;
+    const uint64_t flaggedBarriers = core::coreOf(flagged).counts.nativeBarriers;
+    const Counters beforeFlagged = device.counters();
+    const std::array firstDone{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ flagged }, {}, firstDone);
+    const Counters afterFlagged = device.counters();
+    CHECK(afterFlagged.nativeSubmitCalls - beforeFlagged.nativeSubmitCalls == 5u);
+    CHECK(afterFlagged.nativeBarriers - beforeFlagged.nativeBarriers == flaggedBarriers);
+    CHECK(afterFlagged.nativeRecordCalls - beforeFlagged.nativeRecordCalls == flaggedRecords);
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, image, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, firstDone);
+    graphics.present(swapchain);
+    device.endFrame();
+
+    // Frame 2 runs a fresh unflagged Compute list on slot 0 barriering an ordinary texture.
+    device.beginFrame();
+    CommandList plain = device.acquireCommandList(QueueType::Compute, "test.plain");
+    test::transition(plain, *ordinary, Layout::Undefined, Layout::General);
+    plain.end();
+    const uint64_t plainRecords = core::coreOf(plain).counts.nativeRecordCalls;
+    const uint64_t plainBarriers = core::coreOf(plain).counts.nativeBarriers;
+    const Counters beforePlain = device.counters();
+    const std::array secondDone{ FenceValue{ *done, 2 } };
+    compute.submit(std::array{ plain }, {}, secondDone);
+    const Counters afterPlain = device.counters();
+    CHECK(afterPlain.nativeSubmitCalls - beforePlain.nativeSubmitCalls == 2u);
+    CHECK(afterPlain.nativeBarriers - beforePlain.nativeBarriers == plainBarriers);
+    CHECK(afterPlain.nativeRecordCalls - beforePlain.nativeRecordCalls == plainRecords);
+    CHECK(afterPlain.nativeCreateCalls == beforePlain.nativeCreateCalls);
+    graphics.submit({}, secondDone);
+    device.endFrame();
+
+    // Frame 3 reuses frame 1's Compute list from slot 1 for an ordinary texture barrier.
+    device.beginFrame();
+    CommandList reused = device.acquireCommandList(QueueType::Compute, "test.reused");
+    CHECK(CommandListImpl::of(reused).state.list.get() == firstNative);
+    CHECK(CommandListImpl::of(reused).state.swapchainInlineCount == 0u);
+    CHECK(CommandListImpl::of(reused).state.swapchainBarriers.overflow.empty());
+    test::transition(reused, *ordinary, Layout::General, Layout::General);
+    reused.end();
+    const uint64_t reusedRecords = core::coreOf(reused).counts.nativeRecordCalls;
+    const uint64_t reusedBarriers = core::coreOf(reused).counts.nativeBarriers;
+    const Counters beforeReused = device.counters();
+    const std::array thirdDone{ FenceValue{ *done, 3 } };
+    compute.submit(std::array{ reused }, {}, thirdDone);
+    const Counters afterReused = device.counters();
+    CHECK(afterReused.nativeSubmitCalls - beforeReused.nativeSubmitCalls == 2u);
+    CHECK(afterReused.nativeBarriers - beforeReused.nativeBarriers == reusedBarriers);
+    CHECK(afterReused.nativeRecordCalls - beforeReused.nativeRecordCalls == reusedRecords);
+    CHECK(afterReused.nativeCreateCalls == beforeReused.nativeCreateCalls);
+    graphics.submit({}, thirdDone);
+    device.endFrame();
+
+    REQUIRE(device.wait({ *done, 3 }, test::kCaseWaitNs));
+    device.destroy(*ordinary);
+    device.destroy(swapchain);
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("two flagged compute submits in one frame reuse the slot allocator and wait on Graphics", "[d3d12]")
+{
+    // Shows that a second flagged Compute submit in the same frame re-records the slot's one list and allocator while the first is still blocked.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    Swapchain swapchainX =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchainX" });
+    Swapchain swapchainY =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(1), .imageCount = 2, .maxLatency = 1, .label = "test.swapchainY" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    const uint32_t frameSlot = static_cast<uint32_t>(DeviceImpl::of(device).core.frameNumber() % DeviceImpl::of(device).core.framesInFlight());
+    d3d12::PresentOrder& presentOrder = DeviceImpl::of(device).presentOrder;
+    const Texture imageX = swapchainX.acquire();
+    const Texture imageY = swapchainY.acquire();
+    REQUIRE((imageX.bits != 0 && imageY.bits != 0));
+
+    CommandList listX = device.acquireCommandList(QueueType::Compute, "test.computeX");
+    listX.barrier({}, {}, std::array{ TextureBarrier{ .texture = imageX, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+    listX.end();
+    CommandList listY = device.acquireCommandList(QueueType::Compute, "test.computeY");
+    listY.barrier({}, {}, std::array{ TextureBarrier{ .texture = imageY, .oldLayout = Layout::Undefined, .newLayout = Layout::General } });
+    listY.end();
+
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(device);
+    test::holdQueue(device, QueueType::Graphics, gate.get());
+
+    const uint64_t listXRecords = core::coreOf(listX).counts.nativeRecordCalls;
+    const uint64_t listXBarriers = core::coreOf(listX).counts.nativeBarriers;
+    const Counters beforeX = device.counters();
+    const std::array firstDone{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ listX }, {}, firstDone);
+    const Counters afterX = device.counters();
+    // Compute ExecuteCommandLists + caller signal + direct ExecuteCommandLists + present-order signal + Compute wait.
+    CHECK(afterX.nativeSubmitCalls - beforeX.nativeSubmitCalls == 5u);
+    CHECK(afterX.nativeBarriers - beforeX.nativeBarriers == listXBarriers);
+    CHECK(afterX.nativeRecordCalls - beforeX.nativeRecordCalls == listXRecords);
+    CHECK(afterX.nativeCreateCalls - beforeX.nativeCreateCalls == 2u);
+    CHECK(presentOrder.value == 1u);
+    CHECK(presentOrder.slots[frameSlot].used);
+    ID3D12CommandAllocator* const slotAllocator = presentOrder.slots[frameSlot].allocator.get();
+    ID3D12GraphicsCommandList9* const slotList = presentOrder.slots[frameSlot].list.get();
+    CHECK((slotAllocator != nullptr && slotList != nullptr));
+
+    const uint64_t listYRecords = core::coreOf(listY).counts.nativeRecordCalls;
+    const uint64_t listYBarriers = core::coreOf(listY).counts.nativeBarriers;
+    const Counters beforeY = device.counters();
+    const std::array secondDone{ FenceValue{ *done, 2 } };
+    compute.submit(std::array{ listY }, {}, secondDone);
+    const Counters afterY = device.counters();
+    // Reuses the slot's allocator and list: 3 extra queue calls again, no new native object.
+    CHECK(afterY.nativeSubmitCalls - beforeY.nativeSubmitCalls == 5u);
+    CHECK(afterY.nativeBarriers - beforeY.nativeBarriers == listYBarriers);
+    CHECK(afterY.nativeRecordCalls - beforeY.nativeRecordCalls == listYRecords);
+    CHECK(afterY.nativeCreateCalls == beforeY.nativeCreateCalls);
+    CHECK(presentOrder.value == 2u);
+    CHECK(presentOrder.slots[frameSlot].used);
+    CHECK(presentOrder.slots[frameSlot].allocator.get() == slotAllocator);
+    CHECK(presentOrder.slots[frameSlot].list.get() == slotList);
+
+    CHECK(device.completedValue(*done) == 0u);
+    CHECK_FALSE(device.wait({ *done, 1 }, 20'000'000));
+    CHECK_FALSE(device.wait({ *done, 2 }, 20'000'000));
+    REQUIRE(SUCCEEDED(gate->Signal(1)));
+    REQUIRE(device.wait({ *done, 2 }, test::kCaseWaitNs));
+    CHECK(device.completedValue(*done) == 2u);
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, imageX, Layout::General, Layout::Present);
+    test::transition(present, imageY, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, secondDone);
+    graphics.present(swapchainX);
+    graphics.present(swapchainY);
+    device.endFrame();
+
+    gate.reset();
+    device.destroy(swapchainY);
+    device.destroy(swapchainX);
+    device.destroy(*done);
+    destroyDevice(device);
+    CHECK(messages.count() == 0);
+}
+
+TEST_CASE("several compute lists in one submission share one direct execute, signal and wait", "[d3d12]")
+{
+    // Shows that [A, B] where A barriers X and B barriers X and Y runs one present-order batch and clears both acquire flags, and a repeat adds nothing.
+    const MessageCollection messages;
+    Device device = makeDevice(DeviceDesc{ .framesInFlight = 2 });
+    const Result<Fence> done = device.createFence(0, "test.done");
+    REQUIRE(done.has_value());
+    Swapchain swapchainX =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(0), .imageCount = 2, .maxLatency = 1, .label = "test.swapchainX" });
+    Swapchain swapchainY =
+        makeSwapchain(device, SwapchainDesc{ .nativeSurface = test::surface(1), .imageCount = 2, .maxLatency = 1, .label = "test.swapchainY" });
+    Queue compute = device.queue(QueueType::Compute);
+    Queue graphics = device.queue(QueueType::Graphics);
+
+    device.beginFrame();
+    const uint32_t frameSlot = static_cast<uint32_t>(DeviceImpl::of(device).core.frameNumber() % DeviceImpl::of(device).core.framesInFlight());
+    d3d12::PresentOrder& presentOrder = DeviceImpl::of(device).presentOrder;
+    const Texture imageX = swapchainX.acquire();
+    const Texture imageY = swapchainY.acquire();
+    REQUIRE((imageX.bits != 0 && imageY.bits != 0));
+    const auto* payloadX = static_cast<const d3d12::TexturePayload*>(DeviceImpl::of(device).core.pool<Texture>().native(imageX));
+    const auto* payloadY = static_cast<const d3d12::TexturePayload*>(DeviceImpl::of(device).core.pool<Texture>().native(imageY));
+    REQUIRE((payloadX != nullptr && payloadY != nullptr));
+    CHECK(payloadX->pendingAcquire.load());
+    CHECK(payloadY->pendingAcquire.load());
+    CHECK(presentOrder.value == 0u);
+    CHECK_FALSE(presentOrder.slots[frameSlot].used);
+
+    CommandList listA = device.acquireCommandList(QueueType::Compute, "test.listA");
+    listA.barrier(
+        {},
+        {},
+        std::array{ TextureBarrier{ .texture = imageX, .dstStage = Stage::ComputeShader, .oldLayout = Layout::Undefined, .newLayout = Layout::General } }
+    );
+    listA.end();
+    CommandList listB = device.acquireCommandList(QueueType::Compute, "test.listB");
+    listB.barrier(
+        {},
+        {},
+        std::array{ TextureBarrier{ .texture = imageX,
+                                    .srcStage = Stage::ComputeShader,
+                                    .dstStage = Stage::ComputeShader,
+                                    .oldLayout = Layout::Undefined,
+                                    .newLayout = Layout::General },
+                    TextureBarrier{ .texture = imageY, .dstStage = Stage::ComputeShader, .oldLayout = Layout::Undefined, .newLayout = Layout::General } }
+    );
+    listB.end();
+
+    const uint64_t firstRecords = core::coreOf(listA).counts.nativeRecordCalls + core::coreOf(listB).counts.nativeRecordCalls;
+    const uint64_t firstBarriers = core::coreOf(listA).counts.nativeBarriers + core::coreOf(listB).counts.nativeBarriers;
+    const Counters beforeFirst = device.counters();
+    const std::array firstDone{ FenceValue{ *done, 1 } };
+    compute.submit(std::array{ listA, listB }, {}, firstDone);
+    const Counters afterFirst = device.counters();
+    // Compute ExecuteCommandLists + caller signal + one direct ExecuteCommandLists + one present-order signal + one Compute wait.
+    CHECK(afterFirst.nativeSubmitCalls - beforeFirst.nativeSubmitCalls == 5u);
+    CHECK(afterFirst.nativeBarriers - beforeFirst.nativeBarriers == firstBarriers);
+    CHECK(afterFirst.nativeRecordCalls - beforeFirst.nativeRecordCalls == firstRecords);
+    CHECK(afterFirst.nativeCreateCalls - beforeFirst.nativeCreateCalls == 2u);
+    CHECK_FALSE(payloadX->pendingAcquire.load());
+    CHECK_FALSE(payloadY->pendingAcquire.load());
+    CHECK(presentOrder.value == 1u);
+    CHECK(presentOrder.slots[frameSlot].used);
+
+    CommandList listC = device.acquireCommandList(QueueType::Compute, "test.listC");
+    listC.barrier(
+        {},
+        {},
+        std::array{ TextureBarrier{ .texture = imageX,
+                                    .srcStage = Stage::ComputeShader,
+                                    .dstStage = Stage::ComputeShader,
+                                    .oldLayout = Layout::Undefined,
+                                    .newLayout = Layout::General } }
+    );
+    listC.end();
+    CommandList listD = device.acquireCommandList(QueueType::Compute, "test.listD");
+    listD.barrier(
+        {},
+        {},
+        std::array{ TextureBarrier{ .texture = imageX,
+                                    .srcStage = Stage::ComputeShader,
+                                    .dstStage = Stage::ComputeShader,
+                                    .oldLayout = Layout::Undefined,
+                                    .newLayout = Layout::General },
+                    TextureBarrier{ .texture = imageY,
+                                    .srcStage = Stage::ComputeShader,
+                                    .dstStage = Stage::ComputeShader,
+                                    .oldLayout = Layout::Undefined,
+                                    .newLayout = Layout::General } }
+    );
+    listD.end();
+
+    const uint64_t secondRecords = core::coreOf(listC).counts.nativeRecordCalls + core::coreOf(listD).counts.nativeRecordCalls;
+    const uint64_t secondBarriers = core::coreOf(listC).counts.nativeBarriers + core::coreOf(listD).counts.nativeBarriers;
+    const Counters beforeSecond = device.counters();
+    const std::array secondDone{ FenceValue{ *done, 2 } };
+    compute.submit(std::array{ listC, listD }, {}, secondDone);
+    const Counters afterSecond = device.counters();
+    CHECK(afterSecond.nativeSubmitCalls - beforeSecond.nativeSubmitCalls == 2u);
+    CHECK(afterSecond.nativeBarriers - beforeSecond.nativeBarriers == secondBarriers);
+    CHECK(afterSecond.nativeRecordCalls - beforeSecond.nativeRecordCalls == secondRecords);
+    CHECK(afterSecond.nativeCreateCalls == beforeSecond.nativeCreateCalls);
+    CHECK(presentOrder.value == 1u);
+
+    CommandList present = device.acquireCommandList(QueueType::Graphics, "test.present");
+    test::transition(present, imageX, Layout::General, Layout::Present);
+    test::transition(present, imageY, Layout::General, Layout::Present);
+    present.end();
+    graphics.submit(std::array{ present }, secondDone);
+    graphics.present(swapchainX);
+    graphics.present(swapchainY);
+    device.endFrame();
+
+    REQUIRE(device.wait({ *done, 2 }, test::kCaseWaitNs));
+    device.destroy(swapchainY);
+    device.destroy(swapchainX);
+    device.destroy(*done);
+    destroyDevice(device);
     CHECK(messages.count() == 0);
 }
 

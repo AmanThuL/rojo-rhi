@@ -14,10 +14,10 @@ measured on RojoRHI.
 ## Few passes, no splitting
 
 On Vulkan, each `CommandList::beginRenderPass` and `endRenderPass` pair maps to one native pass
-(`vkCmdBeginRendering` and `vkCmdEndRendering`), with no split and no inserted clear. In 1.4.4,
-Metal 4 splits a pass when an indirect draw with a GPU count or `maxCount > 1` is recorded after
-the render encoder has opened (leading ones hoist ahead of it), ending the encoder with a store
-(and an extra resolve on resolving attachments) and resuming with `Load`. Keep draws sharing
+(`vkCmdBeginRendering` and `vkCmdEndRendering`), with no split and no inserted clear. Metal 4
+likewise keeps one native render pass with one resolve and never splits it; leading counted
+draws recorded before the pass's encoder opens run a compute pass ahead of it, and later ones
+are prepared inside the pass. Keep draws sharing
 attachments in one pass, and set `RenderPassDesc::area` to the region drawn; Vulkan passes it as
 `renderArea`, while Metal 4 and D3D12 carry no render area.
 
@@ -68,17 +68,19 @@ Every backend enforces these rules. On Vulkan (both floors), `Transient` sets
 `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, skips the initial transition to `GENERAL`, and tries a
 dedicated unmapped lazily allocated allocation where an eligible type is accepted (device-local
 preferred, excluding protected and AMD debug types), falling back on absence or `OutOfMemory` to
-`Memory::Gpu` (block or dedicated). In 1.4.4, Metal 4 and D3D12 allocate ordinary `Memory::Gpu`
-storage; Null keeps only the texture record. `Capabilities::memorylessAttachments` is `true` on
-Vulkan where an eligible lazily allocated type exists and `false` on Metal 4, D3D12 and Null in
-1.4.4.
+`Memory::Gpu` (block or dedicated). From 1.5.2, Metal 4 requests `MTL::StorageModeMemoryless` for
+`Transient` (before 1.5.2 it allocated ordinary `Memory::Gpu` storage) and reports
+`Capabilities::memorylessAttachments` `true` (iOS is *unverified*); D3D12 allocates ordinary
+`Memory::Gpu` storage and reports `false`; Null keeps only the texture record and reports `false`.
+On Vulkan, `Capabilities::memorylessAttachments` is `true` where an eligible lazily allocated type
+exists.
 
 Do not use `Transient` when:
 - **Heap aliasing lacks memoryless support.** It is dedicated only: `placementRequirements` and heap
   placement forbid it. Where `memorylessAttachments` is `false`, aliasing renderers use more memory
   with `Transient`, so check that bit first and keep the heap.
 - **A pass has very much geometry.** It *may* take no backing memory, never promises it, and heavy
-  passes ran slower or failed in a native Metal 4 test of memoryless attachments (below; unmeasured
+  passes ran slower or lost the pass in Metal 4 tests of memoryless attachments (below; unmeasured
   on Vulkan).
 
 ## Narrow barriers
@@ -139,10 +141,25 @@ list.barrier({}, {}, toSample);
 ## What is measured and what is unverified
 
 Outside RojoRHI, a native Metal 4 program on an Apple M4 Pro (macOS 27.3.1) measured one memoryless
-4096 x 4096 `RGBA16Float` target at 0 allocated bytes against 134.7 MB private; it ran slower from
-a few million triangles (51.9 ms against 32.9 ms at 16 million) and failed at 256 million (tiny
-discarded triangles; cause not shown). Nothing like this is measured on Vulkan. No phone has run
-1.4.4: `Capabilities::memorylessAttachments` is `false` on every device the project has run (Apple
-M4 Pro on Metal 4, NVIDIA GeForce RTX 3080 Ti on D3D12 and Vulkan, the Android emulators), and the
-recorded profile of a Samsung Exynos 2400e has no lazily allocated type; the Vulkan lazily
-allocated path has run on no device, and savings are *unverified*.
+4096 x 4096 `RGBA16Float` target at 0 allocated bytes against 134.7 MB private; it ran slower from a
+few million triangles (51.9 ms against 32.9 ms at 16 million) and failed at 256 million (tiny
+discarded triangles; cause not shown). Through RojoRHI on the same Apple M4 Pro (a 2048 x 2048 pass
+with one `Transient` and one stored `RGBA16Float` target and a buffer written from the `Transient`
+target, tiny discarded triangles), 1, 16 and 128 million triangles returned the right output in both
+Release (about 6.5 ms, 70.3 ms and 449.8 ms) and Debug with `DeviceDesc::validation` and Metal's
+debug layer. At 256 million triangles with `Transient`, the pass was lost in 3 of 3 Release runs and
+1 of 1 Debug run: the stored target and the buffer kept their prior contents across all 4,194,304
+pixels, the fence was signalled as usual (about 530 ms), no message was emitted (in a repeated Debug
+run with the commit-feedback error message in place, the pass was lost again and exactly one `Error`
+message arrived, naming the graphics queue and `MTL4CommandQueueErrorDomain` 1, timeout; a repeated
+Debug run at 128 million emitted no message), and later submissions (a small ordinary pass and a 1
+million-triangle `Transient` pass) worked. With an ordinary target, 256 million triangles returned
+the right output (about 472 ms in Release and 473 ms in Debug). Each of these times through RojoRHI
+is a single run on a machine in normal use, no measure of the library's speed. Counts between 128
+and 256 million and other Apple GPUs were not tested, and nothing like this is measured on Vulkan.
+No phone and no iOS device has run a `Transient` texture. Before 1.5.2,
+`Capabilities::memorylessAttachments` was `false` on every device the project ran (Apple M4 Pro on
+Metal 4, NVIDIA GeForce RTX 3080 Ti on D3D12 and Vulkan, the Android emulators); from 1.5.2 Metal 4
+reports `true` (iOS *unverified*). The recorded profile of a Samsung Exynos 2400e has no lazily
+allocated type; the Vulkan lazily allocated path has run on no device, and savings there are
+*unverified*.

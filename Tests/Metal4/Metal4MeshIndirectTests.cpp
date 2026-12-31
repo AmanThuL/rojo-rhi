@@ -294,7 +294,7 @@ TEST_CASE("a mesh draw with a count runs the writer kernel and one native indire
     kit.run(std::array{ list });
 }
 
-TEST_CASE("a counted mesh draw that splits a pass leaves the resumed encoder to bind the mesh stages again", "[metal4]")
+TEST_CASE("a counted mesh draw after a direct mesh draw stays in the pass and keeps the mesh stages bound", "[metal4]")
 {
     test::requireMeshTasksIndirect();
     test::GpuKit kit(2, true);
@@ -305,20 +305,23 @@ TEST_CASE("a counted mesh draw that splits a pass leaves the resumed encoder to 
     list.drawMeshTasks(1, 1, 1);
     REQUIRE(encodersOf(list).kind() == metal4::EncoderKind::Render);
     CHECK(drawOf(list).held.meshStages);
-    // The counted draw's writer kernel needs a compute encoder, so the render encoder ends and the draw waits in the prefix.
-    list.drawMeshTasksIndirect(fixture.record(5), 1, fixture.counted());
-    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
-    CHECK(prefixKinds(list) == std::vector{ Kind::MeshIndirect });
     uint64_t before = callsOf(list);
-    // The writer kernel's run dispatches (pipeline, kernel table, parameters, dispatch) and the kernels' encoder ends; the
-    // resumed render encoder opens with its barrier and restores the held state, the table at the object and mesh stages
-    // first, as kStateCalls counts; then the table, the counted draw's record and draw, and the direct draw's zero record
-    // and draw.
+    // The later counted mesh draw queues without splitting the pass or opening a compute encoder.
+    list.drawMeshTasksIndirect(fixture.record(5), 1, fixture.counted());
+    CHECK(countsOf(list).nativeRecordCalls == before);
+    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
+    CHECK(encodersOf(list).directRenderEncoder() == nullptr);
+    CHECK(prefixKinds(list) == std::vector{ Kind::MeshIndirect });
+    before = callsOf(list);
+    // Setup root, setup pipeline, setup point draw, vertex-to-render barrier, restore pipeline (mesh stages stay bound),
+    // the counted draw's record and draw, and the direct draw's zero record and draw.
     list.drawMeshTasks(1, 1, 1);
     const core::RecordCounts& counts = countsOf(list);
-    CHECK(counts.nativeRecordCalls - before == 4 + 1 + openCalls(list) + 1 + kStateCalls + kTable + 2 + 2);
+    CHECK(counts.nativeRecordCalls - before == 5 + 2 + 2);
+    CHECK(counts.encodersOpened == 1);
+    CHECK(counts.nativeBarriers == 1);
     CHECK(drawOf(list).held.meshStages);
-    // A mesh pipeline set again on the resumed encoder sends only the pipelines.
+    // A mesh pipeline set again on the same encoder sends only the pipelines.
     before = callsOf(list);
     list.setPipeline(fixture.meshOnly);
     list.setPipeline(fixture.pipeline);

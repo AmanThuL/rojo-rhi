@@ -76,6 +76,13 @@ option("rojorhi_backend")
     end
 option_end()
 
+option("rojorhi_metal4_counted")
+    set_default("icb")
+    set_values("icb", "records")
+    set_showmenu(true)
+    set_description("For tests: how a metal4 build encodes a counted draw after its pass's render encoder opens: icb (an indirect command buffer; the default) or records (vertex-written native indirect records and maxCount native draws)")
+option_end()
+
 -- The adapter a d3d12 build creates its device on, and the D3D12 debug features it enables. Both are
 -- build configuration, compiled into the backend as defines: the library reads no environment variable.
 option("rojorhi_d3d12_adapter")
@@ -183,6 +190,15 @@ end
 local function android_position_independent()
     if is_plat("android") then
         add_cxflags("-fPIC")
+    end
+end
+
+-- How a metal4 build encodes a counted draw after its pass's render encoder opens, as a private define of the calling
+-- target. The icb default adds no define.
+local function metal4_selection()
+    add_options("rojorhi_metal4_counted")
+    if is_config("rojorhi_metal4_counted", "records") then
+        add_defines("ROJORHI_METAL4_COUNTED_RECORDS")
     end
 end
 
@@ -351,6 +367,7 @@ target("RojoRHI")
         add_rules("rojorhi.metal4_kernels")
         add_files(path.join(component, "Source/Backends/Metal4/Kernels/*.metal"))
         add_includedirs(path.join(thirdparty, "metal-cpp"))
+        metal4_selection()
         if is_plat("macosx", "iphoneos") then
             add_deps("RojoRHIMetalCpp")
             add_frameworks("CoreGraphics", {public = true})
@@ -528,6 +545,7 @@ target("RojoRHITests")
     -- The shader library cases name the configured backend's container, which EmbeddedShaders.h holds.
     if is_config("rojorhi_backend", "metal4") then
         add_defines("ROJORHI_TEST_BACKEND_METAL4")
+        metal4_selection()
     elseif is_config("rojorhi_backend", "d3d12") then
         add_defines("ROJORHI_TEST_BACKEND_D3D12")
     elseif has_vulkan and is_config("rojorhi_backend", "vulkan") then

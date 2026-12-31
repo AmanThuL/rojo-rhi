@@ -7,6 +7,7 @@
 #include "Core/DeviceCore.h"
 #include "D3D12Common.h"
 #include "D3D12Device.h"
+#include "D3D12QueueGate.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -51,21 +52,6 @@ namespace {
         {
             ++g_warnings;
         }
-    }
-
-    // A native fence at zero that only the CPU signals.
-    d3d12::Com<ID3D12Fence> makeGate(Device device)
-    {
-        d3d12::Com<ID3D12Fence> gate;
-        REQUIRE(SUCCEEDED(DeviceImpl::of(device).device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(gate.put()))));
-        d3d12::setName(gate.get(), "test.gate");
-        return gate;
-    }
-
-    // Holds the queue's later work until the CPU opens `gate`.
-    void holdQueue(Device device, QueueType type, ID3D12Fence* gate)
-    {
-        REQUIRE(SUCCEEDED(DeviceImpl::of(device).queues[static_cast<size_t>(type)].native->Wait(gate, 1)));
     }
 
     ID3D12Fence* nativeFence(Device device, Fence fence)
@@ -131,8 +117,8 @@ TEST_CASE("a wait on another queue's fence holds the waiting queue's signal", "[
     Result<Fence> b = created->createFence(0, "test.b");
     REQUIRE(b.has_value());
     // The graphics queue's signal of a waits on a gate only the CPU opens, so the compute queue's wait on a holds until then.
-    d3d12::Com<ID3D12Fence> gate = makeGate(*created);
-    holdQueue(*created, QueueType::Graphics, gate.get());
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(*created);
+    test::holdQueue(*created, QueueType::Graphics, gate.get());
     const std::array<FenceValue, 1> signalA{ FenceValue{ *a, 1 } };
     created->queue(QueueType::Graphics).submit({}, {}, signalA);
     const std::array<FenceValue, 1> waitA{ FenceValue{ *a, 1 } };
@@ -175,9 +161,9 @@ TEST_CASE("beginFrame waits for the frame framesInFlight earlier", "[d3d12]")
     ID3D12Fence* frames = DeviceImpl::of(*created).frames.fence();
     REQUIRE(frames != nullptr);
     // The graphics queue holds frame 1's end behind a gate, so frame 3 begins only once a wait has seen the gate open.
-    d3d12::Com<ID3D12Fence> gate = makeGate(*created);
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(*created);
     created->beginFrame();
-    holdQueue(*created, QueueType::Graphics, gate.get());
+    test::holdQueue(*created, QueueType::Graphics, gate.get());
     created->endFrame();
     created->beginFrame();
     created->endFrame();
@@ -209,8 +195,8 @@ TEST_CASE("a destroyed fence is released once every queue has passed it", "[d3d1
     REQUIRE(fence.has_value());
     // A fence-only submission on the copy queue joins no frame, so the copy queue signals its progress after it; a gate
     // holds both signals until the CPU opens it.
-    d3d12::Com<ID3D12Fence> gate = makeGate(*created);
-    holdQueue(*created, QueueType::Copy, gate.get());
+    d3d12::Com<ID3D12Fence> gate = test::makeGate(*created);
+    test::holdQueue(*created, QueueType::Copy, gate.get());
     const std::array<FenceValue, 1> signal{ FenceValue{ *fence, 1 } };
     created->queue(QueueType::Copy).submit({}, {}, signal);
     created->beginFrame();

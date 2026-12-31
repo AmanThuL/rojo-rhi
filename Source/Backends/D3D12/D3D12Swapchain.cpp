@@ -131,6 +131,7 @@ namespace rojoRHI {
                     image->resource->Release();
                     image->resource = nullptr;
                 }
+                image->pendingAcquire.store(false, std::memory_order_relaxed);
             }
         }
 
@@ -346,6 +347,7 @@ namespace rojoRHI {
                 image->targetCount = 1;
                 image->resourceFormat = native.format;
                 image->format = swapchain.core.format;
+                image->swapchainImage = true;
                 image->usage = TextureUsage::RenderTarget;
                 image->targetStart = D3D12_CPU_DESCRIPTOR_HANDLE{ start.ptr + SIZE_T{ i } * increment };
                 image->targetIncrement = increment;
@@ -581,6 +583,7 @@ namespace rojoRHI {
             std::lock_guard lock(native.mutex);
             ROJORHI_INTERNAL_ASSERT(index < native.images.size(), "DXGI named a back buffer the swapchain does not have");
             image = native.images[index].get();
+            image->pendingAcquire.store(true, std::memory_order_release);
         }
         // The texture borrows the back buffer and its view: the record's swapchainImage flag keeps its retirement from them.
         return core::acquireImage(impl.core, image);

@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -190,7 +190,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`Device::queue`](10-queues-and-frames.md#devicequeue) | 10 | native | native | native | none |
 | [`FenceValue`](10-queues-and-frames.md#fencevalue) | 10 | native | native | native | none |
 | [`Device::createFence`](10-queues-and-frames.md#devicecreatefence) | 10 | native | native | native | none |
-| [`Queue::submit`](10-queues-and-frames.md#queuesubmit) | 10 | native | native | native | none |
+| [`Queue::submit`](10-queues-and-frames.md#queuesubmit) | 10 | native | cheap | native | none |
 | [`Device::completedValue`](10-queues-and-frames.md#devicecompletedvalue) | 10 | native | native | native | none |
 | [`Device::wait`](10-queues-and-frames.md#devicewait) | 10 | native | native | native | none |
 | [`ColorSpace`](11-presentation.md#colorspace) | 11 | native | native | native | none |
@@ -199,7 +199,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`SwapchainDesc`](11-presentation.md#swapchaindesc) | 11 | cheap | native | cheap | none |
 | [`Device::createSwapchain`](11-presentation.md#devicecreateswapchain) | 11 | native | native | native | none |
 | [`Swapchain::resize`](11-presentation.md#swapchainresize) | 11 | native | native | native | none |
-| [`Swapchain::acquire`](11-presentation.md#swapchainacquire) | 11 | cheap | native | native | none |
+| [`Swapchain::acquire`](11-presentation.md#swapchainacquire) | 11 | cheap | cheap | native | none |
 | [`Queue::present`](11-presentation.md#queuepresent) | 11 | native | native | cheap | none |
 | [`LatencyBound`](11-presentation-part2.md#latencybound) | 11 | native | native | cheap | none |
 | [`UpscalerKind`](12-upscaling.md#upscalerkind) | 12 | native | native | native | none |

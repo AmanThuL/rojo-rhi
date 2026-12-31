@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Metal4DrawIndirect.metal
-/// @brief Defines the counted-draw kernels: three encode records into an indirect command buffer, three write native records.
+/// @brief Defines the counted-draw kernels and vertex setup functions: three encode into an indirect command buffer, three write native records.
 //----------------------------------------------------------------------------------------------------------------------
 #include <metal_stdlib>
 
@@ -8,10 +8,10 @@ namespace rojoRHI {
     // Matches the layout `metal4::DrawParams` writes.
     struct DrawParams
     {
-        ulong icb; // 0 for the writer kernels.
+        ulong icb; // 0 for the writers.
         ulong records;
         ulong count;  // 0 means `maxCount`.
-        ulong output; // The execution range, or the native record the writer kernels write.
+        ulong output; // The execution range, or the native record array the writers write.
         ulong indices;
         ulong root;
         ulong views;
@@ -26,10 +26,10 @@ namespace rojoRHI {
     // Matches the layout `metal4::MeshParams` writes.
     struct MeshParams
     {
-        ulong icb; // 0 for the writer kernel.
+        ulong icb; // 0 for the writer.
         ulong records;
         ulong count;  // 0 means `maxCount`.
-        ulong output; // The execution range, or the native record the writer kernel writes.
+        ulong output; // The execution range, or the native record array the writer writes.
         ulong root;
         ulong views;
         ulong samplers;
@@ -108,7 +108,7 @@ namespace rojoRHI {
         return p.count != 0 ? metal::min(*reinterpret_cast<const device uint*>(p.count), p.maxCount) : p.maxCount;
     }
 
-    // For a writer kernel, which reads its parameters from its run.
+    // For a writer, which reads its parameters from device memory.
     template<typename Params> static uint drawCount(const device Params& p)
     {
         return p.count != 0 ? metal::min(*reinterpret_cast<const device uint*>(p.count), p.maxCount) : p.maxCount;
@@ -137,7 +137,7 @@ namespace rojoRHI {
         }
     }
 
-    // Thread 0 writes the execution range.
+    // Index 0 writes the execution range.
     template<typename Params> static uint writeRange(constant Params& p, uint index)
     {
         const uint count = drawCount(p);
@@ -163,117 +163,216 @@ namespace rojoRHI {
         command.set_fragment_buffer(samplers, 2);
         command.set_fragment_buffer(record, 3);
     }
+
+    // Each command binds its own record at `buffer(3)` for the vertex entry's drawId. Invocations at or past the count
+    // encode nothing, since the range ends before them.
+    static inline void encodeDraw(constant DrawParams& p, uint index)
+    {
+        if (index >= writeRange(p, index))
+        {
+            return;
+        }
+        const device DrawArgs* args = reinterpret_cast<const device DrawArgs*>(p.records) + index;
+        metal::render_command command(reinterpret_cast<device Icb*>(p.icb)->commands, index);
+        if (args->vertexCount == 0 || args->instanceCount == 0)
+        {
+            command.reset();
+            return;
+        }
+        bindDrawBuffers(command, p, args);
+        command.draw_primitives(primitiveOf(p.primitive), args->firstVertex, args->vertexCount, args->instanceCount, 0u);
+    }
+
+    // Metal takes the base vertex unsigned; the GPU adds it to each index modulo 2^32, which is the signed sum.
+    static inline void encodeIndexed(constant DrawParams& p, uint index)
+    {
+        if (index >= writeRange(p, index))
+        {
+            return;
+        }
+        const device IndexedArgs* record = reinterpret_cast<const device IndexedArgs*>(p.records) + index;
+        const IndexedArgs args = *record;
+        metal::render_command command(reinterpret_cast<device Icb*>(p.icb)->commands, index);
+        if (args.indexCount == 0 || args.instanceCount == 0)
+        {
+            command.reset();
+            return;
+        }
+        bindDrawBuffers(command, p, record);
+        const metal::primitive_type primitive = primitiveOf(p.primitive);
+        const uint baseVertex = static_cast<uint>(args.baseVertex);
+        if (p.indexType == 0)
+        {
+            const device ushort* indices = reinterpret_cast<const device ushort*>(p.indices) + args.firstIndex;
+            command.draw_indexed_primitives(primitive, args.indexCount, indices, args.instanceCount, baseVertex, 0u);
+        }
+        else
+        {
+            const device uint* indices = reinterpret_cast<const device uint*>(p.indices) + args.firstIndex;
+            command.draw_indexed_primitives(primitive, args.indexCount, indices, args.instanceCount, baseVertex, 0u);
+        }
+    }
+
+    // The draw binds the record itself at `buffer(3)` when the pipeline reads drawId. Entries past the count write zero
+    // instances without reading `p.records`.
+    static inline void writeDrawAt(const device DrawParams& p, uint rec, bool drawn)
+    {
+        device NativeDraw* dst = reinterpret_cast<device NativeDraw*>(p.output) + rec;
+        if (!drawn)
+        {
+            *dst = NativeDraw{ 0u, 0u, 0u, 0u };
+            return;
+        }
+        const DrawArgs args = *(reinterpret_cast<const device DrawArgs*>(p.records) + rec);
+        *dst = NativeDraw{ args.vertexCount, args.instanceCount, args.firstVertex, 0u };
+    }
+
+    static inline void writeIndexedAt(const device DrawParams& p, uint rec, bool drawn)
+    {
+        device NativeIndexed* dst = reinterpret_cast<device NativeIndexed*>(p.output) + rec;
+        if (!drawn)
+        {
+            *dst = NativeIndexed{ 0u, 0u, 0u, 0, 0u };
+            return;
+        }
+        const IndexedArgs args = *(reinterpret_cast<const device IndexedArgs*>(p.records) + rec);
+        *dst = NativeIndexed{ args.indexCount, args.instanceCount, args.firstIndex, args.baseVertex, 0u };
+    }
+
+    // Index 0 writes the execution range. The command inherits no buffer, so it binds the reserved buffers on the object,
+    // mesh and fragment stages.
+    static inline void encodeMesh(constant MeshParams& p, uint index)
+    {
+        if (index >= writeRange(p, index))
+        {
+            return;
+        }
+        const device MeshArgs* args = reinterpret_cast<const device MeshArgs*>(p.records) + index;
+        metal::render_command command(reinterpret_cast<device Icb*>(p.icb)->commands, index);
+        if (args->x == 0 || args->y == 0 || args->z == 0)
+        {
+            command.reset();
+            return;
+        }
+        const device uchar* root = reinterpret_cast<const device uchar*>(p.root);
+        const device uchar* views = reinterpret_cast<const device uchar*>(p.views);
+        const device uchar* samplers = reinterpret_cast<const device uchar*>(p.samplers);
+        command.set_object_buffer(root, 0);
+        command.set_object_buffer(views, 1);
+        command.set_object_buffer(samplers, 2);
+        command.set_object_buffer(args, 3);
+        command.set_mesh_buffer(root, 0);
+        command.set_mesh_buffer(views, 1);
+        command.set_mesh_buffer(samplers, 2);
+        command.set_mesh_buffer(args, 3);
+        command.set_fragment_buffer(root, 0);
+        command.set_fragment_buffer(views, 1);
+        command.set_fragment_buffer(samplers, 2);
+        command.set_fragment_buffer(args, 3);
+        command.draw_mesh_threadgroups(
+            uint3(args->x, args->y, args->z),
+            uint3(p.objectThreads[0], p.objectThreads[1], p.objectThreads[2]),
+            uint3(p.meshThreads[0], p.meshThreads[1], p.meshThreads[2]));
+    }
+
+    // The draw binds the record itself at `buffer(3)` when the pipeline reads drawId. Entries past the count write zero
+    // groups without reading `p.records`.
+    static inline void writeMeshAt(const device MeshParams& p, uint rec, bool drawn)
+    {
+        device NativeMesh* dst = reinterpret_cast<device NativeMesh*>(p.output) + rec;
+        if (!drawn)
+        {
+            *dst = NativeMesh{ 0u, 0u, 0u };
+            return;
+        }
+        const MeshArgs args = *(reinterpret_cast<const device MeshArgs*>(p.records) + rec);
+        *dst = NativeMesh{ args.x, args.y, args.z };
+    }
 } // namespace rojoRHI
 
-// Thread 0 writes the execution range. Each command binds its own record at `buffer(3)` for the vertex entry's drawId.
-// Threads at or past the count encode nothing, since the range ends before them.
 kernel void rojorhi_encode_draw(constant rojoRHI::DrawParams& p [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
-    if (index >= rojoRHI::writeRange(p, index))
-    {
-        return;
-    }
-    const device rojoRHI::DrawArgs* args = reinterpret_cast<const device rojoRHI::DrawArgs*>(p.records) + index;
-    metal::render_command command(reinterpret_cast<device rojoRHI::Icb*>(p.icb)->commands, index);
-    if (args->vertexCount == 0 || args->instanceCount == 0)
-    {
-        command.reset();
-        return;
-    }
-    rojoRHI::bindDrawBuffers(command, p, args);
-    command.draw_primitives(rojoRHI::primitiveOf(p.primitive), args->firstVertex, args->vertexCount, args->instanceCount, 0u);
+    rojoRHI::encodeDraw(p, index);
 }
 
-// Metal takes the base vertex unsigned; the GPU adds it to each index modulo 2^32, which is the signed sum.
 kernel void rojorhi_encode_indexed(constant rojoRHI::DrawParams& p [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
-    if (index >= rojoRHI::writeRange(p, index))
-    {
-        return;
-    }
-    const device rojoRHI::IndexedArgs* record = reinterpret_cast<const device rojoRHI::IndexedArgs*>(p.records) + index;
-    const rojoRHI::IndexedArgs args = *record;
-    metal::render_command command(reinterpret_cast<device rojoRHI::Icb*>(p.icb)->commands, index);
-    if (args.indexCount == 0 || args.instanceCount == 0)
-    {
-        command.reset();
-        return;
-    }
-    rojoRHI::bindDrawBuffers(command, p, record);
-    const metal::primitive_type primitive = rojoRHI::primitiveOf(p.primitive);
-    const uint baseVertex = static_cast<uint>(args.baseVertex);
-    if (p.indexType == 0)
-    {
-        const device ushort* indices = reinterpret_cast<const device ushort*>(p.indices) + args.firstIndex;
-        command.draw_indexed_primitives(primitive, args.indexCount, indices, args.instanceCount, baseVertex, 0u);
-    }
-    else
-    {
-        const device uint* indices = reinterpret_cast<const device uint*>(p.indices) + args.firstIndex;
-        command.draw_indexed_primitives(primitive, args.indexCount, indices, args.instanceCount, baseVertex, 0u);
-    }
+    rojoRHI::encodeIndexed(p, index);
 }
 
-// The draw binds the record itself at `buffer(3)` when the pipeline reads drawId. One thread per draw of a run of
-// consecutive such draws.
+// One thread per draw of a run of consecutive single-record draws.
 kernel void rojorhi_write_draw(const device uchar* params [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
     const device rojoRHI::DrawParams& p = rojoRHI::runParams<rojoRHI::DrawParams>(params, index, rojoRHI::kDrawStride);
-    const rojoRHI::DrawArgs args = *reinterpret_cast<const device rojoRHI::DrawArgs*>(p.records);
-    *reinterpret_cast<device rojoRHI::NativeDraw*>(p.output) = rojoRHI::NativeDraw{
-        args.vertexCount, rojoRHI::drawCount(p) != 0 ? args.instanceCount : 0u, args.firstVertex, 0u };
+    rojoRHI::writeDrawAt(p, 0u, rojoRHI::drawCount(p) != 0);
 }
 
 kernel void rojorhi_write_indexed(const device uchar* params [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
     const device rojoRHI::DrawParams& p = rojoRHI::runParams<rojoRHI::DrawParams>(params, index, rojoRHI::kDrawStride);
-    const rojoRHI::IndexedArgs args = *reinterpret_cast<const device rojoRHI::IndexedArgs*>(p.records);
-    *reinterpret_cast<device rojoRHI::NativeIndexed*>(p.output) = rojoRHI::NativeIndexed{
-        args.indexCount, rojoRHI::drawCount(p) != 0 ? args.instanceCount : 0u, args.firstIndex, args.baseVertex, 0u };
+    rojoRHI::writeIndexedAt(p, 0u, rojoRHI::drawCount(p) != 0);
 }
 
-// Thread 0 writes the execution range. The command inherits no buffer, so it binds the reserved buffers on the object,
-// mesh and fragment stages.
 kernel void rojorhi_encode_mesh(constant rojoRHI::MeshParams& p [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
-    if (index >= rojoRHI::writeRange(p, index))
-    {
-        return;
-    }
-    const device rojoRHI::MeshArgs* args = reinterpret_cast<const device rojoRHI::MeshArgs*>(p.records) + index;
-    metal::render_command command(reinterpret_cast<device rojoRHI::Icb*>(p.icb)->commands, index);
-    if (args->x == 0 || args->y == 0 || args->z == 0)
-    {
-        command.reset();
-        return;
-    }
-    const device uchar* root = reinterpret_cast<const device uchar*>(p.root);
-    const device uchar* views = reinterpret_cast<const device uchar*>(p.views);
-    const device uchar* samplers = reinterpret_cast<const device uchar*>(p.samplers);
-    command.set_object_buffer(root, 0);
-    command.set_object_buffer(views, 1);
-    command.set_object_buffer(samplers, 2);
-    command.set_object_buffer(args, 3);
-    command.set_mesh_buffer(root, 0);
-    command.set_mesh_buffer(views, 1);
-    command.set_mesh_buffer(samplers, 2);
-    command.set_mesh_buffer(args, 3);
-    command.set_fragment_buffer(root, 0);
-    command.set_fragment_buffer(views, 1);
-    command.set_fragment_buffer(samplers, 2);
-    command.set_fragment_buffer(args, 3);
-    command.draw_mesh_threadgroups(
-        uint3(args->x, args->y, args->z),
-        uint3(p.objectThreads[0], p.objectThreads[1], p.objectThreads[2]),
-        uint3(p.meshThreads[0], p.meshThreads[1], p.meshThreads[2]));
+    rojoRHI::encodeMesh(p, index);
 }
 
-// The draw binds the record itself at `buffer(3)` when the pipeline reads drawId.
 kernel void rojorhi_write_mesh(const device uchar* params [[buffer(0)]], uint index [[thread_position_in_grid]])
 {
     const device rojoRHI::MeshParams& p = rojoRHI::runParams<rojoRHI::MeshParams>(params, index, rojoRHI::kMeshStride);
-    const rojoRHI::MeshArgs args = *reinterpret_cast<const device rojoRHI::MeshArgs*>(p.records);
-    const bool drawn = rojoRHI::drawCount(p) != 0;
-    *reinterpret_cast<device rojoRHI::NativeMesh*>(p.output) =
-        rojoRHI::NativeMesh{ drawn ? args.x : 0u, drawn ? args.y : 0u, drawn ? args.z : 0u };
+    rojoRHI::writeMeshAt(p, 0u, rojoRHI::drawCount(p) != 0);
+}
+
+vertex void rojorhi_setup_encode_draw(uint index [[vertex_id]], constant rojoRHI::DrawParams& p [[buffer(0)]])
+{
+    rojoRHI::encodeDraw(p, index);
+}
+
+vertex void rojorhi_setup_encode_indexed(uint index [[vertex_id]], constant rojoRHI::DrawParams& p [[buffer(0)]])
+{
+    rojoRHI::encodeIndexed(p, index);
+}
+
+// When the first entry's maxCount exceeds 1, this invocation writes record `index` of one multi-record draw; otherwise
+// vertex `index` handles draw `index` of a run of consecutive single-record draws.
+vertex void rojorhi_setup_write_draw(uint index [[vertex_id]], const device uchar* params [[buffer(0)]])
+{
+    const device rojoRHI::DrawParams& first = *reinterpret_cast<const device rojoRHI::DrawParams*>(params);
+    if (first.maxCount > 1)
+    {
+        rojoRHI::writeDrawAt(first, index, index < rojoRHI::drawCount(first));
+        return;
+    }
+    const device rojoRHI::DrawParams& p = rojoRHI::runParams<rojoRHI::DrawParams>(params, index, rojoRHI::kDrawStride);
+    rojoRHI::writeDrawAt(p, 0u, rojoRHI::drawCount(p) != 0);
+}
+
+vertex void rojorhi_setup_write_indexed(uint index [[vertex_id]], const device uchar* params [[buffer(0)]])
+{
+    const device rojoRHI::DrawParams& first = *reinterpret_cast<const device rojoRHI::DrawParams*>(params);
+    if (first.maxCount > 1)
+    {
+        rojoRHI::writeIndexedAt(first, index, index < rojoRHI::drawCount(first));
+        return;
+    }
+    const device rojoRHI::DrawParams& p = rojoRHI::runParams<rojoRHI::DrawParams>(params, index, rojoRHI::kDrawStride);
+    rojoRHI::writeIndexedAt(p, 0u, rojoRHI::drawCount(p) != 0);
+}
+
+vertex void rojorhi_setup_encode_mesh(uint index [[vertex_id]], constant rojoRHI::MeshParams& p [[buffer(0)]])
+{
+    rojoRHI::encodeMesh(p, index);
+}
+
+vertex void rojorhi_setup_write_mesh(uint index [[vertex_id]], const device uchar* params [[buffer(0)]])
+{
+    const device rojoRHI::MeshParams& first = *reinterpret_cast<const device rojoRHI::MeshParams*>(params);
+    if (first.maxCount > 1)
+    {
+        rojoRHI::writeMeshAt(first, index, index < rojoRHI::drawCount(first));
+        return;
+    }
+    const device rojoRHI::MeshParams& p = rojoRHI::runParams<rojoRHI::MeshParams>(params, index, rojoRHI::kMeshStride);
+    rojoRHI::writeMeshAt(p, 0u, rojoRHI::drawCount(p) != 0);
 }

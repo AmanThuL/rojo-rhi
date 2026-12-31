@@ -1,5 +1,138 @@
 # Changelog
 
+## 1.5.2 (2026-12-31)
+
+- Interface: unchanged. `ROJORHI_VERSION_*` is 1.5.2.
+- Shader ABI: unchanged.
+- `ROJORHI_SHADER_ABI_VERSION` stays 4, so shader libraries packaged with 1.5.1 still load; the pins
+  of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- iOS is not a supported platform. Nothing ran on an iOS device and no iOS example exists. None of
+  1.5.2's Metal 4 changes ran on iOS; they were seen working under macOS on one Apple M4 Pro only.
+- In the iOS 27.3 simulator (iPhone 18 Pro), where no Metal 4 device opens, the Null backend's
+  suites pass: contract (792 pass, 1 skipped), death (701 pass, 1 skipped, 2 fail as expected),
+  ImGui adapter (14 pass, 1 skipped) and ABI (13 pass, 4 skipped). So do the Metal 4 build's ABI
+  cases (13 pass, 4 skipped) and the cases that need no device (3 pass).
+- **Changed**, for a consumer that shows or sums the rows of `Device::scopeTimings`: on Metal 4,
+  with `DeviceDesc::scopeTimings`, a scope inside a render pass is no longer timed. It is still
+  listed with zero in both fields, as an untimed scope is, and its debug group follows
+  `debugMarkers` as before; skip a row that is zero in both fields. The render pass keeps its own
+  time. What such a scope reported before meant nothing: zero or about zero, or about the whole
+  pass's time, never the cost of a part (observed on one Apple M4 Pro under macOS 27.3.1; Apple does
+  not document it). A pass no longer loses its own time to the scopes inside it, a known issue of
+  1.5.1 and earlier: Metal kept only the first four timestamps written after an encoder's draws
+  (observed on the same Mac). D3D12 and Vulkan still time a scope inside a pass.
+- On Metal 4, `TextureUsage::Transient` textures now use `MTL::StorageModeMemoryless` and
+  `Capabilities::memorylessAttachments` reports `true` (before 1.5.2 Metal 4 allocated ordinary
+  `Memory::Gpu` storage and reported `false`), so code already using `TextureUsage::Transient` on
+  Metal 4 now gets memoryless storage and the risk below. A `Transient` texture may take no backing
+  memory, though this is not promised. A pass with very much geometry may run slower or be lost: on
+  an Apple M4 Pro, none of the lost pass's output arrived, stored targets and buffers written in the
+  pass included, while the fence was signalled as usual and later submissions worked. The error
+  Metal reported was a timeout, the cause is not shown, and how much geometry a slower device takes
+  is unverified.
+- On Metal 4, a counted draw (`drawIndirect`, `drawIndexedIndirect` or `drawMeshTasksIndirect` with
+  a count buffer or `maxCount` above 1) recorded after the render pass's encoder opens is encoded
+  inside the pass instead of splitting it. The pass keeps one render encoder and resolves each
+  resolving attachment once, and `Counters::encodersOpened` falls by the encoders a split used to
+  open. Leading counted draws recorded before the encoder opens keep their compute kernels ahead of
+  the pass.
+- With `DeviceDesc::scopeTimings` on Metal 4, the setup work of a later counted draw counts inside
+  the pass's GPU time; the compute kernels of leading counted draws remain outside the pass's time.
+  A pass with later counted draws can report a longer span than in 1.5.1 for the same work; a span
+  is not the pass's cost.
+- On Metal 4, a capture of a pass with a later counted draw is written on an Apple M4 Pro;
+  replaying it, other Apple GPUs, iOS and shader validation are unverified.
+- In Debug builds, a Metal 4 device created with `DeviceDesc::validation` now emits an `Error`
+  message through the message callback when commit feedback reports a GPU error on a `Queue::submit`
+  submission, naming the queue, that its results are undefined, and the error's domain, code and
+  description. Release builds and devices without `validation` commit as before and report nothing.
+- On D3D12, the known issue stated for 1.2.0 is narrowed: a Compute-queue barrier from `Undefined`
+  on an acquired swapchain image now rests on a write on the Graphics queue. Where the first Compute
+  submission that barriers the acquired image starts from `Undefined`, it first clears the image on
+  the Graphics queue, then makes the Compute queue wait for that clear, so that the barrier follows
+  the display's release of the image. The barrier from `Undefined` already discards the image's
+  contents, so the clear loses nothing. That submission costs one extra Graphics execution with one
+  clear and two barriers, a fence signal and a wait, and on the GPU it waits for all earlier
+  Graphics-queue work; every other submission is unchanged. In the reference, `Queue::submit` and
+  `Swapchain::acquire` on D3D12 now have cost class `cheap` instead of `native`. Still open: a
+  Graphics list that only barriers the image, drawing nothing, followed by a Compute barrier that is
+  not from `Undefined`, a case whose ordering we could not establish. The workaround stated for
+  1.2.0, rendering to the image in a render pass on a Graphics list first and ordering the Compute
+  submission after it with a fence, covers it.
+- Correction: the reference promised that a callback replaced by `setMessageCallback` could have
+  its `user` freed once its running call ended. The library never guaranteed that, on any backend,
+  in any release: a replaced callback may still be called from any thread after
+  `setMessageCallback` returns, as the known issue in 1.5.1 says. This correction changes no
+  behaviour. Keep every callback passed to `setMessageCallback` and its `user` valid until the
+  process ends, even after another callback or `nullptr` replaces it; install one callback for the
+  life of the process. Destroying the device is not the end either: on Metal 4, the message for a
+  failed `Queue::submit` submission, new in this release (above), may arrive after the device is
+  destroyed.
+- Replacing the DXC installed with Slang (beside `slangc` on Windows, in `../lib` elsewhere) now
+  rebuilds the shaders of a build with DXIL; every build compiles its shaders once after this
+  update, because the rule changed.
+- **Known issue: GPU restart with a large counted mesh draw on Metal 4.** On one Apple M4 Pro under
+  macOS 27.3.1, 4 of our test runs failed in the same step, a pass with a counted mesh draw with a
+  `maxCount` of 65,536 and a count of 16,384, while another program was drawing. Each time macOS
+  restarted the GPU, for every program using it: the pass's output was wrong, and its fence was
+  signalled as usual. 1.5.1's Metal 4 code fails in the same way; earlier releases were not tested.
+  The cause is not known, and neither RojoRHI nor the other program is ruled out. No workaround is
+  known: the test's other draws, smaller and larger, did not fail, which does not show that they are
+  safe. A Release build reports nothing when this happens.
+- **How 1.5.2 was measured.** Speed was not measured again for 1.5.2, and no speed claim is made.
+  Accurate measurement is paused for now. 1.5.2 changed timed files of all three backends. On Vulkan
+  only shared files changed: the version macros and comments in the public header, two build files,
+  and the benchmark's own device report. Encoding counted draws inside the pass changes what a
+  render pass costs on Metal 4. Its full measurement against native code has not been made and waits
+  until accurate measurement resumes.
+  - **Rough checks** compared old against new in turns, 12 pairs a row, on machines in normal use.
+    On Metal 4 the build that ran first alternated; on D3D12 every pair ran the old build first,
+    where the check's rule asks for an alternating order. Clear means slower in at least 10 of 12
+    pairs, with a median difference above both 5% and 0.5 ns an operation. These checks are no
+    evidence for a budget.
+    - Metal 4 (Apple M4 Pro), counted draws inside the pass: 25 rows of the draw with a root block,
+      indexed draw, pipeline switch and draw, submission and counted indirect draw workloads. 23
+      showed no clear slowdown. Two were marked, the counted indirect draw at 100 and at 1,000
+      draws. Repeated across many positions of the program's stack, the two builds' medians were
+      close and each build was slow at some positions, not the same ones. By a rule fixed
+      beforehand, the marks count as an effect of memory layout, not of the change. A small cost is
+      not ruled out, since the new build was the slower one in more than half of the pairs.
+    - Metal 4, `Transient` attachments without memory: no rough check. A comparison of the compiled
+      code found that only device and texture creation differ, which no benchmark times.
+    - Metal 4, scopes inside a pass no longer timed: 56 rows of all ten workloads, no clear
+      slowdown. No benchmark records a scope inside a pass, so the check says nothing about the cost
+      of one.
+    - D3D12 (NVIDIA GeForce RTX 3080 Ti), the clear before a compute discard: checked on an earlier
+      branch that holds the same change, not on 1.5.2's tree. The dispatch and global barrier at
+      1,000 a list, a path the change does not touch, was marked at first and not on the repeat.
+  - **The latest nightly comparison** of D3D12 and Vulkan, of 2026-12-30, ran at the development
+    repository's `4aa8db2b`. It holds the counted-draw change and D3D12's clear, not the memoryless
+    attachments, the change to scopes, or anything later. A margin is a fifth of a row's budget, in
+    ns an operation.
+    - **Vulkan:** the pipeline switch and draw at 1,000 a list read slower than its margin (+10.10
+      ns against 2.00) in the night's full run. The first repeat could not judge it (+8.65 ns); a
+      second (+10.60 ns) does not count, because another program's build ran on the machine during
+      it. The night before, at 1.5.0's own commit, it read +6.11 ns, where native code moved too,
+      and then inside (-1.20 ns). It is not settled, and no cause is known. The 256-byte buffer copy
+      at 100 a list read +9.88 ns in the full run and -5.50 ns in the repeat, outside its margin of
+      1.53 ns in both directions, so nothing is concluded. The pipeline switch and draw and 256-byte
+      upload at 100 a list, and the counted indirect draw at 100 draws, could not be read. The
+      counted indirect draw at 1,000 draws, listed for 1.5.1 as slower twice, read inside (-0.11 ns
+      against 1.00). The dispatch and global barrier at 1,000 a list, listed for 1.4.4 to 1.5.1,
+      read inside (+2.06 ns against 4.52). The render pass at 100 and 1,000 a list read +3.25 and
+      +5.22 ns, inside their margins of 7.63 and 7.01 without the move accepted for 1.3.0.
+    - **D3D12:** the dispatch and global barrier at 100 a list read faster than its margin of 3.92
+      ns twice (-5.50 and -5.25 ns, native code +2.38 and +0.00 ns); no gain is claimed. The counted
+      indirect draw at 1,000 draws read -0.37 ns, inside its margin without the move accepted for
+      1.4.1. All other rows read inside, two of them not at once: the submission at 100 a list could
+      not be judged in its first reading and read inside in its second; the render pass at 1,000 a
+      list could not be judged in its first reading (-7.07 ns), read faster than its margin of 7.00
+      in its second (-9.90 ns) and inside in its third (+1.26 ns).
+    - **Metal 4:** the night of 2026-12-30 timed nothing, because the machine was busy with other
+      work. The latest night with readings is that of 2026-12-29 at 1.5.0's commit, so no night has
+      timed 1.5.1's or 1.5.2's code. In it the submission at 100 a list read +6.87 and +3.44 ns
+      against a margin of 3.02, as 1.5.1's entry says; it is still not settled.
+
 ## 1.5.1 (2026-12-30)
 
 - Interface: appends fourteen `Format` enumerators (`ASTC4x4Unorm`, `ASTC4x4Unorm_sRGB`,

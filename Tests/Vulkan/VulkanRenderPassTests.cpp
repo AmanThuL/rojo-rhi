@@ -10,6 +10,7 @@
 #include "Support/GpuKit.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
+#include "Support/ScopeSpan.h"
 #include "TestSeams.h"
 #include "VulkanDevice.h"
 #include "VulkanRecording.h"
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <string_view>
 #include <vector>
 
 using namespace rojoRHI;
@@ -490,4 +492,60 @@ TEST_CASE("a refused attachment view fails createTexture and releases what it ma
     list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kArea });
     list.endRenderPass();
     kit.run(std::array{ list });
+}
+
+TEST_CASE(
+    "every scope inside a render pass is timed within the pass on Vulkan, before, between and after its draws and around a later counted draw", "[vulkan]"
+)
+{
+    test::requireGpu();
+    test::requireScopeTimings();
+    test::GpuKit kit(2, true);
+    const Texture target = colorTarget(kit.device);
+    const Pipeline pipeline = solidPipeline(kit.device);
+    const std::array<DrawIndirectArgs, 1> record{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+    const Buffer records = kit.buffer(sizeof(record), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(record)));
+    const uint32_t one = 1;
+    const Buffer count = kit.buffer(sizeof(one), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&one, 1)));
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear, .clear = kClear } };
+    CommandList list = kit.list(QueueType::Graphics, "test.scopes");
+    test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kArea, .label = "test.pass" });
+    list.setPipeline(pipeline);
+    list.setViewport(kViewport);
+    list.setScissor(kArea);
+    // A scope before the first draw, one around a counted draw that follows a direct one, one between draws and one after the
+    // last.
+    list.beginScope("test.before");
+    list.endScope();
+    list.draw(3);
+    list.beginScope("test.around");
+    list.drawIndirect(kit.device.address(records), 1, test::countWhereSupported(kit.device, kit.device.address(count)));
+    list.draw(3);
+    list.endScope();
+    list.beginScope("test.between");
+    list.endScope();
+    list.draw(3);
+    list.beginScope("test.after");
+    list.endScope();
+    list.endRenderPass();
+    kit.run(std::array{ list });
+    kit.nextFrame();
+    kit.nextFrame();
+    // Chapter 14: Vulkan times a scope inside a pass, so each begins above zero and lies within the pass's interval, and none
+    // is reported untimed, as a backend may report one.
+    const std::span<const ScopeTiming> report = kit.device.scopeTimings();
+    REQUIRE(report.size() == 5);
+    CHECK(report[0].label == "test.pass");
+    test::checkPassTimed(report[0]);
+    const std::array<std::string_view, 4> labels{ "test.before", "test.around", "test.between", "test.after" };
+    for (size_t i = 0; i < labels.size(); ++i)
+    {
+        const ScopeTiming& scope = report[1 + i];
+        CAPTURE(i);
+        CHECK(scope.label == labels[i]);
+        CHECK(scope.depth == 1);
+        CHECK(scope.gpuBeginMilliseconds > 0.0);
+        CHECK(test::scopeWithin(test::spanOf(scope), test::spanOf(report[0])));
+    }
 }

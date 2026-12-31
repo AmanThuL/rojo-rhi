@@ -170,7 +170,7 @@ namespace rojoRHI {
                     return made;
                 }
             }
-            return {};
+            return createNativeFence(impl, 0, "rojorhi.present.order", impl.presentOrder.fence);
         }
 
         void idleQueues(DeviceImpl& impl)
@@ -230,6 +230,7 @@ namespace rojoRHI {
             // The frame wait before it has proven the slot's work complete, the compute and copy work the frame joined included.
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
             impl.lists.reset(impl, slot);
+            impl.presentOrder.reset(impl, slot);
             impl.descriptors.resetTransient(slot);
             impl.frames.releasePassed(impl);
             // The frame that opened is past framesInFlight, and the core has waited for the one framesInFlight before it.

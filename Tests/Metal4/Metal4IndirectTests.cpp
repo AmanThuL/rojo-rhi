@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Metal4IndirectTests.cpp
-/// @brief Tests how Metal 4 records indirect draws: lone records natively, counted ones by kernels ahead of the render encoder.
+/// @brief Tests how Metal 4 records indirect draws: lone records natively, leading ones by kernels, later ones inside the pass.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
@@ -372,30 +372,34 @@ TEST_CASE("the kernels of a pass's leading counted draws share one compute encod
     kit.run(std::array{ list });
 }
 
-TEST_CASE("a counted draw after a direct draw splits the pass", "[metal4]")
+TEST_CASE("a counted draw after a direct draw stays in the render pass and flushes on the next command", "[metal4]")
 {
     test::GpuKit kit(2, true);
     const Fixture fixture(kit.device);
     CommandList list = kit.list(QueueType::Graphics, "test.indirect");
-    // Not stored at the pass's end, so the split's Store is a call.
+    // Store actions are written straight into the descriptor, so ending the pass sends none.
     fixture.begin(list, StoreOp::DontCare);
     list.draw(3);
     REQUIRE(encodersOf(list).kind() == metal4::EncoderKind::Render);
     const uint64_t before = callsOf(list);
     fixture.drawIndirect(list);
-    // The split stores the attachment and ends the render encoder; then the kernel's encoder opens and the kernel runs.
-    const core::RecordCounts& counts = countsOf(list);
-    CHECK(counts.nativeRecordCalls - before == 2 + batchOpenCalls(list) + 4);
-    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
-    CHECK(drawOf(list).resuming);
-    CHECK(counts.encodersOpened == 2);
+    // The later counted draw queues without splitting the pass or opening a compute encoder.
+    CHECK(countsOf(list).nativeRecordCalls == before);
+    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
+    CHECK(encodersOf(list).directRenderEncoder() == nullptr);
+    CHECK(drawOf(list).setups.size() == 1);
+    CHECK(countsOf(list).encodersOpened == 1);
     list.endRenderPass();
     const core::RecordCounts& counts2 = countsOf(list);
-    CHECK(counts2.encodersOpened == 3);
+    // Setup root, setup pipeline, setup point draw, encoder barrier, restore pipeline, replay and the pass's end timestamp.
+    const uint64_t replayCalls = metal4::kCountedRecords ? 2 * kRecords : 1;
+    CHECK(counts2.nativeRecordCalls - before == 5 + replayCalls + 1);
+    CHECK(counts2.nativeBarriers == 1);
+    CHECK(counts2.encodersOpened == 1);
     kit.run(std::array{ list });
 }
 
-TEST_CASE("a split orders the ended encoder's stores before the resumed encoder's loads", "[metal4]")
+TEST_CASE("a leading counted draw and a later counted draw keep one render encoder with one vertex barrier for the later draw", "[metal4]")
 {
     test::GpuKit kit(2, true);
     const Fixture fixture(kit.device);
@@ -403,18 +407,20 @@ TEST_CASE("a split orders the ended encoder's stores before the resumed encoder'
     fixture.begin(list);
     fixture.drawIndirect(list);
     list.draw(3);
-    // No split yet: the first render encoder waits for the kernel alone.
+    // The render encoder waits for the leading kernel alone.
     CHECK((encodersOf(list).barriers().openSource & MTL::StageFragment) == 0);
-    fixture.drawIndirect(list);
-    REQUIRE(drawOf(list).resuming);
     const uint64_t barriers = countsOf(list).nativeBarriers;
+    fixture.drawIndirect(list);
+    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
+    CHECK(encodersOf(list).directRenderEncoder() == nullptr);
+    CHECK(countsOf(list).nativeBarriers == barriers);
     list.draw(3);
-    // The resumed encoder's one opening barrier also waits for the fragment stage, where the ended encoder stored what this one
-    // loads, and holds back its own fragment stage, where the load runs.
+    // Flushing emits one encoder-level vertex barrier on the same render encoder; no fragment-to-fragment barrier runs.
     const core::RecordCounts& counts = countsOf(list);
     CHECK(counts.nativeBarriers == barriers + 1);
-    CHECK((encodersOf(list).barriers().openSource & (MTL::StageDispatch | MTL::StageFragment)) == (MTL::StageDispatch | MTL::StageFragment));
-    CHECK((encodersOf(list).barriers().openDestination & (MTL::StageVertex | MTL::StageFragment)) == (MTL::StageVertex | MTL::StageFragment));
+    CHECK(counts.encodersOpened == 2);
+    CHECK((encodersOf(list).barriers().openSource & MTL::StageFragment) == 0);
+    CHECK((encodersOf(list).barriers().openDestination & MTL::StageFragment) == 0);
     list.endRenderPass();
     CHECK(encodersOf(list).barriers().pendingDestination == 0);
     kit.run(std::array{ list });
@@ -663,7 +669,7 @@ TEST_CASE("an execute replays after the pipeline and state recorded before it, a
     kit.run(std::array{ list });
 }
 
-TEST_CASE("a counted draw after a scope opened in the pass splits it and the resumed encoder pushes the group again", "[metal4]")
+TEST_CASE("a counted draw after a scope opened in the pass stays in the encoder and flushes when the scope ends", "[metal4]")
 {
     test::GpuKit kit(2, true, false, true);
     const Fixture fixture(kit.device);
@@ -671,25 +677,24 @@ TEST_CASE("a counted draw after a scope opened in the pass splits it and the res
     fixture.begin(list);
     list.beginScope("test.scope");
     REQUIRE(encodersOf(list).kind() == metal4::EncoderKind::Render);
-    REQUIRE(drawOf(list).passGroups == 1);
     uint64_t before = callsOf(list);
     fixture.drawIndirect(list);
-    // The split pops the group and ends the encoder (the attachment is stored at no cost); then the kernel's encoder.
-    const core::RecordCounts& counts = countsOf(list);
-    CHECK(counts.nativeRecordCalls - before == 1 + 1 + batchOpenCalls(list) + 4);
-    CHECK(drawOf(list).passGroups == 1);
+    // Queued inside the scope without closing the encoder or popping its group.
+    CHECK(countsOf(list).nativeRecordCalls == before);
+    CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
+    CHECK(encodersOf(list).directRenderEncoder() == nullptr);
     before = callsOf(list);
-    // The scope's end ends the kernels' encoder and opens the resumed encoder with its barrier, which sets the held state
-    // again and pushes the group, then replays the execute, which needs no table, then writes the scope's end timestamp and
-    // pops the group. The split wrote no timestamp.
+    // Ending the scope flushes onto the same encoder (binding the table since no draw ran yet), then pops the group; the
+    // scope writes no timestamp.
     list.endScope();
     CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
     const core::RecordCounts& counts2 = countsOf(list);
-    CHECK(counts2.nativeRecordCalls - before == 1 + openCalls(list) + 1 + kStateCalls + 1 + 1 + 2);
-    CHECK(drawOf(list).passGroups == 0);
+    const uint64_t replayCalls = metal4::kCountedRecords ? 2 * kRecords : 1;
+    CHECK(counts2.nativeRecordCalls - before == kTable + 5 + replayCalls + 1);
+    CHECK(counts2.nativeBarriers == 1);
     list.endRenderPass();
     const core::RecordCounts& counts3 = countsOf(list);
-    CHECK(counts3.encodersOpened == 3);
+    CHECK(counts3.encodersOpened == 1);
     kit.run(std::array{ list });
 }
 

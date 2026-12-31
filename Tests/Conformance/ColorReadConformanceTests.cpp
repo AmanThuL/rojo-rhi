@@ -1144,3 +1144,198 @@ TEST_CASE("four color attachments support asymmetric reads of indices 1 and 3 an
     checkRgba16FloatExact(kit.readTexture(targets[2], TextureRegion{ .extent = kExtent }, Format::RGBA16Float), expected2);
     checkRgba16FloatExact(kit.readTexture(targets[3], TextureRegion{ .extent = kExtent }, Format::RGBA16Float), expected3);
 }
+
+TEST_CASE("counted draws work before and after a color read barrier in a pass with a plain draw", "[conformance][colorread]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    requireColorAttachmentRead(kit.device);
+    const ShaderLibrary drawOracle =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "draw oracle library");
+    struct LibraryGuard
+    {
+        Device device;
+        ShaderLibrary library;
+        ~LibraryGuard()
+        {
+            device.destroy(library);
+        }
+    } drawOracleGuard{ kit.device, drawOracle };
+    ColorReadObjects objects{ kit.device };
+    objects.loadOracle();
+
+    constexpr uint32_t kOracleEdge = 256;
+    constexpr Extent3D kOracleExtent{ kOracleEdge, kOracleEdge, 1 };
+    constexpr Rect2D kOracleArea{ 0, 0, kOracleEdge, kOracleEdge };
+    constexpr Viewport kOracleViewport{ .width = static_cast<float>(kOracleEdge), .height = static_cast<float>(kOracleEdge) };
+
+    const auto makeTarget = [&](TextureUsage usage, std::string_view label) {
+        const Texture created = test::requireCreated(
+            kit.device.createTexture(TextureDesc{ .format = Format::RGBA16Float, .extent = kOracleExtent, .usage = usage, .label = label }), "texture"
+        );
+        objects.textures.push_back(created);
+        return created;
+    };
+    const auto makePipeline =
+        [&](ShaderLibrary vertexLibrary, std::string_view vertex, std::string_view fragment, std::span<const ColorTarget> targets, std::string_view label) {
+            const Pipeline created = test::requireCreated(
+                kit.device.createPipeline(
+                    GraphicsPipelineDesc{ .vertex = { vertexLibrary, vertex }, .fragment = { objects.library, fragment }, .colors = targets, .label = label }
+                ),
+                "graphics pipeline"
+            );
+            objects.pipelines.push_back(created);
+            return created;
+        };
+    const auto checkExact = [&](std::span<const std::byte> bytes, std::span<const Float4> expected) {
+        REQUIRE(bytes.size() == expected.size() * sizeof(Half4));
+        std::string diff;
+        uint32_t found = 0;
+        for (size_t i = 0; i < expected.size(); ++i)
+        {
+            Half4 actualHalf{};
+            std::memcpy(actualHalf.data(), bytes.data() + i * sizeof(Half4), sizeof(Half4));
+            const Half4 expectedHalf{ halfOf(expected[i][0]), halfOf(expected[i][1]), halfOf(expected[i][2]), halfOf(expected[i][3]) };
+            if (std::memcmp(actualHalf.data(), expectedHalf.data(), sizeof(Half4)) == 0)
+            {
+                continue;
+            }
+            if (++found <= 8)
+            {
+                diff += std::format(
+                    "({}, {}): {:04x} {:04x} {:04x} {:04x}, expected {:04x} {:04x} {:04x} {:04x}\n",
+                    i % kOracleEdge,
+                    i / kOracleEdge,
+                    actualHalf[0],
+                    actualHalf[1],
+                    actualHalf[2],
+                    actualHalf[3],
+                    expectedHalf[0],
+                    expectedHalf[1],
+                    expectedHalf[2],
+                    expectedHalf[3]
+                );
+            }
+        }
+        if (found > 0)
+        {
+            diff += std::format("{} pixels differ", found);
+        }
+        INFO(diff);
+        CHECK(diff.empty());
+    };
+    const auto oracleGrid = [&](uint32_t seed) {
+        std::vector<Float4> grid(size_t{ kOracleEdge } * kOracleEdge);
+        for (uint32_t y = 0; y < kOracleEdge; ++y)
+        {
+            for (uint32_t x = 0; x < kOracleEdge; ++x)
+            {
+                grid[size_t{ y } * kOracleEdge + x] = pixelColor(x, y, kOracleEdge, seed);
+            }
+        }
+        return grid;
+    };
+
+    const std::array write0Targets{
+        ColorTarget{ .format = Format::RGBA16Float, .writeMask = ColorWriteMask::All },
+        ColorTarget{ .format = Format::RGBA16Float, .writeMask = ColorWriteMask::None },
+    };
+    const std::array read0Write1Targets{
+        ColorTarget{ .format = Format::RGBA16Float, .writeMask = ColorWriteMask::None },
+        ColorTarget{ .format = Format::RGBA16Float, .writeMask = ColorWriteMask::All },
+    };
+    const uint32_t maxCount = test::withinIndirectLimit(kit.device, 16);
+    const uint32_t count = std::min(7u, maxCount);
+    const uint32_t drawn = kit.device.capabilities().indirectDrawCount ? count : maxCount;
+    std::vector<DrawIndirectArgs> records;
+    records.reserve(maxCount);
+    for (uint32_t i = 0; i < maxCount; ++i)
+    {
+        records.push_back(
+            DrawIndirectArgs{
+                .drawId = static_cast<uint32_t>((uint64_t{ 7919 } * i + 13) % maxCount), .vertexCount = 3, .instanceCount = 1, .firstInstance = i }
+        );
+    }
+    const Buffer args = kit.buffer(sizeof(DrawIndirectArgs) * maxCount, Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(records)));
+    const Buffer countBuffer = kit.buffer(sizeof(uint32_t), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&count, 1)));
+    const Addr countAddr = test::countWhereSupported(kit.device, kit.device.address(countBuffer));
+
+    const Texture target0 = makeTarget(TextureUsage::RenderTarget | TextureUsage::AttachmentRead, "test.colorRead.counted0");
+    const Texture target1 = makeTarget(TextureUsage::RenderTarget, "test.colorRead.counted1");
+    const std::array colors{
+        ColorAttachment{ .texture = target0, .load = LoadOp::Clear, .store = StoreOp::Store, .readInPass = true },
+        ColorAttachment{ .texture = target1, .load = LoadOp::Clear, .store = StoreOp::Store, .readInPass = false },
+    };
+
+    SECTION("plain write, color read barrier, then counted read into attachment 1")
+    {
+        const Pipeline writer =
+            makePipeline(objects.library, "fullscreenVertexMain", "writePixelColorFragmentMain", write0Targets, "test.colorRead.plainWrite");
+        const Pipeline countedReader = makePipeline(drawOracle, "oracleVertexMain", "readHelperFragmentMain", read0Write1Targets, "test.colorRead.countedRead");
+
+        CommandList list = kit.list(QueueType::Graphics, "test.colorRead.countedAfterBarrier");
+        test::transition(list, target0, Layout::Undefined, Layout::AttachmentRead);
+        test::transition(list, target1, Layout::Undefined, Layout::ColorAttachment);
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kOracleArea, .label = "test.colorRead.countedAfterBarrier" });
+        list.setViewport(kOracleViewport);
+        list.setScissor(kOracleArea);
+        list.setPipeline(writer);
+        list.pushRoot(PixelColorRoot{ .edge = kOracleEdge, .seed = 3 });
+        list.draw(3);
+        list.colorReadBarrier();
+        list.setPipeline(countedReader);
+        list.drawIndirect(kit.device.address(args), maxCount, countAddr);
+        list.endRenderPass();
+        test::transition(list, target0, Layout::AttachmentRead, Layout::CopySrc);
+        test::transition(list, target1, Layout::ColorAttachment, Layout::CopySrc);
+        kit.run(std::array{ list });
+
+        const std::vector<Float4> expected0 = oracleGrid(3);
+        std::vector<Float4> expected1(size_t{ kOracleEdge } * kOracleEdge, Float4{ 0.0f, 0.0f, 0.0f, 0.0f });
+        for (uint32_t i = 0; i < drawn; ++i)
+        {
+            expected1[records[i].drawId] = expected0[records[i].drawId];
+        }
+        checkExact(kit.readTexture(target0, TextureRegion{ .extent = kOracleExtent }, Format::RGBA16Float), expected0);
+        checkExact(kit.readTexture(target1, TextureRegion{ .extent = kOracleExtent }, Format::RGBA16Float), expected1);
+    }
+
+    SECTION("plain write, counted write, color read barrier, then plain read into attachment 1")
+    {
+        const Pipeline plainWriter =
+            makePipeline(objects.library, "fullscreenVertexMain", "writePixelColorFragmentMain", write0Targets, "test.colorRead.plainWrite");
+        const Pipeline countedWriter =
+            makePipeline(drawOracle, "oracleVertexMain", "writePixelColorFragmentMain", write0Targets, "test.colorRead.countedWrite");
+        const Pipeline plainReader =
+            makePipeline(objects.library, "fullscreenVertexMain", "readHelperFragmentMain", read0Write1Targets, "test.colorRead.plainRead");
+
+        CommandList list = kit.list(QueueType::Graphics, "test.colorRead.countedBeforeBarrier");
+        test::transition(list, target0, Layout::Undefined, Layout::AttachmentRead);
+        test::transition(list, target1, Layout::Undefined, Layout::ColorAttachment);
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kOracleArea, .label = "test.colorRead.countedBeforeBarrier" });
+        list.setViewport(kOracleViewport);
+        list.setScissor(kOracleArea);
+        list.setPipeline(plainWriter);
+        list.pushRoot(PixelColorRoot{ .edge = kOracleEdge, .seed = 11 });
+        list.draw(3);
+        list.setPipeline(countedWriter);
+        list.pushRoot(PixelColorRoot{ .edge = kOracleEdge, .seed = 97 });
+        list.drawIndirect(kit.device.address(args), maxCount, countAddr);
+        list.colorReadBarrier();
+        list.setPipeline(plainReader);
+        list.draw(3);
+        list.endRenderPass();
+        test::transition(list, target0, Layout::AttachmentRead, Layout::CopySrc);
+        test::transition(list, target1, Layout::ColorAttachment, Layout::CopySrc);
+        kit.run(std::array{ list });
+
+        std::vector<Float4> expected = oracleGrid(11);
+        const std::vector<Float4> countedColors = oracleGrid(97);
+        for (uint32_t i = 0; i < drawn; ++i)
+        {
+            expected[records[i].drawId] = countedColors[records[i].drawId];
+        }
+        checkExact(kit.readTexture(target0, TextureRegion{ .extent = kOracleExtent }, Format::RGBA16Float), expected);
+        checkExact(kit.readTexture(target1, TextureRegion{ .extent = kOracleExtent }, Format::RGBA16Float), expected);
+    }
+}

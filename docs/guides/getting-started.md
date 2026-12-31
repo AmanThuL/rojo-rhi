@@ -100,10 +100,10 @@ The Metal 4 backend is tested under that layer, not under Metal's shader validat
 such as `static const float2 kCorners[6]`, indexed by a value known only at run time, reads as zero
 in the vertex, fragment, task and mesh stages; compute shaders read it correctly. And the draws of
 `drawIndirect`, `drawIndexedIndirect` and `drawMeshTasksIndirect` with `maxCount` above 1, which a
-kernel encodes into an indirect command buffer, can be dropped with no error. For the array, either
-declare it inside the function that reads it, without `static`, or set
-`MTL_SHADER_VALIDATION_DISABLE_PIPELINES` to the exact labels of those pipelines, separated by
-commas with no spaces, which turns shader validation off for them.
+kernel encodes into an indirect command buffer, can be dropped with no error; counted draws encoded
+inside a pass are unverified under it. For the array, either declare it inside the function that
+reads it, without `static`, or set `MTL_SHADER_VALIDATION_DISABLE_PIPELINES` to the exact labels of
+those pipelines, separated by commas with no spaces, which turns shader validation off for them.
 
 Checks come in tiers. A Debug build checks arguments, handle generations and scope rules, and a
 broken one stops the program with its valid-usage identifier, as `VU-rojo-cmd-0001`. A device
@@ -160,14 +160,14 @@ presents, and it shows the model the rest of the interface follows:
 
 ## 5. Use RojoRHI in your own xmake project
 
-Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.5.1, and commit
+Mount the repository as a submodule at `RojoRHI/`, check out a release tag, here v1.5.2, and commit
 the pin in your project:
 
 ```
 git submodule add https://github.com/AmanThuL/rojo-rhi.git RojoRHI
-git -C RojoRHI checkout v1.5.1
+git -C RojoRHI checkout v1.5.2
 git add .gitmodules RojoRHI
-git commit -m "Add RojoRHI v1.5.1"
+git commit -m "Add RojoRHI v1.5.2"
 ```
 
 Then fetch RojoRHI's dependencies. `xmake setup` writes them into `ThirdParty/` of the checkout it

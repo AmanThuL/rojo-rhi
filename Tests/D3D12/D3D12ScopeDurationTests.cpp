@@ -1,10 +1,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file D3D12ScopeDurationTests.cpp
-/// @brief Tests through the public entries the durations, order and queues of D3D12 scope timings around fills and of empty scopes.
+/// @brief Tests through the public entries the durations, order and queues of D3D12 scope timings, and the scopes inside a pass.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Support/Backend.h"
+#include "Support/Conformance.h"
+#include "Support/GpuKit.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
+#include "Support/ScopeSpan.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -180,4 +185,73 @@ TEST_CASE("an empty scope reports a finite duration of at least zero on D3D12", 
     CHECK(finiteAndNonNegative(report[0]));
     device.endFrame();
     destroyDevice(device);
+}
+
+TEST_CASE("every scope inside a render pass is timed within the pass on D3D12, before, between and after its draws and around a later counted draw", "[d3d12]")
+{
+    test::requireGpu();
+    test::requireScopeTimings();
+    test::requireIndirectDrawCount();
+    test::GpuKit kit(kFramesInFlight, true);
+    constexpr uint32_t kEdge = 256;
+    const ShaderLibrary library = test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
+    const std::array targets{ ColorTarget{ .format = Format::RGBA16Float } };
+    const Pipeline solid = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{
+                .vertex = { library, "fullscreenVertexMain" }, .fragment = { library, "solidFragmentMain" }, .colors = targets, .label = "test.solid" }
+        ),
+        "pipeline"
+    );
+    const Texture target = test::requireCreated(
+        kit.device.createTexture(
+            TextureDesc{ .format = Format::RGBA16Float, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "target texture"
+    );
+    const std::array<DrawIndirectArgs, 1> record{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+    const Buffer records = kit.buffer(sizeof(record), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(record)));
+    const uint32_t one = 1;
+    const Buffer count = kit.buffer(sizeof(one), Memory::Gpu, BufferUsage::IndirectArgs, std::as_bytes(std::span(&one, 1)));
+    CommandList list = kit.list(QueueType::Graphics, "test.list");
+    test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, kEdge, kEdge }, .label = "test.pass" });
+    list.setPipeline(solid);
+    list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+    list.setScissor(Rect2D{ 0, 0, kEdge, kEdge });
+    // A scope before the first draw, one around a counted draw that follows a direct one, one between draws and one after the
+    // last.
+    list.beginScope("test.before");
+    list.endScope();
+    list.draw(3);
+    list.beginScope("test.around");
+    list.drawIndirect(kit.device.address(records), 1, kit.device.address(count));
+    list.draw(3);
+    list.endScope();
+    list.beginScope("test.between");
+    list.endScope();
+    list.draw(3);
+    list.beginScope("test.after");
+    list.endScope();
+    list.endRenderPass();
+    kit.run(std::array{ list });
+    kit.nextFrame();
+    kit.nextFrame();
+    // Chapter 14: D3D12 times a scope inside a pass, so each begins above zero and lies within the pass's interval, and
+    // none is reported untimed, as a backend may report one.
+    const std::span<const ScopeTiming> report = kit.device.scopeTimings();
+    REQUIRE(report.size() == 5);
+    CHECK(report[0].label == "test.pass");
+    test::checkPassTimed(report[0]);
+    const std::array<std::string_view, 4> labels{ "test.before", "test.around", "test.between", "test.after" };
+    for (size_t i = 0; i < labels.size(); ++i)
+    {
+        const ScopeTiming& scope = report[1 + i];
+        CAPTURE(i);
+        CHECK(scope.label == labels[i]);
+        CHECK(scope.depth == 1);
+        CHECK(scope.gpuBeginMilliseconds > 0.0);
+        CHECK(test::scopeWithin(test::spanOf(scope), test::spanOf(report[0])));
+    }
 }

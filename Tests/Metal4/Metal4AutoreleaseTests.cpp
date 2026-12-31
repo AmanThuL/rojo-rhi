@@ -6,7 +6,7 @@
 
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
-#include "Support/Metal4/Metal4Split.h"
+#include "Support/Backend.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <dlfcn.h>
+#include <span>
 
 using namespace rojoRHI;
 
@@ -51,7 +52,7 @@ namespace {
     void checkLabelsLeaveNothing(const char* label)
     {
         // Debug markers are on: without them the scope, pass and encoder calls after the command buffer's own label send no
-        // label or group to the driver, and the scope inside the pass opens no encoder for the split to end.
+        // label or group to the driver, and the scope inside the pass opens no encoder.
         Device device = test::requireCreated(createDevice({ .debugMarkers = true, .pipelineCacheData = false }), "device");
         const Buffer a = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.a" }), "buffer");
         const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
@@ -76,19 +77,8 @@ namespace {
         // A scope inside the pass opens the render encoder, labelled after the pass, and pushes its group on it.
         CHECK_FALSE(autoreleasesInto([&] { list.beginScope(label); }));
         CHECK(CommandListImpl::of(list).encoders.kind() == metal4::EncoderKind::Render);
-        CHECK(CommandListImpl::of(list).draw.passGroups == 1);
-        // The split pops the group, ends the encoder and orders the next one's load after its store. The open encoder is
-        // required outside the probe, so no assertion runs inside it.
-        REQUIRE(CommandListImpl::of(list).encoders.renderEncoder() != nullptr);
-        CHECK_FALSE(autoreleasesInto([&] { metal4::splitPass(CommandListImpl::of(list)); }));
-        test::orderNextEncoder(CommandListImpl::of(list));
-        CHECK(CommandListImpl::of(list).encoders.kind() == metal4::EncoderKind::None);
-        CHECK(CommandListImpl::of(list).draw.resuming);
-        CHECK(CommandListImpl::of(list).draw.passGroups == 1);
-        // Ending the scope resumes the pass: a new encoder opens and the open group is pushed on it again, then popped.
         CHECK_FALSE(autoreleasesInto([&] { list.endScope(); }));
         CHECK(CommandListImpl::of(list).encoders.kind() == metal4::EncoderKind::Render);
-        CHECK(CommandListImpl::of(list).draw.passGroups == 0);
         CHECK_FALSE(autoreleasesInto([&] { list.endRenderPass(); }));
         CHECK_FALSE(autoreleasesInto([&] { list.endScope(); }));
         CHECK_FALSE(autoreleasesInto([&] { list.end(); }));
@@ -141,6 +131,62 @@ TEST_CASE("ending a command list leaves nothing in the caller's pool", "[metal4]
         WARN("ends " << count << " leaks " << leaks);
         CHECK(leaks == 0);
     }
+    device.endFrame();
+    destroyDevice(device);
+}
+
+TEST_CASE("flushing a queued later counted draw leaves nothing in the caller's pool", "[metal4]")
+{
+    // Debug markers are on: without them a scope inside a pass sends nothing, and ending it would not flush the draw.
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .debugMarkers = true, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
+    const std::array colorTargets{ ColorTarget{ .format = Format::RGBA8Unorm } };
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colorTargets, .label = "test.pipe" }
+        ),
+        "pipeline"
+    );
+    const Texture target = test::requireCreated(
+        device.createTexture(
+            TextureDesc{
+                .type = TextureType::Tex2D, .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }
+        ),
+        "texture"
+    );
+    const std::array<DrawIndirectArgs, 2> drawArgs{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+                                                    DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+    const Buffer args = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(drawArgs), .usage = BufferUsage::IndirectArgs, .label = "test.args" }, std::as_bytes(std::span(drawArgs))
+        ),
+        "buffer"
+    );
+    const uint32_t two = 2;
+    const Buffer count = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(two), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&two, 1))),
+        "buffer"
+    );
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.flush");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = "test.pass" });
+    list.setPipeline(pipeline);
+    list.setViewport(Viewport{ .width = 16.0f, .height = 16.0f });
+    list.setScissor(Rect2D{ 0, 0, 16, 16 });
+    list.draw(3);
+    list.beginScope("test.inPass");
+    list.drawIndirect(device.address(args), 2, device.address(count));
+    REQUIRE(CommandListImpl::of(list).encoders.directRenderEncoder() == nullptr);
+    CHECK_FALSE(autoreleasesInto([&] { list.endScope(); }));
+    CHECK(CommandListImpl::of(list).encoders.directRenderEncoder() != nullptr);
+    list.drawIndirect(device.address(args), 2, device.address(count));
+    REQUIRE(CommandListImpl::of(list).encoders.directRenderEncoder() == nullptr);
+    CHECK_FALSE(autoreleasesInto([&] { list.endRenderPass(); }));
+    list.end();
+    const std::array<CommandList, 1> lists{ list };
+    device.queue(QueueType::Graphics).submit(lists);
     device.endFrame();
     destroyDevice(device);
 }

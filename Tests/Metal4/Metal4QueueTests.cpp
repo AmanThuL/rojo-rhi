@@ -19,8 +19,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -43,6 +45,55 @@ namespace {
     {
         device.queue(type).submit({}, {}, signal);
     }
+
+#ifndef NDEBUG
+    struct CapturedMessage
+    {
+        MessageSeverity severity;
+        std::string message;
+    };
+
+    struct MessageCapture
+    {
+        std::mutex mutex;
+        std::vector<CapturedMessage> messages;
+    };
+
+    void collectMessage(MessageSeverity severity, std::string_view message, void* user)
+    {
+        auto* capture = static_cast<MessageCapture*>(user);
+        const std::lock_guard lock(capture->mutex);
+        capture->messages.push_back({ severity, std::string(message) });
+    }
+
+    // Routes messages to `capture` for its scope and clears the callback on every exit.
+    class MessageScope
+    {
+      public:
+        explicit MessageScope(MessageCapture& capture)
+        {
+            setMessageCallback(collectMessage, &capture);
+        }
+
+        MessageScope(const MessageScope&) = delete;
+        MessageScope& operator=(const MessageScope&) = delete;
+
+        ~MessageScope()
+        {
+            setMessageCallback(nullptr, nullptr);
+        }
+    };
+
+    struct TimingCapture
+    {
+        std::vector<metal4::CommitTime> times;
+    };
+
+    void collectCommitTime(void* user, const metal4::CommitTime& time)
+    {
+        static_cast<TimingCapture*>(user)->times.push_back(time);
+    }
+#endif
 } // namespace
 
 TEST_CASE("a fence's event starts at the fence's initial value and carries its label", "[metal4]")
@@ -526,4 +577,121 @@ TEST_CASE("a compute or copy submission with lists and two signals signals queue
     device.endFrame();
     CHECK(device.wait({ other, 1 }, UINT64_MAX));
     destroyDevice(device);
+}
+
+TEST_CASE("formatCommitError names the queue, the undefined results and the error's domain, code and description", "[metal4]")
+{
+#ifdef NDEBUG
+    SKIP("only Debug builds report failed submissions from commit feedback");
+#else
+    constexpr int64_t timeoutCode = static_cast<int64_t>(MTL4::CommandQueueErrorTimeout);
+    const std::string graphics = metal4::formatCommitError(QueueType::Graphics, "MTL4CommandQueueErrorDomain", timeoutCode, "execution timed out");
+    CHECK(graphics.find("graphics queue") != std::string::npos);
+    CHECK(graphics.find("failed a submission") != std::string::npos);
+    CHECK(graphics.find("undefined") != std::string::npos);
+    CHECK(graphics.find("MTL4CommandQueueErrorDomain " + std::to_string(timeoutCode)) != std::string::npos);
+    CHECK(graphics.find("execution timed out") != std::string::npos);
+
+    constexpr int64_t internalCode = static_cast<int64_t>(MTL4::CommandQueueErrorInternal);
+    const std::string compute = metal4::formatCommitError(QueueType::Compute, "MTL4CommandQueueErrorDomain", internalCode, "internal error");
+    CHECK(compute.find("compute queue") != std::string::npos);
+    CHECK(compute.find("MTL4CommandQueueErrorDomain " + std::to_string(internalCode)) != std::string::npos);
+
+    const std::string copy = metal4::formatCommitError(QueueType::Copy, "", -1, "");
+    CHECK(copy.find("copy queue") != std::string::npos);
+    CHECK(copy.find("unknown domain") != std::string::npos);
+    CHECK(copy.find("-1") != std::string::npos);
+    CHECK(copy.find("no error description") != std::string::npos);
+#endif
+}
+
+TEST_CASE("handleCommitFeedback reports failures only when requested and forwards CommitTime once", "[metal4]")
+{
+#ifdef NDEBUG
+    SKIP("only Debug builds report failed submissions from commit feedback");
+#else
+    constexpr int64_t timeoutCode = static_cast<int64_t>(MTL4::CommandQueueErrorTimeout);
+    const metal4::CommitErrorParts timeout{ "MTL4CommandQueueErrorDomain", timeoutCode, "execution timed out" };
+    const metal4::CommitTime failedTime{ QueueType::Graphics, 7, 1.25, 2.5, true };
+    const metal4::CommitTime okTime{ QueueType::Compute, 9, 3.0, 4.5, false };
+
+    MessageCapture capture;
+    const MessageScope scope(capture);
+
+    SECTION("a failed submission with reporting on emits one Error naming the queue")
+    {
+        metal4::handleCommitFeedback(nullptr, nullptr, failedTime, true, timeout);
+        REQUIRE(capture.messages.size() == 1);
+        CHECK(capture.messages[0].severity == MessageSeverity::Error);
+        CHECK(capture.messages[0].message.find("graphics queue") != std::string::npos);
+        CHECK(capture.messages[0].message.find("MTL4CommandQueueErrorDomain " + std::to_string(timeoutCode)) != std::string::npos);
+        CHECK(capture.messages[0].message.find("execution timed out") != std::string::npos);
+    }
+
+    SECTION("a failed submission with reporting off emits no message")
+    {
+        metal4::handleCommitFeedback(nullptr, nullptr, failedTime, false, timeout);
+        CHECK(capture.messages.empty());
+    }
+
+    SECTION("a successful submission emits no message")
+    {
+        metal4::handleCommitFeedback(nullptr, nullptr, okTime, true, std::nullopt);
+        CHECK(capture.messages.empty());
+    }
+
+    SECTION("a timing callback runs once with failed set for a failed submission and reporting on")
+    {
+        TimingCapture timing;
+        metal4::handleCommitFeedback(collectCommitTime, &timing, failedTime, true, timeout);
+        REQUIRE(capture.messages.size() == 1);
+        CHECK(capture.messages[0].severity == MessageSeverity::Error);
+        CHECK(capture.messages[0].message.find("graphics queue") != std::string::npos);
+        REQUIRE(timing.times.size() == 1);
+        CHECK(timing.times[0].queue == failedTime.queue);
+        CHECK(timing.times[0].serial == failedTime.serial);
+        CHECK(timing.times[0].gpuStartSeconds == failedTime.gpuStartSeconds);
+        CHECK(timing.times[0].gpuEndSeconds == failedTime.gpuEndSeconds);
+        CHECK(timing.times[0].failed);
+    }
+
+    SECTION("a timing callback runs once with failed set for a failed submission and reporting off")
+    {
+        TimingCapture timing;
+        metal4::handleCommitFeedback(collectCommitTime, &timing, failedTime, false, timeout);
+        CHECK(capture.messages.empty());
+        REQUIRE(timing.times.size() == 1);
+        CHECK(timing.times[0].queue == failedTime.queue);
+        CHECK(timing.times[0].serial == failedTime.serial);
+        CHECK(timing.times[0].gpuStartSeconds == failedTime.gpuStartSeconds);
+        CHECK(timing.times[0].gpuEndSeconds == failedTime.gpuEndSeconds);
+        CHECK(timing.times[0].failed);
+    }
+
+    SECTION("a timing callback runs once with failed clear for a successful submission and reporting on")
+    {
+        TimingCapture timing;
+        metal4::handleCommitFeedback(collectCommitTime, &timing, okTime, true, std::nullopt);
+        CHECK(capture.messages.empty());
+        REQUIRE(timing.times.size() == 1);
+        CHECK(timing.times[0].queue == okTime.queue);
+        CHECK(timing.times[0].serial == okTime.serial);
+        CHECK(timing.times[0].gpuStartSeconds == okTime.gpuStartSeconds);
+        CHECK(timing.times[0].gpuEndSeconds == okTime.gpuEndSeconds);
+        CHECK_FALSE(timing.times[0].failed);
+    }
+
+    SECTION("a timing callback runs once with failed clear for a successful submission and reporting off")
+    {
+        TimingCapture timing;
+        metal4::handleCommitFeedback(collectCommitTime, &timing, okTime, false, std::nullopt);
+        CHECK(capture.messages.empty());
+        REQUIRE(timing.times.size() == 1);
+        CHECK(timing.times[0].queue == okTime.queue);
+        CHECK(timing.times[0].serial == okTime.serial);
+        CHECK(timing.times[0].gpuStartSeconds == okTime.gpuStartSeconds);
+        CHECK(timing.times[0].gpuEndSeconds == okTime.gpuEndSeconds);
+        CHECK_FALSE(timing.times[0].failed);
+    }
+#endif
 }

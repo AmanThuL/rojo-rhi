@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Metal4Indirect.cpp
-/// @brief Implements the indirect draw entries for the Metal 4 backend: a lone record is drawn natively, a kernel encodes or writes the rest.
+/// @brief Implements Metal 4 indirect draws: lone records natively, leading counted ones by kernels, later ones inside the pass.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Metal4Device.h"
@@ -79,8 +79,7 @@ namespace rojoRHI {
         // The kernels of a pass's leading counted draws share one compute encoder, which binds the kernel table once. A
         // writer kernel (`stride` nonzero) joins the open run, so consecutive writers `stride` apart run as one
         // dispatch when the run ends. A backend barrier from the dispatch stage to `reads` joins the pending barrier,
-        // which the render encoder emits when it opens; after a `split` it also orders the ended encoder's
-        // fragment-stage stores before the resumed encoder's loads.
+        // which the render encoder emits when it opens.
         void runKernel(
             CommandListImpl& list,
             const MTL::ComputePipelineState* kernel,
@@ -88,13 +87,12 @@ namespace rojoRHI {
             MTL::Size groups,
             MTL::Size threads,
             uint64_t stride,
-            MTL::Stages reads,
-            bool split
+            MTL::Stages reads
         )
         {
             // The encoder runs only kernels, which bind the kernel table, so it binds no list table. It writes no timestamp: its
             // opening barrier waits for nothing, so it may overlap earlier work, and the pass's begin timestamp goes on the
-            // pass's first render encoder instead.
+            // pass's render encoder instead.
             MTL4::ComputeCommandEncoder* encoder = list.encoders.compute(list.core, list.state, MTL::StageDispatch, true);
             if (stride != 0)
             {
@@ -110,12 +108,6 @@ namespace rojoRHI {
             }
             list.encoders.markWork();
             list.encoders.barriers().merge(MTL::StageDispatch, reads, MTL4::VisibilityOptionDevice);
-            if (split)
-            {
-                // Metal 4 tracks no hazard between render encoders: the ended encoder's stores must finish before the resumed
-                // encoder loads, which the barrier the resumed encoder emits at its open orders at no further call.
-                list.encoders.barriers().merge(MTL::StageFragment, MTL::StageFragment, MTL4::VisibilityOptionDevice);
-            }
         }
 
         MTL::Size encodeGroups(uint32_t maxCount)
@@ -123,15 +115,17 @@ namespace rojoRHI {
             return MTL::Size((maxCount + metal4::kDrawGroupThreads - 1) / metal4::kDrawGroupThreads, 1, 1);
         }
 
-        // Its kernel runs on a compute encoder ahead of the render encoder that executes it, so an open render encoder
-        // splits the pass first. Above `maxCount` 1 the kernel encodes the records below the count into an indirect
-        // command buffer whose commands bind the root recorded before this call; at 1 it writes a native record, and
-        // the draw binds the caller's record at `buffer(3)` when the pipeline reads drawId. The execute joins the
-        // prefix, after the state recorded before it.
+        // A leading counted draw (no render encoder open) runs its kernel on a compute encoder ahead of the render
+        // encoder; a later one queues a rasterization-off vertex setup draw inside the open encoder. Above `maxCount` 1
+        // the default path encodes into an indirect command buffer and the `records` option writes `maxCount` native
+        // records for later draws; at 1 both write one native record.
         void recordCounted(CommandListImpl& list, const Counted& counted)
         {
-            const bool split = list.encoders.renderEncoder() != nullptr;
-            metal4::splitPass(list);
+            const bool inPass = list.encoders.renderEncoder() != nullptr;
+            const bool indexed = counted.kind == metal4::IcbKind::Indexed;
+            const bool useRecords = inPass && counted.maxCount > 1 && metal4::kCountedRecords;
+            const uint64_t nativeStride = indexed ? sizeof(MTL::DrawIndexedPrimitivesIndirectArguments) : sizeof(MTL::DrawPrimitivesIndirectArguments);
+            const uint64_t reserveBytes = useRecords ? kRecordOffset + uint64_t{ counted.maxCount } * nativeStride : metal4::kDrawReservation;
             core::DeviceCore& device = *list.core.device;
             metal4::DrawState& draw = list.draw;
             // The retire hooks' context is the device that owns the core; its kernels and native device are fixed from its
@@ -142,9 +136,8 @@ namespace rojoRHI {
                 draw.viewTableAddress = impl.viewTable->gpuAddress();
                 draw.samplerTableAddress = impl.samplerTable->gpuAddress();
             }
-            const Reservation place = reserve(list, metal4::kDrawReservation);
+            const Reservation place = reserve(list, reserveBytes);
             const uint64_t base = place.address;
-            const bool indexed = counted.kind == metal4::IcbKind::Indexed;
             // A record's payload is fixed from creation to retirement, so it is read with a lock-free lookup, and it
             // holds the index buffer's GPU address and length, so the draw sends the buffer no message.
             const metal4::BufferPayload* indices = indexed ? metal4::bufferPayload(device, counted.indices) : nullptr;
@@ -162,15 +155,18 @@ namespace rojoRHI {
                                        .reserved = {} };
             metal4::PrefixCommand command{};
             const MTL::ComputePipelineState* kernel = nullptr;
+            const MTL::RenderPipelineState* setupPipeline = nullptr;
             MTL::Size groups(1, 1, 1);
             MTL::Size threads(1, 1, 1);
-            if (counted.maxCount > 1)
+            uint64_t stride = 0;
+            if (counted.maxCount > 1 && !useRecords)
             {
                 const metal4::IcbSlot& icb = draw.icbs.take(impl.device, device, counted.kind, counted.maxCount);
                 std::memcpy(place.memory + kIcbIdOffset, &icb.id, sizeof(icb.id));
                 params.icb = base + kIcbIdOffset;
                 params.output = base + kRangeOffset;
                 kernel = indexed ? impl.kernels.encodeIndexed : impl.kernels.encodeDraw;
+                setupPipeline = indexed ? impl.kernels.setupEncodeIndexed : impl.kernels.setupEncodeDraw;
                 groups = encodeGroups(counted.maxCount);
                 threads = MTL::Size(metal4::kDrawGroupThreads, 1, 1);
                 command.kind = metal4::PrefixKind::Execute;
@@ -180,27 +176,42 @@ namespace rojoRHI {
             {
                 params.output = base + kRecordOffset;
                 kernel = indexed ? impl.kernels.writeIndexed : impl.kernels.writeDraw;
+                setupPipeline = indexed ? impl.kernels.setupWriteIndexed : impl.kernels.setupWriteDraw;
+                stride = counted.maxCount > 1 ? 0 : metal4::kDrawReservation;
                 command.kind = indexed ? metal4::PrefixKind::IndexedIndirect : metal4::PrefixKind::DrawIndirect;
                 command.indirect = metal4::PrefixIndirect{ .drawRecord = draw.pipeline->readsDrawId ? counted.records : 0,
                                                            .record = base + kRecordOffset,
                                                            .primitive = draw.topology,
                                                            .indexType = counted.indexType,
                                                            .usesTable = draw.pipeline->usesTable,
+                                                           .count = counted.maxCount,
                                                            .indices = params.indices,
                                                            .indexLength = indexed ? indices->length : 0,
                                                            .root = draw.root };
             }
             std::memcpy(place.memory, &params, sizeof(params));
-            runKernel(list, kernel, base, groups, threads, counted.maxCount > 1 ? 0 : metal4::kDrawReservation, kDrawReads, split);
-            // The execute observes the state recorded before it, so no later entry merges across it.
+            if (inPass)
+            {
+                draw.setups.push_back(
+                    metal4::SetupCommand{ .pipeline = setupPipeline, .params = base, .stride = stride, .count = counted.maxCount, .mesh = false }
+                );
+                list.encoders.suspendDirectRender();
+            }
+            else
+            {
+                runKernel(list, kernel, base, groups, threads, stride, kDrawReads);
+            }
+            // The entry observes the state recorded before it, so no later entry merges across it.
             draw.appendBarrierEntry(command);
         }
 
         // The bound pipeline gives the threadgroup sizes.
         void recordCountedMesh(CommandListImpl& list, uint64_t records, uint32_t maxCount, uint64_t count)
         {
-            const bool split = list.encoders.renderEncoder() != nullptr;
-            metal4::splitPass(list);
+            const bool inPass = list.encoders.renderEncoder() != nullptr;
+            const bool useRecords = inPass && maxCount > 1 && metal4::kCountedRecords;
+            const uint64_t reserveBytes =
+                useRecords ? metal4::kMeshOutputOffset + uint64_t{ maxCount } * sizeof(MTL::DispatchThreadgroupsIndirectArguments) : metal4::kMeshReservation;
             core::DeviceCore& device = *list.core.device;
             metal4::DrawState& draw = list.draw;
             // The retire hooks' context is the device that owns the core; its kernels, native device and tables are fixed from
@@ -212,7 +223,7 @@ namespace rojoRHI {
                 draw.samplerTableAddress = impl.samplerTable->gpuAddress();
             }
             const metal4::PipelineState& pipeline = *draw.pipeline;
-            const Reservation place = reserve(list, metal4::kMeshReservation);
+            const Reservation place = reserve(list, reserveBytes);
             const uint64_t base = place.address;
             metal4::MeshParams params{ .icb = 0,
                                        .records = records,
@@ -231,15 +242,18 @@ namespace rojoRHI {
                                        .reserved = {} };
             metal4::PrefixCommand command{};
             const MTL::ComputePipelineState* kernel = impl.kernels.writeMesh;
+            const MTL::RenderPipelineState* setupPipeline = impl.kernels.setupWriteMesh;
             MTL::Size groups(1, 1, 1);
             MTL::Size threads(1, 1, 1);
-            if (maxCount > 1)
+            uint64_t stride = 0;
+            if (maxCount > 1 && !useRecords)
             {
                 const metal4::IcbSlot& icb = draw.icbs.take(impl.device, device, metal4::IcbKind::Mesh, maxCount);
                 std::memcpy(place.memory + metal4::kMeshOutputOffset, &icb.id, sizeof(icb.id));
                 params.icb = base + metal4::kMeshOutputOffset;
                 params.output = base + metal4::kMeshRangeOffset;
                 kernel = impl.kernels.encodeMesh;
+                setupPipeline = impl.kernels.setupEncodeMesh;
                 groups = encodeGroups(maxCount);
                 threads = MTL::Size(metal4::kDrawGroupThreads, 1, 1);
                 command.kind = metal4::PrefixKind::MeshExecute;
@@ -247,12 +261,23 @@ namespace rojoRHI {
             }
             else
             {
+                stride = maxCount > 1 ? 0 : metal4::kMeshReservation;
                 command.kind = metal4::PrefixKind::MeshIndirect;
-                command.mesh = metal4::PrefixMesh{ .record = records, .native = base + metal4::kMeshOutputOffset, .pipeline = &pipeline, .root = draw.root };
+                command.mesh = metal4::PrefixMesh{
+                    .record = records, .native = base + metal4::kMeshOutputOffset, .pipeline = &pipeline, .root = draw.root, .count = maxCount
+                };
             }
             std::memcpy(place.memory, &params, sizeof(params));
-            runKernel(list, kernel, base, groups, threads, maxCount > 1 ? 0 : metal4::kMeshReservation, kMeshReads, split);
-            // The execute observes the state recorded before it, so no later entry merges across it.
+            if (inPass)
+            {
+                draw.setups.push_back(metal4::SetupCommand{ .pipeline = setupPipeline, .params = base, .stride = stride, .count = maxCount, .mesh = true });
+                list.encoders.suspendDirectRender();
+            }
+            else
+            {
+                runKernel(list, kernel, base, groups, threads, stride, kMeshReads);
+            }
+            // The entry observes the state recorded before it, so no later entry merges across it.
             draw.appendBarrierEntry(command);
         }
 
@@ -321,6 +346,87 @@ namespace rojoRHI {
             return maxCount == 1 && count.lo == 0 && count.hi == 0;
         }
     } // namespace
+
+    namespace metal4 {
+        void flushQueued(CommandListImpl& list, MTL4::RenderCommandEncoder* encoder)
+        {
+            DrawState& draw = list.draw;
+            ROJORHI_INTERNAL_ASSERT(!draw.setups.empty(), "a render encoder stopped direct recording with no counted draw queued");
+            ROJORHI_INTERNAL_ASSERT(!draw.prefix.empty(), "queued counted draw setups have no prefix entries to replay");
+            // Ensure buffer(0) reaches the vertex stage before any setup draw reads it.
+            list.encoders.bindTable(list.core, list.state);
+            const PipelineState* const savedPipeline = draw.held.pipeline;
+            const MTL::RenderPipelineState* boundPipeline = nullptr;
+            MTL::Stages reads = MTL::StageVertex;
+            struct SetupRun
+            {
+                const MTL::RenderPipelineState* pipeline = nullptr;
+                uint64_t params = 0;
+                uint64_t stride = 0;
+                uint32_t count = 0;
+            };
+            SetupRun run;
+            const auto emitRun = [&] {
+                if (run.count == 0)
+                {
+                    return;
+                }
+                applyRoot(list, run.params);
+                if (boundPipeline != run.pipeline)
+                {
+                    encoder->setRenderPipelineState(run.pipeline);
+                    core::noteNativeCall(list.core);
+                    boundPipeline = run.pipeline;
+                    draw.held.pipeline = nullptr;
+                }
+                {
+                    // The validation layer autoreleases in a draw it checks.
+                    const CommandPool pool(list.state.commandPools);
+                    encoder->drawPrimitives(MTL::PrimitiveTypePoint, 0, run.count);
+                }
+                core::noteNativeCall(list.core);
+                run = {};
+            };
+            for (const SetupCommand& setup : draw.setups)
+            {
+                if (setup.mesh)
+                {
+                    reads |= MTL::StageObject | MTL::StageMesh;
+                }
+                if (setup.stride != 0)
+                {
+                    if (run.count != 0 && run.pipeline == setup.pipeline && run.stride == setup.stride && setup.params == run.params + run.count * run.stride)
+                    {
+                        ++run.count;
+                        continue;
+                    }
+                    emitRun();
+                    run = SetupRun{ .pipeline = setup.pipeline, .params = setup.params, .stride = setup.stride, .count = 1 };
+                }
+                else
+                {
+                    emitRun();
+                    run = SetupRun{ .pipeline = setup.pipeline, .params = setup.params, .stride = 0, .count = setup.count };
+                    emitRun();
+                }
+            }
+            emitRun();
+            list.encoders.markWork();
+            list.encoders.markRan(MTL::StageVertex);
+            encoder->barrierAfterEncoderStages(MTL::StageVertex, reads, MTL4::VisibilityOptionDevice);
+            core::noteNativeCall(list.core);
+            ++list.core.counts.nativeBarriers;
+            // Point draws with rasterization off disturb only the bound pipeline state.
+            replayPrefix(list, savedPipeline);
+            // The setup draws wrote their parameter address to buffer(0); clear tableRoot when no caller root is bound
+            // so later direct draws make no out-of-line applyRoot call.
+            if (draw.root == 0)
+            {
+                draw.tableRoot = 0;
+            }
+            list.encoders.resumeDirectRender();
+        }
+    } // namespace metal4
 
     void CommandList::drawIndirect(Addr args, uint32_t maxCount, Addr count) noexcept
     {

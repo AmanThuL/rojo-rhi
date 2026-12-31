@@ -7,6 +7,7 @@
 #include "Support/Conformance.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
+#include "Support/ScopeSpan.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -309,7 +310,7 @@ TEST_CASE("every render pass forms a scope labeled with the pass label, defaulte
     destroyDevice(device);
 }
 
-TEST_CASE("an empty render pass, an empty scope inside it and an empty scope outside a pass report a time and no warning", "[contract]")
+TEST_CASE("an empty render pass and an empty scope outside a pass report a time, one inside a pass a time within it or none, and no warning", "[contract]")
 {
     test::requireScopeTimings();
     Device device = test::requireCreated(createDevice(DeviceDesc{ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
@@ -343,7 +344,8 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
     device.endFrame();
     idleFrames(device, 1);
     device.beginFrame();
-    // Chapter 14, `ScopeTiming`: a scope that records nothing is still a row, with a duration of about zero.
+    // Chapter 14, `ScopeTiming`: a scope that records nothing is still a row, with a duration of about zero. The scope
+    // inside the pass may be left untimed, which reports zero in both fields.
     const std::vector<Seen> seen = seenBy(device);
     device.endFrame();
     device.destroy(target);
@@ -361,10 +363,15 @@ TEST_CASE("an empty render pass, an empty scope inside it and an empty scope out
         CHECK(scope.gpuMilliseconds >= 0.0);
         // Chapter 14, `ScopeTiming`: a scope that reports a time begins above zero, and one whose timestamps were never
         // written reports zero in both fields. A backend that runs no GPU writes none.
-        if (test::runsOnGpu())
+        if (test::runsOnGpu() && scope.label != "empty.inside")
         {
             CHECK(scope.gpuBeginMilliseconds > 0.0);
         }
+    }
+    if (test::runsOnGpu())
+    {
+        const auto spanOf = [](const Seen& scope) { return test::ScopeSpan{ scope.gpuBeginMilliseconds, scope.gpuBeginMilliseconds + scope.gpuMilliseconds }; };
+        test::checkScopeInPass(spanOf(seen[2]), spanOf(seen[1]));
     }
     // A non-negative duration proves nothing about an unwritten pair: the begin time above and the frame's warning, which
     // names claimed pairs the GPU never wrote, do.

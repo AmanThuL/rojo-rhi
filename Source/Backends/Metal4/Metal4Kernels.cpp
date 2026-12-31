@@ -82,9 +82,37 @@ namespace rojoRHI::metal4 {
             ClearPipeline{ "rojorhi_clear_2d", "rojorhi.kernel.clear.CubeArray", "rojorhi_clear_2d_uint", "rojorhi.kernel.clearUint.CubeArray" },
         };
 
+        // Returns null with `error` set when Metal refuses it. The caller holds an autorelease pool.
+        MTL::RenderPipelineState* newSetupPipeline(
+            MTL4::Compiler* compiler, MTL::Library* library, std::string_view name, std::string_view label, NS::Error** error
+        )
+        {
+            MTL4::LibraryFunctionDescriptor* function = MTL4::LibraryFunctionDescriptor::alloc()->init();
+            function->setLibrary(library);
+            function->setName(makeString(name));
+            MTL4::RenderPipelineDescriptor* descriptor = MTL4::RenderPipelineDescriptor::alloc()->init();
+            descriptor->setVertexFunctionDescriptor(function);
+            descriptor->setFragmentFunctionDescriptor(nullptr);
+            descriptor->setRasterizationEnabled(false);
+            descriptor->setRasterSampleCount(1);
+            descriptor->setLabel(makeString(label));
+            *error = nullptr;
+            MTL::RenderPipelineState* pipeline = compiler->newRenderPipelineState(descriptor, nullptr, error);
+            descriptor->release();
+            function->release();
+            return pipeline;
+        }
+
         struct DrawPipeline
         {
             MTL::ComputePipelineState** pipeline; // The member of `Kernels` that keeps it.
+            std::string_view function;
+            std::string_view label;
+        };
+
+        struct SetupPipeline
+        {
+            MTL::RenderPipelineState** pipeline; // The member of `Kernels` that keeps it.
             std::string_view function;
             std::string_view label;
         };
@@ -156,11 +184,39 @@ namespace rojoRHI::metal4 {
                 );
             }
         }
+        // The rasterization-off vertex pipelines for counted draws recorded after a pass's render encoder opens.
+        const std::array<SetupPipeline, 6> setupPipelines{
+            SetupPipeline{ &setupEncodeDraw, "rojorhi_setup_encode_draw", "rojorhi.setup.encodeDraw" },
+            SetupPipeline{ &setupEncodeIndexed, "rojorhi_setup_encode_indexed", "rojorhi.setup.encodeIndexed" },
+            SetupPipeline{ &setupWriteDraw, "rojorhi_setup_write_draw", "rojorhi.setup.writeDraw" },
+            SetupPipeline{ &setupWriteIndexed, "rojorhi_setup_write_indexed", "rojorhi.setup.writeIndexed" },
+            SetupPipeline{ &setupEncodeMesh, "rojorhi_setup_encode_mesh", "rojorhi.setup.encodeMesh" },
+            SetupPipeline{ &setupWriteMesh, "rojorhi_setup_write_mesh", "rojorhi.setup.writeMesh" },
+        };
+        for (const SetupPipeline& made : setupPipelines)
+        {
+            *made.pipeline = newSetupPipeline(compiler, library, made.function, made.label, &error);
+            if (*made.pipeline == nullptr)
+            {
+                return std::unexpected(
+                    Error{ ErrorCategory::DriverFailure, std::format("the setup pipeline {} was not created: {}", made.label, describe(error)) }
+                );
+            }
+        }
         return {};
     }
 
     void Kernels::release()
     {
+        for (MTL::RenderPipelineState** pipeline :
+             std::array{ &setupEncodeDraw, &setupEncodeIndexed, &setupWriteDraw, &setupWriteIndexed, &setupEncodeMesh, &setupWriteMesh })
+        {
+            if (*pipeline != nullptr)
+            {
+                (*pipeline)->release();
+                *pipeline = nullptr;
+            }
+        }
         for (MTL::ComputePipelineState** pipeline : std::array{ &encodeDraw, &encodeIndexed, &writeDraw, &writeIndexed, &encodeMesh, &writeMesh })
         {
             if (*pipeline != nullptr)

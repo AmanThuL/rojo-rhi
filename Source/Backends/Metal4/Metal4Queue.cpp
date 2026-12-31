@@ -7,6 +7,7 @@
 
 #include <rojoRHI/RHI.h>
 
+#include "Base/Assert.h"
 #include "CommitTiming.h"
 #include "Core/Counters.h"
 #include "Core/DeviceCore.h"
@@ -18,45 +19,96 @@
 
 #include <Metal/Metal.hpp>
 #include <atomic>
+#include <cstdint>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace rojoRHI {
     namespace {
-        // The commit-timing handler's body. A block literal cannot be declared `noexcept`, so the block calls this, which
-        // is: an exception from the callback ends the process here, never unwinding through Metal's frames.
+#ifndef NDEBUG
+        std::string_view queueTypeName(QueueType type)
+        {
+            switch (type)
+            {
+            case QueueType::Graphics: return "graphics";
+            case QueueType::Compute: return "compute";
+            case QueueType::Copy: return "copy";
+            }
+            return "unknown";
+        }
+#endif
+
+        // The commit feedback handler's body. A block literal cannot be declared `noexcept`, so the block calls this,
+        // which is: an exception from the callback or message formatting ends the process here, never unwinding through
+        // Metal's frames.
         void reportCommit(
-            metal4::CommitTimingCallback callback, void* user, QueueType type, uint64_t serial, MTL4::CommitFeedback* feedback, MTL4::CommitOptions* options
+            metal4::CommitTimingCallback callback,
+            void* user,
+            QueueType type,
+            uint64_t serial,
+            bool reportFailure,
+            MTL4::CommitFeedback* feedback,
+            MTL4::CommitOptions* options
         ) noexcept
         {
             // Metal's notification thread holds no autorelease pool.
             const metal4::AutoreleasePool handlerPool;
+#ifndef NDEBUG
+            NS::Error* const error = feedback->error();
+            std::string domain;
+            std::string description;
+            std::optional<metal4::CommitErrorParts> parts;
+            // NSError getters autorelease and allocate copies, so read them only when the message will be emitted.
+            if (reportFailure && error != nullptr)
+            {
+                domain = metal4::toStdString(error->domain());
+                description = metal4::toStdString(error->localizedDescription());
+                parts = metal4::CommitErrorParts{ domain, static_cast<int64_t>(error->code()), description };
+            }
+            const metal4::CommitTime time{
+                type, serial, callback != nullptr ? feedback->GPUStartTime() : 0.0, callback != nullptr ? feedback->GPUEndTime() : 0.0, error != nullptr,
+            };
+            metal4::handleCommitFeedback(callback, user, time, reportFailure, parts);
+#else
+            // Release attaches the handler for a timing callback only, so there is one.
+            (void)reportFailure;
             const metal4::CommitTime time{ type, serial, feedback->GPUStartTime(), feedback->GPUEndTime(), feedback->error() != nullptr };
             callback(user, time);
+#endif
             options->release();
         }
 
-        // With a commit timing callback set, the commit carries feedback that reports its GPU span and then releases
-        // the options; commit options count nothing.
+        // With a commit timing callback set, or in Debug builds on a validating device, the commit carries feedback that
+        // reports a failed submission and, with a callback, its GPU span, then releases the options; commit options count
+        // nothing.
         void commit(QueueImpl& queue)
         {
-            if (queue.commitCallback == nullptr)
+            const metal4::CommitTimingCallback callback = queue.commitCallback;
+#ifndef NDEBUG
+            const bool reportFailure = queue.device->core.validation();
+#else
+            constexpr bool reportFailure = false;
+#endif
+            if (callback == nullptr && !reportFailure)
             {
                 queue.native->commit(queue.commitBuffers.data(), queue.commitBuffers.size());
                 return;
             }
-            const metal4::CommitTimingCallback callback = queue.commitCallback;
             void* const user = queue.commitUser;
             const QueueType type = queue.type;
-            const uint64_t serial = ++queue.commitSerial;
+            const uint64_t serial = callback != nullptr ? ++queue.commitSerial : 0;
             MTL4::CommitOptions* options = MTL4::CommitOptions::alloc()->init();
             // A block literal, not metal-cpp's std::function overload, whose wrapper and __block copy allocate on every commit:
             // the overhead harness gives its native arm the same handler, so the seam adds no allocation that arm lacks. The
             // handler releases the options after its report, so the submission does not, as the native arm releases its
-            // options after its frame wait: neither arm's timed span holds that release.
+            // options after its frame wait: neither arm's timed span holds that release. No RojoRHI object pointer is
+            // captured because the handler may run after device teardown.
             options->addFeedbackHandler(^(MTL4::CommitFeedback* feedback) {
-              reportCommit(callback, user, type, serial, feedback, options);
+              reportCommit(callback, user, type, serial, reportFailure, feedback, options);
             });
             queue.native->commit(queue.commitBuffers.data(), queue.commitBuffers.size(), options);
         }
@@ -156,6 +208,31 @@ namespace rojoRHI {
 } // namespace rojoRHI
 
 namespace rojoRHI::metal4 {
+#ifndef NDEBUG
+    std::string formatCommitError(QueueType type, std::string_view domain, int64_t code, std::string_view description)
+    {
+        const std::string_view shownDomain = domain.empty() ? "unknown domain" : domain;
+        const std::string_view shownDescription = description.empty() ? "no error description" : description;
+        return std::format(
+            "the GPU failed a submission on the {} queue; its results are undefined: {} ({} {})", queueTypeName(type), shownDescription, shownDomain, code
+        );
+    }
+
+    void handleCommitFeedback(
+        CommitTimingCallback callback, void* user, const CommitTime& time, bool reportFailure, const std::optional<CommitErrorParts>& error
+    ) noexcept
+    {
+        if (reportFailure && error.has_value())
+        {
+            base::emitMessage(MessageSeverity::Error, formatCommitError(time.queue, error->domain, error->code, error->description));
+        }
+        if (callback != nullptr)
+        {
+            callback(user, time);
+        }
+    }
+#endif
+
     void setCommitTiming(Queue queue, CommitTimingCallback callback, void* user)
     {
         QueueImpl& impl = QueueImpl::of(queue);

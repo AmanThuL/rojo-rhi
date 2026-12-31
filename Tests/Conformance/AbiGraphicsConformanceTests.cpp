@@ -544,8 +544,8 @@ TEST_CASE("AbiMesh's deprecated mesh entry runs directly and indirectly under th
     list.setPipeline(pipeline);
     list.setViewport(Viewport{ .width = 4.0f, .height = 4.0f });
     list.setScissor(Rect2D{ 0, 0, 4, 4 });
-    // A batch and the writer kernel ahead of the render encoder, then a direct draw, a lone record, and a batch that splits the
-    // pass.
+    // A batch and the writer kernel ahead of the render encoder, then a direct draw, a lone record, and a batch that runs
+    // inside the pass.
     list.drawMeshTasksIndirect(kit.device.address(args), 4, kit.device.address(count));
     list.drawMeshTasksIndirect(kit.device.address(args), 1, kit.device.address(count));
     list.drawMeshTasks(2, 1, 1);

@@ -1898,7 +1898,7 @@ TEST_CASE("ASTC 5x5, 6x6 and 8x8, ETC2 and EAC preserve distinct blocks at non-m
                         { bx * edge, by * edge },
                         { std::min((bx + 1) * edge - 1, mipW - 1), std::min((by + 1) * edge - 1, mipH - 1) },
                     } };
-                    for (const auto [x, y] : corners)
+                    for (const auto& [x, y] : corners)
                     {
                         const ReadRoot root{ .sampler = sampler,
                                              .at = { (static_cast<float>(x) + 0.5f) / static_cast<float>(mipW),

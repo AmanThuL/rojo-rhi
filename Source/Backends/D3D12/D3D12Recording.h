@@ -46,6 +46,25 @@ namespace rojoRHI::d3d12 {
         GlobalBarrier lastGlobal;
         BufferBarrier lastBuffer;
         TextureBarrier lastTexture;
+        // Set when `single == SingleBarrier::Texture` names a swapchain image on a Compute list.
+        TexturePayload* lastSwapchainPayload = nullptr;
+    };
+
+    struct SwapchainBarrierNote
+    {
+        TexturePayload* payload = nullptr;
+        bool fromUndefined = false;
+    };
+
+    // Records each swapchain image barriered by a Compute list, in first-seen order, and whether its first barrier in the
+    // list started from `Layout::Undefined`. Holds two entries inline, counted by `ListState::swapchainInlineCount`, and
+    // spills any further entries to `overflow` so no image is dropped. Reset at each Compute acquisition.
+    struct SwapchainBarrierNotes
+    {
+        static constexpr size_t kInlineCapacity = 2;
+
+        std::array<SwapchainBarrierNote, kInlineCapacity> inlineEntries = {};
+        std::vector<SwapchainBarrierNote> overflow;
     };
 
     enum class AccessTarget : uint8_t
@@ -365,6 +384,10 @@ namespace rojoRHI::d3d12 {
         QueueType type = QueueType::Graphics;
         uint32_t frameSlot = 0;
         uint32_t ordinal = 0;
+        // Number of inline entries in `swapchainBarriers` (nonzero whenever any image was noted, including when
+        // `overflow` holds further entries). Kept beside `type` in the leading cache line so acquisition and Compute
+        // submission read no later cache line on an ordinary list.
+        uint32_t swapchainInlineCount = 0;
         Binding binding;
         // The payloads of the last two pipelines `setPipeline` bound, so a list that alternates two reads no table. Kept
         // across recordings, unlike `Binding`.
@@ -383,6 +406,7 @@ namespace rojoRHI::d3d12 {
         // in an earlier recording too, sends the lowering again.
         BarrierScratch barriers;
         PassStorage pass;
+        SwapchainBarrierNotes swapchainBarriers;
     };
 
     // Those taken since the slot was reused come first; the rest wait to be reused.
@@ -449,4 +473,8 @@ namespace rojoRHI::d3d12 {
     // Unless the native list holds that view. Every indexed draw, direct or indirect, binds its buffer here, so draws
     // of one buffer share the view and a draw of the buffer and type the list holds reads no payload.
     void applyIndexBuffer(CommandListImpl& list, Buffer indices, IndexType type);
+
+    // Records `payload` on a Compute list if not already noted, preserving whether its first barrier started from
+    // `Layout::Undefined`.
+    void noteSwapchainImage(ListState& state, TexturePayload* payload, bool fromUndefined);
 } // namespace rojoRHI::d3d12

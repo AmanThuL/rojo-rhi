@@ -1,7 +1,7 @@
 # 10. Queues, fences and frames
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 A device exposes one queue of each [`QueueType`](07-command-recording.md): `Graphics`, `Compute`
 and `Copy`. Work reaches a queue only through `Queue::submit`. Within one queue, work executes in
@@ -156,9 +156,9 @@ same frame by a fence wait, as `VU-rojo-device-0006` of
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
 | Wait | `MTL4::CommandQueue::wait` with the event and value | `ID3D12CommandQueue::Wait` | `pWaitSemaphoreInfos` of `VkSubmitInfo2` |
-| Execute | `MTL4::CommandQueue::commit` with the command buffers and count | `ExecuteCommandLists` | `pCommandBufferInfos` of `vkQueueSubmit2` |
+| Execute | `MTL4::CommandQueue::commit` with the command buffers and count; in Debug builds on a device created with `DeviceDesc::validation`, it takes `MTL4::CommitOptions` with a feedback handler too | `ExecuteCommandLists` | `pCommandBufferInfos` of `vkQueueSubmit2` |
 | Signal | `MTL4::CommandQueue::signalEvent` with the event and value; a submission on the `Compute` or `Copy` queue that waits or signals with no lists, or signals more than one fence, then signals the queue's own progress event, which keeps a destroyed fence's event until the queue passes it, since no frame join orders all its signals | `ID3D12CommandQueue::Signal` | `pSignalSemaphoreInfos`, after a memory barrier to `VK_PIPELINE_STAGE_2_HOST` that makes writes host-visible |
-| Cost | native: one call per wait and signal and one commit; such a `Compute` or `Copy` submission adds one signal, measured on an Apple M3 Max at about 55 ns of CPU and two allocations | native | native |
+| Cost | native: one call per wait and signal and one commit; such a `Compute` or `Copy` submission adds one signal, measured on an Apple M3 Max at about 55 ns of CPU and two allocations | cheap: where the first `Compute` submission that barriers an acquired swapchain image starts from `Undefined`, it first runs, on the graphics queue, a list of the backend's that clears the image with two barriers, signals a fence there and waits for it on the compute queue: three queue calls and one full-image clear per such image more than native, so that the barrier follows the display's release of the image. On the GPU, that submission then waits for all earlier graphics-queue work and for the display's release of the image. Every other submission is native | native |
 
 ### `Device::completedValue`
 

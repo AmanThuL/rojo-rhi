@@ -32,10 +32,17 @@ namespace rojoRHI {
             return PlacementRequirements{ answer.size, answer.align };
         }
 
-        // The caller holds an autorelease pool.
-        void discardTexture(DeviceImpl& impl, MTL::Texture* texture, bool placed)
+        // A placed texture lives in its heap, a swapchain image in the layer's set, and a Transient texture is
+        // memoryless, which residency sets refuse.
+        bool joinsResidency(TextureUsage usage, bool placed, bool swapchainImage)
         {
-            if (!placed)
+            return !placed && !swapchainImage && (usage & TextureUsage::Transient) == TextureUsage::None;
+        }
+
+        // The caller holds an autorelease pool.
+        void discardTexture(DeviceImpl& impl, MTL::Texture* texture, TextureUsage usage, bool placed)
+        {
+            if (joinsResidency(usage, placed, false))
             {
                 impl.residency.remove(texture);
             }
@@ -93,9 +100,7 @@ namespace rojoRHI {
             }
             DeviceImpl& impl = *static_cast<DeviceImpl*>(context);
             const AutoreleasePool pool;
-            // A placed texture never joined the set: its heap did. A swapchain image is a drawable's texture, which the layer's
-            // set holds; its record holds one reference.
-            if (record.heap.bits == 0 && !record.swapchainImage)
+            if (joinsResidency(record.usage, record.heap.bits != 0, record.swapchainImage))
             {
                 impl.residency.remove(texture);
             }
@@ -167,7 +172,7 @@ namespace rojoRHI {
             // Set before the handle exists: the core reads the shape without the pool's lock.
             record.tiles = metal4::measureTiles(impl.device, texture, desc.mips);
         }
-        if (!placed)
+        if (joinsResidency(desc.usage, placed, false))
         {
             impl.residency.add(texture);
         }
@@ -175,7 +180,7 @@ namespace rojoRHI {
         {
             if (Result<void> uploaded = impl.stager.uploadTexture(impl, record, initial, texture); !uploaded)
             {
-                discardTexture(impl, texture, placed);
+                discardTexture(impl, texture, desc.usage, placed);
                 return std::unexpected(std::move(uploaded.error()));
             }
         }
@@ -183,7 +188,7 @@ namespace rojoRHI {
         Result<Texture> handle = core::addTexture(impl.core, std::move(record));
         if (!handle)
         {
-            discardTexture(impl, texture, placed);
+            discardTexture(impl, texture, desc.usage, placed);
         }
         return handle;
     }
@@ -297,7 +302,7 @@ namespace rojoRHI::metal4 {
         }
         descriptor->setArrayLength(arrayLength);
         descriptor->setSampleCount(desc.samples);
-        descriptor->setStorageMode(MTL::StorageModePrivate);
+        descriptor->setStorageMode(hasUsage(desc.usage, TextureUsage::Transient) ? MTL::StorageModeMemoryless : MTL::StorageModePrivate);
         descriptor->setUsage(textureUsage(desc.format, desc.usage));
         if (placed)
         {

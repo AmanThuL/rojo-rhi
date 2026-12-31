@@ -4,6 +4,8 @@
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
+#include "Metal4Device.h"
+#include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
@@ -414,4 +416,56 @@ TEST_CASE("C10 at maxCount 1 with a null count is one native indirect draw per d
     CHECK(pass.calls == slope.calls + 11 + label);
     CHECK(pass.barriers == 1);
     CHECK(pass.encoders == 1);
+}
+
+TEST_CASE("a pass with later counted draws keeps one render encoder and makes the expected flush calls", "[metal4]")
+{
+    Fixture fixture;
+    const Addr records = fixture.device.address(fixture.records);
+    const Addr counts = fixture.device.address(fixture.counts);
+    const auto measureFlush = [&](uint32_t maxCount, uint32_t runLength) {
+        const Fence fence = test::requireCreated(fixture.device.createFence(0, "test.done"), "fence");
+        fixture.device.beginFrame();
+        CommandList list = fixture.device.acquireCommandList(QueueType::Graphics, "test.laterCounted");
+        // The list's own counts: the device's totals take them in only once the list is submitted.
+        const core::RecordCounts& recorded = CommandListImpl::of(list).core.counts;
+        const core::RecordCounts passStart = recorded;
+        fixture.beginPass(list);
+        list.setPipeline(fixture.pipeline);
+        list.draw(3);
+        const core::RecordCounts before = recorded;
+        for (uint32_t i = 0; i < runLength; ++i)
+        {
+            list.drawIndirect(records, maxCount, counts);
+        }
+        list.endRenderPass();
+        test::requireTimed(list);
+        const core::RecordCounts after = recorded;
+        CHECK(after.encodersOpened - passStart.encodersOpened == 1);
+        list.end();
+        fixture.device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
+        REQUIRE(fixture.device.wait({ fence, 1 }, UINT64_MAX));
+        fixture.device.endFrame();
+        return PerOperation{ .calls = after.nativeRecordCalls - before.nativeRecordCalls,
+                             .barriers = after.nativeBarriers - before.nativeBarriers,
+                             .encoders = after.encodersOpened - before.encodersOpened };
+    };
+    const PerOperation single1 = measureFlush(1, 1);
+    const PerOperation single64 = measureFlush(64, 1);
+    const PerOperation run1 = measureFlush(1, 8);
+    const PerOperation run64 = measureFlush(64, 8);
+    // Flush + endRenderPass: bind table (1), setup root (1), setup pipeline (1), setup draw(s), vertex barrier (1),
+    // restore pipeline (1), replayed draws, pass end timestamp (1) and popDebugGroup (1). No extra encoder opens.
+    CHECK(single1.encoders == 0);
+    CHECK(single1.barriers == 1);
+    CHECK(single1.calls == 9);
+    CHECK(run1.encoders == 0);
+    CHECK(run1.barriers == 1);
+    CHECK(run1.calls == 16);
+    CHECK(single64.encoders == 0);
+    CHECK(single64.barriers == 1);
+    CHECK(single64.calls == (metal4::kCountedRecords ? 72 : 9));
+    CHECK(run64.encoders == 0);
+    CHECK(run64.barriers == 1);
+    CHECK(run64.calls == (metal4::kCountedRecords ? 534 : 30));
 }

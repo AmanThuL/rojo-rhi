@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 **Entries**: none
 
 This part defines the Vulkan bindings for a fragment's read of a color attachment in its pass and

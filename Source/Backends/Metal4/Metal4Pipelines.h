@@ -326,16 +326,16 @@ namespace rojoRHI::metal4 {
 
     constexpr uint32_t kDrawGroupThreads = 64;
 
-    // Every address is a GPU address. A command binds its own record, so it binds its buffers itself, and the
-    // parameters carry each address the four reserved bindings hold.
+    // Every address is a GPU address, read by the compute kernels and in-pass vertex setup functions. A command binds
+    // its own record, so it binds its buffers itself, and the parameters carry each reserved binding's address.
     struct DrawParams
     {
         // The address of the indirect command buffer's `MTL::ResourceID`, read as a `device` struct holding a
-        // `command_buffer`; 0 for the writer kernels.
+        // `command_buffer`; 0 for the writer paths.
         uint64_t icb;
         uint64_t records; // The first `DrawIndirectArgs` or `DrawIndexedIndirectArgs` record.
         uint64_t count;   // 0 means `maxCount`.
-        uint64_t output;  // The execution range the encode kernels write, or the native record the writer kernels write.
+        uint64_t output;  // The execution range the encode paths write, or the native record(s) the writer paths write.
         uint64_t indices; // 0 unless indexed.
         uint64_t root;    // The root recorded with the draw; 0 for none.
         uint64_t views;
@@ -345,7 +345,7 @@ namespace rojoRHI::metal4 {
         uint32_t indexType;   // An `MTL::IndexType` value.
         uint32_t reserved[5]; // Pads the struct to 96 bytes, where the indirect command buffer's resource ID follows.
     };
-    // The draw kernels declare the same struct in Metal4DrawIndirect.metal; the two must keep this size and these offsets.
+    // The draw kernels and setup functions declare the same struct in Metal4DrawIndirect.metal; keep size and offsets.
     static_assert(sizeof(DrawParams) == 96);
     static_assert(offsetof(DrawParams, records) == 8);
     static_assert(offsetof(DrawParams, count) == 16);
@@ -357,20 +357,21 @@ namespace rojoRHI::metal4 {
     static_assert(offsetof(DrawParams, maxCount) == 64);
     static_assert(offsetof(DrawParams, primitive) == 68);
     static_assert(offsetof(DrawParams, indexType) == 72);
-    // The writer kernels write the native records Metal's indirect draws read.
+    // The writer paths write the native records Metal's indirect draws read.
     static_assert(sizeof(MTL::DrawPrimitivesIndirectArguments) == 16);
     static_assert(sizeof(MTL::DrawIndexedPrimitivesIndirectArguments) == 20);
     static_assert(sizeof(MTL::DispatchThreadgroupsIndirectArguments) == 12);
 
-    // Every address is a GPU address. Nothing reaches a mesh command from the render encoder's table, so it binds its
-    // buffers itself, and the parameters carry each address the four reserved bindings hold.
+    // Every address is a GPU address, read by the compute kernels and in-pass vertex setup functions. Nothing reaches
+    // a mesh command from the render encoder's table, so it binds its buffers itself, and the parameters carry each
+    // reserved binding's address.
     struct MeshParams
     {
-        // The address of the indirect command buffer's `MTL::ResourceID`; 0 for the writer kernel.
+        // The address of the indirect command buffer's `MTL::ResourceID`; 0 for the writer paths.
         uint64_t icb;
         uint64_t records; // The first `DrawMeshTasksIndirectArgs` record.
         uint64_t count;   // 0 means `maxCount`.
-        uint64_t output;  // The execution range the encode kernel writes, or the native record the writer writes.
+        uint64_t output;  // The execution range the encode paths write, or the native record(s) the writer paths write.
         uint64_t root;    // The root recorded with the draw; 0 for none.
         uint64_t views;
         uint64_t samplers;
@@ -379,7 +380,7 @@ namespace rojoRHI::metal4 {
         uint32_t meshThreads[3];
         uint32_t reserved[3]; // Pads the struct to 96 bytes, where the indirect command buffer's ID or the native record follows.
     };
-    // The mesh kernels declare the same struct in Metal4DrawIndirect.metal; the two must keep this size and these offsets.
+    // The mesh kernels and setup functions declare the same struct in Metal4DrawIndirect.metal; keep size and offsets.
     static_assert(sizeof(MeshParams) == 96);
     static_assert(offsetof(MeshParams, root) == 32);
     static_assert(offsetof(MeshParams, views) == 40);
@@ -389,15 +390,14 @@ namespace rojoRHI::metal4 {
     static_assert(offsetof(MeshParams, meshThreads) == 72);
 
     // `DrawParams`, then either the indirect command buffer's resource ID and the execution range, or the native
-    // record. A run of writer kernels reads its draws' parameters this far apart (`kDrawStride` in
-    // Metal4DrawIndirect.metal).
+    // record(s). A run of writers reads its draws' parameters this far apart (`kDrawStride` in Metal4DrawIndirect.metal).
     constexpr uint64_t kDrawReservation = 128;
 
     // Laid out as `kDrawReservation` is, with `MeshParams` first (`kMeshStride` in Metal4DrawIndirect.metal).
     constexpr uint64_t kMeshReservation = 128;
     static_assert(kDrawReservation == 128 && kMeshReservation == 128, "must match kDrawStride/kMeshStride in Metal4DrawIndirect.metal");
 
-    // The indirect command buffer's resource ID or the writer kernel's native record.
+    // The indirect command buffer's resource ID or the writer's native record.
     constexpr uint64_t kMeshOutputOffset = sizeof(MeshParams);
 
     constexpr uint64_t kMeshRangeOffset = kMeshOutputOffset + 16;
@@ -422,6 +422,13 @@ namespace rojoRHI::metal4 {
         // Each command binds the reserved buffers on the object, mesh and fragment stages.
         MTL::ComputePipelineState* encodeMesh = nullptr;
         MTL::ComputePipelineState* writeMesh = nullptr;
+        // Rasterization-off vertex pipelines that encode or write a pass's later counted draws inside the pass.
+        MTL::RenderPipelineState* setupEncodeDraw = nullptr;
+        MTL::RenderPipelineState* setupEncodeIndexed = nullptr;
+        MTL::RenderPipelineState* setupWriteDraw = nullptr;
+        MTL::RenderPipelineState* setupWriteIndexed = nullptr;
+        MTL::RenderPipelineState* setupEncodeMesh = nullptr;
+        MTL::RenderPipelineState* setupWriteMesh = nullptr;
 
         // The caller holds an autorelease pool and releases what exists on failure.
         Result<void> create(MTL::Device* device, MTL4::Compiler* compiler);

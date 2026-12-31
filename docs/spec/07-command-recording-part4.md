@@ -1,7 +1,7 @@
 # 07. Command recording: render passes
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 `CommandList::clearTexture`, the calls that begin and end a render pass and, since 1.4.3, a
@@ -57,7 +57,7 @@ Begins a render pass. It performs the load operations and no layout transition. 
 own scope labeled `desc.label`, marked and timed as `CommandList::beginScope` states. Dynamic state
 starts as listed in [dynamic state](06-pipelines-part2.md), and no pipeline is bound. On Metal 4 it
 closes the lazily opened compute encoder and opens no encoder: the render encoder opens at the
-pass's first draw that needs no kernel, at a marked or timed scope boundary in the pass, or at
+pass's first draw that is not a counted draw, at a marked scope boundary in the pass, or at
 `endRenderPass` ([GPU-driven](08-gpu-driven.md) gives counted draws). An attachment with
 `ColorAttachment::readInPass` stays in `Layout::AttachmentRead` through the pass
 ([below](#reading-a-color-attachment-in-its-pass)).
@@ -73,7 +73,7 @@ pass's first draw that needs no kernel, at a marked or timed scope boundary in t
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::CommandBuffer::pushDebugGroup` for the pass's scope with `debugMarkers`, whose timestamp pair its encoders write with `scopeTimings` ([diagnostics](14-diagnostics.md)): the begin timestamp first on the pass's first render encoder, after the compute encoder of any counted draws' kernels ahead of it; `MTL4::CommandBuffer::renderCommandEncoder` deferred to the pass's first draw that needs no kernel, scope boundary inside it, or `endRenderPass`, with the caller's load actions, and `Load` when a split resumes the pass | `BeginEvent` with `debugMarkers`, and `EndQuery` with `scopeTimings`, for the pass's scope; one `Barrier` moving each resolve target to `LAYOUT_RESOLVE_DEST`; `BeginRenderPass` (`ID3D12GraphicsCommandList4`) with `ALLOW_UAV_WRITES`, since any stage may store through an address; `OMSetStencilRef(0)` and `OMSetBlendFactor` of zeros where the list holds another or an unknown value, sent with the pass's first draw whose pipeline reads the value | `vkCmdBeginRendering`; a `readInPass` attachment's info names `VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ`. With such an attachment the pass also pushes up to four heap indices, one for each, after the 20 bytes of push data; on the Android floor it instead takes one descriptor set from the list's own pool and writes those attachments' views into it (`vkAllocateDescriptorSets`, `vkUpdateDescriptorSets`), after `vkCreateDescriptorPool` at the list's first such pass and whenever its pool is full; the list resets its pools when it is reused, and takes no lock for them |
+| Call | `MTL4::CommandBuffer::pushDebugGroup` for the pass's scope with `debugMarkers`, whose timestamp pair its single render encoder writes with `scopeTimings` ([diagnostics](14-diagnostics.md)): the begin timestamp first on that render encoder, after the compute encoder of any leading counted draws' kernels ahead of it; `MTL4::CommandBuffer::renderCommandEncoder` deferred to the pass's first draw that is not a counted draw, marked scope boundary inside it, or `endRenderPass`, with the caller's load and store actions (resolves included) set in the pass descriptor; the pass has one render encoder, resolves each resolving attachment once and does not split | `BeginEvent` with `debugMarkers`, and `EndQuery` with `scopeTimings`, for the pass's scope; one `Barrier` moving each resolve target to `LAYOUT_RESOLVE_DEST`; `BeginRenderPass` (`ID3D12GraphicsCommandList4`) with `ALLOW_UAV_WRITES`, since any stage may store through an address; `OMSetStencilRef(0)` and `OMSetBlendFactor` of zeros where the list holds another or an unknown value, sent with the pass's first draw whose pipeline reads the value | `vkCmdBeginRendering`; a `readInPass` attachment's info names `VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ`. With such an attachment the pass also pushes up to four heap indices, one for each, after the 20 bytes of push data; on the Android floor it instead takes one descriptor set from the list's own pool and writes those attachments' views into it (`vkAllocateDescriptorSets`, `vkUpdateDescriptorSets`), after `vkCreateDescriptorPool` at the list's first such pass and whenever its pool is full; the list resets its pools when it is reused, and takes no lock for them |
 | Cost | native | cheap: the scope, the resolve barrier and the starting values the list does not hold | native: a pass with a `readInPass` attachment pushes four more words. Under the Android floor's binding such a pass is cheap: one descriptor set allocated and up to four descriptors written, and a descriptor pool created while recording at a list's first such pass and when its pool is full; every other pass is as before. The cost is not measured, and on Android nothing has run |
 
 ### `CommandList::endRenderPass`
@@ -94,7 +94,7 @@ unbinds the pipeline. The next compute or copy command opens a new Metal 4 compu
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | `MTL4::CommandBuffer::renderCommandEncoder` first when nothing opened it, which then writes both timestamps with `scopeTimings`; `MTL4::RenderCommandEncoder::setColorStoreAction`, `setDepthStoreAction` or `setStencilStoreAction` for an attachment that is not `Store` without a resolve; `MTL4::RenderCommandEncoder::writeTimestamp` for the pass's end timestamp with `scopeTimings`; `MTL4::CommandBuffer::popDebugGroup` with `debugMarkers`; the encoder stays open, running no further command, and `endEncoding` follows at the next encoder, scope boundary or `end`, which may carry a barrier the list still owes on it ([synchronization](09-synchronization-part2.md#commandlistbarrier)) | `EndRenderPass`; one `Barrier` moving each resolve target back to `LAYOUT_RENDER_TARGET`; `EndQuery` with `scopeTimings`, and `EndEvent` with `debugMarkers`, for the pass's scope | `vkCmdEndRendering` |
+| Call | `MTL4::CommandBuffer::renderCommandEncoder` first when nothing opened it, which then writes both timestamps with `scopeTimings`, or flushes any queued later counted draws first ([GPU-driven](08-gpu-driven.md)); `MTL4::RenderCommandEncoder::writeTimestamp` for the pass's end timestamp with `scopeTimings`; `MTL4::CommandBuffer::popDebugGroup` with `debugMarkers`; the encoder stays open, running no further command, and `endEncoding` follows at the next encoder, scope boundary or `end`, which may carry a barrier the list still owes on it ([synchronization](09-synchronization-part2.md#commandlistbarrier)) | `EndRenderPass`; one `Barrier` moving each resolve target back to `LAYOUT_RENDER_TARGET`; `EndQuery` with `scopeTimings`, and `EndEvent` with `debugMarkers`, for the pass's scope | `vkCmdEndRendering` |
 | Cost | native | cheap: the scope's end and the resolve barrier | native |
 
 ## Reading a color attachment in its pass
@@ -117,14 +117,13 @@ pass that samples it and a pass that goes on writing it. Four things state a rea
 
 The read is of color attachment `i` of the pass, for `i` below 4, with no remapping; an attachment
 at index 4 or above cannot be read. It is single-sampled, in a float-class format
-([formats](15-formats-and-limits.md#format)), and returns a `float4`. Depth and stencil are not
-read this way, nor is a swapchain image, whose usage is `TextureUsage::RenderTarget` alone, without
+([formats](15-formats-and-limits.md#format)), and returns a `float4`. Depth and stencil are not read
+this way, nor is a swapchain image, whose usage is `TextureUsage::RenderTarget` alone, without
 `AttachmentRead`. A draw does not read an attachment it writes: Metal would order that by
-rasterization, and on Vulkan overlapping
-primitives would race. A pixel that `LoadOp::DontCare` left unwritten reads as an undefined value.
-On Metal 4 the read needs no stored contents: an attachment with `StoreOp::DontCare` is read
-within its pass, and so was a memoryless attachment in native code (Metal 4 keeps allocating private
-storage in 1.4.4, even for `TextureUsage::Transient`).
+rasterization, and on Vulkan overlapping primitives would race. A pixel that `LoadOp::DontCare` left
+unwritten reads as an undefined value. On Metal 4 the read needs no stored contents: an attachment
+with `StoreOp::DontCare` is read within its pass, including a memoryless attachment (Metal 4
+requests `MTL::StorageModeMemoryless` for `TextureUsage::Transient`; iOS is *unverified*).
 
 Where the bit is false, as on D3D12, a renderer splits the pass: the reading draws go into a pass
 of their own that samples the color texture through a `Sampled` view in `Layout::ShaderRead`, and a

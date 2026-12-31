@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md); texture views
@@ -86,7 +86,7 @@ reuse, backend behaviour, memory accounting, warnings and heap-aliasing advice.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Flags | `MTL::TextureUsageShaderRead`, `MTL::TextureUsageShaderWrite`, `MTL::TextureUsageRenderTarget`; none for `AttachmentRead`; none for `Transient` in 1.4.4 | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`, `ALLOW_RENDER_TARGET`, `ALLOW_DEPTH_STENCIL`; `DENY_SHADER_RESOURCE` for a depth texture without `Sampled`; `AttachmentRead` is unavailable; none for `Transient` in 1.4.4 | `VK_IMAGE_USAGE_SAMPLED_BIT`, `STORAGE_BIT`, `COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, `INPUT_ATTACHMENT_BIT` for `AttachmentRead`, `TRANSIENT_ATTACHMENT_BIT` for `Transient` (with no `TRANSFER_SRC_BIT`, `TRANSFER_DST_BIT`, `SAMPLED_BIT` or `STORAGE_BIT`); otherwise always `TRANSFER_SRC_BIT` and `TRANSFER_DST_BIT` |
+| Flags | `MTL::TextureUsageShaderRead`, `MTL::TextureUsageShaderWrite`, `MTL::TextureUsageRenderTarget`; none for `AttachmentRead`; none for `Transient` (`MTL::StorageModeMemoryless`) | `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`, `ALLOW_RENDER_TARGET`, `ALLOW_DEPTH_STENCIL`; `DENY_SHADER_RESOURCE` for a depth texture without `Sampled`; `AttachmentRead` is unavailable; none for `Transient` | `VK_IMAGE_USAGE_SAMPLED_BIT`, `STORAGE_BIT`, `COLOR_ATTACHMENT_BIT`, `DEPTH_STENCIL_ATTACHMENT_BIT`, `INPUT_ATTACHMENT_BIT` for `AttachmentRead`, `TRANSIENT_ATTACHMENT_BIT` for `Transient` (with no `TRANSFER_SRC_BIT`, `TRANSFER_DST_BIT`, `SAMPLED_BIT` or `STORAGE_BIT`); otherwise always `TRANSFER_SRC_BIT` and `TRANSFER_DST_BIT` |
 | Cost | native | native | native |
 
 ### `TextureDesc`
@@ -141,7 +141,7 @@ faces. With `Transient`, `VU-rojo-texture-0009` and `0046` allow `AttachmentRead
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Descriptor | `MTL::TextureDescriptor` with `MTL::StorageModePrivate` | `D3D12_RESOURCE_DESC1` | `VkImageCreateInfo` with `VK_IMAGE_TILING_OPTIMAL`; for `Transient`, no `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` and no format list |
+| Descriptor | `MTL::TextureDescriptor` with `MTL::StorageModePrivate`, or `MTL::StorageModeMemoryless` for `Transient` | `D3D12_RESOURCE_DESC1` | `VkImageCreateInfo` with `VK_IMAGE_TILING_OPTIMAL`; for `Transient`, no `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` and no format list |
 | Cost | native | native | native |
 
 ### `TextureData`
@@ -223,6 +223,6 @@ format and a native refusal are error results.
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Allocation | `MTL::Device::newTexture(descriptor)` (for `Transient` too, in 1.4.4); placed: `MTL::Heap::newTexture(descriptor, offset)` | `ID3D12Device10::CreateCommittedResource3` (for `Transient` too, in 1.4.4) with `D3D12_BARRIER_LAYOUT_COMMON`, the one layout a copy queue accesses, or `D3D12_BARRIER_LAYOUT_COPY_DEST` when `initial` is not empty; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateImage` with `VK_IMAGE_LAYOUT_UNDEFINED`, `vkAllocateMemory`, `vkBindImageMemory`; a texture without initial data that is neither placed, sparse nor `Transient` is then moved from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_GENERAL` by a staged barrier, the layout a Copy list finds it in. On both floors, a `Transient` texture sets `VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT`, sets no transfer usages and no `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, skips that transition, and tries a dedicated unmapped `vkAllocateMemory` of an eligible lazily allocated type (preferring `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT \| VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`, then `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`, excluding protected and AMD debug types), falling back to ordinary `Memory::Gpu` storage (block suballocation or dedicated allocation) when no eligible type is accepted or lazy allocation fails with `OutOfMemory`; the lazily allocated path has run on no device (*unverified*) |
+| Allocation | `MTL::Device::newTexture(descriptor)` (with `MTL::StorageModeMemoryless` for `Transient`); placed: `MTL::Heap::newTexture(descriptor, offset)` | `ID3D12Device10::CreateCommittedResource3` (for `Transient` too) with `D3D12_BARRIER_LAYOUT_COMMON`, the one layout a copy queue accesses, or `D3D12_BARRIER_LAYOUT_COPY_DEST` when `initial` is not empty; placed: `CreatePlacedResource2`; sparse: `CreateReservedResource2` | `vkCreateImage` with `VK_IMAGE_LAYOUT_UNDEFINED`, `vkAllocateMemory`, `vkBindImageMemory`; a texture without initial data that is neither placed, sparse nor `Transient` is then moved from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_GENERAL` by a staged barrier, the layout a Copy list finds it in. On both floors, a `Transient` texture sets `VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT`, sets no transfer usages and no `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT`, skips that transition, and tries a dedicated unmapped `vkAllocateMemory` of an eligible lazily allocated type (preferring `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT \| VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`, then `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT`, excluding protected and AMD debug types), falling back to ordinary `Memory::Gpu` storage (block suballocation or dedicated allocation) when no eligible type is accepted or lazy allocation fails with `OutOfMemory`; the lazily allocated path has run on no device (*unverified*) |
 | Initial data | staged `MTL4::ComputeCommandEncoder::copyFromBuffer` into the texture; no layout | created in `D3D12_BARRIER_LAYOUT_COPY_DEST`; `GetCopyableFootprints`, staged `CopyTextureRegion`, then a texture barrier from `D3D12_BARRIER_LAYOUT_COPY_DEST` to the generic `D3D12_BARRIER_LAYOUT_SHADER_RESOURCE`, which direct and compute queues both accept | a staged barrier from `VK_IMAGE_LAYOUT_UNDEFINED` to `VK_IMAGE_LAYOUT_GENERAL`, then staged `vkCmdCopyMemoryToImageKHR` (`vkCmdCopyBufferToImage2` on the Android floor); the image stays in `GENERAL`, the layout of `Layout::ShaderRead`; depth data as [`copyBufferToTexture`](07-command-recording-part3.md#commandlistcopybuffertotexture) has it |
 | Cost | native | native | native |

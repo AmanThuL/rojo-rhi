@@ -1,7 +1,7 @@
 # 02. Device
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 The `Device` owns every resource, queue and frame slot RojoRHI creates. This chapter specifies its
 creation and teardown, the capabilities it reports, the frame calls that pace the CPU against the
@@ -52,10 +52,11 @@ struct DeviceDesc {
   where the native capture tool must be loaded before the device exists. Without it, a capture
   request on such a backend fails as specified there.
 - `scopeTimings` makes the device write GPU timestamps at the boundaries of every scope, render pass
-  and upscale, read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)). Without it
-  scopes, passes and upscales write no timestamp, the device makes no timestamp storage and reads
-  none at the frame wait, and `Device::scopeTimings` is empty. A device whose
-  `Capabilities::scopeTimings` is `false` is created all the same and behaves as without it.
+  and upscale, read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)); a backend may
+  leave a scope inside a render pass untimed. Without it scopes, passes and upscales write no
+  timestamp, the device makes no timestamp storage and reads none at the frame wait, and
+  `Device::scopeTimings` is empty. A device whose `Capabilities::scopeTimings` is `false` is created
+  all the same and behaves as without it.
 - `debugMarkers` makes the device emit a debug marker for every scope, render pass and upscale: a
   debug group, or event, named by its label, and on Metal 4 the label of each encoder it encloses.
   `enableCapture` implies it. Without either, the device emits no marker; scopes still nest, are

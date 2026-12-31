@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <os/lock.h>
 #include <string>
 #include <string_view>
@@ -206,10 +207,10 @@ namespace rojoRHI {
     };
 
     namespace metal4 {
-        // The test is inline, so a command recorded into an open render encoder makes no call to reach it.
+        // One inline pointer test: non-null only when a render encoder is open with no queued counted draws.
         inline MTL4::RenderCommandEncoder* ensureRender(CommandListImpl& list)
         {
-            if (MTL4::RenderCommandEncoder* open = list.encoders.renderEncoder(); open != nullptr) [[likely]]
+            if (MTL4::RenderCommandEncoder* open = list.encoders.directRenderEncoder(); open != nullptr) [[likely]]
             {
                 return open;
             }
@@ -308,6 +309,23 @@ namespace rojoRHI::metal4 {
     std::string toStdString(NS::String* string);
 
     std::string describe(NS::Error* error);
+
+#ifndef NDEBUG
+    // Formats a failed submission's Error message for the message callback.
+    std::string formatCommitError(QueueType type, std::string_view domain, int64_t code, std::string_view description);
+
+    struct CommitErrorParts
+    {
+        std::string_view domain;
+        int64_t code = 0;
+        std::string_view description;
+    };
+
+    // Emits the error message when `reportFailure` is set and `error` has a value, then calls `callback` when non-null.
+    void handleCommitFeedback(
+        CommitTimingCallback callback, void* user, const CommitTime& time, bool reportFailure, const std::optional<CommitErrorParts>& error
+    ) noexcept;
+#endif
 
     // A longer wait is made of slices of this length.
     constexpr uint64_t kWaitSliceMilliseconds = 10'000;

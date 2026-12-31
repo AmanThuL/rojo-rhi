@@ -1,7 +1,7 @@
 # 07. Command recording: draws, dispatches and scopes
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 pipeline binding, direct draws and dispatches, and debug scopes. A shader finds its data through
@@ -176,8 +176,9 @@ Opens a scope: on a device created with `DeviceDesc::debugMarkers` or `enableCap
 in captures, and on a device created with `DeviceDesc::scopeTimings` whose
 `Capabilities::scopeTimings` is `true` ([device](02-device-part2.md#capabilities)), the first of a
 pair of GPU timestamps. Scopes nest, are valid inside and outside render passes, and every render
-pass forms its own scope; a scope with neither sends the driver nothing. The GPU time of each scope
-of a timing device is read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)),
+pass forms its own scope; a scope with neither sends the driver nothing. A backend may leave a scope
+inside a render pass untimed ([diagnostics](14-diagnostics.md)); Metal 4 does. The GPU time of each
+scope of a timing device is read through `Device::scopeTimings` ([diagnostics](14-diagnostics.md)),
 replacing per-pass timings. The Metal 4 backend labels each encoder after its enclosing scope on a
 device with debug markers. On a tile-based GPU, scopes nested inside one render pass may report
 coarse times. Where a queue cannot write timestamps (some D3D12 copy queues, some Vulkan transfer
@@ -192,8 +193,8 @@ timing.
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | nothing without `debugMarkers` and `scopeTimings`; otherwise, outside a render pass, `MTL4::CommandEncoder::endEncoding` on the open compute encoder, then `MTL4::CommandBuffer::pushDebugGroup` with `debugMarkers` and, with `scopeTimings`, `MTL4::CommandBuffer::writeTimestampIntoHeap` into the frame slot's counter heap ([diagnostics](14-diagnostics.md)); inside one, `MTL4::RenderCommandEncoder::pushDebugGroup` with `debugMarkers` and, with `scopeTimings`, `MTL4::RenderCommandEncoder::writeTimestamp` on the render encoder, which opens if it has not | `BeginEvent` with the label as NUL-terminated UTF-16 with `debugMarkers`, then, with `scopeTimings`, `EndQuery` with `D3D12_QUERY_TYPE_TIMESTAMP` into the list's own query heap, of `D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP` on a `Copy` list when `CopyQueueTimestampQueriesSupported`; without `scopeTimings` or such a heap a scope is the untimed event alone with `debugMarkers`, and nothing without | `vkCmdBeginDebugUtilsLabelEXT` with `debugMarkers` and, with `scopeTimings`, `vkCmdWriteTimestamp2` |
-| Cost | cheap: with `debugMarkers` one debug group and with `scopeTimings` one timestamp, after the open encoder ends outside a pass, resolved once per frame; none without either | cheap: with `debugMarkers` one event and with `scopeTimings` one query, the list's queries resolved once at its `end` | cheap: one query with `scopeTimings`, read once per frame |
+| Call | nothing without `debugMarkers` and `scopeTimings`; otherwise, outside a render pass, `MTL4::CommandEncoder::endEncoding` on the open compute encoder, then `MTL4::CommandBuffer::pushDebugGroup` with `debugMarkers` and, with `scopeTimings`, `MTL4::CommandBuffer::writeTimestampIntoHeap` into the frame slot's counter heap ([diagnostics](14-diagnostics.md)); inside one, `MTL4::RenderCommandEncoder::pushDebugGroup` with `debugMarkers` on the render encoder, which opens if it has not and flushes any queued later counted draws, and no timestamp; with `scopeTimings` alone, nothing | `BeginEvent` with the label as NUL-terminated UTF-16 with `debugMarkers`, then, with `scopeTimings`, `EndQuery` with `D3D12_QUERY_TYPE_TIMESTAMP` into the list's own query heap, of `D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP` on a `Copy` list when `CopyQueueTimestampQueriesSupported`; without `scopeTimings` or such a heap a scope is the untimed event alone with `debugMarkers`, and nothing without | `vkCmdBeginDebugUtilsLabelEXT` with `debugMarkers` and, with `scopeTimings`, `vkCmdWriteTimestamp2` |
+| Cost | cheap: with `debugMarkers` one debug group and with `scopeTimings` one timestamp, after the open encoder ends outside a pass, resolved once per frame; inside a pass one debug group with `debugMarkers` and no timestamp; none without either | cheap: with `debugMarkers` one event and with `scopeTimings` one query, the list's queries resolved once at its `end` | cheap: one query with `scopeTimings`, read once per frame |
 
 ### `CommandList::endScope`
 
@@ -216,5 +217,5 @@ ended (`VU-rojo-cmd-0019`), only the inside-a-pass half of `VU-rojo-cmd-0033` ca
 
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Call | nothing without `debugMarkers` and `scopeTimings`; otherwise, outside a render pass, `MTL4::CommandEncoder::endEncoding` on the open compute encoder, then, with `scopeTimings`, `MTL4::CommandBuffer::writeTimestampIntoHeap`, and `MTL4::CommandBuffer::popDebugGroup` with `debugMarkers`; inside one, with `scopeTimings`, `MTL4::RenderCommandEncoder::writeTimestamp`, and `MTL4::RenderCommandEncoder::popDebugGroup` with `debugMarkers` on the open render encoder | `EndQuery` with `D3D12_QUERY_TYPE_TIMESTAMP` at the scope's second query, then `EndEvent` with `debugMarkers`; an untimed scope `EndEvent` alone with `debugMarkers`, and nothing without | `vkCmdEndDebugUtilsLabelEXT` with `debugMarkers` and, with `scopeTimings`, `vkCmdWriteTimestamp2` |
-| Cost | cheap: with `debugMarkers` one debug group and with `scopeTimings` one timestamp, after the open encoder ends outside a pass; none without either | cheap: with `debugMarkers` one event and with `scopeTimings` one query | cheap: one query with `scopeTimings` |
+| Call | nothing without `debugMarkers` and `scopeTimings`; otherwise, outside a render pass, `MTL4::CommandEncoder::endEncoding` on the open compute encoder, then, with `scopeTimings`, `MTL4::CommandBuffer::writeTimestampIntoHeap`, and `MTL4::CommandBuffer::popDebugGroup` with `debugMarkers`; inside one, `MTL4::RenderCommandEncoder::popDebugGroup` with `debugMarkers` on the open render encoder after flushing any queued later counted draws, and no timestamp; with `scopeTimings` alone, nothing | `EndQuery` with `D3D12_QUERY_TYPE_TIMESTAMP` at the scope's second query, then `EndEvent` with `debugMarkers`; an untimed scope `EndEvent` alone with `debugMarkers`, and nothing without | `vkCmdEndDebugUtilsLabelEXT` with `debugMarkers` and, with `scopeTimings`, `vkCmdWriteTimestamp2` |
+| Cost | cheap: with `debugMarkers` one debug group and with `scopeTimings` one timestamp, after the open encoder ends outside a pass; inside a pass one debug group with `debugMarkers` and no timestamp; none without either | cheap: with `debugMarkers` one event and with `scopeTimings` one query | cheap: one query with `scopeTimings` |

@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Metal4RenderPasses.cpp
-/// @brief Implements Metal 4 render passes: the pass is recorded and timed, and its render encoder opens lazily, splits and ends.
+/// @brief Implements Metal 4 render passes: the pass is recorded and timed, and its single render encoder opens lazily and ends.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include "Metal4Device.h"
@@ -35,28 +35,7 @@ namespace rojoRHI {
             return MTL::LoadActionDontCare;
         }
 
-        // Such an attachment is created with `MTL::StoreActionUnknown`: its store action depends on whether the pass
-        // splits, so the encoder sets it before it ends. `Store` without a resolve is the same either way and costs no
-        // call.
-        bool storeDeferred(StoreOp store, bool resolves)
-        {
-            return store != StoreOp::Store || resolves;
-        }
-
-        MTL::StoreAction createdStore(StoreOp store, bool resolves)
-        {
-            return storeDeferred(store, resolves) ? MTL::StoreActionUnknown : MTL::StoreActionStore;
-        }
-
-        // `Store`, so the resuming encoder loads what this one rendered. Metal requires a resolve form of a deferred
-        // store action on an attachment with a resolve texture, so one with a resolve target also resolves into it,
-        // which the resolve at the pass's end overwrites.
-        MTL::StoreAction splitStore(bool resolves)
-        {
-            return resolves ? MTL::StoreActionStoreAndMultisampleResolve : MTL::StoreActionStore;
-        }
-
-        MTL::StoreAction finalStore(StoreOp store, bool resolves)
+        MTL::StoreAction storeAction(StoreOp store, bool resolves)
         {
             if (resolves)
             {
@@ -121,9 +100,9 @@ namespace rojoRHI {
             }
         }
 
-        // The caller's load actions on the pass's first encoder, `Load` on one resuming it. A value the attachment
-        // descriptor already holds is not set again, so a pass like the list's last sets only its textures. The caller
-        // holds an autorelease pool, because the attachment getters may autorelease.
+        // A value the attachment descriptor already holds is not set again, so a pass like the list's last sets only
+        // its textures, and after `end` also a resolving color's store action. The caller holds an autorelease pool,
+        // because the attachment getters may autorelease.
         void configure(metal4::DrawState& draw)
         {
             MTL4::RenderPassDescriptor* descriptor = draw.descriptor;
@@ -145,7 +124,7 @@ namespace rojoRHI {
                 }
                 setPlace(attachment, held, color.texture, color.mip, color.layer);
                 const bool known = held.actionsKnown;
-                setActions(attachment, held, draw.resuming ? MTL::LoadActionLoad : loadAction(color.load), createdStore(color.store, color.resolve != nullptr));
+                setActions(attachment, held, loadAction(color.load), storeAction(color.store, color.resolve != nullptr));
                 const MTL::ClearColor clear = metal4::clearColorOf(held.unsignedInteger, color.load, color.clear, color.clearUint);
                 if (!known || !sameClear(held.clearColor, clear))
                 {
@@ -161,13 +140,7 @@ namespace rojoRHI {
             }
             for (uint32_t i = count; i < draw.descriptorColors; ++i)
             {
-                metal4::HeldAttachment& held = draw.colorHeld[i];
-                emptyTexture(draw.colorAttachments[i], held);
-                if (held.resolve != nullptr)
-                {
-                    draw.colorAttachments[i]->setResolveTexture(nullptr);
-                    held.resolve = nullptr;
-                }
+                metal4::clearColorAttachment(draw.colorAttachments[i], draw.colorHeld[i]);
             }
             draw.descriptorColors = count;
             const metal4::PassDepth& pass = draw.depth;
@@ -177,7 +150,7 @@ namespace rojoRHI {
             {
                 setPlace(depth, depthHeld, pass.texture, pass.mip, pass.layer);
                 const bool known = depthHeld.actionsKnown;
-                setActions(depth, depthHeld, draw.resuming ? MTL::LoadActionLoad : loadAction(pass.load), createdStore(pass.store, false));
+                setActions(depth, depthHeld, loadAction(pass.load), storeAction(pass.store, false));
                 if (!known || !sameBits(depthHeld.clearDepth, pass.clearDepth))
                 {
                     depth->setClearDepth(pass.clearDepth);
@@ -195,7 +168,7 @@ namespace rojoRHI {
             {
                 setPlace(stencil, stencilHeld, pass.texture, pass.mip, pass.layer);
                 const bool known = stencilHeld.actionsKnown;
-                setActions(stencil, stencilHeld, draw.resuming ? MTL::LoadActionLoad : loadAction(pass.stencilLoad), createdStore(pass.stencilStore, false));
+                setActions(stencil, stencilHeld, loadAction(pass.stencilLoad), storeAction(pass.stencilStore, false));
                 if (!known || stencilHeld.clearStencil != pass.clearStencil)
                 {
                     stencil->setClearStencil(pass.clearStencil);
@@ -213,6 +186,11 @@ namespace rojoRHI {
     namespace metal4 {
         MTL4::RenderCommandEncoder* openRender(CommandListImpl& list)
         {
+            if (MTL4::RenderCommandEncoder* encoder = list.encoders.renderEncoder(); encoder != nullptr)
+            {
+                flushQueued(list, encoder);
+                return encoder;
+            }
             DrawState& draw = list.draw;
             ListState& state = list.state;
             ROJORHI_INTERNAL_ASSERT(draw.passOpen, "a render encoder opens with no render pass open");
@@ -231,78 +209,15 @@ namespace rojoRHI {
                 configure(draw);
                 encoder = list.encoders.openPass(list.core, state, draw.descriptor);
             }
-            // The pass's first render encoder writes its begin timestamp after its opening calls and before any command; the
-            // kernels of counted draws that ran ahead of it are not timed, since their encoder may overlap earlier work.
+            // The pass's render encoder writes its begin timestamp after its opening calls and before any command; the
+            // kernels of leading counted draws that ran ahead of it are not timed, since their encoder may overlap earlier
+            // work.
             writePassBegin(list, encoder);
             // A new encoder holds Metal's defaults.
-            const RenderHeld previous = draw.held;
             draw.held = {};
-            if (draw.resuming)
-            {
-                // The encoder a split ended held the state recorded before it, which this one needs too.
-                restoreHeld(list, previous);
-                // A split popped the groups of the scopes open inside the pass; they enclose this encoder's work too.
-                for (size_t i = state.scopeLabels.size() - draw.passGroups; i < state.scopeLabels.size(); ++i)
-                {
-                    const metal4::AutoreleasePool pool;
-                    encoder->pushDebugGroup(state.scopeLabels[i]);
-                    core::noteNativeCall(list.core);
-                }
-            }
-            draw.resuming = true;
-            // The state recorded while the encoder was closed, in order.
+            // The state and leading counted draws recorded while the encoder was closed, in order.
             replayPrefix(list);
             return encoder;
-        }
-
-        void finishPass(CommandListImpl& list, bool split)
-        {
-            MTL4::RenderCommandEncoder* encoder = list.encoders.renderEncoder();
-            const DrawState& draw = list.draw;
-            const auto count = static_cast<uint32_t>(draw.colors.size());
-            for (uint32_t i = 0; i < count; ++i)
-            {
-                const PassColor& color = draw.colors[i];
-                const bool resolves = color.resolve != nullptr;
-                if (storeDeferred(color.store, resolves))
-                {
-                    encoder->setColorStoreAction(split ? splitStore(resolves) : finalStore(color.store, resolves), i);
-                    core::noteNativeCall(list.core);
-                }
-            }
-            const PassDepth& depth = draw.depth;
-            if (depth.texture != nullptr && storeDeferred(depth.store, false))
-            {
-                encoder->setDepthStoreAction(split ? splitStore(false) : finalStore(depth.store, false));
-                core::noteNativeCall(list.core);
-            }
-            if (depth.stencil && storeDeferred(depth.stencilStore, false))
-            {
-                encoder->setStencilStoreAction(split ? splitStore(false) : finalStore(depth.stencilStore, false));
-                core::noteNativeCall(list.core);
-            }
-        }
-
-        void splitPass(CommandListImpl& list)
-        {
-            MTL4::RenderCommandEncoder* encoder = list.encoders.renderEncoder();
-            if (encoder == nullptr)
-            {
-                return;
-            }
-            const DrawState& draw = list.draw;
-            ROJORHI_INTERNAL_ASSERT(
-                draw.passGroups == (list.state.markers ? list.core.scopes.size() - list.core.passScopeBase : 0),
-                "the in-pass debug groups differ from the scopes open inside the pass"
-            );
-            // The groups belong to the encoder, so they pop before it ends; the strings stay for the resuming encoder.
-            for (size_t i = 0; i < draw.passGroups; ++i)
-            {
-                encoder->popDebugGroup();
-                core::noteNativeCall(list.core);
-            }
-            finishPass(list, true);
-            list.encoders.close(list.core);
         }
 
         void applyDrawRecord(CommandListImpl& list, uint64_t address)
@@ -320,58 +235,90 @@ namespace rojoRHI {
 
         void replayCounted(CommandListImpl& list, const PrefixCommand& command)
         {
+            static_assert(sizeof(DrawIndirectArgs) == 20 && sizeof(DrawIndexedIndirectArgs) == 24 && sizeof(DrawMeshTasksIndirectArgs) == 16);
             MTL4::RenderCommandEncoder* encoder = list.encoders.renderEncoder();
             const bool mesh = command.kind == PrefixKind::MeshExecute || command.kind == PrefixKind::MeshIndirect;
             if (command.kind == PrefixKind::MeshIndirect)
             {
-                // The task and mesh entries read the drawId from the caller's record; the native record holds no drawId.
+                // The task and mesh entries read drawId from the caller's record; the native record holds no drawId.
                 if (command.mesh.pipeline->usesTable)
                 {
                     list.encoders.bindTable(list.core, list.state);
                 }
-                applyRoot(list, command.mesh.root);
-                if (command.mesh.pipeline->readsDrawId)
+                if (command.mesh.root != 0)
                 {
-                    applyDrawRecord(list, command.mesh.record);
+                    applyRoot(list, command.mesh.root);
+                }
+                for (uint32_t i = 0; i < command.mesh.count; ++i)
+                {
+                    if (command.mesh.pipeline->readsDrawId)
+                    {
+                        applyDrawRecord(list, command.mesh.record + uint64_t{ i } * sizeof(DrawMeshTasksIndirectArgs));
+                    }
+                    {
+                        // The validation layer autoreleases in a draw it checks, so each draw holds a pool.
+                        const CommandPool pool(list.state.commandPools);
+                        encoder->drawMeshThreadgroups(
+                            command.mesh.native + uint64_t{ i } * sizeof(MTL::DispatchThreadgroupsIndirectArguments),
+                            command.mesh.pipeline->objectThreads,
+                            command.mesh.pipeline->meshThreads
+                        );
+                    }
+                    core::noteNativeCall(list.core);
                 }
             }
             else if (command.kind == PrefixKind::DrawIndirect || command.kind == PrefixKind::IndexedIndirect)
             {
-                // So does the vertex entry, which also reads the root recorded before the draw; an indirect command buffer's commands
-                // bind their own buffers and take no table, as does a pipeline that uses no reserved buffer.
+                const bool indexed = command.kind == PrefixKind::IndexedIndirect;
+                const uint64_t recordStride = indexed ? sizeof(DrawIndexedIndirectArgs) : sizeof(DrawIndirectArgs);
                 if (command.indirect.usesTable)
                 {
                     list.encoders.bindTable(list.core, list.state);
                 }
-                applyRoot(list, command.indirect.root);
-                if (command.indirect.drawRecord != 0)
+                if (command.indirect.root != 0)
                 {
-                    applyDrawRecord(list, command.indirect.drawRecord);
+                    applyRoot(list, command.indirect.root);
+                }
+                for (uint32_t i = 0; i < command.indirect.count; ++i)
+                {
+                    if (command.indirect.drawRecord != 0)
+                    {
+                        applyDrawRecord(list, command.indirect.drawRecord + uint64_t{ i } * recordStride);
+                    }
+                    {
+                        // The validation layer autoreleases in a draw it checks, so each draw holds a pool.
+                        const CommandPool pool(list.state.commandPools);
+                        if (indexed)
+                        {
+                            encoder->drawIndexedPrimitives(
+                                command.indirect.primitive,
+                                command.indirect.indexType,
+                                command.indirect.indices,
+                                command.indirect.indexLength,
+                                command.indirect.record + uint64_t{ i } * sizeof(MTL::DrawIndexedPrimitivesIndirectArguments)
+                            );
+                        }
+                        else
+                        {
+                            encoder->drawPrimitives(
+                                command.indirect.primitive, command.indirect.record + uint64_t{ i } * sizeof(MTL::DrawPrimitivesIndirectArguments)
+                            );
+                        }
+                    }
+                    core::noteNativeCall(list.core);
                 }
             }
+            else
             {
+                ROJORHI_INTERNAL_ASSERT(
+                    command.kind == PrefixKind::Execute || command.kind == PrefixKind::MeshExecute, "a prefix entry that is no counted draw is replayed as one"
+                );
                 // The validation layer autoreleases in a draw it checks, so each counted draw holds a pool, as a direct draw does.
                 const CommandPool pool(list.state.commandPools);
-                switch (command.kind)
-                {
-                case PrefixKind::Execute:
-                case PrefixKind::MeshExecute:
-                    // The kernel wrote the range: the records below the count, which the opening barrier made visible.
-                    encoder->executeCommandsInBuffer(command.execute.buffer, command.execute.range);
-                    break;
-                case PrefixKind::MeshIndirect:
-                    encoder->drawMeshThreadgroups(command.mesh.native, command.mesh.pipeline->objectThreads, command.mesh.pipeline->meshThreads);
-                    break;
-                case PrefixKind::DrawIndirect: encoder->drawPrimitives(command.indirect.primitive, command.indirect.record); break;
-                case PrefixKind::IndexedIndirect:
-                    encoder->drawIndexedPrimitives(
-                        command.indirect.primitive, command.indirect.indexType, command.indirect.indices, command.indirect.indexLength, command.indirect.record
-                    );
-                    break;
-                default: ROJORHI_INTERNAL_ASSERT(false, "a prefix entry that is no counted draw is replayed as one"); break;
-                }
+                // The setup wrote the range: the records below the count, which the preceding barrier made visible.
+                encoder->executeCommandsInBuffer(command.execute.buffer, command.execute.range);
+                core::noteNativeCall(list.core);
             }
-            core::noteNativeCall(list.core);
             list.encoders.markWork();
             // A mesh draw's barrier held back the object and mesh stages, which the draw spends whether or not its pipeline has
             // a task entry.
@@ -400,9 +347,9 @@ namespace rojoRHI {
             core::noteNativeCall(list.core);
             state.scopeLabels.push_back(string);
         }
-        // The pair is claimed now and written on the pass's render encoders: the begin timestamp at the start of its first, so
-        // the pass's duration takes in the encoders its splits resume and not the kernels of counted draws ahead of it. A
-        // command buffer's timestamp between encoders would slow the render encoder's draws.
+        // The pair is claimed now and written on the pass's render encoder: the begin timestamp at its start, so the
+        // pass's duration excludes the kernels of leading counted draws ahead of it. A command buffer's timestamp
+        // between encoders would slow the render encoder's draws.
         const uint32_t pair = metal4::claimPair(list);
         // A record's payload is fixed from creation to retirement, so each texture is read with a lock-free lookup.
         const auto& textures = list.core.device->pool<Texture>();
@@ -439,8 +386,6 @@ namespace rojoRHI {
                                             .clearStencil = depth.clearStencil };
         }
         draw.passOpen = true;
-        draw.resuming = false;
-        draw.passGroups = 0;
         draw.passBegin = pair;
     }
 
@@ -451,11 +396,10 @@ namespace rojoRHI {
         // A pass that recorded nothing opens its encoder now, so its load and store actions run; that encoder writes both
         // timestamps.
         MTL4::RenderCommandEncoder* encoder = metal4::ensureRender(list);
-        metal4::finishPass(list, false);
-        // The end timestamp goes on the pass's last encoder, after the fragment stage of all its work.
+        // The end timestamp goes on the pass's encoder, after the fragment stage of all its work.
         metal4::writeInPass(list, encoder, metal4::popPairEnd(list));
-        // The pass's last encoder stays open, running no further command, so a barrier the list still owes at its end can be
-        // carried on it; the next encoder, a scope boundary or `end` ends it.
+        // The pass's render encoder stays open, running no further command, so a barrier the list still owes at its end can
+        // be carried on it; the next encoder, a scope boundary or `end` ends it.
         list.encoders.linger();
         metal4::ListState& state = list.state;
         if (state.markers)

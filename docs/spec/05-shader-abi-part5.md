@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part defines what a shader may do with the 16-bit floating-point type `half`, the wave
 operations a compute entry may use, the `RojoRHI.slang` function that changes an unsigned 32-bit

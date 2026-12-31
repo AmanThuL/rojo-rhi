@@ -13,7 +13,6 @@
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
 #include "Support/GpuKit.h"
-#include "Support/Metal4/Metal4Split.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
@@ -365,7 +364,7 @@ TEST_CASE("setPipeline reads a pipeline bound again in the recording from the li
     destroyDevice(device);
 }
 
-TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder after a split replays the held state", "[metal4]")
+TEST_CASE("dynamic state equal to the encoder's sends no call; a later counted draw keeps the encoder and its state", "[metal4]")
 {
     Device device = test::requireCreated(createDevice({ .scopeTimings = true, .pipelineCacheData = false }), "device");
     const ShaderLibrary library = standard(device);
@@ -376,6 +375,18 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
         RasterState{ .cull = CullMode::Back, .frontFace = FrontFace::CounterClockwise, .fill = FillMode::Wireframe, .depthClip = false, .depthBias = true }
     );
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
+    const std::array<DrawIndirectArgs, 1> drawArgs{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+    const Buffer args = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(drawArgs), .usage = BufferUsage::IndirectArgs, .label = "test.args" }, std::as_bytes(std::span(drawArgs))
+        ),
+        "buffer"
+    );
+    const uint32_t one = 1;
+    const Buffer count = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1))),
+        "buffer"
+    );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     test::moveNewTexture(list, target, Layout::ColorAttachment);
@@ -407,17 +418,19 @@ TEST_CASE("dynamic state equal to the encoder's sends no call; a new encoder aft
     const core::RecordCounts& counts3 = countsOf(list);
     CHECK(counts3.nativeRecordCalls == before);
     const metal4::RenderHeld held = drawOf(list).held;
-    // The split stores the attachment, created with Store, at no cost and ends the encoder.
-    test::splitPassOrdered(list);
+    // A later counted draw queues behind the open encoder without splitting the pass.
     before = callsOf(list);
-    // The open, the barrier that orders the resumed encoder's load after the split's store, then the held state of the
-    // encoder the split ended: the pipeline, the cull mode, the winding, the fill mode, the depth clip mode, the bias, the
-    // viewport, the scissor, the stencil reference and the blend color; then the draw, with no table, since the pipeline
-    // uses no reserved buffer.
+    list.drawIndirect(device.address(args), 1, device.address(count));
+    CHECK(countsOf(list).nativeRecordCalls == before);
+    CHECK(encodersOf(list).directRenderEncoder() == nullptr);
+    // The flush binds the table, writes the setup params at buffer(0), sets the setup pipeline, draws 1 point, emits the
+    // vertex barrier, restores only the render pipeline (no other state is disturbed), replays the native draw (skipping
+    // the null root and unused drawId), and runs the trailing direct draw: 8 calls on the single render encoder.
     list.draw(3);
     const core::RecordCounts& counts4 = countsOf(list);
-    CHECK(counts4.nativeRecordCalls - before == openCalls(list) + 1 + 10 + 1);
-    CHECK(counts4.encodersOpened == 2);
+    CHECK(counts4.nativeRecordCalls - before == 8);
+    CHECK(counts4.encodersOpened == 1);
+    CHECK(counts4.nativeBarriers == 1);
     const metal4::RenderHeld& replayed = drawOf(list).held;
     CHECK(replayed.pipeline == held.pipeline);
     CHECK(replayed.cull == MTL::CullModeBack);
@@ -500,6 +513,18 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
     const Pipeline second = vertexPipeline(device, library, RasterState{ .depthBias = true });
     const Pipeline plain = vertexPipeline(device, library);
     const Texture target = makeTexture(device, Format::RGBA8Unorm);
+    const std::array<DrawIndirectArgs, 1> drawArgs{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+    const Buffer args = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(drawArgs), .usage = BufferUsage::IndirectArgs, .label = "test.args" }, std::as_bytes(std::span(drawArgs))
+        ),
+        "buffer"
+    );
+    const uint32_t one = 1;
+    const Buffer count = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(one), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&one, 1))),
+        "buffer"
+    );
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     test::moveNewTexture(list, target, Layout::ColorAttachment);
@@ -515,25 +540,36 @@ TEST_CASE("a depth bias recorded before a pipeline in the prefix reaches the enc
     const metal4::RenderHeld& held = drawOf(list).held;
     CHECK(held.pipeline == stateOf(list, second));
     CHECK(held.bias == metal4::DepthBias{ 1.0f, 2.0f, 3.0f });
-    // After a split, the pipeline bound before it is the one setDepthBias needs, so the bias comes before the pipeline in
-    // the prefix. The pipeline replayed after it applies the bias it saw: here the plain pipeline's zero.
-    test::splitPassOrdered(list);
+    // After a later counted draw is queued, the bias and pipeline join the queue after the draw entry. The plain pipeline
+    // applies zero bias while `draw.bias` keeps the recorded values.
+    list.drawIndirect(device.address(args), 1, device.address(count));
     list.setDepthBias(4.0f, 5.0f, 6.0f);
     list.setPipeline(plain);
     using Kind = metal4::PrefixKind;
-    CHECK(prefixKinds(list) == std::vector{ Kind::DepthBias, Kind::Pipeline });
+    CHECK(prefixKinds(list) == std::vector{ Kind::DrawIndirect, Kind::DepthBias, Kind::Pipeline });
     list.draw(3);
     CHECK(held.pipeline == stateOf(list, plain));
     CHECK(held.bias == metal4::DepthBias{});
     CHECK(drawOf(list).bias == metal4::DepthBias{ 4.0f, 5.0f, 6.0f });
-    // Splitting again, with the plain pipeline held: the bias entry replayed after a depthBias pipeline applies its values.
-    test::splitPassOrdered(list);
+    // Queueing again with the plain pipeline held: a bias entry replayed after a depthBias pipeline applies its values.
+    list.drawIndirect(device.address(args), 1, device.address(count));
     list.setPipeline(second);
     list.setDepthBias(7.0f, 8.0f, 9.0f);
     list.setPipeline(first);
     list.draw(3);
     CHECK(held.pipeline == stateOf(list, first));
     CHECK(held.bias == metal4::DepthBias{ 7.0f, 8.0f, 9.0f });
+    CHECK(countsOf(list).encodersOpened == 1);
+    // Depth bias changed between two queued counted draws preserves queue order and updates held bias on flush.
+    list.drawIndirect(device.address(args), 1, device.address(count));
+    list.setDepthBias(10.0f, 11.0f, 12.0f);
+    list.drawIndirect(device.address(args), 1, device.address(count));
+    CHECK(prefixKinds(list) == std::vector{ Kind::DrawIndirect, Kind::DepthBias, Kind::DrawIndirect });
+    list.draw(3);
+    CHECK(held.pipeline == stateOf(list, first));
+    CHECK(held.bias == metal4::DepthBias{ 10.0f, 11.0f, 12.0f });
+    CHECK(drawOf(list).bias == metal4::DepthBias{ 10.0f, 11.0f, 12.0f });
+    CHECK(countsOf(list).encodersOpened == 1);
     list.endRenderPass();
     finish(device, list);
     destroyDevice(device);

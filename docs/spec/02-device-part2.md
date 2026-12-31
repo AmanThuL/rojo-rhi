@@ -1,7 +1,7 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part specifies `Capabilities`, `Backend`, the frame calls and deferred destruction; the
 device's creation and teardown, `Device::capabilities` and the frame model are in
@@ -98,10 +98,11 @@ informational: they gate nothing.
   heaps](04-textures-and-heaps-part3.md#transient-textures)). It is informational, defaults to
   `false` and gates nothing. It is `true` on Vulkan where the device has a lazily allocated memory
   type the backend may choose (a type with excluded properties, protected or AMD debug flags, does
-  not count) and `false` on Metal 4, D3D12 and Null in 1.4.4. It does not promise zero backing
-  memory: a driver may still allocate backing memory when it needs to. A renderer that aliases
-  attachments in a heap uses more memory with `Transient` where this bit is `false`, because a
-  `Transient` texture cannot be placed (`VU-rojo-heap-0008`); read it first and keep the heap there.
+  not count), `true` on Metal 4 from 1.5.2 (`MTL::StorageModeMemoryless`; iOS is *unverified*), and
+  `false` on D3D12 and Null. It does not promise zero backing memory: a driver may still allocate
+  backing memory when it needs to. A renderer that aliases attachments in a heap uses more memory
+  with `Transient` where this bit is `false`, because a `Transient` texture cannot be placed
+  (`VU-rojo-heap-0008`); read it first and keep the heap there.
 - `upscalers` lists one `UpscalerSupport` ([upscaling](12-upscaling.md#upscalersupport)) per kind
   other than `Auto` that creation would accept, in the order `Auto` prefers; it may be empty.
 - `limits` holds the [`Limits`](15-formats-and-limits-part2.md#limits). Per-format support is
@@ -121,7 +122,7 @@ informational: they gate nothing.
 | `meshTasksIndirect` | `MTL::Device::supportsFamily` with `MTL::GPUFamilyApple9`, the family the feature tables list for indirect mesh draws (*unverified*) | always true at the floor: `ExecuteIndirect` with `D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH` | as `meshTasks` |
 | `wireframe` | always true: `MTL::TriangleFillModeLines` | always true: `D3D12_FILL_MODE_WIREFRAME` | `VkPhysicalDeviceFeatures::fillModeNonSolid` |
 | `vertexStageWrites` | always true: every GPU of the floor writes from a vertex function | always true: feature level 12_2 has UAVs in every stage | `VkPhysicalDeviceFeatures::vertexPipelineStoresAndAtomics` |
-| `indirectDrawCount` | always true: a backend kernel reads the count | always true: `ExecuteIndirect` takes a count buffer | `VkPhysicalDeviceVulkan12Features::drawIndirectCount` with a `VkPhysicalDeviceLimits::maxDrawIndirectCount` of `UINT32_MAX` |
+| `indirectDrawCount` | always true: the backend reads the count ahead of or inside the pass | always true: `ExecuteIndirect` takes a count buffer | `VkPhysicalDeviceVulkan12Features::drawIndirectCount` with a `VkPhysicalDeviceLimits::maxDrawIndirectCount` of `UINT32_MAX` |
 | `float16` | always true: `half` is native | `D3D12_FEATURE_D3D12_OPTIONS4::Native16BitShaderOpsSupported`, which governs native 16-bit floats and integers alike | `VkPhysicalDeviceVulkan12Features::shaderFloat16` |
 | `waveOps` | always true | always true: feature level 12_2 requires `WaveOps` | `VkPhysicalDeviceVulkan11Properties`: `subgroupSupportedStages` with compute, and `subgroupSupportedOperations` with basic, ballot and arithmetic |
 | `conservativeRaster` | always false: Metal 4 has no conservative rasterization | `D3D12_FEATURE_D3D12_OPTIONS::ConservativeRasterizationTier` of tier 1 or higher: tier 1 overestimates by up to half a pixel, tiers 2 and 3 by up to 1/256; tier 3 on an RTX 3080 Ti on driver 621.14 | `VK_EXT_conservative_rasterization` with `VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT` |
@@ -129,7 +130,7 @@ informational: they gate nothing.
 | `capture` | `MTL::CaptureManager::supportsDestination` with `MTL::CaptureDestinationGPUTraceDocument` | `DeviceDesc::enableCapture` and the PIX GPU capturer loaded | reserved: RenderDoc's in-application API loaded |
 | `sdrSwapchainFormat` | `BGRA8Unorm` | `BGRA8Unorm` | `BGRA8Unorm` on Windows; `RGBA8Unorm` on Android |
 | `colorAttachmentRead` | always true, with no query: the Metal feature set tables list programmable blending from Apple2, below the floor's Apple7 (verified by the `[colorread]` conformance cases on Apple M4 Pro) | always false: a render target is in a write state, which D3D12 lets no read state join (*unverified*: not run on D3D12) | `VkPhysicalDeviceVulkan14Features::dynamicRenderingLocalRead`, core in Vulkan 1.4, or `VK_KHR_dynamic_rendering_local_read` on a Vulkan 1.3 device of the Android floor, and room for the feature above the floor's view count ([limits](15-formats-and-limits-part2.md#limits)); false otherwise (verified in Debug with validation layer, with the desktop bindings and with the Android floor's, on NVIDIA GeForce RTX 3080 Ti, driver 621.14; Android and other GPUs *unverified*) |
-| `memorylessAttachments` | always false in 1.4.4: allocates ordinary `Memory::Gpu` storage (`MTL::StorageModePrivate`) | always false in 1.4.4: allocates ordinary `Memory::Gpu` storage | true where `vkGetPhysicalDeviceMemoryProperties` reports a memory type with `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT` and no excluded property (`PROTECTED_BIT`, `DEVICE_COHERENT_BIT_AMD` or `DEVICE_UNCACHED_BIT_AMD`), false otherwise; the lazily allocated path has run on no device (*unverified*) |
+| `memorylessAttachments` | always true (`MTL::StorageModeMemoryless`); iOS is *unverified* | always false: the backend allocates ordinary `Memory::Gpu` storage | true where `vkGetPhysicalDeviceMemoryProperties` reports a memory type with `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT` and no excluded property (`PROTECTED_BIT`, `DEVICE_COHERENT_BIT_AMD` or `DEVICE_UNCACHED_BIT_AMD`), false otherwise; the lazily allocated path has run on no device (*unverified*) |
 | `upscalers` | `MTLFX::TemporalScalerDescriptor::supportsMetal4FX`; the range from `supportedInputContentMinScale` and `supportedInputContentMaxScale`; an iOS simulator build lists none and refuses `createUpscaler` ([12](12-upscaling.md)) | FSR when the FidelityFX runtime it loads is present beside the executable, with FidelityFX's documented range (unverified); DLSS and XeSS when built in and their runtime accepts the adapter | as D3D12: FSR, DLSS and XeSS have Vulkan variants |
 | Cost | native: queried once at creation | native: queried once at creation | native: queried once at creation |
 

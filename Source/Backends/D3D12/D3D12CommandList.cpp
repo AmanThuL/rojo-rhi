@@ -56,6 +56,11 @@ namespace rojoRHI {
         // Reset leaves the native list's dynamic state unknown, so the list's first pass writes every starting value. The
         // pass description and the barrier scratch are kept: they describe native commands, not the list's state.
         state.dynamic = {};
+        if (state.type == QueueType::Compute && state.swapchainInlineCount != 0) [[unlikely]]
+        {
+            state.swapchainInlineCount = 0;
+            state.swapchainBarriers.overflow.clear();
+        }
         // Acquisition sends no heaps and no root signature, so a list that only copies, uploads or fills sends neither.
         // The heaps go before the first root signature that indexes them, set by the first graphics `setPipeline` or
         // the first dispatch, and before a storage clear's shader-visible view; the fill kernel's root signature

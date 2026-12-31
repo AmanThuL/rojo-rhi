@@ -186,7 +186,7 @@ verification status is under [Platforms](#platforms).
 | Sparse tiles | device: every Apple7 Mac, Apple8 or newer | device: tiled resources tier 2 or higher; 3D textures need tier 3; no 1D | Optional, reported by `Capabilities::placementSparse`; 64 KiB tiles. |
 | Upscalers | MetalFX | FSR, when its runtime sits beside the executable | Optional: `Capabilities::upscalers` lists the kinds a device offers, and an unlisted kind fails creation rather than being replaced. |
 | Wireframe fill | yes | yes | Reported by `Capabilities::wireframe`. |
-| Scope timings | yes | yes | Opt-in with `DeviceDesc::scopeTimings`: scopes, render passes and upscales are timed on the GPU, on the queues that can write timestamps and up to the backend's capacity. Reported by `Capabilities::scopeTimings`. |
+| Scope timings | yes | yes | Opt-in with `DeviceDesc::scopeTimings`: scopes, render passes and upscales are timed on the GPU, on the queues that can write timestamps and up to the backend's capacity; Metal 4 times a render pass but not a scope inside it. Reported by `Capabilities::scopeTimings`. |
 | Conservative rasterization | no | device: tier 1 or higher (tier 3 on the tested GPU) | Optional, reported by `Capabilities::conservativeRaster`; triangles only. |
 | GPU capture | with `MTL_CAPTURE_ENABLED=1` | with `DeviceDesc::enableCapture` and PIX installed | Reported by `Capabilities::capture`; `beginCapture` returns `Unsupported` otherwise. |
 

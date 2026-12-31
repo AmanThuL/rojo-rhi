@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 **Entries**: none
 
 This part defines the shader libraries the xmake shader rule packages, its per-file floating-point
@@ -215,20 +215,20 @@ identical across targets. No output's time says which flags built it, so the rul
 file's policy beside its outputs in `<name>.precision`: the target's full name, the compiler's path
 and version, the `-I` directories in order, the Metal compiler's version with the target SDK's and
 the minimum OS of the target where the Metal toolchain exists, whether DXIL is built, the SHA-256 of
-`Tools/shader_library.py`, `Tools/metal_readonly_buffers.py` and `Tools/metal_wave_entries.py`,
-which shape a library's bytes, and the flags. A missing or different policy removes every output of
-the file, which are rebuilt and the record rewritten once all succeed; until then the record starts
-`pending`, which matches no policy, so a changed policy, or a build that failed partway, never
-leaves outputs of two policies. Where DXIL is built, the record also holds, for each entry, how its
-DXIL was compiled and that DXIL's SHA-256; an entry that no longer matches its line has its DXIL and
-the `.d3d12lib` rebuilt, and no other output of the file. The record also lists the outputs of the
-file, each before it is compiled, so the next build of the target removes those of an entry or entry
-file that no longer exists and that no current file writes. It leaves a file of that name that is
-newer than the record, since the record cannot tell who wrote it: another producer, or a build
-interrupted between publishing an output and renewing the record. Each compiler writes beside the
-outputs, in `.partial/`, and its output replaces the old one only when the compile succeeds. Two
-entry files that would write one output name, as `Foo.slang` with an entry `bar` beside
-`Foo.bar.slang` would for DXIL, fail the build before any compile.
+any DXC found with Slang and of `Tools/shader_library.py`, `Tools/metal_readonly_buffers.py` and
+`Tools/metal_wave_entries.py`, which shape a library's bytes, and the flags. A missing or different
+policy removes every output of the file, which are rebuilt and the record rewritten once all
+succeed; until then the record starts `pending`, which matches no policy, so a changed policy, or a
+build that failed partway, never leaves outputs of two policies. Where DXIL is built, the record
+also holds, for each entry, how its DXIL was compiled and that DXIL's SHA-256; an entry that no
+longer matches its line has its DXIL and the `.d3d12lib` rebuilt, and no other output of the file.
+The record also lists the outputs of the file, each before it is compiled, so the next build of the
+target removes those of an entry or entry file that no longer exists and that no current file
+writes. It leaves a file of that name that is newer than the record, since the record cannot tell
+who wrote it: another producer, or a build interrupted between publishing an output and renewing the
+record. Each compiler writes beside the outputs, in `.partial/`, and its output replaces the old one
+only when the compile succeeds. Two entry files that would write one output name, as `Foo.slang`
+with an entry `bar` beside `Foo.bar.slang` would for DXIL, fail the build before any compile.
 
 The `[precision]` conformance case runs `AbiPrecise` on `(1 + 2^-23) * (1 - 2^-23) - 1`, which is 0
 when the product is rounded and -2^-46 when it is fused, and passes on Metal 4. D3D12 builds the

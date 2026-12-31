@@ -5,16 +5,22 @@
 #include <rojoRHI/RHI.h>
 
 #include "Metal4Device.h"
+#include "Support/Backend.h"
+#include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <Metal/Metal.hpp>
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 
 using namespace rojoRHI;
@@ -169,4 +175,71 @@ TEST_CASE("a capture path below a regular file is refused and leaves no capture 
     destroyDevice(device);
     std::filesystem::remove_all(path);
     std::filesystem::remove_all(file);
+}
+
+TEST_CASE("a capture writes a gputrace document containing a pass with a later counted draw", "[metal4][capture]")
+{
+    if (!captureEnabled())
+    {
+        SKIP("MTL_CAPTURE_ENABLED is not set");
+    }
+    const std::filesystem::path path = freshTracePath("rojorhi-capture-inpass-counted.gputrace");
+    Device device = test::requireCreated(createDevice({ .enableCapture = true, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::standardLibrary(), "test.standard"), "shader library");
+    const std::array colorTargets{ ColorTarget{ .format = Format::RGBA8Unorm } };
+    const Pipeline pipeline = test::requireCreated(
+        device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { library, "vsMain" }, .fragment = { library, "fsMain" }, .colors = colorTargets, .label = "test.pipeline" }
+        ),
+        "pipeline"
+    );
+    const Texture target = test::requireCreated(
+        device.createTexture(TextureDesc{ .format = Format::RGBA8Unorm, .extent = { 16, 16, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.target" }),
+        "texture"
+    );
+    const std::array<DrawIndirectArgs, 4> draws{
+        DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+        DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+        DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+        DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+    };
+    const Buffer args = test::requireCreated(
+        device.createBuffer(BufferDesc{ .size = sizeof(draws), .usage = BufferUsage::IndirectArgs, .label = "test.args" }, std::as_bytes(std::span(draws))),
+        "args buffer"
+    );
+    const uint32_t drawCount = 3;
+    const Buffer count = test::requireCreated(
+        device.createBuffer(
+            BufferDesc{ .size = sizeof(drawCount), .usage = BufferUsage::IndirectArgs, .label = "test.count" }, std::as_bytes(std::span(&drawCount, 1))
+        ),
+        "count buffer"
+    );
+    const Fence fence = test::requireCreated(device.createFence(0, "test.done"), "fence");
+    HeldCapture held = holdCapture();
+    const Result<void> started = beginHeldCapture(device, held, path);
+    INFO((started.has_value() ? std::string() : started.error().message));
+    REQUIRE(started.has_value());
+
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.inPassCapture");
+    test::moveNewTexture(list, target, Layout::ColorAttachment);
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Clear } };
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = { 0, 0, 16, 16 }, .label = "test.inPassCapture" });
+    list.setPipeline(pipeline);
+    list.setViewport(Viewport{ .width = 16.0f, .height = 16.0f });
+    list.setScissor(Rect2D{ 0, 0, 16, 16 });
+    list.draw(3);
+    list.drawIndirect(device.address(args), 4, device.address(count));
+    list.draw(3);
+    list.endRenderPass();
+    list.end();
+    device.queue(QueueType::Graphics).submit(std::array{ list }, {}, std::array{ FenceValue{ fence, 1 } });
+    REQUIRE(device.wait({ fence, 1 }, UINT64_MAX));
+    device.endFrame();
+    held.reset();
+
+    REQUIRE(std::filesystem::exists(path));
+    CHECK_FALSE(std::filesystem::is_empty(path));
+    destroyDevice(device);
+    std::filesystem::remove_all(path);
 }

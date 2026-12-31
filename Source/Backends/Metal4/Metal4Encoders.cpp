@@ -184,6 +184,7 @@ namespace rojoRHI::metal4 {
         m_holdsWork = false;
         m_ran = MTL::StageFragment;
         m_tableBound = false;
+        m_directRender = m_render;
         return m_render;
     }
 
@@ -215,6 +216,7 @@ namespace rojoRHI::metal4 {
         m_kind = EncoderKind::Render;
         m_holdsWork = false;
         m_ran = MTL::StageFragment;
+        m_directRender = m_render;
         return m_render;
     }
 
@@ -287,6 +289,7 @@ namespace rojoRHI::metal4 {
         ROJORHI_INTERNAL_ASSERT(m_kind == EncoderKind::Render && !m_lingering, "a render pass's encoder lingers with none open");
         settle();
         m_lingering = true;
+        m_directRender = nullptr;
     }
 
     void Encoders::finish(core::CommandListCore& list)
@@ -404,6 +407,7 @@ namespace rojoRHI::metal4 {
             core::noteNativeCall(list);
             m_ended.push_back(m_render);
             m_render = nullptr;
+            m_directRender = nullptr;
         }
         m_kind = EncoderKind::None;
         m_holdsWork = false;
@@ -461,6 +465,7 @@ namespace rojoRHI::metal4 {
         }
         m_compute = nullptr;
         m_render = nullptr;
+        m_directRender = nullptr;
         m_kind = EncoderKind::None;
         m_holdsWork = false;
         m_ran = 0;

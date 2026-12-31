@@ -14,6 +14,7 @@ namespace rojoRHI::test {
     // Fails the case when a scope the list recorded (its scopes, passes and upscales) holds no timestamp pair. A count pin
     // that includes timestamp writes calls it before reading the counts and before `Queue::submit`, which takes the scopes.
     // A pair is missing without `DeviceDesc::scopeTimings`, when Metal refused a counter heap, or past the slot's capacity.
+    // A scope inside a render pass holds none by design and does not fail it.
     void requireTimed(CommandList list);
 
     const core::RecordCounts& timedCounts(CommandList list);

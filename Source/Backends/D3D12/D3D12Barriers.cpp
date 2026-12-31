@@ -572,6 +572,31 @@ namespace rojoRHI {
                 ++list.counts.nativeBarriers;
             }
         } // namespace
+
+        void noteSwapchainImage(ListState& state, TexturePayload* payload, bool fromUndefined)
+        {
+            SwapchainBarrierNotes& notes = state.swapchainBarriers;
+            for (uint32_t i = 0; i < state.swapchainInlineCount; ++i)
+            {
+                if (notes.inlineEntries[i].payload == payload)
+                {
+                    return;
+                }
+            }
+            for (const SwapchainBarrierNote& entry : notes.overflow)
+            {
+                if (entry.payload == payload)
+                {
+                    return;
+                }
+            }
+            if (state.swapchainInlineCount < SwapchainBarrierNotes::kInlineCapacity)
+            {
+                notes.inlineEntries[state.swapchainInlineCount++] = SwapchainBarrierNote{ payload, fromUndefined };
+                return;
+            }
+            notes.overflow.push_back(SwapchainBarrierNote{ payload, fromUndefined });
+        }
     } // namespace d3d12
 
     void CommandList::barrier(std::span<const GlobalBarrier> globals, std::span<const BufferBarrier> buffers, std::span<const TextureBarrier> textures) noexcept
@@ -587,6 +612,10 @@ namespace rojoRHI {
         d3d12::BarrierScratch& scratch = state.barriers;
         if (d3d12::repeatsSingle(scratch, globals, buffers, textures))
         {
+            if (list.type == QueueType::Compute && scratch.single == d3d12::SingleBarrier::Texture && scratch.lastSwapchainPayload != nullptr) [[unlikely]]
+            {
+                d3d12::noteSwapchainImage(state, scratch.lastSwapchainPayload, textures[0].oldLayout == Layout::Undefined);
+            }
             // The arrays still hold this record's lowering.
             d3d12::sendScratch(state, list);
             return;
@@ -618,6 +647,7 @@ namespace rojoRHI {
             lowered.Size = UINT64_MAX;
         }
         const auto& texturePool = list.device->pool<Texture>();
+        d3d12::TexturePayload* singleSwapchain = nullptr;
         for (const TextureBarrier& texture : textures)
         {
             if (type == QueueType::Copy)
@@ -631,7 +661,7 @@ namespace rojoRHI {
                 global.SyncAfter = d3d12::narrowSync(d3d12::syncOf(texture.dstStage, type), global.AccessAfter);
                 continue;
             }
-            const auto* payload = static_cast<const d3d12::TexturePayload*>(texturePool.native(texture.texture));
+            auto* payload = static_cast<d3d12::TexturePayload*>(texturePool.native(texture.texture));
             D3D12_TEXTURE_BARRIER& lowered = scratch.textures.emplace_back();
             lowered.AccessAfter = d3d12::sideAccess(texture.dstStage, texture.dstAccess, d3d12::AccessTarget::Texture, texture.newLayout, type);
             lowered.SyncAfter = d3d12::narrowSync(d3d12::syncOf(texture.dstStage, type), lowered.AccessAfter);
@@ -666,6 +696,11 @@ namespace rojoRHI {
             {
                 scratch.textures.pop_back();
                 continue;
+            }
+            if (type == QueueType::Compute && payload->swapchainImage) [[unlikely]]
+            {
+                d3d12::noteSwapchainImage(state, payload, texture.oldLayout == Layout::Undefined);
+                singleSwapchain = payload;
             }
             if (texture.oldLayout == Layout::Undefined && texture.srcStage != Stage::None)
             {
@@ -703,6 +738,10 @@ namespace rojoRHI {
             {
                 scratch.single = d3d12::SingleBarrier::Texture;
                 scratch.lastTexture = textures[0];
+                if (type == QueueType::Compute)
+                {
+                    scratch.lastSwapchainPayload = singleSwapchain;
+                }
             }
         }
         d3d12::sendScratch(state, list);

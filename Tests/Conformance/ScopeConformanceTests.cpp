@@ -8,6 +8,7 @@
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
 #include "Support/RequireCreated.h"
+#include "Support/ScopeSpan.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -304,7 +305,9 @@ TEST_CASE("a render pass that draws reports a positive duration", "[conformance]
     destroyDevice(device);
 }
 
-TEST_CASE("a pass, a scope inside it and an upscale are each reported with their label, depth and a finite duration", "[conformance]")
+TEST_CASE(
+    "a pass, a scope inside it and an upscale are each reported with their label and depth, the scope with a time within its pass or none", "[conformance]"
+)
 {
     test::requireGpu();
     test::requireScopeTimings();
@@ -352,7 +355,8 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
     submit(device, std::array{ list }, std::array{ QueueType::Graphics });
     retireOpenFrame(device);
     // Chapter 14: every render pass and every upscale forms its own scope; within a command list the records are in the order
-    // the scopes began, a parent before its children, and a scope inside a pass is nested in the pass's.
+    // the scopes began, a parent before its children, and a scope inside a pass is nested in the pass's. The pass and the
+    // upscale report a time; the scope inside the pass reports one within the pass's or, left untimed, zero in both fields.
     const std::span<const ScopeTiming> report = device.scopeTimings();
     REQUIRE(report.size() == 3);
     const std::array<std::string_view, 3> labels{ "test.pass", "test.inner", "test.upscale" };
@@ -364,8 +368,12 @@ TEST_CASE("a pass, a scope inside it and an upscale are each reported with their
         CHECK(report[i].depth == depths[i]);
         CHECK(report[i].frame == 1);
         CHECK(report[i].queue == QueueType::Graphics);
-        CHECK(finiteAndNonNegative(report[i]));
     }
+    test::checkPassTimed(report[0]);
+    CHECK(finiteAndNonNegative(report[2]));
+    CHECK(std::isfinite(report[2].gpuBeginMilliseconds));
+    CHECK(report[2].gpuBeginMilliseconds > 0.0);
+    test::checkScopeInPass(report[1], report[0]);
     device.endFrame();
     destroyDevice(device);
 }
@@ -444,7 +452,7 @@ TEST_CASE("a render pass of counted draws only reports a positive duration, more
     destroyDevice(device);
 }
 
-TEST_CASE("a scope inside a render pass reports no more than its pass", "[conformance]")
+TEST_CASE("a scope inside a render pass reports a time within its pass or none", "[conformance]")
 {
     test::requireGpu();
     test::requireScopeTimings();
@@ -465,21 +473,20 @@ TEST_CASE("a scope inside a render pass reports no more than its pass", "[confor
     submit(device, std::array{ list }, std::array{ QueueType::Graphics });
     retireOpenFrame(device);
     // Chapter 14, `ScopeTiming`: a scope inside a pass is nested in the pass's, and a nested scope begins no earlier and ends
-    // no later than its parent, so it reports no more than its parent.
+    // no later than its parent. A backend may leave a scope inside a pass untimed, which reports zero in both fields.
     const std::span<const ScopeTiming> report = device.scopeTimings();
     REQUIRE(report.size() == 2);
     CHECK(report[0].label == "test.pass");
     CHECK(report[1].label == "test.inner");
     CHECK(report[1].depth == 1);
-    CHECK(finiteAndNonNegative(report[1]));
-    CHECK(std::isfinite(report[0].gpuMilliseconds));
     CHECK(report[0].gpuMilliseconds > 0.0);
-    CHECK(report[1].gpuMilliseconds <= report[0].gpuMilliseconds);
+    test::checkPassTimed(report[0]);
+    test::checkScopeInPass(report[1], report[0]);
     device.endFrame();
     destroyDevice(device);
 }
 
-TEST_CASE("a render pass a counted draw splits reports one duration, no less than each scope inside it", "[conformance]")
+TEST_CASE("a render pass with a later counted draw reports one duration, and each scope inside it a time within it or none", "[conformance]")
 {
     test::requireGpu();
     test::requireScopeTimings();
@@ -497,10 +504,10 @@ TEST_CASE("a render pass a counted draw splits reports one duration, no less tha
     device.beginFrame();
     CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
     transition(list, target, Layout::Undefined, Layout::ColorAttachment, Stage::None, Access::None, Stage::ColorAttachment, Access::ColorAttachmentWrite);
-    // A counted draw after a direct one splits the pass on Metal 4 (chapter 08), one with a count since a lone record with
-    // none is drawn natively. One scope holds the direct draw before the split; the other holds the counted draw and a
-    // direct draw that draws the target twice as often after it, so the work on each side of the split is in a scope.
-    beginDrawing(list, target, kDrawnEdge, solid, "test.split");
+    // A counted draw after a direct one runs inside the pass on Metal 4 (chapter 08), one with a count since a lone
+    // record with none is drawn natively. One scope holds the direct draw before it; the other holds the counted draw
+    // and a direct draw that draws the target twice as often after it.
+    beginDrawing(list, target, kDrawnEdge, solid, "test.inPass");
     list.beginScope("test.before");
     list.draw(3, kInstances);
     list.endScope();
@@ -512,24 +519,78 @@ TEST_CASE("a render pass a counted draw splits reports one duration, no less tha
     submit(device, std::array{ list }, std::array{ QueueType::Graphics });
     retireOpenFrame(device);
     // Chapter 14, `ScopeTiming`: every render pass forms its own scope, one record whatever its lowering, reported before the
-    // scopes inside it; a nested scope begins no earlier and ends no later than its parent, so it reports no more than its
-    // parent, on either side of the split. A pass that draws reports a positive duration. Each comparison is between scopes
-    // of one command list, whose intervals nest, so GPU work of another process that lengthens a scope lengthens the pass
-    // with it and cannot reverse the comparison.
+    // scopes inside it; a nested scope begins no earlier and ends no later than its parent. A pass that draws reports a
+    // positive duration. A backend may leave a scope inside a pass untimed, which reports zero in both fields. The intervals
+    // are those of one command list, so GPU work of another process that lengthens a scope lengthens the pass with it.
     const std::span<const ScopeTiming> report = device.scopeTimings();
     REQUIRE(report.size() == 3);
-    const std::array<std::string_view, 3> labels{ "test.split", "test.before", "test.after" };
+    const std::array<std::string_view, 3> labels{ "test.inPass", "test.before", "test.after" };
     const std::array<uint32_t, 3> depths{ 0, 1, 1 };
     for (size_t i = 0; i < report.size(); ++i)
     {
         CAPTURE(i);
         CHECK(report[i].label == labels[i]);
         CHECK(report[i].depth == depths[i]);
-        CHECK(finiteAndNonNegative(report[i]));
     }
     CHECK(report[0].gpuMilliseconds > 0.0);
-    CHECK(report[1].gpuMilliseconds <= report[0].gpuMilliseconds);
-    CHECK(report[2].gpuMilliseconds <= report[0].gpuMilliseconds);
+    test::checkPassTimed(report[0]);
+    test::checkScopeInPass(report[1], report[0]);
+    test::checkScopeInPass(report[2], report[0]);
+    device.endFrame();
+    destroyDevice(device);
+}
+
+TEST_CASE("a render pass with several scopes reports its own time and every scope in order", "[conformance]")
+{
+    test::requireGpu();
+    test::requireScopeTimings();
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = kFramesInFlight, .pipelineCacheData = false }), "device");
+    const ShaderLibrary library = test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "shader library");
+    const Pipeline solid = solidPipeline(device, library);
+    const Texture target = square(device, Format::RGBA16Float, kDrawnEdge, TextureUsage::RenderTarget, "test.target");
+    constexpr uint32_t kScopes = 12;
+    std::vector<std::string> labels;
+    labels.reserve(kScopes);
+    for (uint32_t i = 0; i < kScopes; ++i)
+    {
+        labels.push_back("test.scope." + std::to_string(i));
+    }
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    transition(list, target, Layout::Undefined, Layout::ColorAttachment, Stage::None, Access::None, Stage::ColorAttachment, Access::ColorAttachmentWrite);
+    beginDrawing(list, target, kDrawnEdge, solid, "test.pass");
+    for (const std::string& label : labels)
+    {
+        list.beginScope(label);
+        list.draw(3);
+        list.endScope();
+    }
+    list.endRenderPass();
+    submit(device, std::array{ list }, std::array{ QueueType::Graphics });
+    retireOpenFrame(device);
+    // Chapter 14: a render pass reports its own time however many scopes it holds, and every scope appears in begin order,
+    // the pass before its children. A scope inside the pass reports a time within the pass's or, left untimed, zero in both
+    // fields.
+    const std::span<const ScopeTiming> report = device.scopeTimings();
+    REQUIRE(report.size() == 1 + kScopes);
+    CHECK(report[0].label == "test.pass");
+    CHECK(report[0].frame == 1);
+    CHECK(report[0].queue == QueueType::Graphics);
+    CHECK(report[0].depth == 0);
+    CHECK(std::isfinite(report[0].gpuBeginMilliseconds));
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    CHECK(finiteAndNonNegative(report[0]));
+    CHECK(report[0].gpuMilliseconds > 0.0);
+    for (uint32_t i = 0; i < kScopes; ++i)
+    {
+        const ScopeTiming& scope = report[1 + i];
+        CAPTURE(i);
+        CHECK(scope.label == labels[i]);
+        CHECK(scope.frame == 1);
+        CHECK(scope.queue == QueueType::Graphics);
+        CHECK(scope.depth == 1);
+        test::checkScopeInPass(scope, report[0]);
+    }
     device.endFrame();
     destroyDevice(device);
 }
@@ -645,9 +706,6 @@ namespace {
 
     // Instances of each of the pass's two draws: enough that the pass's own time dwarfs the clock's jitter.
     constexpr uint32_t kPassInstances = 8 * kInstances;
-
-    // Rounding of the doubles a begin and a duration add up to; far below a tick of either backend's clock.
-    constexpr double kRounding = 1e-6;
 } // namespace
 
 TEST_CASE("a pass that waits for earlier work at its barrier has a serial share that leaves the wait out", "[conformance]")
@@ -734,7 +792,12 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
     for (const Interval& scope : scopes)
     {
         CAPTURE(scope.label, scope.frame);
-        // Chapter 14: a scope that reports a time begins above zero on its queue's clock.
+        // Chapter 14: a scope that reports a time begins above zero on its queue's clock. A scope inside a pass is checked
+        // against its pass below, since a backend may leave it untimed.
+        if (scope.label == "test.inner")
+        {
+            continue;
+        }
         CHECK(std::isfinite(scope.begin));
         CHECK(scope.begin > 0.0);
         CHECK(scope.end >= scope.begin);
@@ -750,7 +813,7 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
     );
 
     // A child lies inside its parent, by the begin times and durations both report: every scope at depth 1 inside the
-    // scope at depth 0 before it.
+    // scope at depth 0 before it. A scope inside the pass is untimed or inside it.
     uint32_t children = 0;
     const Interval* outer = nullptr;
     for (const Interval& scope : scopes)
@@ -763,8 +826,15 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
         REQUIRE(outer != nullptr);
         CAPTURE(outer->label, scope.label, scope.frame);
         CHECK(scope.frame == outer->frame);
-        CHECK(scope.begin >= outer->begin - kRounding);
-        CHECK(scope.end <= outer->end + kRounding);
+        if (scope.label == "test.inner")
+        {
+            test::checkScopeInPass(test::ScopeSpan{ scope.begin, scope.end }, test::ScopeSpan{ outer->begin, outer->end });
+        }
+        else
+        {
+            CHECK(scope.begin >= outer->begin - test::kScopeRounding);
+            CHECK(scope.end <= outer->end + test::kScopeRounding);
+        }
         ++children;
     }
     CHECK(children == kProducerFills + 2);
@@ -794,9 +864,9 @@ TEST_CASE("a pass that waits for earlier work at its barrier has a serial share 
     // Apple M3 Max 0.44 to 1.20 (ten runs of this case alone, 2026-12-23) and 1.74 once in a full conformance run.
     CHECK(waited.share > 0.0);
     CHECK(alone.share > 0.0);
-    CHECK(waited.end >= producer.end - kRounding);
-    CHECK(waited.end - waited.begin >= waited.share - kRounding);
-    CHECK(waited.share <= waited.end - producer.end + kRounding);
+    CHECK(waited.end >= producer.end - test::kScopeRounding);
+    CHECK(waited.end - waited.begin >= waited.share - test::kScopeRounding);
+    CHECK(waited.share <= waited.end - producer.end + test::kScopeRounding);
     CHECK_NOFAIL(waited.share >= alone.share / 4.0);
     CHECK_NOFAIL(waited.share <= alone.share * 2.0 + 0.1);
 #if defined(ROJORHI_TEST_BACKEND_METAL4)

@@ -13,6 +13,7 @@
 #include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
 
+#include <cstddef>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -27,6 +28,11 @@ namespace {
     constexpr bool kDebugLayer = true;
 #else
     constexpr bool kDebugLayer = false;
+#endif
+#if defined(ROJORHI_D3D12_DEBUG_GBV)
+    constexpr bool kGpuValidation = true;
+#else
+    constexpr bool kGpuValidation = false;
 #endif
 
     struct Seen
@@ -167,6 +173,48 @@ TEST_CASE("a removed device is reported with its reason before the entry fails",
         CHECK(error.category == ErrorCategory::DriverFailure);
         CHECK(recorder.count(MessageSeverity::Error, "test") >= 1);
         CHECK(recorder.count(MessageSeverity::Error, "removed") >= 1);
+    }
+    destroyDevice(*created);
+}
+
+TEST_CASE("GPU-based validation is reported in the debug layer startup message", "[d3d12]")
+{
+    if (!kGpuValidation)
+    {
+        SKIP("the build does not select GPU-based validation");
+    }
+    Result<Device> created = createDevice();
+    REQUIRE(created.has_value());
+    {
+        const d3d12::Com<ID3D12InfoQueue> queue = infoQueue(DeviceImpl::of(*created));
+        const UINT64 count = queue->GetNumStoredMessages();
+        bool found = false;
+        std::string startup;
+        for (UINT64 index = 0; index < count; ++index)
+        {
+            SIZE_T size = 0;
+            if (FAILED(queue->GetMessage(index, nullptr, &size)) || size == 0)
+            {
+                continue;
+            }
+            std::vector<std::byte> storage(size);
+            auto* message = reinterpret_cast<D3D12_MESSAGE*>(storage.data());
+            if (FAILED(queue->GetMessage(index, message, &size)))
+            {
+                continue;
+            }
+            if (message->ID == D3D12_MESSAGE_ID_CREATEDEVICE_DEBUG_LAYER_STARTUP_OPTIONS)
+            {
+                const std::string text = message->pDescription != nullptr ? std::string(message->pDescription, message->DescriptionByteLength) : std::string();
+                startup += text + "\n";
+                if (text.find("GPU-Based Validation is enabled") != std::string::npos)
+                {
+                    found = true;
+                }
+            }
+        }
+        INFO(startup);
+        CHECK(found);
     }
     destroyDevice(*created);
 }

@@ -903,7 +903,7 @@ TEST_CASE("an IndirectArgs barrier is emitted in its dispatch part by a counted 
         const core::RecordCounts& counts3 = countsOf(list);
         CHECK(counts3.encodersOpened == 2);
     }
-    SECTION("the counted draw after a direct draw, which splits the pass")
+    SECTION("the counted draw after a direct draw runs inside the pass")
     {
         // The direct draw opens the render encoder, which emits the render part; the dispatch part stays pending.
         list.draw(3);
@@ -912,29 +912,24 @@ TEST_CASE("an IndirectArgs barrier is emitted in its dispatch part by a counted 
         CHECK(barriersOf(list).openSource == MTL::StageDispatch);
         CHECK(barriersOf(list).openDestination == (MTL::StageVertex | MTL::StageObject | MTL::StageMesh));
         CHECK(barriersOf(list).pendingDestination == MTL::StageDispatch);
+        // The later counted draw queues behind the open encoder without splitting the pass or emitting a barrier.
         list.drawIndirect(kit.device.address(args), 16);
-        // The split returns the object and mesh stages the ended encoder never ran; the kernel's encoder emits the dispatch
-        // part; the kernel's barrier to the vertex stage and the split's from the stores to the resumed loads join them.
-        CHECK(encodersOf(list).kind() == metal4::EncoderKind::Compute);
-        const core::RecordCounts& counts5 = countsOf(list);
-        CHECK(counts5.nativeBarriers == 2);
-        CHECK(barriersOf(list).openSource == MTL::StageDispatch);
-        CHECK(barriersOf(list).openDestination == MTL::StageDispatch);
-        CHECK(barriersOf(list).pendingSource == (MTL::StageDispatch | MTL::StageFragment));
-        CHECK(barriersOf(list).pendingDestination == metal4::kRenderStages);
-        CHECK(barriersOf(list).pendingVisibility == MTL4::VisibilityOptionDevice);
-        // The resumed encoder emits it all at its opening.
+        CHECK(encodersOf(list).kind() == metal4::EncoderKind::Render);
+        CHECK(encodersOf(list).directRenderEncoder() == nullptr);
+        CHECK(countsOf(list).nativeBarriers == 1);
+        // The next draw flushes the setup and emits one encoder-level vertex barrier on the same encoder.
         list.draw(3);
         const core::RecordCounts& counts6 = countsOf(list);
-        CHECK(counts6.nativeBarriers == 3);
-        CHECK(barriersOf(list).openSource == (MTL::StageDispatch | MTL::StageFragment));
-        CHECK(barriersOf(list).openDestination == metal4::kRenderStages);
-        CHECK(barriersOf(list).pendingDestination == 0);
+        CHECK(counts6.nativeBarriers == 2);
+        CHECK(barriersOf(list).openSource == MTL::StageDispatch);
+        CHECK(barriersOf(list).openDestination == (MTL::StageVertex | MTL::StageObject | MTL::StageMesh));
+        CHECK(barriersOf(list).pendingDestination == MTL::StageDispatch);
         list.endRenderPass();
-        CHECK(barriersOf(list).pendingSource == (MTL::StageDispatch | MTL::StageFragment));
-        CHECK(barriersOf(list).pendingDestination == (MTL::StageObject | MTL::StageMesh));
+        // The pass ran no object or mesh work, and no compute encoder ran the dispatch part, so all three remain owed.
+        CHECK(barriersOf(list).pendingSource == MTL::StageDispatch);
+        CHECK(barriersOf(list).pendingDestination == (MTL::StageDispatch | MTL::StageObject | MTL::StageMesh));
         const core::RecordCounts& counts7 = countsOf(list);
-        CHECK(counts7.encodersOpened == 3);
+        CHECK(counts7.encodersOpened == 1);
     }
     const core::RecordCounts before = countsOf(list);
     list.end();

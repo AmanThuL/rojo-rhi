@@ -87,13 +87,16 @@
 -- and this rule. A shader library is also rebuilt when its metallib or DXIL, MSL, reflection, SPIR-V or the packaging
 -- tool is newer. Each entry file's compile policy (the target's full name, namespace included, the compiler's
 -- path and version, the -I directories in order, the Metal compiler and macOS SDK where the Metal toolchain
--- probe passed, whether the DXIL probe passed, the content of the three scripts that shape a library's bytes, the sets
+-- probe passed, whether the DXIL probe passed, the names and SHA-256 hashes of dxcompiler and dxil where the DXIL
+-- probe passed (`unknown` for a missing library, or for the whole line where neither is found beside slangc on
+-- Windows or in `../lib` of the resolved slangc on Linux and macOS; a library path variable can still name another
+-- copy, which the record does not see), the content of the three scripts that shape a library's bytes, the sets
 -- flags where the sets modules are compiled, and the precision flags) is recorded in <name>.precision: a record
 -- that is missing or names another policy removes every name the file writes first, so a changed policy, a Metal
--- compiler replaced by an Xcode update or a probe that flips between builds rebuilds the whole file under one
--- policy, even when the build that changed it failed partway. The first build after the record was introduced,
--- or after it gained the probes, the target, the outputs, the Metal compiler or the scripts, rebuilds every file once.
--- xmake/metal_compiler.lua says what names that compiler.
+-- compiler replaced by an Xcode update, a replaced DXC or a probe that flips between builds rebuilds the whole file
+-- under one policy, even when the build that changed it failed partway. The first build after the record was
+-- introduced, or after it gained the probes, the target, the outputs, the Metal compiler, the scripts or the DXC
+-- libraries (DXIL builds only), rebuilds every file once. xmake/metal_compiler.lua says what names that compiler.
 --
 -- The record also lists, one `output` line each, the outputs of the file. Before a file's first compile its
 -- record lists what the build writes and what it still owns of the last listing, starting `pending` under a
@@ -481,9 +484,9 @@ rule("rojorhi.slang")
         for _, dir in ipairs(includedirs) do
             table.join2(include_args, {"-I", dir})
         end
-        -- Each file's record names the target, the compiler, its version, the -I directories, the Metal compiler
-        -- and the DXIL probe besides its precision flags, so a probe that flips rebuilds every output of the file,
-        -- not only those it gates.
+        -- Each file's record names the target, the compiler, its version, the -I directories, the Metal compiler,
+        -- the DXIL probe and, where DXIL is built, the `dxil-dxc` line besides its precision flags, so a probe that
+        -- flips or a replaced DXC rebuilds every output of the file, not only those it gates.
         local version_out, version_err = os.iorunv(slangc, {"-version"})
         local version = ((version_out or "") .. (version_err or "")):trim()
         -- The SPIR-V flags bind through the descriptor heaps; the record names them, so a module built
@@ -503,6 +506,33 @@ rule("rojorhi.slang")
                                      target:fullname(), path.absolute(slangc), version, table.concat(include_args, " "),
                                      metallib_policy, dxil_available and "yes" or "no",
                                      table.concat(spirv_flags, " "), scripts)
+        -- Only where the DXIL probe passed, so builds without DXIL keep their records.
+        -- Windows loads DXC beside slangc. On Linux Slang looks in `../lib` of the resolved slangc (RUNPATH
+        -- `$ORIGIN/../lib:$ORIGIN`) and never beside it; macOS is taken to do the same, which is not verified. A
+        -- library path variable comes before both. Only file names and SHA-256 hashes are recorded, never paths.
+        if dxil_available then
+            local slang_path = path.absolute(slangc)
+            if not is_host("windows") then
+                slang_path = os.iorunv("realpath", {slang_path}):trim()
+            end
+            local slang_dir = path.directory(slang_path)
+            local lib_dir = is_host("windows") and slang_dir
+                            or path.join(path.directory(slang_dir) or "/", "lib")
+            local lib_names = is_host("windows") and {"dxcompiler.dll", "dxil.dll"}
+                              or (is_host("macosx") and {"libdxcompiler.dylib", "libdxil.dylib"}
+                                  or {"libdxcompiler.so", "libdxil.so"})
+            local entries, found_any = {}, false
+            for _, lib in ipairs(lib_names) do
+                local candidate = path.join(lib_dir, lib)
+                local found = os.isfile(candidate) and candidate or nil
+                if found then
+                    found_any = true
+                end
+                table.insert(entries, lib .. " " .. (found and hash.sha256(found) or "unknown"))
+            end
+            common_policy = common_policy .. "dxil-dxc "
+                            .. (found_any and table.concat(entries, " ") or "unknown") .. "\n"
+        end
         -- Only where the sets modules are compiled, so the records of other builds stay as they are.
         if sets then
             common_policy = common_policy .. format("sets %s\n", table.concat(sets_flags, " "))

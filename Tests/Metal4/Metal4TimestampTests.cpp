@@ -1,6 +1,6 @@
 //----------------------------------------------------------------------------------------------------------------------
 /// @file Metal4TimestampTests.cpp
-/// @brief Tests the Metal 4 backend's counter heaps and the timestamps of scopes, render passes, scopes inside them and upscales.
+/// @brief Tests the Metal 4 backend's counter heaps and the timestamps of scopes, render passes and upscales, and that a scope inside a pass writes none.
 //----------------------------------------------------------------------------------------------------------------------
 #include <rojoRHI/RHI.h>
 
@@ -10,12 +10,15 @@
 #include "Metal4Device.h"
 #include "Metal4Recording.h"
 #include "Support/Backend.h"
+#include "Support/Conformance.h"
 #include "Support/Metal4/Metal4Timing.h"
 #include "Support/PassKit.h"
 #include "Support/RequireCreated.h"
+#include "Support/ScopeSpan.h"
 #include "Support/UpscaleKit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <Metal/Metal.hpp>
 
@@ -904,7 +907,7 @@ TEST_CASE("a pass whose encoder opens at endRenderPass writes both its timestamp
     destroyDevice(device);
 }
 
-TEST_CASE("a pass that splits writes two timestamps, the begin on its first render encoder and the end on its last", "[metal4]")
+TEST_CASE("a pass with a later counted draw writes two timestamps on its single render encoder", "[metal4]")
 {
     Device device =
         test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
@@ -927,19 +930,20 @@ TEST_CASE("a pass that splits writes two timestamps, the begin on its first rend
     CHECK(state.counts.encodersOpened == encoders + 1);
     CHECK(state.counts.nativeRecordCalls == calls + 1 + label + 1 + 4 + 1);
     CHECK(draw.passBegin == core::kNoTimestamp);
-    // A counted draw splits the pass with no timestamp: the render encoder ends (its Store attachment costs no call), and the
-    // kernels' encoder opens (factory, label); the writer kernel waits for its run to end, when the encoder closes.
+    // The later counted draw queues behind the open encoder without closing it or writing any timestamp.
     calls = state.counts.nativeRecordCalls;
     drawing.counted(device, list);
-    CHECK(state.counts.encodersOpened == encoders + 2);
-    CHECK(state.counts.nativeRecordCalls == calls + 1 + 1 + label);
-    // The resumed render encoder writes none either.
+    CHECK(state.counts.encodersOpened == encoders + 1);
+    CHECK(state.counts.nativeRecordCalls == calls);
+    // Flushing runs on the same encoder: table, setup root, setup pipeline, setup draw, barrier, restore pipeline, native
+    // draw, then the trailing draw.
     list.draw(3);
-    CHECK(state.counts.encodersOpened == encoders + 3);
+    CHECK(state.counts.encodersOpened == encoders + 1);
+    CHECK(state.counts.nativeRecordCalls == calls + 1 + 6 + 1);
     CHECK(draw.passBegin == core::kNoTimestamp);
     calls = state.counts.nativeRecordCalls;
     list.endRenderPass();
-    // The end timestamp on the resumed encoder and the pop on the command buffer; the encoder stays open.
+    // The end timestamp on the encoder and the pop on the command buffer; the encoder stays open.
     CHECK(state.counts.nativeRecordCalls == calls + 1 + 1);
     submitFrame(device, std::array{ list });
     retireOpenFrame(device);
@@ -952,7 +956,7 @@ TEST_CASE("a pass that splits writes two timestamps, the begin on its first rend
     destroyDevice(device);
 }
 
-TEST_CASE("a scope that opens a pass's render encoder writes after the pass's begin timestamp, on the same encoder", "[metal4]")
+TEST_CASE("a scope that opens a pass's render encoder pushes its group after the pass's begin timestamp and writes none", "[metal4]")
 {
     Device device =
         test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
@@ -964,21 +968,20 @@ TEST_CASE("a scope that opens a pass's render encoder writes after the pass's be
     drawing.moveTarget(list);
     const core::CommandListCore& state = core::coreOf(list);
     drawing.begin(list, "test.pass");
-    const uint32_t passPair = state.scopeLog.back().timestamp;
     uint64_t calls = state.counts.nativeRecordCalls;
     list.beginScope("test.inner");
     test::requireTimed(list);
     // The scope opened the render encoder (factory, label), which wrote the pass's begin timestamp and replayed the pipeline
-    // with its winding, the viewport and the scissor before the scope's group and begin timestamp; the table waits for the
-    // draw.
-    CHECK(state.scopeLog.back().timestamp == passPair + 2);
-    CHECK(state.counts.nativeRecordCalls == calls + 1 + label + 1 + 4 + 1 + 1);
+    // with its winding, the viewport and the scissor before the scope's group; the scope writes no timestamp and claims no
+    // pair, and the table waits for the draw.
+    CHECK(state.scopeLog.back().timestamp == metal4::kScopeInPass);
+    CHECK(state.counts.nativeRecordCalls == calls + 1 + label + 1 + 4 + 1);
     CHECK(CommandListImpl::of(list).draw.passBegin == core::kNoTimestamp);
     list.draw(3);
     calls = state.counts.nativeRecordCalls;
     list.endScope();
-    // The scope's end timestamp and its pop, on the encoder.
-    CHECK(state.counts.nativeRecordCalls == calls + 2);
+    // The scope's pop, on the encoder.
+    CHECK(state.counts.nativeRecordCalls == calls + 1);
     calls = state.counts.nativeRecordCalls;
     list.endRenderPass();
     // The pass's end timestamp and the pop on the command buffer; the encoder stays open.
@@ -989,16 +992,16 @@ TEST_CASE("a scope that opens a pass's render encoder writes after the pass's be
     REQUIRE(report.size() == 2);
     CHECK(report[0].label == "test.pass");
     CHECK(report[1].label == "test.inner");
-    for (const ScopeTiming& timing : report)
-    {
-        CHECK(std::isfinite(timing.gpuMilliseconds));
-        CHECK(timing.gpuMilliseconds >= 0.0);
-    }
+    CHECK(std::isfinite(report[0].gpuMilliseconds));
+    CHECK(report[0].gpuMilliseconds >= 0.0);
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    CHECK(report[1].gpuMilliseconds == 0.0);
+    CHECK(report[1].gpuBeginMilliseconds == 0.0);
     device.endFrame();
     destroyDevice(device);
 }
 
-TEST_CASE("a scope inside a pass writes its timestamps on the render encoder; a split writes none", "[metal4]")
+TEST_CASE("a scope inside a pass writes no timestamp on the single render encoder across a later counted draw", "[metal4]")
 {
     Device device =
         test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
@@ -1018,33 +1021,31 @@ TEST_CASE("a scope inside a pass writes its timestamps on the render encoder; a 
     uint64_t calls = state.counts.nativeRecordCalls;
     list.beginScope("test.inner");
     test::requireTimed(list);
-    // pushDebugGroup and the begin timestamp, both on the open render encoder, which stays open.
-    CHECK(state.counts.nativeRecordCalls == calls + 2);
+    // pushDebugGroup alone, on the open render encoder, which stays open; no timestamp and no pair.
+    CHECK(state.counts.nativeRecordCalls == calls + 1);
     CHECK(state.counts.encodersOpened == encoders);
-    const uint32_t pair = state.scopeLog.back().timestamp;
-    CHECK(pair == passPair + 2);
+    CHECK(state.scopeLog.back().timestamp == metal4::kScopeInPass);
     REQUIRE(native.scopeTimestamps.size() == 2);
-    CHECK(native.scopeTimestamps.back() == pair);
-    // A counted draw splits the pass: the split pops the scope's group and the resumed encoder pushes it again, two calls more
-    // than the same split with no scope open, and no timestamp.
+    CHECK(native.scopeTimestamps.back() == metal4::kScopeInPass);
+    // The later counted draw queues and flushes inside the scope on the same encoder without touching the group.
     calls = state.counts.nativeRecordCalls;
     drawing.counted(device, list);
     list.draw(3);
-    const uint64_t scopedSplit = state.counts.nativeRecordCalls - calls;
-    CHECK(state.counts.encodersOpened == encoders + 2);
+    CHECK(state.counts.nativeRecordCalls - calls == 1 + 6 + 1);
+    CHECK(state.counts.encodersOpened == encoders);
     calls = state.counts.nativeRecordCalls;
     list.endScope();
-    // The end timestamp on the resumed render encoder, then popDebugGroup.
-    CHECK(state.counts.nativeRecordCalls == calls + 2);
+    // popDebugGroup on the render encoder.
+    CHECK(state.counts.nativeRecordCalls == calls + 1);
     CHECK(native.scopeTimestamps.size() == 1);
     calls = state.counts.nativeRecordCalls;
     drawing.counted(device, list);
     list.draw(3);
-    const uint64_t plainSplit = state.counts.nativeRecordCalls - calls;
-    CHECK(scopedSplit == plainSplit + 2);
-    // The split claimed no pair: the next scope's pair follows the inner scope's.
+    // The table is already bound on the encoder now, so the flush saves that call.
+    CHECK(state.counts.nativeRecordCalls - calls == 6 + 1);
+    CHECK(state.counts.encodersOpened == encoders);
     list.beginScope("test.after");
-    CHECK(state.scopeLog.back().timestamp == pair + 2);
+    CHECK(state.scopeLog.back().timestamp == metal4::kScopeInPass);
     list.endScope();
     list.endRenderPass();
     CHECK(native.scopeTimestamps.empty());
@@ -1059,8 +1060,15 @@ TEST_CASE("a scope inside a pass writes its timestamps on the render encoder; a 
         CAPTURE(i);
         CHECK(report[i].label == labels[i]);
         CHECK(report[i].depth == depths[i]);
-        CHECK(std::isfinite(report[i].gpuMilliseconds));
-        CHECK(report[i].gpuMilliseconds >= 0.0);
+    }
+    CHECK(std::isfinite(report[0].gpuMilliseconds));
+    CHECK(report[0].gpuMilliseconds > 0.0);
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    for (size_t i = 1; i < report.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(report[i].gpuMilliseconds == 0.0);
+        CHECK(report[i].gpuBeginMilliseconds == 0.0);
     }
     device.endFrame();
     destroyDevice(device);
@@ -1097,7 +1105,7 @@ TEST_CASE("an upscale writes its two timestamps around the carrier and the Metal
     kit.kit.destroyDevice();
 }
 
-TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope untimed", "[metal4]")
+TEST_CASE("a frame of passes, scopes inside them and upscales times the passes and upscales, leaves the inner scope at zero and logs no warning", "[metal4]")
 {
     const WarningScope warnings;
     {
@@ -1111,10 +1119,22 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
         list.draw(3);
         list.endScope();
         list.endRenderPass();
+        kit.params.label = "test.upscale";
         kit.upscale();
         submitFrame(device, std::array{ list });
         retireOpenFrame(device);
-        CHECK(device.scopeTimings().size() == 3);
+        const std::span<const ScopeTiming> report = device.scopeTimings();
+        REQUIRE(report.size() == 3);
+        CHECK(report[0].label == "test.pass");
+        test::checkPassTimed(report[0]);
+        CHECK(report[1].label == "test.inner");
+        CHECK(report[1].gpuMilliseconds == 0.0);
+        CHECK(report[1].gpuBeginMilliseconds == 0.0);
+        CHECK(report[2].label == "test.upscale");
+        CHECK(std::isfinite(report[2].gpuBeginMilliseconds));
+        CHECK(report[2].gpuBeginMilliseconds > 0.0);
+        CHECK(std::isfinite(report[2].gpuMilliseconds));
+        CHECK(report[2].gpuMilliseconds >= 0.0);
         device.endFrame();
         // A validating device warns at its destruction about every object left alive, which the case would count.
         drawing.destroy(device);
@@ -1128,7 +1148,7 @@ TEST_CASE("a frame of passes, scopes inside them and upscales leaves no scope un
     CHECK(g_warnings.empty());
 }
 
-TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner then outer", "[metal4]")
+TEST_CASE("nested scopes inside a pass end on the single render encoder after a later counted draw and write no timestamp", "[metal4]")
 {
     Device device =
         test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = true, .pipelineCacheData = false }), "device");
@@ -1146,23 +1166,23 @@ TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner
     list.beginScope("test.inner");
     test::requireTimed(list);
     const uint32_t inner = state.scopeLog.back().timestamp;
-    REQUIRE(outer != core::kNoTimestamp);
-    REQUIRE(inner == outer + 2);
-    // The split ends the encoder that holds both begin timestamps; the draw resumes the pass on a new one.
+    CHECK(outer == metal4::kScopeInPass);
+    CHECK(inner == metal4::kScopeInPass);
+    // The later counted draw stays on the same encoder that holds both groups.
     const uint64_t encoders = state.counts.encodersOpened;
     drawing.counted(device, list);
     list.draw(3);
-    CHECK(state.counts.encodersOpened == encoders + 2);
+    CHECK(state.counts.encodersOpened == encoders);
     REQUIRE(native.scopeTimestamps.size() == 3);
-    // Each end timestamp and pop goes on the resumed encoder, which stays open: the inner scope's first, then the outer's.
+    // Each pop goes on that same encoder, which stays open: the inner scope's first, then the outer's.
     uint64_t calls = state.counts.nativeRecordCalls;
     list.endScope();
-    CHECK(state.counts.nativeRecordCalls == calls + 2);
-    CHECK(native.scopeTimestamps.back() == outer);
+    CHECK(state.counts.nativeRecordCalls == calls + 1);
+    CHECK(native.scopeTimestamps.size() == 2);
     calls = state.counts.nativeRecordCalls;
     list.endScope();
-    CHECK(state.counts.nativeRecordCalls == calls + 2);
-    CHECK(state.counts.encodersOpened == encoders + 2);
+    CHECK(state.counts.nativeRecordCalls == calls + 1);
+    CHECK(state.counts.encodersOpened == encoders);
     CHECK(CommandListImpl::of(list).encoders.kind() == metal4::EncoderKind::Render);
     REQUIRE(native.scopeTimestamps.size() == 1);
     list.endRenderPass();
@@ -1177,14 +1197,21 @@ TEST_CASE("nested scopes inside a pass end on the encoder a split resumed, inner
         CAPTURE(i);
         CHECK(report[i].label == labels[i]);
         CHECK(report[i].depth == depths[i]);
-        CHECK(std::isfinite(report[i].gpuMilliseconds));
-        CHECK(report[i].gpuMilliseconds >= 0.0);
+    }
+    CHECK(std::isfinite(report[0].gpuMilliseconds));
+    CHECK(report[0].gpuMilliseconds > 0.0);
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    for (size_t i = 1; i < report.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(report[i].gpuMilliseconds == 0.0);
+        CHECK(report[i].gpuBeginMilliseconds == 0.0);
     }
     device.endFrame();
     destroyDevice(device);
 }
 
-TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity write no timestamp, report zero and warn once", "[metal4]")
+TEST_CASE("a pass and an upscale past the slot's capacity write no timestamp, report zero and warn once, a scope inside the pass not counted", "[metal4]")
 {
     constexpr uint32_t kCapacity = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
     const WarningScope warnings;
@@ -1198,7 +1225,8 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
         const Buffer b = test::requireCreated(device.createBuffer({ .size = 256, .label = "test.b" }), "buffer");
         const core::CommandListCore& state = core::coreOf(list);
         // The native calls of each site: the upscale, the pass's begin through its first draw, whose encoder writes the
-        // begin timestamp, the in-pass scope's begin and end, and the pass's end.
+        // begin timestamp, the in-pass scope's begin and end, and the pass's end. The scope inside the pass writes no
+        // timestamp in either round, so it owes no pair and its sites are alike.
         struct Sites
         {
             uint64_t upscale = 0;
@@ -1257,41 +1285,45 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
             return sites;
         };
         const Sites timed = record(".timed", kit.upscaler, b, drawing.target);
-        // The three sites claimed three pairs; the rest of the slot's capacity goes to scopes outside a pass.
-        recordScopes(list, kCapacity - 3);
+        // The upscale and the pass claimed two pairs; the rest of the slot's capacity goes to scopes outside a pass.
+        recordScopes(list, kCapacity - 2);
         // An upscaler upscales once a frame, so the second round uses another.
         kit.params.output = output;
         const Upscaler second = test::requireCreated(device.createUpscaler(kit.desc), "upscaler");
         const Sites untimed = record(".untimed", second, c, other);
         CHECK(untimed.begin == timed.begin - 1);
-        CHECK(untimed.scopeBegin == timed.scopeBegin - 1);
-        CHECK(untimed.scopeEnd == timed.scopeEnd - 1);
+        CHECK(untimed.scopeBegin == timed.scopeBegin);
+        CHECK(untimed.scopeEnd == timed.scopeEnd);
         CHECK(untimed.end == timed.end - 1);
         CHECK(untimed.upscale == timed.upscale - 2);
         const std::vector<core::ScopeRecord>& log = state.scopeLog;
-        REQUIRE(log.size() == kCapacity + 3);
-        for (size_t i = log.size() - 3; i < log.size(); ++i)
-        {
-            CHECK(log[i].timestamp == core::kNoTimestamp);
-        }
+        REQUIRE(log.size() == kCapacity + 4);
+        CHECK(log[log.size() - 3].timestamp == core::kNoTimestamp);
+        CHECK(log[log.size() - 2].timestamp == core::kNoTimestamp);
+        CHECK(log[log.size() - 1].timestamp == metal4::kScopeInPass);
         submitFrame(device, std::array{ list });
         retireOpenFrame(device);
         const std::span<const ScopeTiming> report = device.scopeTimings();
-        REQUIRE(report.size() == kCapacity + 3);
+        REQUIRE(report.size() == kCapacity + 4);
         CHECK(report[0].label == "test.upscale");
         CHECK(report[0].gpuMilliseconds > 0.0);
         CHECK(report[1].label == "test.pass.timed");
         CHECK(report[1].gpuMilliseconds > 0.0);
+        CHECK(report[2].label == "test.inner");
+        CHECK(report[2].gpuMilliseconds == 0.0);
+        CHECK(report[2].gpuBeginMilliseconds == 0.0);
         const std::array<std::string_view, 3> labels{ "test.upscale", "test.pass.untimed", "test.inner" };
         for (size_t i = 0; i < labels.size(); ++i)
         {
-            const ScopeTiming& timing = report[kCapacity + i];
+            const ScopeTiming& timing = report[kCapacity + 1 + i];
             CAPTURE(i);
             CHECK(timing.label == labels[i]);
             CHECK(timing.gpuMilliseconds == 0.0);
+            CHECK(timing.gpuBeginMilliseconds == 0.0);
         }
+        // The scope inside the pass is no scope that lost its time: only the upscale and the pass are counted.
         REQUIRE(g_warnings.size() == 1);
-        CHECK(g_warnings[0].find("3 scope") != std::string::npos);
+        CHECK(g_warnings[0].find("2 scope") != std::string::npos);
         CHECK(g_warnings[0].find("claimed timestamp pair(s) were never written") == std::string::npos);
         device.endFrame();
         device.destroy(c);
@@ -1304,12 +1336,13 @@ TEST_CASE("a pass, a scope inside it and an upscale past the slot's capacity wri
 
 TEST_CASE("a device without scopeTimings sends the same debug groups and encoders with no timestamp and no counter heap", "[metal4]")
 {
-    // One list records a scope, a pass with a scope inside it, a pass whose counted draw opens a kernels' encoder first, and
-    // an upscale: five scopes, each of which writes a pair on a timed device. With debug markers each also sends one group,
-    // pushed once and popped once: the scope outside a pass, the two passes and the upscale on the command buffer, the
-    // scope inside the first pass on its render encoder. No split ends an encoder inside a scope, so no group is pushed
-    // again, and the counted pass splits nothing since no encoder is open when its draw arrives. Five groups, ten calls.
+    // One list records a scope, a pass with a scope inside it, a pass whose leading counted draw opens a kernels' encoder
+    // first, and an upscale: five scopes, four of which write a pair on a timed device; the scope inside the first pass
+    // writes none. With debug markers each also sends one group, pushed once and popped once: the scope outside a pass,
+    // the two passes and the upscale on the command buffer, the scope inside the first pass on its render encoder. Five
+    // groups, ten calls.
     constexpr uint64_t kScopes = 5;
+    constexpr uint64_t kPairs = 4;
     constexpr uint64_t kGroups = 5;
     struct Recorded
     {
@@ -1363,8 +1396,8 @@ TEST_CASE("a device without scopeTimings sends the same debug groups and encoder
     const Recorded timed = record(true, true);
     const Recorded untimed = record(false, true);
     const Recorded bare = record(false, false);
-    // The debug groups and every encoder are the same; only the two timestamp writes of each scope are gone.
-    CHECK(untimed.calls == timed.calls - 2 * kScopes);
+    // The debug groups and every encoder are the same; only the two timestamp writes of each pair are gone.
+    CHECK(untimed.calls == timed.calls - 2 * kPairs);
     CHECK(untimed.encoders == timed.encoders);
     REQUIRE(untimed.timestamps.size() == kScopes);
     for (const uint32_t timestamp : untimed.timestamps)
@@ -1427,4 +1460,334 @@ TEST_CASE("requireTimed fails a case whose list recorded a scope without a times
     submitFrame(device, std::array{ list });
     device.endFrame();
     destroyDevice(device);
+}
+
+namespace {
+    // The timestamps the GPU wrote into the first `count` entries of the slot's first heap. Read once the frame's work has
+    // completed and before the slot is reused.
+    uint32_t writtenEntries(Device device, uint32_t slot, uint32_t count)
+    {
+        MTL4::CounterHeap* heap = timestampsOf(device).heap(slot, 0);
+        REQUIRE(heap != nullptr);
+        const metal4::AutoreleasePool pool;
+        const NS::Data* data = heap->resolveCounterRange(NS::Range::Make(0, count));
+        REQUIRE(data != nullptr);
+        REQUIRE(data->length() >= count * sizeof(MTL4::TimestampHeapEntry));
+        const auto* entries = static_cast<const MTL4::TimestampHeapEntry*>(data->bytes());
+        uint32_t written = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            written += entries[i].timestamp != 0 && entries[i].timestamp != MTL::CounterErrorValue ? 1 : 0;
+        }
+        return written;
+    }
+
+    size_t neverWrittenWarnings()
+    {
+        return static_cast<size_t>(std::ranges::count_if(g_warnings, [](const std::string& text) { return text.find("never written") != std::string::npos; }));
+    }
+} // namespace
+
+TEST_CASE(
+    "with debug markers off a scope inside a pass sends Metal nothing, claims no pair and reports zero, and a scope past the capacity still warns", "[metal4]"
+)
+{
+    constexpr uint32_t kCapacity = metal4::Timestamps::kSlotHeaps * metal4::Timestamps::kHeapEntries / 2;
+    const WarningScope warnings;
+    Device device = test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .pipelineCacheData = false }), "device");
+    const Drawing drawing(device);
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    claimArenaPage(list);
+    drawing.moveTarget(list);
+    const core::CommandListCore& state = core::coreOf(list);
+    const metal4::ListState& native = CommandListImpl::of(list).state;
+    const metal4::DrawState& draw = CommandListImpl::of(list).draw;
+    const metal4::Encoders& encoders = CommandListImpl::of(list).encoders;
+    REQUIRE_FALSE(native.markers);
+    drawing.begin(list, "test.pass");
+    const uint32_t passPair = state.scopeLog.back().timestamp;
+    REQUIRE(passPair != core::kNoTimestamp);
+    // What a scope inside the pass must leave as it was: the native calls, the encoders, the barriers and the pending state.
+    const auto checkNothingSent = [&](const core::RecordCounts& before) {
+        CHECK(state.counts.nativeRecordCalls == before.nativeRecordCalls);
+        CHECK(state.counts.encodersOpened == before.encodersOpened);
+        CHECK(state.counts.nativeBarriers == before.nativeBarriers);
+        CHECK(native.scopeLabels.empty());
+    };
+    // No encoder is open yet: the scope opens none, and the pass's begin timestamp still waits for one.
+    core::RecordCounts before = state.counts;
+    list.beginScope("test.first");
+    checkNothingSent(before);
+    CHECK(encoders.kind() == metal4::EncoderKind::None);
+    CHECK(draw.passBegin == passPair);
+    CHECK(state.scopeLog.back().timestamp == metal4::kScopeInPass);
+    REQUIRE(native.scopeTimestamps.size() == 2);
+    CHECK(native.scopeTimestamps.back() == metal4::kScopeInPass);
+    list.endScope();
+    checkNothingSent(before);
+    CHECK(encoders.kind() == metal4::EncoderKind::None);
+    CHECK(native.scopeTimestamps.size() == 1);
+    // A draw opens the encoder and a counted draw queues behind it; a scope neither flushes the queue nor sends anything.
+    list.draw(3);
+    REQUIRE(encoders.kind() == metal4::EncoderKind::Render);
+    drawing.counted(device, list);
+    REQUIRE(draw.setups.size() == 1);
+    before = state.counts;
+    list.beginScope("test.second");
+    checkNothingSent(before);
+    CHECK(draw.setups.size() == 1);
+    CHECK(encoders.directRenderEncoder() == nullptr);
+    CHECK(state.scopeLog.back().timestamp == metal4::kScopeInPass);
+    list.endScope();
+    checkNothingSent(before);
+    CHECK(draw.setups.size() == 1);
+    CHECK(encoders.directRenderEncoder() == nullptr);
+    list.draw(3);
+    CHECK(encoders.directRenderEncoder() != nullptr);
+    list.endRenderPass();
+    // The scopes took no pair: the next scope outside a pass gets the one after the pass's.
+    recordScopes(list, 1);
+    CHECK(state.scopeLog.back().timestamp == passPair + 2);
+    // The pass and that scope hold two pairs; the rest of the slot's capacity goes to scopes outside a pass, and one more
+    // finds the slot full.
+    recordScopes(list, kCapacity - 2);
+    CHECK(state.scopeLog.back().timestamp == 2 * (kCapacity - 1));
+    recordScopes(list, 1);
+    CHECK(state.scopeLog.back().timestamp == core::kNoTimestamp);
+    const size_t records = state.scopeLog.size();
+    REQUIRE(records == 1 + 2 + kCapacity);
+    submitFrame(device, std::array{ list });
+    retireOpenFrame(device);
+    const std::span<const ScopeTiming> report = device.scopeTimings();
+    REQUIRE(report.size() == records);
+    CHECK(report[0].label == "test.pass");
+    CHECK(std::isfinite(report[0].gpuMilliseconds));
+    CHECK(report[0].gpuMilliseconds > 0.0);
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    for (size_t i = 1; i <= 2; ++i)
+    {
+        CAPTURE(i);
+        CHECK(report[i].gpuMilliseconds == 0.0);
+        CHECK(report[i].gpuBeginMilliseconds == 0.0);
+    }
+    CHECK(report.back().gpuMilliseconds == 0.0);
+    CHECK(report.back().gpuBeginMilliseconds == 0.0);
+    // One warning, for the scope past the capacity alone: the scopes inside the pass are counted in none.
+    REQUIRE(g_warnings.size() == 1);
+    CHECK(g_warnings[0].find("1 scope") != std::string::npos);
+    CHECK(g_warnings[0].find("never written") == std::string::npos);
+    device.endFrame();
+    destroyDevice(device);
+}
+
+TEST_CASE("a pass with twelve scopes that each draw keeps its own time and writes exactly two timestamps", "[metal4]")
+{
+    constexpr uint32_t kScopes = 12;
+    // The scopes send a group each with markers and nothing without; neither writes a timestamp.
+    const bool markers = GENERATE(false, true);
+    CAPTURE(markers);
+    Device device =
+        test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = markers, .pipelineCacheData = false }), "device");
+    const Drawing drawing(device);
+    device.beginFrame();
+    CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+    claimArenaPage(list);
+    drawing.moveTarget(list);
+    const core::CommandListCore& state = core::coreOf(list);
+    const uint32_t slot = slotOf(device, list);
+    drawing.begin(list, "test.pass");
+    for (uint32_t i = 0; i < kScopes; ++i)
+    {
+        list.beginScope("test.scope");
+        list.draw(3);
+        list.endScope();
+    }
+    list.endRenderPass();
+    test::requireTimed(list);
+    REQUIRE(state.scopeLog.size() == 1 + kScopes);
+    CHECK(state.scopeLog.front().timestamp == 0);
+    for (size_t i = 1; i < state.scopeLog.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(state.scopeLog[i].timestamp == metal4::kScopeInPass);
+    }
+    submitFrame(device, std::array{ list });
+    // The work is complete: of the first 64 entries of the slot's heap, the pass's two hold a timestamp and no other does.
+    CHECK(writtenEntries(device, slot, 64) == 2);
+    retireOpenFrame(device);
+    const std::span<const ScopeTiming> report = device.scopeTimings();
+    REQUIRE(report.size() == 1 + kScopes);
+    CHECK(report[0].label == "test.pass");
+    CHECK(std::isfinite(report[0].gpuMilliseconds));
+    CHECK(report[0].gpuMilliseconds > 0.0);
+    CHECK(report[0].gpuBeginMilliseconds > 0.0);
+    for (size_t i = 1; i < report.size(); ++i)
+    {
+        CAPTURE(i);
+        CHECK(report[i].depth == 1);
+        CHECK(report[i].gpuMilliseconds == 0.0);
+        CHECK(report[i].gpuBeginMilliseconds == 0.0);
+    }
+    device.endFrame();
+    destroyDevice(device);
+}
+
+namespace {
+    enum class Skipped : uint8_t
+    {
+        LeadingCounted,
+        LaterCountedInScope,
+        LaterCountedAfterScope,
+        LeadingMesh,
+        LaterMeshInScope,
+        LaterMeshAfterScope,
+        PlainNoInstances,
+    };
+
+    // Records one render pass whose only draw the GPU skips and checks what the report says of it. Every draw command is
+    // valid and would draw: a counted draw has a record of a triangle or a mesh group and a count buffer that holds 0, and
+    // the plain one a record of a triangle with no instance. The pass's begin must be above zero, its duration finite and not
+    // negative, and no pair may be reported as never written. A later draw follows a scope on a device with debug markers,
+    // which opens the encoder first.
+    //
+    // `maxCount` is 1 or 4, and the record buffers hold 4 valid records either way, because above 1 the backend takes another
+    // path: at 1 a counted draw writes one native record and Metal draws it indirectly; above 1 it encodes into an indirect
+    // command buffer that Metal executes with a range, or, with the `records` option and a later draw, writes `maxCount`
+    // native records and draws each. A leading counted draw runs its setup kernel on a compute encoder ahead of the render
+    // encoder, so the render encoder holds only the replayed draw. A later one queues behind the open render encoder, and
+    // the flush records on that encoder, ahead of the replayed draw, a point draw of the setup pipeline with rasterization
+    // off (one point at 1, `maxCount` points above 1) and a barrier after the vertex stage, which for a mesh draw also holds
+    // back the object and mesh stages. The `InScope` kinds draw inside the marked scope, so the scope's end flushes; the
+    // `AfterScope` kinds draw after that scope has closed, so the pass's end flushes.
+    void passThatDrawsNothing(Skipped kind, uint32_t maxCount)
+    {
+        CAPTURE(maxCount);
+        const bool mesh = kind == Skipped::LeadingMesh || kind == Skipped::LaterMeshInScope || kind == Skipped::LaterMeshAfterScope;
+        const bool inScope = kind == Skipped::LaterCountedInScope || kind == Skipped::LaterMeshInScope;
+        const bool afterScope = kind == Skipped::LaterCountedAfterScope || kind == Skipped::LaterMeshAfterScope;
+        const bool later = inScope || afterScope;
+        if (mesh)
+        {
+            test::requireMeshTasksIndirect();
+        }
+        const WarningScope warnings;
+        Device device =
+            test::requireCreated(createDevice({ .scopeTimings = true, .framesInFlight = 2, .debugMarkers = later, .pipelineCacheData = false }), "device");
+        const Drawing drawing(device);
+        const auto buffer = [&](std::span<const std::byte> bytes, const char* label) {
+            return test::requireCreated(
+                device.createBuffer(BufferDesc{ .size = bytes.size(), .usage = BufferUsage::IndirectArgs, .label = label }, bytes), "buffer"
+            );
+        };
+        const uint32_t none = 0;
+        const Buffer zeroCount = buffer(std::as_bytes(std::span(&none, 1)), "test.zero");
+        const std::array<DrawIndirectArgs, 1> noInstances{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 0 } };
+        const Buffer plain = buffer(std::as_bytes(std::span(noInstances)), "test.plain");
+        const std::array<DrawIndirectArgs, 4> triangles{ DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+                                                         DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+                                                         DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 },
+                                                         DrawIndirectArgs{ .vertexCount = 3, .instanceCount = 1 } };
+        const Buffer drawRecords = buffer(std::as_bytes(std::span(triangles)), "test.records4");
+        const std::array<DrawMeshTasksIndirectArgs, 4> group{ DrawMeshTasksIndirectArgs{ .drawId = 0, .x = 1, .y = 1, .z = 1 },
+                                                              DrawMeshTasksIndirectArgs{ .drawId = 1, .x = 1, .y = 1, .z = 1 },
+                                                              DrawMeshTasksIndirectArgs{ .drawId = 2, .x = 1, .y = 1, .z = 1 },
+                                                              DrawMeshTasksIndirectArgs{ .drawId = 3, .x = 1, .y = 1, .z = 1 } };
+        const Buffer meshRecords = buffer(std::as_bytes(std::span(group)), "test.mesh");
+        Pipeline meshPipeline;
+        if (mesh)
+        {
+            const std::array colors{ ColorTarget{ .format = Format::RGBA8Unorm } };
+            meshPipeline = test::requireCreated(
+                device.createPipeline(
+                    GraphicsPipelineDesc{
+                        .mesh = { drawing.library, "msMain" }, .fragment = { drawing.library, "fsMain" }, .colors = colors, .label = "test.meshOnly" }
+                ),
+                "pipeline"
+            );
+        }
+        device.beginFrame();
+        CommandList list = device.acquireCommandList(QueueType::Graphics, "test.list");
+        claimArenaPage(list);
+        drawing.moveTarget(list);
+        drawing.begin(list, "test.pass");
+        if (mesh)
+        {
+            list.setPipeline(meshPipeline);
+        }
+        if (later)
+        {
+            list.beginScope("test.marked");
+        }
+        if (afterScope)
+        {
+            list.endScope();
+        }
+        switch (kind)
+        {
+        case Skipped::LeadingCounted:
+        case Skipped::LaterCountedInScope:
+        case Skipped::LaterCountedAfterScope: list.drawIndirect(device.address(drawRecords), maxCount, device.address(zeroCount)); break;
+        case Skipped::LeadingMesh:
+        case Skipped::LaterMeshInScope:
+        case Skipped::LaterMeshAfterScope: list.drawMeshTasksIndirect(device.address(meshRecords), maxCount, device.address(zeroCount)); break;
+        case Skipped::PlainNoInstances: list.drawIndirect(device.address(plain), 1); break;
+        }
+        if (inScope)
+        {
+            list.endScope();
+        }
+        list.endRenderPass();
+        submitFrame(device, std::array{ list });
+        retireOpenFrame(device);
+        const std::span<const ScopeTiming> report = device.scopeTimings();
+        REQUIRE(report.size() == (later ? 2u : 1u));
+        CHECK(report[0].label == "test.pass");
+        CHECK(report[0].gpuBeginMilliseconds > 0.0);
+        CHECK(std::isfinite(report[0].gpuMilliseconds));
+        CHECK(report[0].gpuMilliseconds >= 0.0);
+        if (later)
+        {
+            CHECK(report[1].gpuMilliseconds == 0.0);
+            CHECK(report[1].gpuBeginMilliseconds == 0.0);
+        }
+        device.endFrame();
+        destroyDevice(device);
+        CHECK(neverWrittenWarnings() == 0);
+    }
+} // namespace
+
+TEST_CASE("a pass whose leading counted draw has a count of 0 on the GPU keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LeadingCounted, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose later counted draw has a count of 0 on the GPU, inside a marked scope, keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LaterCountedInScope, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose later counted draw has a count of 0 on the GPU, after a marked scope, keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LaterCountedAfterScope, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose leading counted mesh draw has a count of 0 on the GPU keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LeadingMesh, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose later counted mesh draw has a count of 0 on the GPU, inside a marked scope, keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LaterMeshInScope, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose later counted mesh draw has a count of 0 on the GPU, after a marked scope, keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::LaterMeshAfterScope, GENERATE(1u, 4u));
+}
+
+TEST_CASE("a pass whose only draw is a plain indirect draw of no instance keeps its time", "[metal4]")
+{
+    passThatDrawsNothing(Skipped::PlainNoInstances, 1);
 }

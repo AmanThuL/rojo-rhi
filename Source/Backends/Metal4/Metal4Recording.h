@@ -43,7 +43,7 @@ namespace rojoRHI::metal4 {
         // The command buffer keeps its label across recordings, so it is set only when it changes.
         bool labelSet = false;
         std::vector<NS::String*> scopeLabels; // Innermost last.
-        // Innermost last: the index of each begin entry, or `core::kNoTimestamp`.
+        // Innermost last: the index of each begin entry, `core::kNoTimestamp`, or `kScopeInPass`.
         std::vector<uint32_t> scopeTimestamps;
         // Copied from the device at creation, so a recording entry reads the list's own state.
         bool commandPools = false;
@@ -287,14 +287,14 @@ namespace rojoRHI::metal4 {
 
     // The compute encoder opens on the first command that needs it and stays open until a scope boundary, a queue-level
     // barrier, a clear's render encoder, a render pass or `CommandList::end` closes it, so consecutive copies and fills
-    // share it. A render pass's last encoder lingers after the pass ends, running no further command, so it may carry
+    // share it. A render pass's render encoder lingers after the pass ends, running no further command, so it may carry
     // the barrier the list still owes. Only the list's recording thread touches it.
     class Encoders
     {
       public:
         // A new encoder's factory runs inside an autorelease pool and the encoder is retained; it takes the list's
         // argument table unless `kernelsOnly`, then emits the pending barrier's part on its stages. A `kernelsOnly`
-        // encoder runs only backend kernels: a render pass's counted draws open it ahead of the render encoder, and
+        // encoder runs only backend kernels: a render pass's leading counted draws open it ahead of the render encoder, and
         // nothing else records on a compute encoder inside a pass (chapter 07). Any other encoder of a list that uses
         // the carry fence waits on it once, before its first dispatch-stage command; a kernels-only encoder never
         // waits. A lingering render encoder ends first.
@@ -403,8 +403,22 @@ namespace rojoRHI::metal4 {
         bool barrierInOpen(core::CommandListCore& list, MTL::Stages source, MTL::Stages destination, MTL4::VisibilityOptions visibility);
 
         // What is still held back joins the pending barrier now, as `close` would add it, while what its opening
-        // covered and the stages it ran stay known for `finish`. `renderEncoder` no longer returns it.
+        // covered and the stages it ran stay known for `finish`. `renderEncoder` and `directRenderEncoder` no longer
+        // return it.
         void linger();
+
+        // A later counted draw queues behind the open encoder, so direct draws and state setters take the slow path
+        // until the queue flushes.
+        void suspendDirectRender()
+        {
+            m_directRender = nullptr;
+        }
+
+        // Restores the direct path once the open encoder's queued counted draws have flushed.
+        void resumeDirectRender()
+        {
+            m_directRender = m_render;
+        }
 
         // Carries the barrier the list still owes on the open encoder when the encoder covers its sources: every
         // pending source lies among those its opening barrier waited for, and it ran a command in a stage that barrier
@@ -471,6 +485,12 @@ namespace rojoRHI::metal4 {
         MTL4::RenderCommandEncoder* renderEncoder() const
         {
             return m_lingering ? nullptr : m_render;
+        }
+
+        // Non-null only when a render encoder is open, not lingering, and has no queued in-pass counted draws.
+        MTL4::RenderCommandEncoder* directRenderEncoder() const
+        {
+            return m_directRender;
         }
 
         MTL::Stages stages() const
@@ -546,8 +566,9 @@ namespace rojoRHI::metal4 {
         // list uses no carry fence.
         void waitCarry(core::CommandListCore& list, MTL::Stages command);
 
-        MTL4::ComputeCommandEncoder* m_compute = nullptr; // Retained.
-        MTL4::RenderCommandEncoder* m_render = nullptr;   // Retained.
+        MTL4::ComputeCommandEncoder* m_compute = nullptr;     // Retained.
+        MTL4::RenderCommandEncoder* m_render = nullptr;       // Retained.
+        MTL4::RenderCommandEncoder* m_directRender = nullptr; // Non-owning copy of `m_render` when direct recording applies.
         EncoderKind m_kind = EncoderKind::None;
         bool m_holdsWork = false;
         bool m_commandPools = false; // Taken when an encoder opens.
@@ -692,8 +713,8 @@ namespace rojoRHI::metal4 {
         std::array<const PipelineState*, 2> states = {};
     };
 
-    // Recorded while the pass's render encoder is closed. The one-record kinds bind the record at `buffer(3)` only for a
-    // pipeline that reads drawId.
+    // Recorded while the pass's render encoder is closed or later counted draws are queued. The indirect kinds bind
+    // each record at `buffer(3)` only for a pipeline that reads drawId.
     enum class PrefixKind : uint8_t
     {
         Pipeline,
@@ -702,11 +723,11 @@ namespace rojoRHI::metal4 {
         StencilReference,
         BlendColor,
         DepthBias,
-        Execute,         // A counted draw's indirect command buffer, run over the range its kernel wrote.
-        DrawIndirect,    // A counted draw of one record: its record bound at `buffer(3)`, one native indirect draw.
-        IndexedIndirect, // A counted indexed draw of one record: its record bound at `buffer(3)`, one native indexed draw.
-        MeshExecute,     // A counted mesh draw's indirect command buffer, run over the range its kernel wrote.
-        MeshIndirect,    // A counted mesh draw of one record: its record bound at `buffer(3)`, one native indirect mesh draw.
+        Execute,         // A counted draw's indirect command buffer, run over the range its setup wrote.
+        DrawIndirect,    // Native indirect draw(s), one per record (`count` > 1 under `records`), bound at `buffer(3)`.
+        IndexedIndirect, // Native indexed indirect draw(s), one per record (`count` > 1 under `records`), bound at `buffer(3)`.
+        MeshExecute,     // A counted mesh draw's indirect command buffer, run over the range its setup wrote.
+        MeshIndirect,    // Native indirect mesh draw(s), one per record (`count` > 1 under `records`), bound at `buffer(3)`.
     };
 
     inline constexpr size_t kPrefixKinds = 11;
@@ -720,6 +741,22 @@ namespace rojoRHI::metal4 {
         uint64_t range; // The GPU address of its `MTL::IndirectCommandBufferExecutionRange`.
     };
 
+#ifdef ROJORHI_METAL4_COUNTED_RECORDS
+    inline constexpr bool kCountedRecords = true;
+#else
+    inline constexpr bool kCountedRecords = false;
+#endif
+
+    // A queued setup point draw for a counted draw recorded while its pass's render encoder is open.
+    struct SetupCommand
+    {
+        const MTL::RenderPipelineState* pipeline = nullptr;
+        uint64_t params = 0;
+        uint64_t stride = 0; // Nonzero for a single-record writer that joins a run of consecutive writers.
+        uint32_t count = 1;  // Points to draw.
+        bool mesh = false;   // The barrier after the setups holds back object and mesh stages.
+    };
+
     // The draw binds the caller's record at `buffer(3)` when the pipeline reads drawId, and the root recorded before it
     // at `buffer(0)`; the primitive type is the one in force when the draw was recorded.
     struct PrefixIndirect
@@ -731,6 +768,7 @@ namespace rojoRHI::metal4 {
         MTL::PrimitiveType primitive;
         MTL::IndexType indexType; // IndexedIndirect only, as are indices and indexLength.
         bool usesTable;           // The pipeline bound at the draw uses a reserved buffer, so the encoder takes the table.
+        uint32_t count = 1;       // Native indirect draws to issue (above 1 only under `rojorhi_metal4_counted=records`).
         uint64_t indices;
         uint64_t indexLength; // In bytes.
         uint64_t root;        // The root recorded before the draw; 0 for none.
@@ -743,7 +781,8 @@ namespace rojoRHI::metal4 {
         uint64_t record; // The GPU address of the `DrawMeshTasksIndirectArgs` record.
         uint64_t native; // The GPU address of the `MTL::DispatchThreadgroupsIndirectArguments` record.
         const PipelineState* pipeline;
-        uint64_t root; // The root recorded before the draw; 0 for none.
+        uint64_t root;      // The root recorded before the draw; 0 for none.
+        uint32_t count = 1; // Native indirect mesh draws to issue (above 1 only under `rojorhi_metal4_counted=records`).
     };
 
     struct PrefixCommand
@@ -811,21 +850,16 @@ namespace rojoRHI::metal4 {
     };
 
     // `beginRenderPass` copies the attachments and opens no encoder; the render encoder opens at the first command that
-    // needs it (`ensureRender`). Until then the pass's state commands wait in the prefix, which the open replays in
-    // order through the same filtered setters. Containers keep their capacity, so a pass allocates nothing once a list
-    // has recorded one as large. Only the list's recording thread touches it.
+    // needs it (`ensureRender`). State commands wait in the prefix while the encoder is closed or while later counted
+    // draws are queued, and replay in order through the same filtered setters. Containers keep their capacity, so a pass
+    // allocates nothing once a list has recorded one as large. Only the list's recording thread touches it.
     struct DrawState
     {
         std::vector<PassColor> colors;
         PassDepth depth;
         bool passOpen = false;
-        // Every attachment then loads what the last encoder stored.
-        bool resuming = false;
-        // Their labels are the last entries of `ListState::scopeLabels`. They live on the render encoder, so a split
-        // pops them and the resuming encoder pushes them again.
-        size_t passGroups = 0;
-        // Until the pass's first render encoder writes it; `core::kNoTimestamp` once written, and for a pass that
-        // claimed no pair.
+        // Until the pass's render encoder writes it; `core::kNoTimestamp` once written, and for a pass that claimed no
+        // pair.
         uint32_t passBegin = core::kNoTimestamp;
         // Made at the list's first pass with alloc and init, kept for the list's life.
         MTL4::RenderPassDescriptor* descriptor = nullptr;
@@ -848,15 +882,18 @@ namespace rojoRHI::metal4 {
         // replayed before that entry applies the values in force there. Zero when the pass begins.
         DepthBias bias;
         RenderHeld held;                   // Metal's defaults at each open.
-        std::vector<PrefixCommand> prefix; // Recorded since the render encoder closed, in order.
+        std::vector<PrefixCommand> prefix; // Recorded while the encoder is closed or counted draws are queued, in order.
+        std::vector<SetupCommand> setups;  // Vertex setups of counted draws queued while the render encoder is open.
         // Per kind, one plus the index of that kind's entry in `prefix`, or 0: a later command of the kind replaces it,
         // since no draw between them could observe the first.
         std::array<uint32_t, kPrefixKinds> prefixLatest = {};
 
         // The root recorded last; 0 for none. Never in the prefix: a draw or dispatch writes it to the table when the table
-        // holds another, and a counted draw of one record keeps the root it needs in its prefix entry.
+        // holds another, and a native-record counted draw keeps the root it needs in its prefix entry.
         uint64_t root = 0;
-        uint64_t tableRoot = 0; // What the list's table holds at `buffer(0)`, as this recording wrote it; 0 for none.
+        // What the list's table holds at `buffer(0)`, as this recording wrote it; 0 for none, or after a flush in a
+        // list with no root, while the table still holds a setup's parameters.
+        uint64_t tableRoot = 0;
         // Only the list writes its table, so this holds across recordings. The zero record when the list is created.
         uint64_t tableDrawRecord = 0;
         // Fixed from the device's creation.
@@ -896,20 +933,34 @@ namespace rojoRHI::metal4 {
         void forgetTextures();
     };
 
-    // Load operations are the caller's on the pass's first encoder and `Load` on one resuming it; a store other than
-    // `Store` without a resolve is created as `MTL::StoreActionUnknown` for `finishPass` to set. A resuming encoder
-    // restores the state the split encoder held and pushes the in-pass debug groups again, outermost first; the prefix
-    // then replays in order.
+    // Clears an unused color attachment's textures and drops any resolve store action so an empty slot never asks Metal
+    // to resolve nothing. A resolve store action is only ever set alongside a resolve texture.
+    inline void clearColorAttachment(MTL::RenderPassColorAttachmentDescriptor* attachment, HeldAttachment& held)
+    {
+        if (held.texture != nullptr)
+        {
+            attachment->setTexture(nullptr);
+            held.texture = nullptr;
+        }
+        if (held.resolve != nullptr)
+        {
+            attachment->setResolveTexture(nullptr);
+            held.resolve = nullptr;
+            if (held.store == MTL::StoreActionMultisampleResolve || held.store == MTL::StoreActionStoreAndMultisampleResolve)
+            {
+                attachment->setStoreAction(MTL::StoreActionDontCare);
+                held.store = MTL::StoreActionDontCare;
+            }
+        }
+    }
+
+    // Opens the pass's render encoder and replays its leading prefix, or flushes counted draws queued on the open
+    // encoder.
     MTL4::RenderCommandEncoder* openRender(CommandListImpl& list);
 
-    // At a split, `Store`, so the resuming encoder loads it, with a resolve for an attachment that has a resolve
-    // target, as Metal requires there; else the caller's operation with its resolve.
-    void finishPass(CommandListImpl& list, bool split);
-
-    // It orders nothing: Metal 4 tracks no hazard between render encoders, so a caller that split merges a barrier from
-    // `StageFragment` to `StageFragment` before the pass resumes, after any compute work it records in between, so that
-    // work's opening barrier does not wait on the ended encoder's fragments.
-    void splitPass(CommandListImpl& list);
+    // Runs queued in-pass counted-draw setups as rasterization-off point draws, emits one vertex-stage barrier, then
+    // replays the queue and restores the direct path.
+    void flushQueued(CommandListImpl& list, MTL4::RenderCommandEncoder* encoder);
 
     // The winding is set only when it decides something: the pipeline culls, tests stencil or has a fragment entry. The
     // depth bias is `DrawState::bias` when the pipeline has `RasterState::depthBias`, zero otherwise.
@@ -917,20 +968,20 @@ namespace rojoRHI::metal4 {
 
     void applyDepthBias(CommandListImpl& list, const DepthBias& bias);
 
-    // Writes `address` at `buffer(0)` of the list's table unless the table holds it. Called before each command that
-    // reads the table, never at `setRoot`, so an encoder that only executes writes none.
+    // Writes `address` at `buffer(0)` of the list's table unless the table already holds it. Called before each command
+    // that reads the table (skipping a zero root in `replayCounted`), never at `setRoot`, so an execute-only encoder
+    // writes none.
     void applyRoot(CommandListImpl& list, uint64_t address);
 
     // For the drawId of the next draw's vertex, task and mesh entries.
     void applyDrawRecord(CommandListImpl& list, uint64_t address);
 
-    // Only where it differs from Metal's defaults.
-    void restoreHeld(CommandListImpl& list, const RenderHeld& previous);
+    // Replays `prefix` and clears it and `setups`. When `restorePipeline` is non-null, it is set once before the first
+    // replayed counted draw unless a `Pipeline` entry precedes it.
+    void replayPrefix(CommandListImpl& list, const PipelineState* restorePipeline = nullptr);
 
-    void replayPrefix(CommandListImpl& list);
-
-    // Inside an autorelease pool, because the validation layer autoreleases in a draw it checks. A one-record entry
-    // binds the caller's record at `buffer(3)` first when the pipeline reads drawId.
+    // Inside an autorelease pool, because the validation layer autoreleases in a draw it checks. A native-record entry
+    // binds each caller record at `buffer(3)` first when the pipeline reads drawId.
     void replayCounted(CommandListImpl& list, const PrefixCommand& command);
 
     // A pipeline is set only when the encoder holds another, as after a backend kernel or a new encoder.
@@ -1032,22 +1083,31 @@ namespace rojoRHI::metal4 {
         std::string m_refusalError;
     };
 
-    // Precise keeps each timestamp at its place among the encoder's commands; at an encoder's start and end, and after
-    // the fragment stage inside a pass, it adds no encoder.
+    // Precise keeps each timestamp at its place among the encoder's commands; a pass's begin, at its encoder's start, and
+    // its end, after the fragment stage of all its work, add no encoder.
     constexpr MTL4::TimestampGranularity kEncoderGranularity = MTL4::TimestampGranularityPrecise;
+
+    // The index a scope inside a render pass holds in its record: no pair, and no loss. It is no heap entry, so `resolve`
+    // reports zero for it without counting it as untimed, and no write or read of a heap takes it.
+    constexpr uint32_t kScopeInPass = core::kNoTimestamp - 1;
 
     // One atomic add; the heap is created on its first claim. Free-threaded across lists, lock-free.
     uint32_t claimPair(CommandListImpl& list);
 
+    // Gives the scope just begun inside a pass its record's `kScopeInPass`, claiming nothing; a device that times no scope
+    // keeps `core::kNoTimestamp` there, as everywhere.
+    void noteScopeInPass(CommandListImpl& list);
+
+    // The end entry of the innermost pair; `core::kNoTimestamp` for a scope that holds none.
     uint32_t popPairEnd(CommandListImpl& list);
 
     // The command buffer takes it only between encoders. Opens an autorelease pool, because Metal autoreleases inside
     // the write.
     void writeBetweenEncoders(CommandListImpl& list, uint32_t index);
 
-    // After the fragment stage of the work recorded before it; while the encoder holds no draw, after the vertex stage
-    // at its start, because Metal may never write a fragment-stage timestamp on an encoder that draws nothing. The
-    // encoder's write autoreleases nothing, so it opens no pool.
+    // Writes the pass's end, after the fragment stage of the work recorded before it; when the encoder holds no draw,
+    // after the vertex stage at its start, because Metal may never write a fragment-stage timestamp on an encoder that
+    // draws nothing. The encoder's write autoreleases nothing, so it opens no pool.
     void writeInPass(CommandListImpl& list, MTL4::RenderCommandEncoder* encoder, uint32_t index);
 
     // The kernels of counted draws that ran ahead of the pass are outside the pair: their encoder's opening barrier

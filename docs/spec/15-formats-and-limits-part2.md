@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 2
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part defines the numeric limits every other chapter checks against; formats are in
 [part 1](15-formats-and-limits.md) and format capabilities in
@@ -67,7 +67,7 @@ an argument by a limit states the rule with its own identifier; this entry only 
 | `maxColorBytesPerSample` | 64 | 64, counted with Metal's per-format render-target sizes (*unverified*) | none below 8 targets of 16 bytes | none |
 | `maxSamplerAnisotropy` | 16 | 16 | 16 | `maxSamplerAnisotropy` |
 | `maxStorageClearsPerFrame` | 1,024 | `UINT32_MAX`: a storage clear is a dispatch of the backend's clear kernel and takes no descriptor | 1,024, one frame slot's block of the transient descriptor ring, which only storage clears use | none: `vkCmdClearColorImage` takes no descriptor |
-| `maxDrawIndirectCount` | 65,535; 1 on Vulkan on the Android floor | 65,536, the largest count verified for the kernel-encoded indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | 16,777,216, D3D12's verified count (unverified on Vulkan). The floor requires the native `maxDrawIndirectCount` to be `UINT32_MAX`. |
+| `maxDrawIndirectCount` | 65,535; 1 on Vulkan on the Android floor | 65,536, the largest count verified for the backend's indirect command buffer | 16,777,216, the largest count verified on hardware; its records take at most 384 MiB, within `maxBufferSize` on devices that allow it (`ExecuteIndirect`'s `MaxCommandCount` is a `UINT`) | 16,777,216, D3D12's verified count (unverified on Vulkan). The floor requires the native `maxDrawIndirectCount` to be `UINT32_MAX`. |
 | `maxDispatchGroups` | 65,535 | bounded by 32-bit grid counts (*unverified*) | 65,535, `D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION` | `maxComputeWorkGroupCount` |
 | `maxThreadsPerGroup` | 1,024 | `maxThreadsPerThreadgroup`, 1,024 | 1,024 | `maxComputeWorkGroupInvocations` |
 | `maxGroupSize` | 1,024 x 1,024 x 64 | 1,024 per axis from `maxThreadsPerThreadgroup` | 1,024 x 1,024 x 64 | `maxComputeWorkGroupSize` |

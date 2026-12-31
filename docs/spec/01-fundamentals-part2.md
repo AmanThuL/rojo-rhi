@@ -1,7 +1,7 @@
 # 01. Fundamentals, part 2
 
 **Status**: Accepted
-**API version**: 1.5.1
+**API version**: 1.5.2
 
 This part continues [fundamentals](01-fundamentals.md) with the rectangle type, labels, the message
 callback and the version macros. Notation and cost classes follow [conventions](00-conventions.md).
@@ -77,7 +77,7 @@ frames and is undefined behaviour. It may run on any thread, so it must be threa
 #### Mapping
 | | Metal 4 | D3D12 | Vulkan |
 |---|---|---|---|
-| Native source | `MTL4::CommitFeedback` errors and backend messages; Metal API validation (`MTL_DEBUG_LAYER`) prints to the process log and is not routed (unverified that it cannot be) | `ID3D12InfoQueue1::RegisterMessageCallback` | `vkCreateDebugUtilsMessengerEXT` |
+| Native source | `MTL4::CommitFeedback` errors from `Queue::submit` in Debug builds on a device created with `DeviceDesc::validation` (none in Release or without `validation`), drain-commit warnings at `destroyDevice`, and backend messages; Metal API validation (`MTL_DEBUG_LAYER`) prints to the process log and is not routed (unverified that it cannot be) | `ID3D12InfoQueue1::RegisterMessageCallback` | `vkCreateDebugUtilsMessengerEXT` |
 | Cost | native | native | native |
 
 ### `setMessageCallback`
@@ -88,9 +88,15 @@ Installs the process-wide message sink. `nullptr` restores the default, which wr
 to stderr. The new callback receives every message emitted after the call returns. A message the
 shared core aborts after (a failed valid-usage check, an internal error or a fatal core failure)
 goes to stderr as well once the callback returns, and so does one a backend aborts after (a
-debug-layer error or a fatal native failure). A callback it replaces may still be running on
-another thread when the call returns, so that callback's `user` stays valid until the running call
-ends. Free-threaded.
+debug-layer error or a fatal native failure). Free-threaded. The caller keeps every callback passed
+to `setMessageCallback`, and its `user`, valid until the process ends, even after another callback
+or `nullptr` replaces it; no check can observe that lifetime, so it is a requirement of this entry
+and not a rule. A replaced callback may still be called with its `user` after this call returns,
+from any thread: `setMessageCallback` does not wait for a thread that already copied them, and that
+thread may be one the native API owns. Install one callback for the life of the process, with `user`
+pointing at something that lives as long. Destroying the device is not the end either: on Metal 4,
+in a Debug build on a device created with `DeviceDesc::validation`, the message for a failed commit
+may arrive after the device is destroyed.
 
 #### Valid usage
 - None.
@@ -106,7 +112,7 @@ ends. Free-threaded.
 // <rojoRHI/RHI.h>
 #define ROJORHI_VERSION_MAJOR 1
 #define ROJORHI_VERSION_MINOR 5
-#define ROJORHI_VERSION_PATCH 1
+#define ROJORHI_VERSION_PATCH 2
 ```
 The version of the interface the headers declare. RojoRHI is built from source, so no binary
 compatibility is promised. Before `1.0.0` the interface shipped as `0.y.z`, and a breaking change
