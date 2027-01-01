@@ -37,7 +37,8 @@ namespace rojoRHI::vulkan {
 
     // While one lives, a device created marks memory type `typeIndex` (when in range and not host-visible) with
     // VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT in its own copy of the memory properties, so a device without such a type
-    // drives the transient dedicated-allocation path without invalid API arguments. Nesting is unsupported.
+    // drives the transient dedicated-allocation path without invalid API arguments; the heap-type check runs before the
+    // mark and does not see it. Nesting is unsupported.
     class ForceLazyMemoryType
     {
       public:
@@ -64,11 +65,11 @@ namespace rojoRHI::vulkan {
         ForceSharedQueues& operator=(const ForceSharedQueues&) = delete;
     };
 
-    // Whether a `ForceSharedQueues` is alive; read once by `createDevice`.
+    // Whether a `ForceSharedQueues` is alive; read by `createDevice` once for each physical device it tries.
     bool sharedQueuesForced();
 
-    // A device reads the smallest live limit once and takes at most that many queues from the graphics family.
-    // Free-threaded, and seams with different limits can nest.
+    // `createDevice` reads the smallest live limit once for each physical device it tries, and the device takes at most
+    // that many queues from the graphics family. Free-threaded, and seams with different limits can nest.
     class ForceGraphicsQueueCount
     {
       public:
@@ -97,7 +98,7 @@ namespace rojoRHI::vulkan {
         ForceAddressRead& operator=(const ForceAddressRead&) = delete;
     };
 
-    // Whether a `ForceAddressRead` is alive; read once by `createDevice`.
+    // Whether a `ForceAddressRead` is alive; read by `createDevice` once for each physical device it tries.
     bool addressReadForced();
 
     // While one lives, a device it creates records `copyBufferToTexture` with `vkCmdCopyBufferToImage2`, the form taken where a buffer's address misses the
@@ -112,7 +113,7 @@ namespace rojoRHI::vulkan {
         ForceBufferUpload& operator=(const ForceBufferUpload&) = delete;
     };
 
-    // Whether a `ForceBufferUpload` is alive; read once by `createDevice`.
+    // Whether a `ForceBufferUpload` is alive; read by `createDevice` once for each physical device it tries.
     bool bufferUploadForced();
 
     // While one lives, the next count descriptor writes from createView or createSampler on any device are skipped
@@ -174,7 +175,7 @@ namespace rojoRHI::vulkan {
         HidePresentWaits& operator=(const HidePresentWaits&) = delete;
     };
 
-    // Whether a `HidePresentWaits` is alive; read once by `createDevice`.
+    // Whether a `HidePresentWaits` is alive; read by `createDevice` once for each physical device it tries.
     bool presentWaitsHidden();
 
     // While one is alive, a device created takes `VK_KHR_swapchain_maintenance1` as not advertised, so it enables the EXT
@@ -189,11 +190,72 @@ namespace rojoRHI::vulkan {
         HideKhrSwapchainMaintenance& operator=(const HideKhrSwapchainMaintenance&) = delete;
     };
 
-    // Whether a `HideKhrSwapchainMaintenance` is alive; read once by `createDevice`.
+    // Whether a `HideKhrSwapchainMaintenance` is alive; read by `createDevice` once for each physical device it tries.
     bool khrSwapchainMaintenanceHidden();
 
+    // While one lives, the next `count` heap-type checks `createDevice` makes, on any thread, each refuse their physical
+    // device, as on one with no memory type the allocator takes for `Memory::Gpu`. Nesting is unsupported.
+    class RefuseHeapTypes
+    {
+      public:
+        explicit RefuseHeapTypes(uint32_t count);
+        ~RefuseHeapTypes();
+
+        RefuseHeapTypes(const RefuseHeapTypes&) = delete;
+        RefuseHeapTypes& operator=(const RefuseHeapTypes&) = delete;
+    };
+
+    // Consumes one remaining refusal, if any.
+    bool takeHeapTypesRefusal();
+
+    // While one is alive, `createDevice` takes every physical device as listed twice, the second listing after the first,
+    // so that one GPU is two candidates. Free-threaded; the seams nest.
+    class ListPhysicalDevicesTwice
+    {
+      public:
+        ListPhysicalDevicesTwice();
+        ~ListPhysicalDevicesTwice();
+
+        ListPhysicalDevicesTwice(const ListPhysicalDevicesTwice&) = delete;
+        ListPhysicalDevicesTwice& operator=(const ListPhysicalDevicesTwice&) = delete;
+    };
+
+    // Whether a `ListPhysicalDevicesTwice` is alive; read once by `createDevice`.
+    bool physicalDevicesListedTwice();
+
+    // While one is alive, a device created takes `VK_KHR_maintenance10` as not listed, so it enables neither the extension
+    // nor its feature. A device keeps what it was created with. Free-threaded; the seams nest.
+    class HideMaintenance10
+    {
+      public:
+        HideMaintenance10();
+        ~HideMaintenance10();
+
+        HideMaintenance10(const HideMaintenance10&) = delete;
+        HideMaintenance10& operator=(const HideMaintenance10&) = delete;
+    };
+
+    // Whether a `HideMaintenance10` is alive; read by `createDevice` once for each physical device it tries.
+    bool maintenance10Hidden();
+
+    // While one is alive, a device created takes `resolveSrgbFormatAppliesTransferFunction` as false, so where it lets a
+    // pass ask for the conversion, each resolve of an sRGB format does. A device keeps what it was created with.
+    // Free-threaded; the seams nest.
+    class IgnoreSrgbResolveTransfer
+    {
+      public:
+        IgnoreSrgbResolveTransfer();
+        ~IgnoreSrgbResolveTransfer();
+
+        IgnoreSrgbResolveTransfer(const IgnoreSrgbResolveTransfer&) = delete;
+        IgnoreSrgbResolveTransfer& operator=(const IgnoreSrgbResolveTransfer&) = delete;
+    };
+
+    // Whether an `IgnoreSrgbResolveTransfer` is alive; read by `createDevice` once for each physical device it tries.
+    bool srgbResolveTransferIgnored();
+
 #if !defined(NDEBUG)
-    // While one lives on this thread, `createDevice` reports the exact `VkDeviceCreateInfo` passed to
+    // While one lives on this thread, `createDevice` reports the exact `VkDeviceCreateInfo` passed to each
     // `vkCreateDevice`. Nesting restores the outer hook.
     using DeviceCreateInfoCallback = void (*)(const VkDeviceCreateInfo& info, void* context);
 

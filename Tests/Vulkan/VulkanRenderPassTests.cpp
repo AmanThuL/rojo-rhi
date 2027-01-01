@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <span>
 #include <string_view>
@@ -86,6 +87,181 @@ namespace {
         std::memcpy(pixel.data(), pixels.data() + offset, sizeof(pixel));
         return pixel;
     }
+
+    // The two sides of the resolved texels, as sRGB codes: the clear, and what the draw writes.
+    constexpr std::array<int, 4> kClearCodes{ 0, 0, 0, 51 };
+    constexpr std::array<int, 4> kDrawnCodes{ 137, 188, 225, 153 };
+    // The linear values of the drawn color codes, and the drawn alpha.
+    constexpr std::array<float, 4> kDrawnColor{ 0.250158285f, 0.502886458f, 0.752942217f, 0.6f };
+    // What this case allows a texel half clear and half drawn to store when averaged in linear space: the codes of
+    // values within 1/255 of the linear mean (the case's allowance, not a rule of chapter 07), and alpha's mean, 102.
+    constexpr std::array<int, 4> kLinearLeast{ 98, 136, 164, 102 };
+    constexpr std::array<int, 4> kLinearMost{ 101, 138, 166, 102 };
+
+    bool storesLinearMean(const std::array<uint8_t, 4>& pixel)
+    {
+        bool stored = true;
+        for (size_t channel = 0; channel < 4; ++channel)
+        {
+            stored = stored && pixel[channel] >= kLinearLeast[channel] && pixel[channel] <= kLinearMost[channel];
+        }
+        return stored;
+    }
+
+    // The nearest code to the mean of the two sides' codes, either one at a tie: (68.5, 94, 112.5, 102).
+    bool storesCodeMean(const std::array<uint8_t, 4>& pixel)
+    {
+        bool stored = true;
+        for (size_t channel = 0; channel < 4; ++channel)
+        {
+            stored = stored && std::abs(2 * pixel[channel] - kClearCodes[channel] - kDrawnCodes[channel]) <= 1;
+        }
+        return stored;
+    }
+
+    // While one lives, records what each color attachment `device` submits to vkCmdBeginRendering chains, and forwards
+    // the call.
+    class RenderingProbe
+    {
+      public:
+        struct Attachment
+        {
+            bool resolving = false;
+            bool chained = false; // A VkRenderingAttachmentFlagsInfoKHR is in its chain.
+            VkRenderingAttachmentFlagsKHR flags = 0;
+        };
+
+        explicit RenderingProbe(Device device) : m_entry(DeviceImpl::of(device).vkd.vkCmdBeginRendering), m_native(m_entry)
+        {
+            s_probe = this;
+            m_entry = observe;
+        }
+
+        ~RenderingProbe()
+        {
+            m_entry = m_native;
+            s_probe = nullptr;
+        }
+
+        RenderingProbe(const RenderingProbe&) = delete;
+        RenderingProbe& operator=(const RenderingProbe&) = delete;
+
+        std::vector<Attachment> attachments;
+
+      private:
+        static VKAPI_ATTR void VKAPI_CALL observe(VkCommandBuffer commands, const VkRenderingInfo* info)
+        {
+            for (uint32_t i = 0; i < info->colorAttachmentCount; ++i)
+            {
+                const VkRenderingAttachmentInfo& attachment = info->pColorAttachments[i];
+                Attachment seen{ .resolving = attachment.resolveImageView != VK_NULL_HANDLE };
+                for (auto* item = static_cast<const VkBaseInStructure*>(attachment.pNext); item != nullptr; item = item->pNext)
+                {
+                    if (item->sType == VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_FLAGS_INFO_KHR)
+                    {
+                        seen.chained = true;
+                        seen.flags = reinterpret_cast<const VkRenderingAttachmentFlagsInfoKHR*>(item)->flags;
+                    }
+                }
+                s_probe->attachments.push_back(seen);
+            }
+            s_probe->m_native(commands, info);
+        }
+
+        static inline thread_local RenderingProbe* s_probe = nullptr;
+        PFN_vkCmdBeginRendering& m_entry;
+        PFN_vkCmdBeginRendering m_native;
+    };
+
+    // Resolves a 4x target of `format` cleared to kClearCodes' values and drawn with kDrawnColor from the center of
+    // column 3 on, and returns that column's resolved texels, each with two standard sample locations on each side.
+    std::vector<std::array<uint8_t, 4>> resolveHalves(test::GpuKit& kit, Format format)
+    {
+        constexpr uint32_t samples = 4;
+        constexpr uint32_t column = kEdge / 2 - 1;
+        const auto target = [&](uint32_t count) {
+            return test::requireCreated(
+                kit.device.createTexture(
+                    TextureDesc{ .format = format, .extent = kExtent, .samples = count, .usage = TextureUsage::RenderTarget, .label = "test.halves" }
+                ),
+                "halves target"
+            );
+        };
+        const Texture multisample = target(samples);
+        const Texture resolve = target(1);
+        const ShaderLibrary vertexLibrary =
+            test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "DrawOracle library");
+        const ShaderLibrary fragmentLibrary =
+            test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("FormatOracle"), "FormatOracle"), "FormatOracle library");
+        const std::array targets{ ColorTarget{ .format = format } };
+        const Pipeline pipeline = test::requireCreated(
+            kit.device.createPipeline(
+                GraphicsPipelineDesc{ .vertex = { vertexLibrary, "fullscreenVertexMain" },
+                                      .fragment = { fragmentLibrary, "colorFragmentMain" },
+                                      .colors = targets,
+                                      .samples = samples,
+                                      .label = "test.halves" }
+            ),
+            "halves pipeline"
+        );
+        const std::array colors{ ColorAttachment{
+            .texture = multisample, .load = LoadOp::Clear, .store = StoreOp::DontCare, .clear = { 0.0f, 0.0f, 0.0f, 0.2f }, .resolve = resolve } };
+        CommandList list = kit.list(QueueType::Graphics, "test.halves");
+        test::transition(list, multisample, Layout::Undefined, Layout::ColorAttachment);
+        test::transition(list, resolve, Layout::Undefined, Layout::ColorAttachment);
+        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kArea });
+        list.setPipeline(pipeline);
+        constexpr float edge = static_cast<float>(column) + 0.5f;
+        list.setViewport(Viewport{ .x = edge, .width = static_cast<float>(kEdge) - edge, .height = kEdge });
+        list.setScissor(Rect2D{ column, 0, kEdge - column, kEdge });
+        list.pushRoot(kDrawnColor);
+        list.draw(3);
+        list.endRenderPass();
+        test::transition(list, resolve, Layout::ColorAttachment, Layout::CopySrc);
+        kit.run(std::array{ list });
+        const std::vector<std::byte> pixels = kit.readTexture(resolve, TextureRegion{ .extent = kExtent }, format);
+        std::vector<std::array<uint8_t, 4>> halved;
+        for (uint32_t y = 0; y < kEdge; ++y)
+        {
+            halved.push_back(pixelAt<uint8_t>(pixels, column, y));
+        }
+        return halved;
+    }
+
+    // Records one sRGB and one linear resolve under a probe. The sRGB one chains the flag when `asked` and nothing
+    // otherwise, the linear one never anything. Returns the sRGB texels.
+    std::vector<std::array<uint8_t, 4>> checkResolveChains(test::GpuKit& kit, bool asked)
+    {
+        RenderingProbe probe(kit.device);
+        std::vector<std::array<uint8_t, 4>> halved = resolveHalves(kit, Format::RGBA8Unorm_sRGB);
+        resolveHalves(kit, Format::RGBA8Unorm);
+        REQUIRE(probe.attachments.size() == 2);
+        CHECK(probe.attachments[0].resolving);
+        CHECK(probe.attachments[0].chained == asked);
+        const VkRenderingAttachmentFlagsKHR flags = asked ? VK_RENDERING_ATTACHMENT_RESOLVE_ENABLE_TRANSFER_FUNCTION_BIT_KHR : 0;
+        CHECK(probe.attachments[0].flags == flags);
+        CHECK(probe.attachments[1].resolving);
+        CHECK_FALSE(probe.attachments[1].chained);
+        return halved;
+    }
+
+    // What the physical device reports, queried again here: the backend's decisions play no part in it.
+    struct NativeSrgbResolve
+    {
+        bool maintenance10 = false;
+        bool applies = false;
+        bool control = false;
+    };
+
+    NativeSrgbResolve nativeSrgbResolve(const DeviceImpl& impl)
+    {
+        const PhysicalDeviceReport report = queryPhysicalDevice(impl.vki, impl.physical);
+        const bool enabled = report.query.extensions.maintenance10 && report.query.features.maintenance10.maintenance10 != VK_FALSE;
+        return { enabled,
+                 enabled && report.query.properties.maintenance10.resolveSrgbFormatAppliesTransferFunction != VK_FALSE,
+                 enabled && report.query.properties.maintenance10.resolveSrgbFormatSupportsTransferFunctionControl != VK_FALSE };
+    }
+
 } // namespace
 
 TEST_CASE("Vulkan maps every attachment load and store operation", "[vulkan]")
@@ -321,6 +497,70 @@ TEST_CASE("a multisample color target resolves into its resolve target at endRen
         const uint32_t y = kEdge - 1 - x;
         CAPTURE(x, y);
         CHECK(pixelAt<uint16_t>(pixels, x, y) == halfCoveredPixel);
+    }
+}
+
+TEST_CASE("a Vulkan device asks for a linear sRGB resolve only where its properties leave that to the pass", "[vulkan]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    const DeviceImpl& impl = DeviceImpl::of(kit.device);
+    const NativeSrgbResolve native = nativeSrgbResolve(impl);
+    const bool asked = !native.applies && native.control;
+    CHECK(impl.forceSrgbResolve == asked);
+    CHECK(kit.device.capabilities().linearSrgbResolve == (native.applies || native.control));
+    if (!impl.floor.properties.core.properties.limits.standardSampleLocations)
+    {
+        SKIP("the Vulkan device does not report standard sample locations");
+    }
+    for (const std::array<uint8_t, 4>& pixel : checkResolveChains(kit, asked))
+    {
+        CAPTURE(static_cast<int>(pixel[0]), static_cast<int>(pixel[1]), static_cast<int>(pixel[2]), static_cast<int>(pixel[3]));
+        CHECK((storesLinearMean(pixel) || (!native.applies && !native.control && storesCodeMean(pixel))));
+    }
+}
+
+TEST_CASE("a Vulkan device without maintenance10 promises no space for an sRGB resolve", "[vulkan]")
+{
+    test::requireGpu();
+    const HideMaintenance10 hidden;
+    test::GpuKit kit;
+    const DeviceImpl& impl = DeviceImpl::of(kit.device);
+    CHECK_FALSE(impl.floor.extensions.maintenance10);
+    CHECK_FALSE(impl.forceSrgbResolve);
+    CHECK_FALSE(kit.device.capabilities().linearSrgbResolve);
+    if (!impl.floor.properties.core.properties.limits.standardSampleLocations)
+    {
+        SKIP("the Vulkan device does not report standard sample locations");
+    }
+    for (const std::array<uint8_t, 4>& pixel : checkResolveChains(kit, false))
+    {
+        CAPTURE(static_cast<int>(pixel[0]), static_cast<int>(pixel[1]), static_cast<int>(pixel[2]), static_cast<int>(pixel[3]));
+        CHECK((storesLinearMean(pixel) || storesCodeMean(pixel)));
+    }
+}
+
+TEST_CASE("an sRGB resolve asks for linear space where the device's property is taken as false", "[vulkan]")
+{
+    test::requireGpu();
+    const IgnoreSrgbResolveTransfer ignored;
+    test::GpuKit kit;
+    const DeviceImpl& impl = DeviceImpl::of(kit.device);
+    // Eligibility comes from the device, not from the decision under test.
+    if (!nativeSrgbResolve(impl).control)
+    {
+        SKIP("the Vulkan device lets no pass ask for the conversion");
+    }
+    CHECK(impl.forceSrgbResolve);
+    CHECK(kit.device.capabilities().linearSrgbResolve);
+    if (!impl.floor.properties.core.properties.limits.standardSampleLocations)
+    {
+        SKIP("the Vulkan device does not report standard sample locations");
+    }
+    for (const std::array<uint8_t, 4>& pixel : checkResolveChains(kit, true))
+    {
+        CAPTURE(static_cast<int>(pixel[0]), static_cast<int>(pixel[1]), static_cast<int>(pixel[2]), static_cast<int>(pixel[3]));
+        CHECK(storesLinearMean(pixel));
     }
 }
 

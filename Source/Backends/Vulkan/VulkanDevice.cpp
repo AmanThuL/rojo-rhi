@@ -272,9 +272,13 @@ namespace rojoRHI {
             return families;
         }
 
+        Result<void> createLogicalDevice(DeviceImpl& impl, bool& heapsRefused);
+
         // Every physical device is checked against the floor, and its queue families against the queues the backend
-        // takes, so the error names the first device's first missing item. A device whose query fails is refused as one
-        // below the floor is, so creation fails only when no device meets it.
+        // takes; the logical device is then created on the one `chooseDevice` picks. The heap types are the one item only
+        // a `VkDevice` answers: a device they refuse counts as below the floor, and the next is picked. The error names
+        // the first device's first missing item. A device whose query fails is refused as one below the floor is, so
+        // creation fails only when no device meets it, or when creating on the picked one fails some other way.
         Result<void> choosePhysicalDevice(DeviceImpl& impl)
         {
             const Result<std::vector<VkPhysicalDevice>> found =
@@ -285,7 +289,11 @@ namespace rojoRHI {
             {
                 return std::unexpected(found.error());
             }
-            const std::vector<VkPhysicalDevice>& physicals = *found;
+            std::vector<VkPhysicalDevice> physicals = *found;
+            if (vulkan::physicalDevicesListedTwice())
+            {
+                physicals.insert(physicals.end(), found->begin(), found->end());
+            }
 
             std::vector<vulkan::PhysicalDeviceReport> reports;
             std::vector<vulkan::DeviceCandidate> candidates;
@@ -308,17 +316,19 @@ namespace rojoRHI {
                 }
                 candidates.push_back(vulkan::DeviceCandidate{ report.name, report.type, std::move(floor) });
             }
-            const Result<size_t> chosen = vulkan::chooseDevice(candidates);
-            if (!chosen)
+            const Result<size_t> opened = vulkan::openFirstDevice(candidates, [&](size_t index, bool& passOver) {
+                impl.physical = physicals[index];
+                impl.floor = reports[index].query;
+                return createLogicalDevice(impl, passOver);
+            });
+            if (!opened)
             {
-                return std::unexpected(chosen.error());
+                return std::unexpected(opened.error());
             }
-            impl.physical = physicals[*chosen];
-            impl.floor = reports[*chosen].query;
             return {};
         }
 
-        Result<void> openPhysicalDevice(DeviceImpl& impl)
+        Result<void> openInstance(DeviceImpl& impl)
         {
             Result<vulkan::Loader> loader = vulkan::Loader::open();
             if (!loader)
@@ -326,17 +336,25 @@ namespace rojoRHI {
                 return std::unexpected(std::move(loader.error()));
             }
             impl.loader = std::move(*loader);
-            if (Result<void> created = createInstance(impl, vulkan::debugSelection()); !created)
-            {
-                return created;
-            }
-            return choosePhysicalDevice(impl);
+            return createInstance(impl, vulkan::debugSelection());
         }
 
         // Enables every required feature but the two the floor only checks, the optional ones the device has, and the
-        // floor's extensions.
-        Result<void> createLogicalDevice(DeviceImpl& impl)
+        // floor's extensions. `heapsRefused` is set when the heap types refuse the device, which is then destroyed, with
+        // nothing made on it.
+        Result<void> createLogicalDevice(DeviceImpl& impl, bool& heapsRefused)
         {
+            // The two seams of the sRGB resolve change what the device reported, before anything reads it.
+            if (vulkan::maintenance10Hidden())
+            {
+                impl.floor.extensions.maintenance10 = false;
+                impl.floor.features.maintenance10.maintenance10 = VK_FALSE;
+            }
+            if (vulkan::srgbResolveTransferIgnored())
+            {
+                impl.floor.properties.maintenance10.resolveSrgbFormatAppliesTransferFunction = VK_FALSE;
+            }
+            impl.forceSrgbResolve = vulkan::forcesSrgbResolve(impl.floor);
             vulkan::FeatureChain enabled;
             for (const vulkan::FloorFeature& feature : vulkan::floorFeatures())
             {
@@ -401,9 +419,24 @@ namespace rojoRHI {
             {
                 return table;
             }
+            vulkan::setName(impl.vki, impl.device, VK_OBJECT_TYPE_DEVICE, handleBits(impl.device), impl.core.label());
+            VkPhysicalDeviceMemoryProperties memory = {};
+            impl.vki.vkGetPhysicalDeviceMemoryProperties(impl.physical, &memory);
+            if (vulkan::takeHeapTypesRefusal())
+            {
+                memory.memoryTypeCount = 0;
+            }
+            if (Result<void> heaps = vulkan::readHeapTypes(impl, memory); !heaps)
+            {
+                impl.vkd.vkDestroyDevice(impl.device, nullptr);
+                impl.device = VK_NULL_HANDLE;
+                impl.vkd = {};
+                heapsRefused = true;
+                heaps.error().message += std::format(" ({})", impl.floor.properties.core.properties.deviceName);
+                return heaps;
+            }
             vulkan::loadSwapchainEntries(impl.vki, impl.device, impl.vkd, impl.swapchainExtensions);
 
-            vulkan::setName(impl.vki, impl.device, VK_OBJECT_TYPE_DEVICE, handleBits(impl.device), impl.core.label());
             VkQueue spareQueue = VK_NULL_HANDLE;
 #if defined(ROJORHI_VULKAN_PRESENTS)
             if (const auto& spare = impl.queueChoice.spare)
@@ -448,8 +481,6 @@ namespace rojoRHI {
             {
                 return frames;
             }
-            VkPhysicalDeviceMemoryProperties memory = {};
-            impl.vki.vkGetPhysicalDeviceMemoryProperties(impl.physical, &memory);
             if (const uint32_t lazyType = vulkan::forcedLazyMemoryType();
                 lazyType < memory.memoryTypeCount && (memory.memoryTypes[lazyType].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0)
             {
@@ -462,10 +493,6 @@ namespace rojoRHI {
             const uint32_t maxAllocations = impl.floor.properties.core.properties.limits.maxMemoryAllocationCount;
 #endif
             impl.memory.create(memory, vulkan::nativeMemory(impl), vulkan::smallBarForced(), maxAllocations);
-            if (Result<void> heaps = vulkan::readHeapTypes(impl); !heaps)
-            {
-                return heaps;
-            }
             if (Result<void> stager = impl.stager.create(impl); !stager)
             {
                 return stager;
@@ -633,7 +660,7 @@ namespace rojoRHI {
         }
         // The core resolves and checks the label before anything native opens.
         std::unique_ptr<DeviceImpl, Teardown> impl(new DeviceImpl(desc));
-        Result<void> created = openPhysicalDevice(*impl);
+        Result<void> created = openInstance(*impl);
         if (created)
         {
             core::RetireHooks hooks;
@@ -677,7 +704,7 @@ namespace rojoRHI {
             impl->core.pool<Heap>().countInto(nullptr);
             // A library makes one `VkShaderModule` per entry, each counted where it is made.
             impl->core.pool<ShaderLibrary>().countInto(nullptr);
-            created = createLogicalDevice(*impl);
+            created = choosePhysicalDevice(*impl);
         }
         if (created)
         {
@@ -708,7 +735,13 @@ namespace rojoRHI {
             std::atomic<uint32_t> g_ignorePresentWaitSeams = 0;
             std::atomic<uint32_t> g_hidePresentWaitSeams = 0;
             std::atomic<uint32_t> g_hideKhrMaintenanceSeams = 0;
+            std::atomic<uint32_t> g_hideMaintenance10Seams = 0;
+            std::atomic<uint32_t> g_ignoreSrgbResolveTransferSeams = 0;
             std::atomic<uint32_t> g_descriptorWriteFailures = 0;
+            std::atomic<uint32_t> g_heapTypesRefusals = 0;
+            // The seam can still be alive after all its refusals have been taken.
+            std::atomic_flag g_heapTypesRefusalSeamAlive;
+            std::atomic<uint32_t> g_listedTwiceSeams = 0;
             // The seam can still be alive after all its failures have been taken.
             std::atomic_flag g_descriptorWriteSeamAlive;
 
@@ -874,6 +907,36 @@ namespace rojoRHI {
             return g_hideKhrMaintenanceSeams.load(std::memory_order_relaxed) > 0;
         }
 
+        HideMaintenance10::HideMaintenance10()
+        {
+            g_hideMaintenance10Seams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        HideMaintenance10::~HideMaintenance10()
+        {
+            g_hideMaintenance10Seams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool maintenance10Hidden()
+        {
+            return g_hideMaintenance10Seams.load(std::memory_order_relaxed) > 0;
+        }
+
+        IgnoreSrgbResolveTransfer::IgnoreSrgbResolveTransfer()
+        {
+            g_ignoreSrgbResolveTransferSeams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        IgnoreSrgbResolveTransfer::~IgnoreSrgbResolveTransfer()
+        {
+            g_ignoreSrgbResolveTransferSeams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool srgbResolveTransferIgnored()
+        {
+            return g_ignoreSrgbResolveTransferSeams.load(std::memory_order_relaxed) > 0;
+        }
+
         FailDescriptorWrites::FailDescriptorWrites(uint32_t count)
         {
             [[maybe_unused]] const bool wasAlive = g_descriptorWriteSeamAlive.test_and_set(std::memory_order_acquire);
@@ -926,6 +989,47 @@ namespace rojoRHI {
                 }
             }
             return false;
+        }
+
+        RefuseHeapTypes::RefuseHeapTypes(uint32_t count)
+        {
+            [[maybe_unused]] const bool wasAlive = g_heapTypesRefusalSeamAlive.test_and_set(std::memory_order_acquire);
+            ROJORHI_INTERNAL_ASSERT(!wasAlive, "RefuseHeapTypes does not support nesting");
+            g_heapTypesRefusals.store(count, std::memory_order_relaxed);
+        }
+
+        RefuseHeapTypes::~RefuseHeapTypes()
+        {
+            g_heapTypesRefusals.store(0, std::memory_order_relaxed);
+            g_heapTypesRefusalSeamAlive.clear(std::memory_order_release);
+        }
+
+        bool takeHeapTypesRefusal()
+        {
+            uint32_t remaining = g_heapTypesRefusals.load(std::memory_order_relaxed);
+            while (remaining != 0)
+            {
+                if (g_heapTypesRefusals.compare_exchange_weak(remaining, remaining - 1, std::memory_order_relaxed))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        ListPhysicalDevicesTwice::ListPhysicalDevicesTwice()
+        {
+            g_listedTwiceSeams.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        ListPhysicalDevicesTwice::~ListPhysicalDevicesTwice()
+        {
+            g_listedTwiceSeams.fetch_sub(1, std::memory_order_relaxed);
+        }
+
+        bool physicalDevicesListedTwice()
+        {
+            return g_listedTwiceSeams.load(std::memory_order_relaxed) > 0;
         }
 
 #if !defined(NDEBUG)

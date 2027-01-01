@@ -30,7 +30,10 @@ built and run, and what has not.
   to verify include the CMake 3.22.4 floor with Metal 4, a configure with a deployment target
   below macOS 26 that shows its warning, the Unix Makefiles generator on macOS, a relative
   `ROJORHI_METAL_CPP_DIR`, a `CMAKE_OSX_SYSROOT` other than the default, a Metal toolchain that
-  moves after the configure, and a consumer that calls metal-cpp itself.
+  moves after the configure, and a consumer that calls metal-cpp itself. A kept build folder
+  compiles its kernels and a packaged shader again once after a change of the compiler's or the
+  SDK's version, which this repository's tests check with mock tools; no Xcode update has yet run
+  it.
 - **D3D12**: by hand on a Windows machine with an NVIDIA GeForce RTX 3080 Ti on driver 621.14,
   MSVC 19.52 and the Windows SDK 10.0.28000, from a release tree. With
   CMake 3.23.3 and Ninja 1.10: the library in Debug and Release with warnings as errors, once with

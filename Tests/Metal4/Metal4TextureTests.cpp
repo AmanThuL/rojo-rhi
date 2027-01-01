@@ -22,6 +22,7 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -777,6 +778,64 @@ TEST_CASE("Metal refuses depth and mobile block formats in 1D and 1D array textu
         checkRefusal({ .type = TextureType::Tex1DArray, .format = format, .extent = { 16, 1, 1 }, .layers = 2, .usage = TextureUsage::Sampled });
     }
     checkRefusal({ .type = TextureType::Tex1D, .format = Format::D32Float, .extent = { 16, 1, 1 }, .usage = TextureUsage::DepthStencil });
+    device.destroy(heap);
+    destroyDevice(device);
+}
+
+TEST_CASE("Metal refuses a RenderTarget 1D or 1D array texture and names the usage, and still creates one without it", "[metal4]")
+{
+    Device device = test::requireCreated(createDevice({ .pipelineCacheData = false }), "device");
+    const Heap heap = test::requireCreated(device.createHeap({ .size = 1u << 16 }), "heap");
+    const auto describe = [](TextureType type, TextureUsage usage) {
+        return TextureDesc{ .type = type,
+                            .format = Format::RGBA8Unorm,
+                            .extent = { 16, 1, 1 },
+                            .layers = type == TextureType::Tex1DArray ? 2u : 1u,
+                            .usage = usage,
+                            .label = "test.row" };
+    };
+    for (const TextureType type : { TextureType::Tex1D, TextureType::Tex1DArray })
+    {
+        for (const TextureUsage usage : { TextureUsage::RenderTarget, TextureUsage::RenderTarget | TextureUsage::Sampled })
+        {
+            const TextureDesc desc = describe(type, usage);
+            CAPTURE(desc.type, desc.usage);
+            const PlacementRequirements requirements = device.placementRequirements(desc);
+            CHECK(requirements.size == 0u);
+            CHECK(requirements.alignment == 0u);
+            for (const Placement placement : { Placement{}, Placement{ .heap = heap } })
+            {
+                CAPTURE(placement.heap.bits != 0);
+                const Result<Texture> texture = device.createTexture(desc, {}, placement);
+                REQUIRE_FALSE(texture.has_value());
+                CHECK(texture.error().category == ErrorCategory::Unsupported);
+                CHECK(texture.error().message.find("RenderTarget") != std::string::npos);
+                CHECK(texture.error().message.find("RGBA8Unorm") != std::string::npos);
+            }
+        }
+        for (const TextureUsage usage : { TextureUsage::Sampled, TextureUsage::Storage, TextureUsage::Sampled | TextureUsage::Storage })
+        {
+            const TextureDesc desc = describe(type, usage);
+            CAPTURE(desc.type, desc.usage);
+            const PlacementRequirements requirements = device.placementRequirements(desc);
+            CHECK(requirements.size > 0u);
+            CHECK(requirements.alignment > 0u);
+            const Result<Texture> texture = device.createTexture(desc);
+            REQUIRE(texture.has_value());
+            device.destroy(*texture);
+        }
+    }
+    // A 2D texture one texel high is the substitute, and Metal takes it as an attachment.
+    const TextureDesc flat{ .type = TextureType::Tex2D,
+                            .format = Format::RGBA8Unorm,
+                            .extent = { 16, 1, 1 },
+                            .usage = TextureUsage::RenderTarget | TextureUsage::Sampled,
+                            .label = "test.flat" };
+    const PlacementRequirements flatRequirements = device.placementRequirements(flat);
+    CHECK(flatRequirements.size > 0u);
+    const Result<Texture> flatTexture = device.createTexture(flat);
+    REQUIRE(flatTexture.has_value());
+    device.destroy(*flatTexture);
     device.destroy(heap);
     destroyDevice(device);
 }

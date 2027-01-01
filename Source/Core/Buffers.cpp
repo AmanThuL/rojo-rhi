@@ -148,28 +148,27 @@ namespace rojoRHI::core {
         }
     }
 
-    BufferRecord& checkedBuffer(DeviceCore& core, Buffer buffer)
-    {
-        BufferRecord* record = core.pool<Buffer>().checked(buffer, false);
-        ROJORHI_INTERNAL_ASSERT(record != nullptr, "a checked lookup that does not allow null returned null");
-        return *record;
-    }
-
     void checkAddrOffset([[maybe_unused]] uint64_t offset, [[maybe_unused]] uint64_t maxAddrOffset)
     {
         ROJORHI_VU(offset < maxAddrOffset, "VU-rojo-buffer-0011", "offset {} reaches maxAddrOffset {}", offset, maxAddrOffset);
     }
 
-    void checkBufferAddress([[maybe_unused]] const BufferRecord& record, [[maybe_unused]] uint64_t offset, [[maybe_unused]] uint64_t maxAddrOffset)
+    void checkBufferAddress(
+        [[maybe_unused]] uint64_t size,
+        [[maybe_unused]] Memory memory,
+        [[maybe_unused]] std::string_view label,
+        [[maybe_unused]] uint64_t offset,
+        [[maybe_unused]] uint64_t maxAddrOffset
+    )
     {
-        ROJORHI_VU(offset < record.size, "VU-rojo-buffer-0012", "offset {} is not inside the buffer \"{}\" of {} bytes", offset, record.label, record.size);
-        ROJORHI_VU(record.memory != Memory::Readback, "VU-rojo-buffer-0013", "the buffer \"{}\" is a Readback buffer and has no address", record.label);
+        ROJORHI_VU(offset < size, "VU-rojo-buffer-0012", "offset {} is not inside the buffer \"{}\" of {} bytes", offset, label, size);
+        ROJORHI_VU(memory != Memory::Readback, "VU-rojo-buffer-0013", "the buffer \"{}\" is a Readback buffer and has no address", label);
         checkAddrOffset(offset, maxAddrOffset);
     }
 
-    void checkCpuAccess([[maybe_unused]] const BufferRecord& record)
+    void checkCpuAccess([[maybe_unused]] Memory memory, [[maybe_unused]] std::string_view label)
     {
-        ROJORHI_VU(record.memory != Memory::Gpu, "VU-rojo-buffer-0014", "the buffer \"{}\" is a Gpu buffer and is not mapped", record.label);
+        ROJORHI_VU(memory != Memory::Gpu, "VU-rojo-buffer-0014", "the buffer \"{}\" is a Gpu buffer and is not mapped", label);
     }
 
     void checkCopySource([[maybe_unused]] const BufferRecord& record)

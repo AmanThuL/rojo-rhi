@@ -2,7 +2,7 @@
 name: rojorhi-debug-a-rule
 description: Use when a RojoRHI Debug build stops naming a valid-usage rule such as VU-rojo-cmd-0001.
 metadata:
-  version: "1.5.2"
+  version: "1.6.0"
 ---
 
 # Debug a RojoRHI Valid-Usage Failure

@@ -12,6 +12,8 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <thread>
 #include <vector>
@@ -192,50 +194,80 @@ TEST_CASE("a fence destroyed while another thread waits on it releases nothing u
 #else
     const std::vector<bool> validations{ false, true };
 #endif
+    constexpr std::array<uint64_t, 3> kTimeoutsNs{ 1'000'000'000, 4'000'000'000, 16'000'000'000 };
+    size_t firstTimeout = 0;
     for (const bool validation : validations)
     {
         INFO("validation " << validation);
-        Device device = test::requireCreated(createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false }), "device");
-        const Fence fence = makeFence(device, 0);
-        std::atomic<bool> done{ false };
-        bool reached = true;
-        // No submission signals value 1, and a finite wait may name it (VU-rojo-queue-0008 is for an unlimited one). The
-        // timeout outlasts the frames below, so where the wait blocks it still holds the fence when they retire it.
-        std::thread waiter([&] {
-            reached = device.wait({ fence, 1 }, 1'000'000'000);
-            done.store(true, std::memory_order_release);
-        });
-        // The destroy comes once the wait is past its handle check: a destroy before it would make the wait a use of a
-        // destroyed fence. Null's wait never blocks, so there it may end first.
+        bool conclusive = false;
         bool pinned = false;
-        while (!done.load(std::memory_order_acquire))
+        uint32_t pins = 0;
+        std::chrono::nanoseconds elapsed{};
+        for (size_t i = firstTimeout; i < kTimeoutsNs.size(); ++i)
         {
-            if (test::fencePinCount(device, fence) == 1)
+            const uint64_t timeoutNs = kTimeoutsNs[i];
+            const auto half = std::chrono::nanoseconds(timeoutNs / 2);
+            INFO("timeoutNs " << timeoutNs);
+            Device device = test::requireCreated(createDevice({ .validation = validation, .framesInFlight = 2, .pipelineCacheData = false }), "device");
+            const Fence fence = makeFence(device, 0);
+            std::atomic<bool> done{ false };
+            bool reached = true;
+            // Take the time before spawning the waiter: a wait of timeoutNs should not expire much before start + timeoutNs, so
+            // less than half elapsed means it must still hold the pin.
+            const auto start = std::chrono::steady_clock::now();
+            // No submission signals value 1, and a finite wait may name it (VU-rojo-queue-0008 is for an unlimited one).
+            std::thread waiter([&] {
+                reached = device.wait({ fence, 1 }, timeoutNs);
+                done.store(true, std::memory_order_release);
+            });
+            // The destroy comes once the wait is past its handle check: a destroy before it would make the wait a use of a
+            // destroyed fence. Null's wait never blocks, so there it may end first.
+            pinned = false;
+            while (!done.load(std::memory_order_acquire))
             {
-                pinned = true;
+                if (test::fencePinCount(device, fence) == 1)
+                {
+                    pinned = true;
+                    break;
+                }
+                std::this_thread::yield();
+            }
+            device.destroy(fence);
+            for (uint32_t frame = 0; frame < 3; ++frame)
+            {
+                device.beginFrame();
+                device.queue(QueueType::Graphics).submit({});
+                device.endFrame();
+            }
+            // The third beginFrame retired the destroy. Read the pins before the clock: a stall between the two then makes the
+            // attempt inconclusive, not a false release.
+            pins = test::fencePinCount(device, fence);
+            elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+            conclusive = !test::hostWaitsBlock() || elapsed < half;
+            waiter.join();
+            CHECK_FALSE(reached);
+            if (test::hostWaitsBlock() && conclusive)
+            {
+                CHECK(pinned);
+                CHECK(pins == 1);
+            }
+            CHECK(test::fencePinCount(device, fence) == 0);
+            device.beginFrame();
+            device.endFrame();
+            destroyDevice(device);
+            if (conclusive)
+            {
+                firstTimeout = i;
                 break;
             }
-            std::this_thread::yield();
+            WARN("inconclusive: timeout " << timeoutNs << " ns, elapsed " << elapsed.count() << " ns, pinned " << pinned << ", pins " << pins);
         }
-        device.destroy(fence);
-        for (uint32_t frame = 0; frame < 3; ++frame)
+        if (!conclusive)
         {
-            device.beginFrame();
-            device.queue(QueueType::Graphics).submit({});
-            device.endFrame();
+            FAIL(
+                "no conclusive attempt (elapsed " << elapsed.count() << " ns, pinned " << pinned << ", pins " << pins
+                                                  << "): the wait took no pin, a destroy or frame blocked behind the wait, or the machine was too slow"
+            );
         }
-        // The frame open at the destroy has retired; a wait still running holds the fence's payload through it.
-        const bool heldThroughRetire = !done.load(std::memory_order_acquire) && test::fencePinCount(device, fence) == 1;
-        waiter.join();
-        CHECK_FALSE(reached);
-        if (test::hostWaitsBlock())
-        {
-            CHECK(pinned);
-            CHECK(heldThroughRetire);
-        }
-        CHECK(test::fencePinCount(device, fence) == 0);
-        device.beginFrame();
-        device.endFrame();
-        destroyDevice(device);
     }
 }

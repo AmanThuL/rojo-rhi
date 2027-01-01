@@ -1,7 +1,7 @@
 # 04. Textures and heaps
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This chapter specifies textures, texture views and the global view heap. Samplers, caller-owned
 index ranges and their release continue in [part 2](04-textures-and-heaps-part2.md); texture views
@@ -213,6 +213,14 @@ submitted after the call returns, and the texture starts in `Layout::ShaderRead`
 texture, initial data is barred by `VU-rojo-texture-0020` (no `Sampled`), `placementRequirements`
 by `VU-rojo-heap-0007` and heap placement by `VU-rojo-heap-0008`. Out of memory, an unsupported
 format and a native refusal are error results.
+
+Metal 4 refuses some textures with `ErrorCategory::Unsupported`. Since 1.6.0 it refuses
+`RenderTarget` usage in `Tex1D` and `Tex1DArray`, because Metal has no render pass attachment of a
+1D type (observed on one Apple M4 Pro through Metal's validation layer; other Apple GPUs and iOS are
+*unverified*). It also refuses depth formats in `Tex1D`, `Tex1DArray` and `Tex3D`, and some
+[block-compressed formats](15-formats-and-limits-part3.md#block-compressed-formats) in those types.
+D3D12 and Vulkan render to a `Tex1D` and to a layer of a `Tex1DArray` (observed with `RGBA8Unorm` on
+one NVIDIA GeForce RTX 3080 Ti, driver 621.14; other vendors, Linux and Android are *unverified*).
 #### Valid usage
 - `VU-rojo-texture-0018` `initial` is empty or has exactly `desc.mips * desc.layers` entries.
 - `VU-rojo-texture-0019` `initial` is empty when `desc.usage` contains `Sparse`.

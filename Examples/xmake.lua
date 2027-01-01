@@ -1,10 +1,10 @@
--- The examples: one executable per directory, each with its own main.cpp and any Slang shaders of
--- its own, sharing the window, overlay, frame loop, camera and math in Common/, the procedural scene
--- in Common/Scene/ and the two-phase occlusion culling in Common/Occlusion/, whose shaders each
--- example opting in below compiles into itself. They build on the metal4, d3d12 and vulkan
--- backends, the last on Windows and Android, with `xmake f --rojorhi_examples=y`. A desktop needs
--- GLFW, which xmake fetches. Android builds each as the shared library of a NativeActivity, which
--- Tools/android_apk.py packages.
+-- The examples: one executable per directory (except UIKit/, built by UIKit/xmake.lua on iOS), each
+-- with its own main.cpp and any Slang shaders of its own, sharing the window, overlay, frame loop,
+-- camera and math in Common/, the procedural scene in Common/Scene/ and the two-phase occlusion
+-- culling in Common/Occlusion/, whose shaders each example opting in below compiles into itself.
+-- They build on the metal4, d3d12 and vulkan backends, the last on Windows and Android, with
+-- `xmake f --rojorhi_examples=y`. A desktop needs GLFW, which xmake fetches. Android builds each as
+-- the shared library of a NativeActivity, which Tools/android_apk.py packages.
 option("rojorhi_examples")
     set_default(false)
     set_showmenu(true)
@@ -13,13 +13,14 @@ option_end()
 
 -- The Vulkan backend creates a device on Windows and Android, so the examples build on it there.
 local vulkan = is_config("rojorhi_backend", "vulkan") and is_plat("windows", "android")
+local ios = is_plat("iphoneos") and is_config("rojorhi_backend", "metal4")
 if not has_config("rojorhi_examples")
-    or not (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12") or vulkan) then
+    or not (ios or (not is_plat("iphoneos") and (is_config("rojorhi_backend", "metal4") or is_config("rojorhi_backend", "d3d12") or vulkan))) then
     return
 end
 
 local android = is_plat("android")
-if not android then
+if not android and not ios then
     add_requires("glfw 3.4")
 end
 
@@ -30,7 +31,9 @@ local imgui_backends_dir = path.relative(path.join(thirdparty_dir, "imgui/backen
 -- The NDK's glue between a NativeActivity and a program's own thread.
 local glue_dir = path.join(get_config("ndk") or path.join(thirdparty_dir, "android-ndk"), "sources/android/native_app_glue")
 
-if android then
+if ios then
+    -- iOS builds only UIKit/xmake.lua, with no Common targets.
+elseif android then
     target("RojoRHIExampleImGuiAndroid")
         set_kind("static")
         set_default(false)
@@ -96,6 +99,10 @@ rule("rojorhi.example_layout_probe")
         for _, shared in ipairs(table.wrap(target:values("example.shared_dirs"))) do
             table.join2(sources, os.files(path.join(os.scriptdir(), "Common", shared, "*.slang")))
         end
+        for _, extra in ipairs(table.wrap(target:values("example.extra_slang"))) do
+            table.insert(sources, extra)
+        end
+        sources = table.unique(sources)
         table.sort(sources)
         local probe = path.join(config.builddir(), "rojorhi", target:name(), "LayoutProbe.slang")
         -- As in rojorhi.slang: python3, else a Python 3 named python, as python.org installs it on Windows.
@@ -115,6 +122,11 @@ rule("rojorhi.example_layout_probe")
     end)
 
 add_orders("rojorhi.example_layout_probe", "rojorhi.shader_layout")
+
+if ios then
+    includes("UIKit/xmake.lua")
+    return
+end
 
 -- Shared Slang under Common/: an example listed here compiles that directory's entry files into its own
 -- libraries and Shaders.h, and its layout probe reads their roots. The directory's C++ is built once, in

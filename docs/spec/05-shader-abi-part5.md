@@ -1,7 +1,7 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part defines what a shader may do with the 16-bit floating-point type `half`, the wave
 operations a compute entry may use, the `RojoRHI.slang` function that changes an unsigned 32-bit
@@ -253,12 +253,12 @@ module refuses an index of 4 or above at compile time. The function takes no coo
 fragment reads no pixel but its own. A shader calls it as `rojoRHI::readColorAttachment<0>()`.
 
 The value is converted as a sampled read of the format converts it: the color channels of an sRGB
-format are linear, and a channel the format lacks reads as 0 for green and blue and as 1 for alpha.
-A shader may rely on this, and a conformance case checks it for every format a pass may read. It
+format are linear, and a missing channel follows the color-format rule of
+[`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture) (0 for green and blue, 1 for alpha). A
+shader may rely on this, and a conformance case checks it for every format a pass may read. It
 passes on Metal 4 (Apple M4 Pro) and on Vulkan (NVIDIA GeForce RTX 3080 Ti, driver 621.14, under the
 validation layer, with the desktop bindings and with the Android floor's); no other GPU and no phone
-has run it. The Metal Shading Language Specification does not state the value of a missing channel,
-so on Metal 4 the rule rests on that run.
+has run it.
 
 Requirements: the calling entry is a fragment entry, and a call from another stage is undefined
 (Slang refuses it for vertex and compute entries on Metal and SPIR-V; *unverified* on HLSL, where

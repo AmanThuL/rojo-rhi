@@ -68,9 +68,45 @@ namespace rojoRHI {
         {
             switch (format)
             {
-            case Format::D16Unorm: return "D16Unorm";
+            case Format::Undefined: return "Undefined";
+            case Format::BGRA8Unorm: return "BGRA8Unorm";
+            case Format::RGBA8Unorm: return "RGBA8Unorm";
+            case Format::RGBA8Unorm_sRGB: return "RGBA8Unorm_sRGB";
+            case Format::RGBA16Float: return "RGBA16Float";
+            case Format::RG16Float: return "RG16Float";
+            case Format::R8Unorm: return "R8Unorm";
+            case Format::BC1Unorm: return "BC1Unorm";
+            case Format::BC1Unorm_sRGB: return "BC1Unorm_sRGB";
             case Format::D32Float: return "D32Float";
+            case Format::R16Float: return "R16Float";
+            case Format::R32Float: return "R32Float";
             case Format::D32FloatS8: return "D32FloatS8";
+            case Format::RGB10A2Unorm: return "RGB10A2Unorm";
+            case Format::R8Uint: return "R8Uint";
+            case Format::R16Uint: return "R16Uint";
+            case Format::R32Uint: return "R32Uint";
+            case Format::RG16Uint: return "RG16Uint";
+            case Format::RG32Uint: return "RG32Uint";
+            case Format::RGBA8Uint: return "RGBA8Uint";
+            case Format::RGBA16Uint: return "RGBA16Uint";
+            case Format::RGBA32Uint: return "RGBA32Uint";
+            case Format::RG8Unorm: return "RG8Unorm";
+            case Format::R16Unorm: return "R16Unorm";
+            case Format::RG16Unorm: return "RG16Unorm";
+            case Format::RGBA16Unorm: return "RGBA16Unorm";
+            case Format::RG32Float: return "RG32Float";
+            case Format::RGBA32Float: return "RGBA32Float";
+            case Format::RG11B10Float: return "RG11B10Float";
+            case Format::RGB9E5Float: return "RGB9E5Float";
+            case Format::D16Unorm: return "D16Unorm";
+            case Format::BC3Unorm: return "BC3Unorm";
+            case Format::BC3Unorm_sRGB: return "BC3Unorm_sRGB";
+            case Format::BC4Unorm: return "BC4Unorm";
+            case Format::BC5Unorm: return "BC5Unorm";
+            case Format::BC6HUfloat: return "BC6HUfloat";
+            case Format::BC6HFloat: return "BC6HFloat";
+            case Format::BC7Unorm: return "BC7Unorm";
+            case Format::BC7Unorm_sRGB: return "BC7Unorm_sRGB";
             case Format::ASTC4x4Unorm: return "ASTC4x4Unorm";
             case Format::ASTC4x4Unorm_sRGB: return "ASTC4x4Unorm_sRGB";
             case Format::ASTC5x5Unorm: return "ASTC5x5Unorm";
@@ -85,8 +121,8 @@ namespace rojoRHI {
             case Format::ETC2RGBA8Unorm_sRGB: return "ETC2RGBA8Unorm_sRGB";
             case Format::EACR11Unorm: return "EACR11Unorm";
             case Format::EACRG11Unorm: return "EACRG11Unorm";
-            default: return "unknown";
             }
+            return "unknown";
         }
     } // namespace
 
@@ -127,10 +163,20 @@ namespace rojoRHI {
         std::string label = core::checkTextureCreation(impl.core, desc, initial, placement);
         if (!metal4::createsTexture(desc))
         {
+            // A 1D texture that asks for RenderTarget is refused whatever its format, so the message names the usage the caller can drop.
+            const bool oneRowTarget =
+                (desc.type == TextureType::Tex1D || desc.type == TextureType::Tex1DArray) && (desc.usage & TextureUsage::RenderTarget) != TextureUsage::None;
             return std::unexpected(
                 Error{
                     ErrorCategory::Unsupported,
-                    std::format("the device cannot create the texture \"{}\" with format {} and type {}", label, formatName(desc.format), typeName(desc.type)),
+                    std::format(
+                        "the device cannot create the texture \"{}\" with format {} and type {}{}",
+                        label,
+                        formatName(desc.format),
+                        typeName(desc.type),
+                        oneRowTarget ? ": the RenderTarget usage is not supported on a 1D texture, because Metal has no render pass attachment of a 1D type"
+                                     : ""
+                    ),
                 }
             );
         }
@@ -268,8 +314,15 @@ namespace rojoRHI::metal4 {
         // The Metal Shading Language Specification, section 2.9, defines depth textures for 2D and cube types.
         // Probed on Apple M4 Pro (macOS 27.3.1): Metal aborts for every block-compressed format (BC, ASTC, ETC2, EAC) in 1D
         // and 1D array textures, and for ETC2 and EAC in 3D textures. ASTC and BC work in 3D.
+        // Metal has no render pass attachment of a 1D texture type: on the same device its validation layer aborts the first render
+        // pass that names one ("MTLRenderPassAttachmentDescriptor texture must not be MTLTextureType1D"), so a 1D or 1D array
+        // texture that states RenderTarget is refused at creation. A Tex2D of height 1 is the substitute.
         if (desc.type == TextureType::Tex1D || desc.type == TextureType::Tex1DArray)
         {
+            if (hasUsage(desc.usage, TextureUsage::RenderTarget))
+            {
+                return false;
+            }
             return !core::isDepthFormat(desc.format) && !core::isBlockCompressed(desc.format);
         }
         if (desc.type == TextureType::Tex3D)

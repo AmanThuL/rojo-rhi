@@ -42,6 +42,10 @@ namespace rojoRHI::test {
 
     bool runsOnGpu();
 
+    // True where creating a Tex1D or Tex1DArray texture with `TextureUsage::RenderTarget` fails with `Unsupported` (Metal 4, whose
+    // render pass has no attachment of a 1D type); false where it succeeds, so a pass can draw into it.
+    bool refusesOneDimensionalRenderTargets();
+
     // True where `Device::wait` blocks until its value or its timeout; false on Null, whose work completes at submission.
     bool hostWaitsBlock();
 

@@ -1,7 +1,7 @@
 # 15. Formats and limits, part 3
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part defines what a device guarantees and reports for each format; the formats themselves are
 in [part 1](15-formats-and-limits.md) and the numeric limits in
@@ -102,9 +102,26 @@ optional features on both floors, reports a family only where its feature is ena
 format properties, and clears both in `rojorhi_vulkan_features=floor`. D3D12 has none of these
 formats and reports every capability `false`.
 Multisampling, resolve and sparse residency are reported per device and are not part of the floor.
-Linear filtering of an sRGB format decodes each texel to linear before it filters, and the result is
-within one 8-bit step, 1/255, of the exact linear mean: filtering units decode at a limited
-precision, and an RTX 3080 Ti returns its means on a grid of 1/512.
+Linear filtering of an sRGB format decodes each texel to linear before it filters. All three native
+texts specify this order: the [Direct3D 11.3 functional
+specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+1.17 (sections 5.6.6 and 7.18.16.2), the Metal Shading Language Specification (2026-06-04,
+section 8.7.7), and Vulkan 1.4.368 (the "Images" chapter, "Texel Decode" under "Image Reads", and
+the "Sampling" chapter, "Texel Reads" under "Sampling Operations"), so no backend's promise rests
+on the conformance case alone here. No native text bounds the
+filtered result, so the same filter may differ between GPUs. This is measured and not promised: in
+the conformance case's inputs on an RTX 3080 Ti (driver
+621.14, D3D12 and Vulkan) and an Apple M4 Pro (Metal 4), every uncompressed sRGB result lay within
+1/255 in linear space of the exact linear mean. For block-compressed sRGB formats, BC1 and BC3 on
+the RTX 3080 Ti lay up to 0.0043 in linear space from the exact mean (that is, 1/255 plus 0.0004);
+the distances of the other block-compressed formats and of the Apple M4 Pro, which passes the case's
+2/255 (ASTC and ETC2 on the Apple M4 Pro only), were not recorded. Other GPUs are *unverified*. As
+advice drawn from these measurements, not as a bound, doubling each measured distance from the exact
+mean: allow at least 2/255 in linear space for an uncompressed linearly filtered sRGB texture (twice
+1/255) and at least 0.009 in linear space for a block-compressed sRGB one (about twice 0.0043) on
+the GPUs measured; unmeasured inputs, formats or GPUs may differ by more. Blend measurements
+([part 1](15-formats-and-limits.md#format)) are stated in stored codes and these filtering figures
+in linear units, never mixed: near black, one linear step of 1/255 spans about 13 stored codes.
 
 ### Guaranteed capabilities on Android
 
@@ -176,7 +193,9 @@ struct FormatCapabilities {
 ```
 
 `FormatCapabilities` states what one device supports for one format. A member is `true` only when
-every operation it names is supported for every texture type the device can create in that format.
+every operation it names is supported for every texture type the device can create in that format
+with the usage that operation needs, where valid usage allows that type. A program that needs a
+one-dimensional render target on every backend uses a `Tex2D` of height 1.
 `sampleCounts` lists supported sample counts for attachments; a count missing from it is invalid in
 `TextureDesc::samples` for that format. Every value is at least the guaranteed capability in the
 table above, or on Android what [its section](#guaranteed-capabilities-on-android) keeps of it, or,

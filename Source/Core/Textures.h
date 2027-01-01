@@ -52,6 +52,8 @@ namespace rojoRHI::core {
     void destroyTexture(DeviceCore& core, Texture texture);
 
     // Every entry that takes a texture other than as a color attachment, a resolve target or in a barrier asks it.
+    void checkNotSwapchainImage(bool swapchainImage, std::string_view label, std::string_view use);
+
     void checkNotSwapchainImage(const TextureRecord& texture, std::string_view use);
 
     // The one site of the subresource range rules, shared by views and barriers.

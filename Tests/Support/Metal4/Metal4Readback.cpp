@@ -6,7 +6,7 @@
 #include "Support/Metal4/Metal4Readback.h"
 
 #include "Core/Formats.h"
-#include "Core/Memory.h"
+#include "Core/HandlePool.h"
 #include "Core/Records.h"
 #include "Core/Textures.h"
 #include "Metal4Device.h"
@@ -26,11 +26,18 @@ namespace rojoRHI::test {
     std::vector<std::byte> readBuffer(Device device, Buffer buffer)
     {
         DeviceImpl& impl = DeviceImpl::of(device);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        const auto* payload = static_cast<const metal4::BufferPayload*>(record.native);
-        REQUIRE(payload != nullptr);
-        MTL::Buffer* source = payload->buffer;
-        const uint64_t size = record.size;
+        struct BufferRead
+        {
+            MTL::Buffer* source = nullptr;
+            uint64_t size = 0;
+        };
+        const BufferRead read = impl.core.pool<Buffer>().checkedRead(buffer, BufferRead{}, [](const core::BufferRecord& record) {
+            const auto* payload = static_cast<const metal4::BufferPayload*>(record.native);
+            return BufferRead{ payload != nullptr ? payload->buffer : nullptr, record.size };
+        });
+        REQUIRE(read.source != nullptr);
+        MTL::Buffer* source = read.source;
+        const uint64_t size = read.size;
         const metal4::AutoreleasePool pool;
         MTL::Buffer* target = impl.device->newBuffer(size, MTL::ResourceStorageModeShared);
         REQUIRE(target != nullptr);

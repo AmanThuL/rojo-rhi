@@ -6,6 +6,7 @@
 
 #include "Core/Memory.h"
 #include "Support/Death.h"
+#include "Support/MessageScope.h"
 #include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
@@ -34,21 +35,16 @@ namespace {
     {
       public:
         MessageCollection()
+            : m_scope(
+                  [](MessageSeverity severity, std::string_view, void* user) {
+                      if (severity != MessageSeverity::Info)
+                      {
+                          static_cast<MessageCollection*>(user)->m_count.fetch_add(1, std::memory_order_relaxed);
+                      }
+                  },
+                  this
+              )
         {
-            setMessageCallback(
-                [](MessageSeverity severity, std::string_view, void* user) {
-                    if (severity != MessageSeverity::Info)
-                    {
-                        static_cast<MessageCollection*>(user)->m_count.fetch_add(1, std::memory_order_relaxed);
-                    }
-                },
-                this
-            );
-        }
-
-        ~MessageCollection()
-        {
-            setMessageCallback(nullptr, nullptr);
         }
 
         size_t count() const
@@ -58,6 +54,8 @@ namespace {
 
       private:
         std::atomic_size_t m_count{ 0 };
+        // Declared last so the scope detaches and waits for in-flight calls before `m_count` is destroyed.
+        test::MessageScope m_scope;
     };
 
     // The public counter sees an image when the pool publishes it. This probe counts and blocks every attempt at dispatch.
@@ -800,18 +798,20 @@ TEST_CASE("handleStagerWaitResult retains resources only when the upload queue f
     CHECK(probe.calls == 1);
 
     uint32_t errorLogs = 0;
-    setMessageCallback(
-        [](MessageSeverity severity, std::string_view message, void* user) noexcept {
-            if (severity == MessageSeverity::Error && message.find("vkQueueWaitIdle failed") != std::string_view::npos)
-            {
-                ++*static_cast<uint32_t*>(user);
-            }
-        },
-        &errorLogs
-    );
-    probe = { VK_ERROR_UNKNOWN, 0 };
-    const vulkan::StagerWaitOutcome retained = vulkan::handleStagerWaitResult(VK_ERROR_OUT_OF_HOST_MEMORY, "Device::createTexture", idleCallback, &probe);
-    setMessageCallback(nullptr, nullptr);
+    vulkan::StagerWaitOutcome retained;
+    {
+        const test::MessageScope scope(
+            [](MessageSeverity severity, std::string_view message, void* user) noexcept {
+                if (severity == MessageSeverity::Error && message.find("vkQueueWaitIdle failed") != std::string_view::npos)
+                {
+                    ++*static_cast<uint32_t*>(user);
+                }
+            },
+            &errorLogs
+        );
+        probe = { VK_ERROR_UNKNOWN, 0 };
+        retained = vulkan::handleStagerWaitResult(VK_ERROR_OUT_OF_HOST_MEMORY, "Device::createTexture", idleCallback, &probe);
+    }
     REQUIRE_FALSE(retained.result.has_value());
     CHECK(retained.result.error().category == ErrorCategory::OutOfMemory);
     CHECK_FALSE(retained.safeToFree);

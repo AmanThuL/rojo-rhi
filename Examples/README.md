@@ -1,7 +1,8 @@
 # Examples
 
-Small, self-contained programs that show how RojoRHI is used. Each directory holds its own
-`main.cpp` and any Slang shaders of its own; `Common/` holds the window and the native surface a
+Small, self-contained programs that show how RojoRHI is used. Each directory except `UIKit/` holds
+its own `main.cpp` and any Slang shaders of its own (`UIKit/` holds `App.mm` and `Renderer.cpp`);
+`Common/` holds the window and the native surface a
 swapchain presents to (GLFW with a `CAMetalLayer` on macOS or an `HWND` on Windows, a
 `NativeActivity` on Android), the swapchain on it and the shared frame loop, the camera and math
 helpers, the ImGui overlay, and in `Common/Scene/` the procedural scene
@@ -94,7 +95,8 @@ An NVIDIA GeForce RTX 3080 Ti on driver 621.14, on the hardware adapter.
 ## Building
 
 The examples build on the `metal4` backend (macOS) and on the `d3d12` and `vulkan` backends
-(Windows) and fetch GLFW through xmake; they also build for [Android](#android). A desktop build
+(Windows) and fetch GLFW through xmake; they also build for [Android](#android), and a standalone
+UIKit triangle example builds for [iOS](#ios). A desktop build
 builds the ImGui adapter (`Adapters/ImGui`) with Dear ImGui and its GLFW backend from
 `ThirdParty/imgui`, which `xmake setup` fetches. After
 `xmake setup`:
@@ -189,3 +191,41 @@ crops the sides of some, `03_BindlessTextures`'s grid among them.
   compositor.
 - Escape (`adb shell input keyevent 111`) ends `main`, as does removing the app from the recent
   apps. Standard output and error go to logcat under the tag `rojorhi`.
+
+## iOS
+
+`Examples/UIKit/` builds one standalone app, `UIKitTriangle`, for the `metal4` backend with no GLFW
+and no `Common/` targets. It shares `02_Triangle/Triangle.slang` and splits the pure C++23 renderer
+(`Renderer.h`, `Renderer.cpp`) from a thin Objective-C++ UIKit host (`App.mm`, `Info.plist.in`).
+
+iOS is not a supported platform, and no physical device has run this example, so drawing, rotation
+and background handling are unverified. In the simulator, `createDevice` refuses because the
+simulator has no Metal 4 GPU; the app stays open and shows the refusal message in the safe area.
+
+After `xmake setup` on macOS, with the Metal toolchain installed:
+
+```
+# Simulator (ad hoc signed)
+xmake f -p iphoneos -a arm64 --appledev=simulator -m debug --rojorhi_backend=metal4 \
+    --rojorhi_examples=y -y
+xmake build UIKitTriangle
+
+# Device (unsigned)
+xmake f -p iphoneos -a arm64 --appledev=iphone -m debug --rojorhi_backend=metal4 \
+    --rojorhi_examples=y -y
+xmake build UIKitTriangle
+```
+
+Both produce `build/iphoneos/arm64/debug/examples/UIKit/UIKitTriangle.app`. The device bundle is
+left unsigned; change `CFBundleIdentifier` in `Examples/UIKit/Info.plist.in` to one your profile
+covers, and sign it with your own team and provisioning profile before installing it on a device.
+
+To install and run the simulator bundle on an already booted simulator (copy it to an internal path
+first if your checkout lives on an external drive):
+
+```
+xcrun simctl install booted build/iphoneos/arm64/debug/examples/UIKit/UIKitTriangle.app
+xcrun simctl launch --console booted org.rojorhi.example.uikit
+```
+
+`SIMCTL_CHILD_MTL_DEBUG_LAYER=1` enables the Metal debug layer for the launch.

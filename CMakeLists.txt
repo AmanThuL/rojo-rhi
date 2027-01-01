@@ -260,7 +260,8 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     rojorhi_metal_target("${rojorhi_metal_sdk}" "${rojorhi_metal_floor}"
         rojorhi_metal_sdk_name rojorhi_metal_os_name rojorhi_metal_os_byte
         rojorhi_metal_min_flag rojorhi_metal_dir_tag)
-    find_program(ROJORHI_XCRUN xcrun)
+    # xcrun is the host's tool, so a toolchain file that cross-compiles and sets a root path cannot hide it.
+    find_program(ROJORHI_XCRUN xcrun NO_CMAKE_FIND_ROOT_PATH)
     set(rojorhi_metal_tools_found FALSE)
     if(ROJORHI_XCRUN)
         execute_process(COMMAND "${ROJORHI_XCRUN}" -sdk "${rojorhi_metal_sdk}" --show-sdk-path
@@ -288,7 +289,20 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
                             "`xcodebuild -downloadComponent MetalToolchain`")
     endif()
     message(STATUS "RojoRHI: Metal kernels compile with ${rojorhi_metal} against ${rojorhi_metal_sdk_path}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rojorhi_metal}" "${rojorhi_metallib}")
+    # Absolute and normalized, so that Ninja never sees one file under two spellings.
+    get_filename_component(rojorhi_metal_dependency "${rojorhi_metal}" ABSOLUTE)
+    get_filename_component(rojorhi_metallib_dependency "${rojorhi_metallib}" ABSOLUTE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rojorhi_metal_dependency}"
+                 "${rojorhi_metallib_dependency}")
+    # Every kernel command depends on a file that holds the identity of this compiler and SDK, as xmake records it
+    # beside its outputs: a kept build folder holds .air files and a metallib newer than their sources, which an
+    # updated Xcode or Metal toolchain would otherwise leave in place. The file changes only with the identity, so a
+    # configure that finds the same compiler builds nothing again.
+    include("${PROJECT_SOURCE_DIR}/CMake/Metal4CompilerIdentity.cmake")
+    rojorhi_metal_compiler_identity(rojorhi_metal_identity
+        NAME "kernels-${rojorhi_metal_dir_tag}-${rojorhi_metal_floor}"
+        SDK "${rojorhi_metal_sdk}" FLOOR "${rojorhi_metal_floor}"
+        COMPILER "${rojorhi_metal}" SDK_PATH "${rojorhi_metal_sdk_path}")
 
     # A relative ROJORHI_METAL_CPP_DIR is resolved against the top-level source directory, the
     # consumer's own project, whether RojoRHI is added with add_subdirectory or FetchContent.
@@ -341,7 +355,7 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
             COMMAND "${CMAKE_COMMAND}" -E env "SDKROOT=${rojorhi_metal_sdk_path}"
                     "${rojorhi_metal}" -std=metal4.0 "${rojorhi_metal_min_flag}"
                     -c "${kernel}" -o "${air}"
-            DEPENDS "${kernel}"
+            DEPENDS "${kernel}" "${rojorhi_metal_identity}"
             COMMENT "metal ${name}.metal"
             VERBATIM)
         list(APPEND rojorhi_kernel_airs "${air}")
@@ -350,7 +364,7 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     add_custom_command(OUTPUT "${rojorhi_kernel_library}"
         COMMAND "${CMAKE_COMMAND}" -E env "SDKROOT=${rojorhi_metal_sdk_path}"
                 "${rojorhi_metallib}" ${rojorhi_kernel_airs} -o "${rojorhi_kernel_library}"
-        DEPENDS ${rojorhi_kernel_airs}
+        DEPENDS ${rojorhi_kernel_airs} "${rojorhi_metal_identity}"
         COMMENT "metallib Metal4Kernels.metallib"
         VERBATIM)
     # Keep the macOS header path intact; put iOS headers beside their destination-specific metallib so switching
@@ -363,11 +377,15 @@ if(ROJORHI_BACKEND STREQUAL "metal4")
     set(rojorhi_kernel_header "${rojorhi_kernel_header_dir}/Metal4KernelLibrary.h")
     set(rojorhi_kernel_script "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelHeader.cmake")
     set(rojorhi_kernel_check "${PROJECT_SOURCE_DIR}/CMake/Metal4KernelTarget.cmake")
+    # The header script leaves an unchanged header alone, so the header is touched: an output older than the command's
+    # inputs would run the command on every build. A relink that changes no byte therefore recompiles what includes
+    # the header once.
     add_custom_command(OUTPUT "${rojorhi_kernel_header}"
         COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DFLOOR=${rojorhi_metal_floor}"
                 "-DSDK=${rojorhi_metal_sdk_name}" -P "${rojorhi_kernel_check}"
         COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${rojorhi_kernel_library}" "-DHEADER=${rojorhi_kernel_header}"
                 -P "${rojorhi_kernel_script}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${rojorhi_kernel_header}"
         DEPENDS "${rojorhi_kernel_library}" "${rojorhi_kernel_check}" "${rojorhi_kernel_script}"
         COMMENT "Embedding Metal4Kernels.metallib in Metal4KernelLibrary.h"
         VERBATIM)

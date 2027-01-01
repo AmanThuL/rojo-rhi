@@ -272,6 +272,7 @@ TEST_CASE("the device reports no conservative raster, upload in device memory an
     CHECK(caps.float16);
     CHECK(caps.colorAttachmentRead);
     CHECK(caps.memorylessAttachments);
+    CHECK(caps.linearSrgbResolve);
     CHECK(caps.scopeTimings);
     destroyDevice(device);
 }

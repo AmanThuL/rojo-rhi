@@ -20,6 +20,7 @@
 #include <cstring>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 using namespace rojoRHI;
@@ -100,6 +101,63 @@ namespace {
         ClearColor clear;
         std::vector<std::byte> texel;
     };
+
+    // A row of four texels: a pass clears it to kUnormColor and a draw colors the texels from kRowFirst on, kRowCount of them.
+    constexpr uint32_t kRowWidth = 4;
+    constexpr uint32_t kRowFirst = 1;
+    constexpr uint32_t kRowCount = 2;
+    constexpr std::array<uint8_t, 4> kRowTexel{ 0, 255, 255, 255 };
+
+    // As `ColorRoot` of FormatOracle.slang declares it.
+    struct RowRoot
+    {
+        std::array<float, 4> color;
+    };
+    static_assert(sizeof(RowRoot) == 16);
+    static_assert(std::is_trivially_copyable_v<RowRoot>);
+
+    Pipeline rowPipeline(Device device)
+    {
+        const ShaderLibrary drawLibrary =
+            test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "draw shader library");
+        const ShaderLibrary formatLibrary =
+            test::requireCreated(device.loadShaderLibrary(test::shaderLibraryFile("FormatOracle"), "FormatOracle"), "format shader library");
+        const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
+        return test::requireCreated(
+            device.createPipeline(
+                GraphicsPipelineDesc{ .vertex = { drawLibrary, "fullscreenVertexMain" },
+                                      .fragment = { formatLibrary, "colorFragmentMain" },
+                                      .colors = targets,
+                                      .label = "test.rowPipeline" }
+            ),
+            "row pipeline"
+        );
+    }
+
+    // Clears `layer` of the target to kUnormColor, then draws kRowTexel over the texels kRowFirst to kRowFirst + kRowCount - 1.
+    void recordRowPass(CommandList list, Pipeline pipeline, Texture texture, uint32_t layer)
+    {
+        const std::array colors{ ColorAttachment{ .texture = texture, .layer = layer, .load = LoadOp::Clear, .clear = kUnormColor } };
+        list.beginRenderPass(passOf(colors, Extent3D{ kRowWidth, 1, 1 }));
+        list.setViewport(Viewport{ .width = static_cast<float>(kRowWidth), .height = 1.0f });
+        list.setPipeline(pipeline);
+        list.setScissor(Rect2D{ kRowFirst, 0, kRowCount, 1 });
+        list.pushRoot(RowRoot{ { 0.0f, 1.0f, 1.0f, 1.0f } });
+        list.draw(3);
+        list.endRenderPass();
+    }
+
+    std::vector<std::byte> expectedRow()
+    {
+        std::vector<std::byte> row;
+        for (uint32_t texel = 0; texel < kRowWidth; ++texel)
+        {
+            const bool drawn = texel >= kRowFirst && texel < kRowFirst + kRowCount;
+            const std::vector<std::byte> bytes = drawn ? bytesOf(kRowTexel) : bytesOf(kUnormTexel);
+            row.insert(row.end(), bytes.begin(), bytes.end());
+        }
+        return row;
+    }
 } // namespace
 
 TEST_CASE("a pass with Clear and Store writes the clear color to each color format", "[conformance]")
@@ -363,32 +421,72 @@ TEST_CASE("a pass clears a D32Float depth attachment to its clear depth", "[conf
     CHECK(textureBytes == repeated(bytesOf(std::array<float, 1>{ 0.375f }), 16 * 8));
 }
 
-TEST_CASE("a pass with a D32FloatS8 attachment clears depth and stencil under the validation layer", "[conformance]")
+TEST_CASE("a D32FloatS8 attachment keeps cleared stencil across a depth clear, and draws observe both", "[conformance]")
 {
     test::requireGpu();
     test::GpuKit kit;
-    const TextureDesc desc{
-        .type = TextureType::Tex2D, .format = Format::D32FloatS8, .extent = { 16, 16, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth"
-    };
+    constexpr uint32_t kEdge = 16;
+    constexpr uint32_t kHalf = kEdge / 2;
+    const TextureDesc desc{ .format = Format::D32FloatS8, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::DepthStencil, .label = "test.depth" };
+    const TextureDesc colorDesc{ .format = Format::RGBA8Unorm, .extent = { kEdge, kEdge, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.color" };
     const Texture texture = test::requireCreated(kit.device.createTexture(desc), "depth texture");
-    const std::array colorTargets{ ColorAttachment{ .texture = test::requireCreated(
-                                                        kit.device.createTexture(
-                                                            TextureDesc{ .type = TextureType::Tex2D,
-                                                                         .format = Format::RGBA8Unorm,
-                                                                         .extent = { 16, 16, 1 },
-                                                                         .usage = TextureUsage::RenderTarget,
-                                                                         .label = "test.color" }
-                                                        ),
-                                                        "color texture"
-                                                    ),
-                                                    .load = LoadOp::Clear } };
+    const Texture color = test::requireCreated(kit.device.createTexture(colorDesc), "color texture");
+    const ShaderLibrary drawLibrary =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle"), "draw shader library");
+    const ShaderLibrary formatLibrary =
+        test::requireCreated(kit.device.loadShaderLibrary(test::shaderLibraryFile("FormatOracle"), "FormatOracle"), "format shader library");
+
+    struct ColorRoot
+    {
+        std::array<float, 4> color;
+    };
+    static_assert(sizeof(ColorRoot) == 16);
+    static_assert(std::is_trivially_copyable_v<ColorRoot>);
+    static_assert(std::is_standard_layout_v<ColorRoot>);
+
+    constexpr ClearColor kClear{ 0.0f, 0.0f, 0.0f, 1.0f };
+    constexpr std::array<uint8_t, 4> kClearTexel{ 0, 0, 0, 255 };
+    constexpr ColorRoot kStencilPassColor{ { 0.0f, 1.0f, 0.0f, 1.0f } };
+    constexpr std::array<uint8_t, 4> kStencilPassTexel{ 0, 255, 0, 255 };
+    constexpr ColorRoot kStencilFailColor{ { 1.0f, 0.0f, 0.0f, 1.0f } };
+    constexpr ColorRoot kDepthFrontColor{ { 0.0f, 0.0f, 1.0f, 1.0f } };
+    constexpr std::array<uint8_t, 4> kDepthFrontTexel{ 0, 0, 255, 255 };
+    constexpr ColorRoot kDepthBackColor{ { 1.0f, 1.0f, 0.0f, 1.0f } };
+
+    const std::array colorFormatTargets{ ColorTarget{ .format = Format::RGBA8Unorm } };
+    constexpr StencilFaceState kStencilEqual{ .compare = CompareOp::Equal };
+    const Pipeline stencilPipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { drawLibrary, "fullscreenVertexMain" },
+                                  .fragment = { formatLibrary, "colorFragmentMain" },
+                                  .depthStencil = { .stencilTest = true, .stencilWriteMask = 0, .front = kStencilEqual, .back = kStencilEqual },
+                                  .colors = colorFormatTargets,
+                                  .depthFormat = Format::D32FloatS8,
+                                  .label = "test.stencilEqual" }
+        ),
+        "stencil pipeline"
+    );
+    const Pipeline depthPipeline = test::requireCreated(
+        kit.device.createPipeline(
+            GraphicsPipelineDesc{ .vertex = { drawLibrary, "fullscreenVertexMain" },
+                                  .fragment = { formatLibrary, "colorFragmentMain" },
+                                  .depthStencil = { .depthTest = true, .depthCompare = CompareOp::Greater },
+                                  .colors = colorFormatTargets,
+                                  .depthFormat = Format::D32FloatS8,
+                                  .label = "test.depthGreater" }
+        ),
+        "depth pipeline"
+    );
+
+    const std::array firstColorTargets{ ColorAttachment{ .texture = color, .load = LoadOp::Clear } };
+    const std::array observeColorTargets{ ColorAttachment{ .texture = color, .load = LoadOp::Clear, .clear = kClear } };
     CommandList list = kit.list(QueueType::Graphics, "test.pass");
     test::transition(list, texture, Layout::Undefined, Layout::DepthStencilWrite);
-    test::transition(list, colorTargets[0].texture, Layout::Undefined, Layout::ColorAttachment);
-    // Depth discarded and stencil stored, then both stored; a stencil format is never copied (VU-rojo-cmd-0041), so the
-    // validation layer is the observer.
+    test::transition(list, color, Layout::Undefined, Layout::ColorAttachment);
+    // Pass 1 discards depth and stores stencil 7. Pass 2 clears depth to 0.25 while loading
+    // stencil, so its default clearStencil (0) must be ignored, and stores both planes.
     list.beginRenderPass(passOf(
-        colorTargets,
+        firstColorTargets,
         desc.extent,
         DepthAttachment{ .texture = texture,
                          .load = LoadOp::Clear,
@@ -403,11 +501,55 @@ TEST_CASE("a pass with a D32FloatS8 attachment clears depth and stencil under th
     list.beginRenderPass(passOf(
         {},
         desc.extent,
-        DepthAttachment{
-            .texture = texture, .load = LoadOp::Clear, .clearDepth = 0.5f, .stencilLoad = LoadOp::Load, .stencilStore = StoreOp::Store, .clearStencil = 0 }
+        DepthAttachment{ .texture = texture, .load = LoadOp::Clear, .clearDepth = 0.25f, .stencilLoad = LoadOp::Load, .stencilStore = StoreOp::Store }
     ));
     list.endRenderPass();
+    test::transition(list, texture, Layout::DepthStencilWrite, Layout::DepthStencilWrite);
+    test::transition(list, color, Layout::ColorAttachment, Layout::ColorAttachment);
+    // Pass 3 loads both planes without writing them; a stencil format is never copied
+    // (VU-rojo-cmd-0041), so draws observe the loaded values through the color target.
+    list.beginRenderPass(
+        passOf(observeColorTargets, desc.extent, DepthAttachment{ .texture = texture, .store = StoreOp::DontCare, .stencilLoad = LoadOp::Load })
+    );
+    // Top half tests stencil == ref: left (ref 7) draws green, right (ref 0) stays clear
+    // instead of red. A wrong clear, lost load or always-passing stencil test fails.
+    list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+    list.setPipeline(stencilPipeline);
+    list.setStencilReference(7);
+    list.setScissor(Rect2D{ 0, 0, kHalf, kHalf });
+    list.pushRoot(kStencilPassColor);
+    list.draw(3);
+    list.setStencilReference(0);
+    list.setScissor(Rect2D{ kHalf, 0, kHalf, kHalf });
+    list.pushRoot(kStencilFailColor);
+    list.draw(3);
+    // Bottom half tests reverse-Z Greater against 0.25 using clip z = 0.5 mapped to
+    // (minDepth + maxDepth) / 2: left (0.375) draws blue, right (0.125) stays clear instead
+    // of yellow. A mirrored (0.75), squared (0.0625), zero or pass 1's 1.0 clear fails.
+    list.setPipeline(depthPipeline);
+    list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge), .minDepth = 0.25f, .maxDepth = 0.5f });
+    list.setScissor(Rect2D{ 0, kHalf, kHalf, kHalf });
+    list.pushRoot(kDepthFrontColor);
+    list.draw(3);
+    list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge), .maxDepth = 0.25f });
+    list.setScissor(Rect2D{ kHalf, kHalf, kHalf, kHalf });
+    list.pushRoot(kDepthBackColor);
+    list.draw(3);
+    list.endRenderPass();
+    test::transition(list, color, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
+
+    const std::vector<std::byte> clearHalf = repeated(bytesOf(kClearTexel), kHalf);
+    auto rowOf = [&](const std::array<uint8_t, 4>& left) {
+        std::vector<std::byte> row = repeated(bytesOf(left), kHalf);
+        row.insert(row.end(), clearHalf.begin(), clearHalf.end());
+        return row;
+    };
+    std::vector<std::byte> expected = repeated(rowOf(kStencilPassTexel), kHalf);
+    const std::vector<std::byte> depthHalf = repeated(rowOf(kDepthFrontTexel), kHalf);
+    expected.insert(expected.end(), depthHalf.begin(), depthHalf.end());
+    const std::vector<std::byte> textureBytes = readSubresource(kit, color, colorDesc, 0, 0);
+    CHECK(textureBytes == expected);
 }
 
 TEST_CASE("back-to-back passes on one target with a barrier between them keep the second's clear", "[conformance]")
@@ -432,4 +574,72 @@ TEST_CASE("back-to-back passes on one target with a barrier between them keep th
     kit.run(std::array{ list });
     const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
     CHECK(textureBytes == repeated(bytesOf(kUnormTexel), 16 * 16));
+}
+
+TEST_CASE("Tex1D with RenderTarget usage is refused on Metal 4 and rendered into on D3D12 and Vulkan", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    const TextureDesc desc{
+        .type = TextureType::Tex1D, .format = Format::RGBA8Unorm, .extent = { kRowWidth, 1, 1 }, .usage = TextureUsage::RenderTarget, .label = "test.row"
+    };
+    const Result<Texture> created = kit.device.createTexture(desc);
+    if (test::refusesOneDimensionalRenderTargets())
+    {
+        // Metal's validation layer ends the process at the first pass that attaches a 1D texture, so nothing is recorded here:
+        // a texture that exists on this backend stops the case before any GPU work.
+        REQUIRE_FALSE(created.has_value());
+        CHECK(created.error().category == ErrorCategory::Unsupported);
+        return;
+    }
+    const Texture texture = test::requireCreated(created, "row texture");
+    const Pipeline pipeline = rowPipeline(kit.device);
+    CommandList list = kit.list(QueueType::Graphics, "test.pass");
+    test::transition(list, texture, Layout::Undefined, Layout::ColorAttachment);
+    recordRowPass(list, pipeline, texture, 0);
+    test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
+    kit.run(std::array{ list });
+    const std::vector<std::byte> textureBytes = readSubresource(kit, texture, desc, 0, 0);
+    CHECK(textureBytes == expectedRow());
+}
+
+TEST_CASE("Tex1DArray with RenderTarget usage is refused on Metal 4 and one layer is rendered into on D3D12 and Vulkan", "[conformance]")
+{
+    test::requireGpu();
+    test::GpuKit kit;
+    constexpr uint32_t kLayers = 3;
+    constexpr uint32_t kTargetLayer = 1;
+    const TextureDesc desc{ .type = TextureType::Tex1DArray,
+                            .format = Format::RGBA8Unorm,
+                            .extent = { kRowWidth, 1, 1 },
+                            .layers = kLayers,
+                            .usage = TextureUsage::RenderTarget,
+                            .label = "test.rows" };
+    if (test::refusesOneDimensionalRenderTargets())
+    {
+        // See the Tex1D case: no pass, clear or draw is recorded where creation is refused, and a texture that exists stops the case.
+        const Result<Texture> created = kit.device.createTexture(desc);
+        REQUIRE_FALSE(created.has_value());
+        CHECK(created.error().category == ErrorCategory::Unsupported);
+        return;
+    }
+    // Initial data makes the other layers hold texels the pass must leave alone, and adds Sampled.
+    Texture texture;
+    const std::vector<std::vector<std::byte>> initial = fillTexture(kit.device, desc, 4, 90, texture);
+    REQUIRE(initial.size() == kLayers);
+    const Pipeline pipeline = rowPipeline(kit.device);
+    CommandList list = kit.list(QueueType::Graphics, "test.pass");
+    test::transition(list, texture, Layout::ShaderRead, Layout::ColorAttachment, only(0, kTargetLayer));
+    recordRowPass(list, pipeline, texture, kTargetLayer);
+    for (uint32_t layer = 0; layer < kLayers; ++layer)
+    {
+        test::transition(list, texture, layer == kTargetLayer ? Layout::ColorAttachment : Layout::ShaderRead, Layout::CopySrc, only(0, layer));
+    }
+    kit.run(std::array{ list });
+    for (uint32_t layer = 0; layer < kLayers; ++layer)
+    {
+        CAPTURE(layer);
+        const std::vector<std::byte> layerBytes = readSubresource(kit, texture, desc, 0, layer);
+        CHECK(layerBytes == (layer == kTargetLayer ? expectedRow() : initial[layer]));
+    }
 }

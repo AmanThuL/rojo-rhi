@@ -1,5 +1,172 @@
 # Changelog
 
+## 1.6.0 (2027-01-01)
+
+- Interface: `Capabilities::linearSrgbResolve` is added. `ROJORHI_VERSION_*` is 1.6.0.
+- Shader ABI: unchanged.
+- `ROJORHI_SHADER_ABI_VERSION` stays 4, so shader libraries packaged with 1.5.2 still load; the pins
+  of Slang (v2026.14.1), DXC (v1.9.2607) and the Agility SDK (1.619.6) have not moved.
+- **1.6.0 is the last minor release of 1.x.** After it the 1.x line gets critical fixes only.
+- Added `Capabilities::linearSrgbResolve`, informational: `true` where a multisample resolve of an
+  sRGB format averages linear values and `false` where no space is promised. D3D12 and Metal 4
+  report `true`; Vulkan reports it where the optional `VK_KHR_maintenance10` shows that the device
+  applies the conversion or lets the backend ask for it, which it then does on each sRGB resolve;
+  Null reports `false`. Read on an RTX 3080 Ti through D3D12 and Vulkan, and on an Apple M4 Pro
+  through Metal 4 at 2 and 4 samples; other GPUs and iOS are unverified.
+- **Changed, and may need action:** on Metal 4, `Device::createTexture` now returns
+  `ErrorCategory::Unsupported` for a `Tex1D` or `Tex1DArray` texture whose usage contains
+  `TextureUsage::RenderTarget`, and `Device::placementRequirements` returns a size and alignment of
+  0 for it. This affects a program that sets that usage on a 1D texture on Metal 4, even if it never
+  renders to it. Drop the usage, or use a `Tex2D` of height 1 as the render target; a 1D texture
+  that is only cleared takes `Storage` instead, where the format supports it. The reason: Metal has
+  no render pass attachment of a 1D type (observed on one Apple M4 Pro, through Metal's validation
+  layer; other Apple GPUs and iOS are unverified). D3D12 and Vulkan do not change. The refusal's
+  message now also names a BC format, where it said "unknown".
+- Correction: the reference now names the depth formats in `Tex1D`, `Tex1DArray` and `Tex3D` among
+  what Metal 4 refuses; it refused them already, and its behaviour does not change. The reference's
+  `FormatCapabilities` sentence is corrected too: a member is `true` only when each operation it
+  names works for every texture type the device can create in the format with the usage that
+  operation needs, where valid usage allows that type.
+- On Vulkan, `createDevice` now counts the memory a `Memory::Gpu` heap needs when it picks the GPU.
+  A GPU on which buffers and the floor's image formats share no memory type, or share none that a
+  `Gpu` allocation takes, is passed over for the next that meets the floor, and with none left
+  `createDevice` fails with the first GPU's reason. Before, the first such GPU was picked, and then
+  creation failed or, where the shared types were ones `Gpu` does not take, every `Gpu` heap failed.
+- On Vulkan, a command list whose recording needed more than one timestamp query pool now destroys
+  those pools at its next recording's first timed scope and sizes its pool to the power of two that
+  holds every query that recording claimed, at most 2^16, never shrinking. A list that times the
+  same scopes each frame then calls `vkResetQueryPool` once at acquisition and
+  `vkGetQueryPoolResults` once at the frame wait, instead of once per 128 scopes. Acquisition skips
+  resetting pools that the next claim will destroy (keeping the count across recordings without
+  timed scopes), and each destroyed pool counts one `Counters::nativeCreateCalls`, while a new pool
+  still counts one `nativeCreateCalls` and one `Counters::nativeHostCalls` for its reset.
+- In the API reference, blending into an sRGB format (chapter 15) and resolving one where
+  `Capabilities::linearSrgbResolve` is reported (chapter 07) promise linear space and treat rounding
+  as measured, not bounded; Metal documents no blend rule, so that rests on an Apple M4 Pro (other
+  GPUs and iOS unverified). Measured blends stayed within one code of the nearest to the exact
+  result, and the measured resolve stored the nearest. No behaviour changes. As advice from that
+  measurement, not as a bound, allow at least two codes (twice the measured one code) in a blended
+  sRGB target when comparing images across the GPUs measured; unmeasured inputs or GPUs may differ
+  by more.
+- Correction: chapter 15 part 3 promised that linear filtering of an sRGB format stays within 1/255
+  of the exact linear mean. That rested on one RTX 3080 Ti run, and block-compressed BC1 and BC3
+  sRGB missed it on the same GPU; no native API bounds a filtered sRGB mean. The reference now
+  promises decode to linear before filtering and treats rounding as measured (other vendors
+  unverified): uncompressed sRGB results stayed within 1/255 in linear space of the exact mean,
+  while BC1 and BC3 on the RTX 3080 Ti lay up to 0.0043 in linear space (1/255 plus 0.0004), and the
+  distances of the other block-compressed formats and of the Apple M4 Pro (which passes the test's
+  2/255) were not recorded. No behaviour changes. As advice from these measurements, not as a bound,
+  allow at least 2/255 in linear space (twice 1/255) for an uncompressed linearly filtered sRGB
+  texture and at least 0.009 in linear space (about twice 0.0043) for a block-compressed sRGB one
+  when comparing images across the GPUs measured; unmeasured inputs, formats or GPUs may differ by
+  more.
+- In the API reference, a texture read of a color format that returns more components than the
+  format has now promises 0 for a missing red, green or blue and 1 for a missing alpha, in the
+  read's numeric class (`1.0` for float-class formats, `1` for unsigned-integer formats), across
+  sampled, storage and multisample reads, block-compressed formats included. A depth format gives
+  its depth in the first component; its other components are undefined, because Metal leaves them
+  so. The native APIs supply these values and the shader module adds nothing. No behaviour changes;
+  nothing is required of a consumer unless a shader reads the other components of a depth view.
+- In the API reference, the `rojoRHI::sampler` entry moved unchanged from chapter 05 part 2 to part
+  3; a link to its old anchor no longer finds it.
+- Correction: chapter 05 part 5 stated that the Metal Shading Language Specification does not state
+  the value of a missing channel. Section 6.13, page 240 of the 2026-06-04 specification
+  (<https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=240>) defines 0
+  for missing non-alpha color components and 1 for alpha (integral `0x1` for integer components),
+  and leaves unspecified components of depth or stencil formats undefined; the entry now refers to
+  the rule above.
+- Correction: chapter 04 part 2 stated that a `ClampToBorder` sampler reads missing components as 0
+  for green and blue and 1 for alpha next to a sentence including depth views, which could be read
+  as a promise for depth formats. That text now refers to the rule above, keeping the promise for
+  color formats and leaving a depth format's other components undefined per the Metal Shading
+  Language Specification (2026-06-04, section 6.13, page 240), HLSL's "Default Values for Missing
+  Components in a Texture"
+  (<https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-type>) and
+  Vulkan 1.4.368, chapter "Images", "Component Substitution".
+- On every backend, `Device::address`, `Device::cpuPointer` and both `Device::tileShape` overloads
+  now read a handle's record under its pool's lock. In Release builds, on a handle that is no longer
+  live, they return a null `Addr`, `nullptr` or an empty `TileShape` instead of reading a null,
+  reset or reused record. Calling them on such a handle remains undefined under chapter 01 of the
+  reference, and Debug builds keep their valid-usage checks unchanged.
+- In CMake builds on Metal 4, the backend's kernels and the shaders packaged with
+  `rojorhi_embed_shader` (the ImGui adapter's and the Starter's among them) now depend on the Metal
+  compiler and SDK identity read at configure time, so a kept build folder rebuilds them once when
+  CMake configures again after a compiler or SDK update. After such an update, or a switch to
+  another Xcode, configure again before you build: a build alone may not notice it. This was checked
+  with mock tools; no Xcode update has run it. Updating a kept Metal 4 CMake build folder to 1.6.0
+  rebuilds those outputs once.
+- Added a standalone UIKit triangle example under `Examples/UIKit/` (`UIKitTriangle`), built for iOS
+  device (unsigned) and simulator (ad hoc signed) on `metal4` with `--rojorhi_examples=y` and
+  sharing `02_Triangle/Triangle.slang`. In the simulator, where `createDevice` refuses because the
+  simulator has no Metal 4 GPU, it stays open and displays the refusal message in the safe area. iOS
+  is not a supported platform: nothing, this example included, has run on an iOS device, so drawing,
+  rotation and background handling are unverified.
+- In the iOS 27.3 simulator (iPhone 18 Pro), in Debug, where no Metal 4 device opens, the Null
+  backend's suites pass: contract (795 pass, 2 skipped), death (701 pass, 1 skipped, 2 fail as
+  expected), ImGui adapter (14 pass, 1 skipped) and ABI (13 pass, 4 skipped). So do the Metal 4
+  build's ABI cases (13 pass, 4 skipped) and the cases that need no device (3 pass).
+- `Examples/07_Upscaling` now takes the scale range of the first non-`XeSS` upscaler in
+  `Capabilities::upscalers`, as `UpscalerKind::Auto` does, clamps its scale to `[minInputScale,
+  maxInputScale]`, and rounds its input extent up, so that an odd output size does not fall below
+  `minInputScale`.
+- **Known issue:** on one Apple M4 Pro under macOS 27.3.1 (a `Mac16,11` Mac mini), 4 test runs
+  failed in a pass with a counted mesh draw of `maxCount` 65,536 and count 16,384 while another
+  program was drawing, each time with a macOS GPU restart (see 1.5.2). The cause is not known, and
+  neither RojoRHI nor the other program is ruled out. The test suite leaves the 65,536-record step
+  of the counted mesh case out on that Mac mini; it last passed there on 2026-12-30, the day it also
+  failed four times, each time with a GPU restart.
+- **How 1.6.0 was measured.** Speed was not measured again for 1.6.0, and no speed claim is made.
+  Accurate measurement is paused for now. 1.6.0 changed timed files of all three backends.
+  - **Rough checks** compared old against new in turns, in pairs. Clear means slower in at least 10
+    of 12 pairs, or at least five in six when more pairs are run, with a median difference above
+    both 5% and 0.5 ns an operation. These checks are no evidence for a budget and none of a gain.
+    - Vulkan, one timestamp query pool (NVIDIA GeForce RTX 3080 Ti): the six rows of the render pass
+      workload, which times its passes, 12 pairs a row, showed no clear slowdown. The change is a
+      functional fix, and no gain is claimed.
+    - Metal 4, device queries read under the handle's lock (Apple M4 Pro, Release, a loop outside
+      the repository, 24 pairs, no GPU work): `Device::address` took 4.39 ns before and 4.35 ns
+      after. `Device::cpuPointer` took 7.66 ns before and 7.92 ns after, slower in 23 of 24 pairs,
+      with a median difference of +3.2%: below what counts as clear, but consistent.
+      `Device::tileShape` was not timed, and neither D3D12 nor Vulkan was.
+    - `Capabilities::linearSrgbResolve`: no rough check, because no timed workload resolves.
+  - **The latest nightly comparison** of D3D12 and Vulkan, of 2027-01-01, ran at the development
+    repository's `e6421a88`, which holds all of 1.6.0's timed changes to both. A margin is a fifth
+    of a row's budget, in ns an operation. The reference binaries were built by MSVC 19.52.37029 and
+    this release's by 19.52.37032, so the compiler's share of a reading is not separated.
+    - **Vulkan:** the dispatch with a root block at 100 a list is not settled, and no cause was
+      found. It read -15.00 ns, which could not be judged, then +15.38 and +3.38 ns, both slower
+      than its margin of 3.00 ns; the reference read against itself gave +2.25 and -2.25 ns beside
+      those two. Native code moved too, the reference and this release come from different
+      compilers, and the row's readings since 2026-12-27 lie between -21.1 and +15.4 ns. No rough
+      check was run on it. Two more rows are not settled. The indexed draw at 100 a list read +28.25
+      and -7.00 ns, native code moving too both times, and then -16.12 ns, which could not be
+      judged. The 256-byte buffer copy at 100 a list, not settled in 1.5.2, could not be judged,
+      then read -4.25 ns, native code moving too, and then could not be judged again. A fourth
+      reading of those two rows did not count, because another project's CI job ran on the machine
+      during it; that run did not time the dispatch with a root block. The pipeline switch and draw
+      at 1,000 a list, not settled in 1.5.2, read inside its margin. The render pass at 1,000 a list
+      read +12.05 ns against a margin of 7.01, inside only by the move of up to 10.30 ns accepted
+      for 1.3.0 on 2026-12-10 (the margin is counted on top of the accepted move). The pipeline
+      switch and draw and the 256-byte upload, each at 100 a list, read faster than their margins
+      twice; no gain is claimed.
+    - **D3D12:** no row read slower than its margin. The render pass at 1,000 a list (-22.18 and
+      -9.96 ns, native code -1.20 and -0.76 ns) and the submission at 100 a list (-264.12 and
+      -457.62 ns, native code +43.38 and -108.00 ns) read faster than their margins twice; no gain
+      is claimed. All other rows read inside, the counted indirect draw at 100 and 1,000 draws in
+      its second reading.
+  - **Metal 4:** the night of 2027-01-01 timed nothing, because a macOS service kept a core busy, so
+    no night has timed `e6421a88` on Metal 4. The latest night with readings is that of 2026-12-31,
+    at the development repository's `e83ee1d3`. It passed, with all 17 judged rows read; the render
+    pass at 100, 1,000 and 10,000 a list is set aside and not judged, because the machine's
+    processor clock moves it by far more than its margin. That night does not hold three of 1.6.0's
+    changes to Metal 4's library code: the report of linear sRGB resolves, the device queries read
+    under the handle's lock and the refusal of 1D render targets. Two other changes count as
+    unmeasured for Metal 4 and touched none of its library code: Vulkan's one timestamp query pool,
+    which changed a Vulkan check in the benchmark, and the leaving out of the 65,536-record step,
+    which changed the test target in the xmake build file. The submission at 100 a list, listed as
+    not settled from 1.4.4 to 1.5.2 and read at +6.87 and +3.44 ns on 2026-12-29, is cleared: it
+    read -1.25 ns, inside its margin of 3.02, on 2026-12-31.
+
 ## 1.5.2 (2026-12-31)
 
 - Interface: unchanged. `ROJORHI_VERSION_*` is 1.5.2.

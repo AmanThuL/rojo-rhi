@@ -6,6 +6,7 @@
 
 #include "Support/Conformance.h"
 #include "Support/GpuKit.h"
+#include "Support/MessageScope.h"
 #include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
@@ -36,14 +37,8 @@ namespace {
     class Errors
     {
       public:
-        Errors()
+        Errors() : m_scope(&collect, this)
         {
-            setMessageCallback(&collect, this);
-        }
-
-        ~Errors()
-        {
-            setMessageCallback(nullptr, nullptr);
         }
 
         Errors(const Errors&) = delete;
@@ -69,6 +64,8 @@ namespace {
 
         std::mutex m_mutex;
         std::vector<std::string> m_messages;
+        // Declared last so the scope detaches and waits for in-flight calls before the state above is destroyed.
+        test::MessageScope m_scope;
     };
 
     void checkNoErrors(Errors& errors)

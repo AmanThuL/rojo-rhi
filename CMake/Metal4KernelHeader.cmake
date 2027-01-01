@@ -4,7 +4,7 @@
 #
 #   cmake -DLIBRARY=<Metal4Kernels.metallib> -DHEADER=<Metal4KernelLibrary.h> -P Metal4KernelHeader.cmake
 #
-# The header is rewritten only when its text changes, so an unchanged library recompiles no C++.
+# The script rewrites the header only when its text changes.
 cmake_minimum_required(VERSION 3.22.4)
 
 if(NOT LIBRARY OR NOT HEADER)

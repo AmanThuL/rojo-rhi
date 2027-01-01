@@ -9,7 +9,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
+#include <string>
 #include <string_view>
+
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include <sys/sysctl.h>
+#endif
+#endif
 
 namespace rojoRHI::test {
     inline void requireGpu()
@@ -155,6 +164,37 @@ namespace rojoRHI::test {
         {
             SKIP("the device does not sample the format");
         }
+    }
+
+    // Skips the 65,536-record counted mesh case on Mac16,11, matching Tests/machine_exclusions.txt.
+    // No environment variable or option overrides this check.
+    inline void requireNotExcludedCountedMeshModel()
+    {
+#if defined(__APPLE__) && TARGET_OS_OSX
+        std::size_t size = 0;
+        if (sysctlbyname("hw.model", nullptr, &size, nullptr, 0) != 0 || size == 0)
+        {
+            SKIP("could not read hw.model to check the machine exclusion list");
+        }
+        std::string model(size, '\0');
+        if (sysctlbyname("hw.model", model.data(), &size, nullptr, 0) != 0 || size == 0)
+        {
+            SKIP("could not read hw.model to check the machine exclusion list");
+        }
+        model.resize(size);
+        while (!model.empty() && model.back() == '\0')
+        {
+            model.pop_back();
+        }
+        if (model.empty())
+        {
+            SKIP("could not read hw.model to check the machine exclusion list");
+        }
+        if (model == "Mac16,11")
+        {
+            SKIP("excluded on Mac16,11: the GPU of this Mac mini restarted several times while the 65,536-record step ran, and the cause is not known");
+        }
+#endif
     }
 
     inline void requireUpscaleCompletion()

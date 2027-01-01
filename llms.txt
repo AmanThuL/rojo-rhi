@@ -1,7 +1,7 @@
 # RojoRHI
 
 > RojoRHI is an address-first rendering hardware interface in dependency-free C++23, with native
-> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.5.2.
+> Metal 4, Direct3D 12 and Vulkan behind one Slang shader ABI. API version 1.6.0.
 
 ## API reference
 
@@ -38,11 +38,11 @@
 - [05. Shader ABI](docs/spec/05-shader-abi.md): This chapter defines how a shader reaches data: the
   root block, the `RojoRHI.slang` module and the layout rules shared by C++ and Slang.
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part2.md): This part defines the
-  `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers by heap index and
-  mark divergent indices.
-- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part3.md): This part defines the vertex-stage
-  input struct and the built-ins that give the draw's vertex, instance and draw identifiers one
-  definition on every target.
+  `RojoRHI.slang` functions that dereference `Addr`, fetch textures by index and mark divergent
+  indices.
+- [05. Shader ABI (continued)](docs/spec/05-shader-abi-part3.md): This part defines the sampler
+  fetch, the vertex-stage input struct and the built-ins that give the draw's vertex, instance and
+  draw identifiers one definition on every target.
 - [05. Shader ABI (continued)](docs/spec/05-shader-abi-part4.md): This part defines the shader
   libraries the xmake shader rule packages, its per-file floating-point policy and the bindings of
   Vulkan on the Android floor; [part
@@ -195,9 +195,8 @@
   [`rojoRHI::texture`](docs/spec/05-shader-abi-part2.md#rojorhitexture),
   [`rojoRHI::readSample`](docs/spec/05-shader-abi-part2.md#rojorhireadsample),
   [`rojoRHI::multisampleSize`](docs/spec/05-shader-abi-part2.md#rojorhimultisamplesize),
-  [`rojoRHI::wTexture`](docs/spec/05-shader-abi-part2.md#rojorhiwtexture),
-  [`rojoRHI::sampler`](docs/spec/05-shader-abi-part2.md#rojorhisampler)
-- 05. Shader ABI (continued):
+  [`rojoRHI::wTexture`](docs/spec/05-shader-abi-part2.md#rojorhiwtexture)
+- 05. Shader ABI (continued): [`rojoRHI::sampler`](docs/spec/05-shader-abi-part3.md#rojorhisampler),
   [`rojoRHI::VertexIds`](docs/spec/05-shader-abi-part3.md#rojorhivertexids),
   [`rojoRHI::vertexIndex`](docs/spec/05-shader-abi-part3.md#rojorhivertexindex),
   [`rojoRHI::instanceIndex`](docs/spec/05-shader-abi-part3.md#rojorhiinstanceindex),

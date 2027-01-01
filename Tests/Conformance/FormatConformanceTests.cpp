@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <iterator>
@@ -32,15 +33,23 @@
 using namespace rojoRHI;
 
 // The texel checks use a 4 by 4 texture (one block for a 4x4 block format, or two blocks wide by one block tall for ASTC). The left two columns hold one value
-// and the right two hold another. Uncompressed 8-, 10- and 2-bit unorm channels use multiples of 1/3, and uncompressed
-// float channels use small binary fractions. The 16-bit unorm codes have distinct bytes and change on an 8-bit round trip. Uploads are
-// checked byte for byte, and float conversions to 16-bit unorm may produce either code bracketing the float input.
-// Values a shader reads are compared exactly for floating-point channels. A normalized channel must lie within half a
+// and the right two hold another. Uncompressed 8-bit unorm channels use distinct even codes in (0, 255), RGB10A2Unorm
+// uses distinct odd 10-bit color codes with 2-bit alpha codes 1/3 and 1, and uncompressed float channels use small
+// binary fractions. The 16-bit unorm codes have distinct bytes and change on an 8-bit round trip. Uploads are
+// checked byte for byte, and float conversions to 16-bit unorm may produce either code bracketing the float input;
+// a blended sRGB target's color bytes are checked within one code of the expected code (the case's instrument, not a
+// promise of chapter 15).
+// Values a shader reads are compared exactly for floating-point channels. A missing channel returned by a
+// four-component sampled, storage or multisample read of any color format is compared exactly against 0 for
+// green and blue and 1 for alpha (integer 1 for unsigned formats). A normalized channel must lie within half a
 // step of the stored code (0.5/255 for 8 bits), which identifies it; an sRGB color channel is re-encoded first and
-// compared the same way. A linearly filtered sRGB color channel, the mean of two decoded codes, is compared in linear
-// space, within one 8-bit step (1/255, kSrgbMeanBound). An unsigned-integer format is read with Load, never through a
-// sampler, and every value it stores, reads, renders or clears is compared exactly; its 32-bit channels hold values above
-// 2^24 except in a render target's clear, which VU-rojo-cmd-0075 bounds and the cases reach.
+// compared the same way. A linearly filtered sRGB color channel, a mean of decoded codes, is compared in linear space,
+// within kSrgbMeanBound (1/255; the case's instrument, not a promise of chapter 15, part 3). A resolve is judged on the
+// codes its target holds: the nearest code to the mean of the samples' codes, either one at a tie, or, for an sRGB
+// color channel, the code of a value within `kSrgbMeanBound` of their linear mean (the case's instrument, not a
+// promise of chapter 07). An unsigned-integer format is read with Load, never through a sampler, and every value it
+// stores, reads, renders or clears is compared exactly; its 32-bit channels hold values above 2^24 except in a render
+// target's clear, which VU-rojo-cmd-0075 bounds and the cases reach.
 namespace {
     using Float4 = std::array<float, 4>;
 
@@ -177,8 +186,8 @@ namespace {
         case Format::ASTC6x6Unorm_sRGB: return { "ASTC6x6Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
         case Format::ASTC8x8Unorm: return { "ASTC8x8Unorm", Encoding::Unorm, 4, kEightBits, true };
         case Format::ASTC8x8Unorm_sRGB: return { "ASTC8x8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
-        case Format::ETC2RGB8Unorm: return { "ETC2RGB8Unorm", Encoding::Unorm, 4, kEightBits, true };
-        case Format::ETC2RGB8Unorm_sRGB: return { "ETC2RGB8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
+        case Format::ETC2RGB8Unorm: return { "ETC2RGB8Unorm", Encoding::Unorm, 3, kEightBits, true };
+        case Format::ETC2RGB8Unorm_sRGB: return { "ETC2RGB8Unorm_sRGB", Encoding::Srgb, 3, kEightBits, true };
         case Format::ETC2RGBA8Unorm: return { "ETC2RGBA8Unorm", Encoding::Unorm, 4, kEightBits, true };
         case Format::ETC2RGBA8Unorm_sRGB: return { "ETC2RGBA8Unorm_sRGB", Encoding::Srgb, 4, kEightBits, true };
         case Format::EACR11Unorm: return { "EACR11Unorm", Encoding::Unorm, 1, kElevenBits, true };
@@ -221,14 +230,14 @@ namespace {
     // The values of an unsigned-integer format, by the width of its channels. Each channel differs between the two sides.
     // The left side is also the cases' render-target clear, so its 32-bit channels stay within VU-rojo-cmd-0075's bound and
     // reach it; the right side takes the largest value and others above 2^24, which a storage clear, an upload, a draw or a
-    // shader store writes exactly.
+    // shader store writes exactly. Missing channels hold values other than 0 and 1.
     Texel leftUintOf(Format format)
     {
         switch (traitsOf(format).maxCode[0])
         {
-        case 0xFF: return { 255, 1, 85, 0 };
-        case 0xFFFF: return { 65'535, 1, 21'845, 0 };
-        default: return { 16'777'216, 1, 16'777'215, 0 };
+        case 0xFF: return { 255, 2, 85, 3 };
+        case 0xFFFF: return { 65'535, 2, 21'845, 3 };
+        default: return { 16'777'216, 2, 16'777'215, 3 };
         }
     }
 
@@ -339,20 +348,25 @@ namespace {
         const float code84 = right ? 84.0f / 255.0f : 0.0f;
         switch (format)
         {
+        // Decoded-mean RGB exceeds encoded-mean decode by 0.229, 0.136 and 0.103 (each > 26 * kSrgbMeanBound).
         case Format::BC1Unorm:
-        case Format::BC1Unorm_sRGB: return { 0.0f, code170, 0.0f, 1.0f };
+        case Format::BC1Unorm_sRGB:
+            return right ? Float4{ 255.0f / 255.0f, 85.0f / 255.0f, 222.0f / 255.0f, 1.0f } : Float4{ 33.0f / 255.0f, 251.0f / 255.0f, 74.0f / 255.0f, 1.0f };
+        // Pairs the BC1 color block with kChannel84 alpha (left 0, right 84, mean 42).
         case Format::BC3Unorm:
         case Format::BC3Unorm_sRGB:
+            return right ? Float4{ 255.0f / 255.0f, 85.0f / 255.0f, 222.0f / 255.0f, code84 } : Float4{ 33.0f / 255.0f, 251.0f / 255.0f, 74.0f / 255.0f, 0.0f };
+        // Decoded-mean RGB exceeds encoded-mean decode by 0.235, 0.157 and 0.171 (each > 39 * kSrgbMeanBound).
         case Format::BC7Unorm:
-        case Format::BC7Unorm_sRGB: return { 0.0f, code170, 0.0f, code84 };
+        case Format::BC7Unorm_sRGB:
+            return right ? Float4{ 8.0f / 255.0f, 200.0f / 255.0f, 16.0f / 255.0f, 192.0f / 255.0f }
+                         : Float4{ 240.0f / 255.0f, 4.0f / 255.0f, 216.0f / 255.0f, 84.0f / 255.0f };
         case Format::BC4Unorm: return { code170, 0.0f, 0.0f, 1.0f };
         case Format::BC5Unorm: return { code170, code84, 0.0f, 1.0f };
-        // The green endpoint's 10-bit code 0x300 expands to half 0x5D0F unsigned or 0xBE1F signed.
-        case Format::BC6HUfloat: return { 0.0f, right ? 0x1.43cp+8f : 0.0f, 0.0f, 1.0f };
-        case Format::BC6HFloat: return { 0.0f, right ? -0x1.87cp+0f : 0.0f, 0.0f, 1.0f };
-        // Void-extent channels are kAstcLeft = (16, 204, 34, 84) on the left block and kAstcRight = (238, 18, 206, 188) on
-        // the right block, replicated to 16 bits for exact c / 255 in UNORM and sRGB. Linear means (0.430, 0.305, 0.317)
-        // exceed decodeSrgb of encoded means (0.212, 0.159, 0.188) by 0.218, 0.146 and 0.129 (each > 32 * kSrgbMeanBound).
+        // Endpoint 0 is zero, so every linear mean is half of endpoint 1.
+        case Format::BC6HUfloat: return right ? Float4{ 0x1.53cp+6f, 0x1.43cp+8f, 0x1.a3cp-4f, 1.0f } : Float4{ 0.0f, 0.0f, 0.0f, 1.0f };
+        case Format::BC6HFloat: return right ? Float4{ -0x1.67cp+4f, -0x1.87cp+0f, 0x1.47cp+8f, 1.0f } : Float4{ 0.0f, 0.0f, 0.0f, 1.0f };
+        // Decoded-mean RGB exceeds encoded-mean decode by 0.218, 0.146 and 0.129 (each > 32 * kSrgbMeanBound).
         case Format::ASTC4x4Unorm:
         case Format::ASTC4x4Unorm_sRGB:
         case Format::ASTC5x5Unorm:
@@ -366,29 +380,27 @@ namespace {
                 static_cast<float>(c[0]) / 255.0f, static_cast<float>(c[1]) / 255.0f, static_cast<float>(c[2]) / 255.0f, static_cast<float>(c[3]) / 255.0f
             };
         }
-        // Individual-mode ETC2 RGB8 (diff = 0, flip = 0): left sub-block base (0, 170, 34) + 2 = (2, 172, 36);
-        // right sub-block base (204, 0, 238) + 2 = (206, 2, 240); alpha is 1. Linear means (0.309, 0.207, 0.445) exceed
-        // decodeSrgb of encoded means (0.138, 0.095, 0.254) by 0.170, 0.111 and 0.190 (each > 28 * kSrgbMeanBound).
+        // Decoded-mean RGB exceeds encoded-mean decode by 0.170, 0.111 and 0.190 (each > 28 * kSrgbMeanBound).
         case Format::ETC2RGB8Unorm:
         case Format::ETC2RGB8Unorm_sRGB:
             return right ? Float4{ 206.0f / 255.0f, 2.0f / 255.0f, 240.0f / 255.0f, 1.0f } : Float4{ 2.0f / 255.0f, 172.0f / 255.0f, 36.0f / 255.0f, 1.0f };
-        // Same ETC2 RGB8 block preceded by makeEacBlock(84, 8, true): left index 4 (mod 0) gives 84, right index 7
-        // (mod +9) gives 84 + 9 * 8 = 156.
+        // Pairs the ETC2 RGB8 block with kEacAlpha84 alpha (left 84, right 156).
         case Format::ETC2RGBA8Unorm:
         case Format::ETC2RGBA8Unorm_sRGB:
             return right ? Float4{ 206.0f / 255.0f, 2.0f / 255.0f, 240.0f / 255.0f, 156.0f / 255.0f }
                          : Float4{ 2.0f / 255.0f, 172.0f / 255.0f, 36.0f / 255.0f, 84.0f / 255.0f };
-        // makeEacBlock(170, 8, true): left 170 * 8 + 4 = 1364, right 1364 + 9 * 8 * 8 = 1940 (mean 1652 / 2047).
         case Format::EACR11Unorm: return { (right ? 1940.0f : 1364.0f) / 2047.0f, 0.0f, 0.0f, 1.0f };
-        // Green uses makeEacBlock(84, 8, true): left 84 * 8 + 4 = 676, right 676 + 9 * 8 * 8 = 1252 (mean 964 / 2047).
         case Format::EACRG11Unorm: return { (right ? 1940.0f : 1364.0f) / 2047.0f, (right ? 1252.0f : 676.0f) / 2047.0f, 0.0f, 1.0f };
         default: FAIL_CHECK("the format packs no block"); return {};
         }
     }
 
     // As stored: an sRGB color channel before decoding. A blendable format's first channel is nonzero, so a blend that
-    // ignored the destination would show even for one channel. The 16-bit unorm formats use odd codes whose two bytes differ and
-    // that an 8-bit round trip changes, paired with `rightOf` so each channel's sum is even and its mean is a code too.
+    // ignored the destination would show even for one channel. The 8-bit unorm formats use distinct even codes in
+    // (0, 255) on both sides (so missing channels of R8 and RG8 are never 0 or 1); RGB10A2Unorm uses distinct odd 10-bit
+    // color codes that change on an 8-bit round trip with 2-bit alpha codes 1/3 and 1; the 16-bit unorm formats use odd
+    // codes whose two bytes differ and that an 8-bit round trip changes. Each channel is paired with `rightOf` so its sum
+    // is even and its mean is a code too.
     Float4 leftOf(Format format)
     {
         const Traits traits = traitsOf(format);
@@ -403,10 +415,14 @@ namespace {
             {
                 return { unorm16(0x1235), unorm16(0x2469), unorm16(0x369D), unorm16(0x4827) };
             }
+            if (format == Format::RGB10A2Unorm)
+            {
+                return { 113.0f / 1023.0f, 227.0f / 1023.0f, 61.0f / 1023.0f, 1.0f / 3.0f };
+            }
             [[fallthrough]];
-        case Encoding::Srgb: return { 1.0f / 3.0f, 0.0f, 2.0f / 3.0f, 1.0f / 3.0f };
+        case Encoding::Srgb: return { 16.0f / 255.0f, 36.0f / 255.0f, 56.0f / 255.0f, 84.0f / 255.0f };
         case Encoding::Float: return { 0.25f, -1.5f, 3.0f, 0.5f };
-        case Encoding::UFloat: return { 0.25f, 1.5f, 1.0f, 1.0f };
+        case Encoding::UFloat: return { 0.25f, 1.5f, 1.0f, 0.5f };
         case Encoding::Depth: return traits.maxCode[0] != 0 ? Float4{ unorm16(0x1235), 0.0f, 0.0f, 0.0f } : Float4{ 0.25f, 0.0f, 0.0f, 0.0f };
         case Encoding::Uint: FAIL_CHECK("an unsigned-integer format takes leftUintOf"); break;
         }
@@ -414,7 +430,8 @@ namespace {
     }
 
     // As stored. For uncompressed formats each channel is at least the left one's. Each normalized channel's codes
-    // are both even or both odd, so their mean is a code too.
+    // are both even or both odd, so their mean is a code too. For 8-bit sRGB channels, decoded-mean RGB exceeds
+    // encoded-mean decode by 0.160, 0.174 and 0.179 (each > 40 * kSrgbMeanBound).
     Float4 rightOf(Format format)
     {
         const Traits traits = traitsOf(format);
@@ -429,10 +446,14 @@ namespace {
             {
                 return { unorm16(0x5679), unorm16(0x8ACF), unorm16(0xB975), unorm16(0xE39B) };
             }
+            if (format == Format::RGB10A2Unorm)
+            {
+                return { 795.0f / 1023.0f, 913.0f / 1023.0f, 573.0f / 1023.0f, 1.0f };
+            }
             [[fallthrough]];
-        case Encoding::Srgb: return { 1.0f, 2.0f / 3.0f, 2.0f / 3.0f, 1.0f };
+        case Encoding::Srgb: return { 210.0f / 255.0f, 232.0f / 255.0f, 250.0f / 255.0f, 168.0f / 255.0f };
         case Encoding::Float: return { 0.75f, 2.5f, 3.0f, 1.5f };
-        case Encoding::UFloat: return { 0.75f, 2.5f, 3.0f, 1.0f };
+        case Encoding::UFloat: return { 0.75f, 2.5f, 3.0f, 0.625f };
         case Encoding::Depth: return traits.maxCode[0] != 0 ? Float4{ unorm16(0x5679), 0.0f, 0.0f, 0.0f } : Float4{ 0.75f, 0.0f, 0.0f, 0.0f };
         case Encoding::Uint: FAIL_CHECK("an unsigned-integer format takes rightUintOf"); break;
         }
@@ -457,6 +478,16 @@ namespace {
             }
         }
         return stored;
+    }
+
+    // Fills channels past the format's own with 0 for green and blue and 1 for alpha (integer 1 for unsigned formats).
+    template<class T> std::array<T, 4> withAbsentDefaults(Format format, std::array<T, 4> values)
+    {
+        for (uint32_t channel = traitsOf(format).channels; channel < 4; ++channel)
+        {
+            values[channel] = channel == 3 ? T{ 1 } : T{ 0 };
+        }
+        return values;
     }
 
     // `value` is zero or a normal half-precision value held exactly.
@@ -561,18 +592,24 @@ namespace {
 
     void appendBlock(std::vector<std::byte>& bytes, Format format)
     {
-        // RGB565 endpoints are green 170 and black. Each row selects indices 1, 1, 0, 0.
-        constexpr std::array<uint8_t, 8> kColor{ 0x40, 0x05, 0x00, 0x00, 0x05, 0x05, 0x05, 0x05 };
+        // RGB565 endpoints (31, 21, 27) = 0xFABB and (4, 62, 9) = 0x27C9 select 4-color mode (0xFABB > 0x27C9).
+        // Each row selects indices 1, 1, 0, 0 (0x05), so left is (33, 251, 74) and right is (255, 85, 222).
+        constexpr std::array<uint8_t, 8> kColor{ 0xBB, 0xFA, 0xC9, 0x27, 0x05, 0x05, 0x05, 0x05 };
         // Single-channel blocks store two 8-bit endpoints. Each row selects indices 0, 0, 1, 1.
         constexpr std::array<uint8_t, 8> kChannel170{ 0x00, 0xAA, 0x40, 0x02, 0x24, 0x40, 0x02, 0x24 };
         constexpr std::array<uint8_t, 8> kChannel84{ 0x00, 0x54, 0x40, 0x02, 0x24, 0x40, 0x02, 0x24 };
-        // BC6H mode 11 stores two explicit 10-bit RGB endpoints. Only the second endpoint's green code is nonzero.
-        constexpr std::array<uint8_t, 16> kHdr{ 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
-        // BC7 mode 6 uses 7-bit RGBA endpoints and zero p-bits, giving green 170 and alpha 84 at the second endpoint.
-        // Both blocks select indices 0, 0, 15, 15 per row, with one fewer bit for the first texel.
-        constexpr std::array<uint8_t, 16> kRgba{ 0x40, 0x00, 0x00, 0x50, 0x05, 0x00, 0x00, 0x2A, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
+        // BC6H mode 11 stores two explicit 10-bit RGB endpoints: (0, 0, 0) and (0x2C0, 0x300, 0x180), unquantizing to
+        // half (0x554F, 0x5D0F, 0x2E8F) unsigned or (0xCD9F, 0xBE1F, 0x5D1F) signed.
+        constexpr std::array<uint8_t, 16> kHdr{ 0x03, 0x00, 0x00, 0x00, 0x00, 0x16, 0x60, 0xC0, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
+        // BC7 mode 6 with zero p-bits stores 7-bit R=(120, 4), G=(2, 100), B=(108, 8), A=(42, 96), expanding to
+        // (240, 4, 216, 84) and (8, 200, 16, 192). Both blocks select indices 0, 0, 15, 15 per row (one fewer bit first).
+        constexpr std::array<uint8_t, 16> kRgba{ 0x40, 0x3C, 0x41, 0x40, 0x66, 0x23, 0x54, 0x60, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
+        // Void-extent channels are kAstcLeft (16, 204, 34, 84) and, in filledTexture's right block, kAstcRight (238, 18, 206, 188).
         constexpr std::array<uint8_t, 16> kAstc = makeAstcVoidExtent(kAstcLeft[0], kAstcLeft[1], kAstcLeft[2], kAstcLeft[3]);
+        // Individual-mode ETC2 RGB8 (diff = 0, flip = 0): bases (0, 170, 34) + 2 and (204, 0, 238) + 2 give (2, 172, 36)
+        // and (206, 2, 240).
         constexpr std::array<uint8_t, 8> kEtc2Rgb = makeEtc2Rgb(0x0, 0xA, 0x2, 0xC, 0x0, 0xE);
+        // EAC table 13, multiplier 8, indices 4 (mod 0) and 7 (mod +9): 84/156 (8-bit), 676/1252 and 1364/1940 (11-bit).
         constexpr std::array<uint8_t, 8> kEacAlpha84 = makeEacBlock(84, 8, true);
         constexpr std::array<uint8_t, 8> kEac170 = makeEacBlock(170, 8, true);
         switch (format)
@@ -673,12 +710,13 @@ namespace {
         return imageOf(format).size() / (traitsOf(format).block ? 1 : kEdge);
     }
 
-    Float4 meanOf(const Float4& a, const Float4& b)
+    // The mean in which `b` has the share `bShare` and `a` the rest.
+    Float4 meanOf(const Float4& a, const Float4& b, float bShare = 0.5f)
     {
         Float4 mean{};
         for (size_t channel = 0; channel < 4; ++channel)
         {
-            mean[channel] = (a[channel] + b[channel]) / 2.0f;
+            mean[channel] = a[channel] * (1.0f - bShare) + b[channel] * bShare;
         }
         return mean;
     }
@@ -714,9 +752,19 @@ namespace {
     std::string mismatch(Format format, const Float4& actual, const Float4& stored, TexelSource source)
     {
         const Traits traits = traitsOf(format);
+        const Float4 expected = withAbsentDefaults(format, visibleOf(format, stored));
         bool agrees = true;
-        for (size_t channel = 0; channel < traits.channels; ++channel)
+        for (size_t channel = 0; channel < 4; ++channel)
         {
+            if (channel >= traits.channels)
+            {
+                // Metal leaves a depth format's other components undefined.
+                if (traits.encoding != Encoding::Depth)
+                {
+                    agrees = agrees && actual[channel] == expected[channel];
+                }
+                continue;
+            }
             if (traits.maxCode[channel] == 0)
             {
                 agrees = agrees && actual[channel] == stored[channel];
@@ -735,7 +783,7 @@ namespace {
             const double tolerance = traits.maxCode[channel] == 2047 ? 1.0 / 2047.0 : 0.5 / traits.maxCode[channel];
             agrees = agrees && std::fabs(read - stored[channel]) <= tolerance;
         }
-        return describe(actual, visibleOf(format, stored), agrees);
+        return describe(actual, expected, agrees);
     }
 
     // An unsigned-integer texel agrees channel by channel and exactly; any other compares as `mismatch` does.
@@ -745,9 +793,9 @@ namespace {
         {
             return mismatch(format, floatsOf(actual), right ? rightOf(format) : leftOf(format), source);
         }
-        const Texel expected = right ? rightUintOf(format) : leftUintOf(format);
+        const Texel expected = withAbsentDefaults(format, right ? rightUintOf(format) : leftUintOf(format));
         bool agrees = true;
-        for (uint32_t channel = 0; channel < traitsOf(format).channels; ++channel)
+        for (uint32_t channel = 0; channel < 4; ++channel)
         {
             agrees = agrees && actual[channel] == expected[channel];
         }
@@ -760,22 +808,33 @@ namespace {
         );
     }
 
-    // 1/255, one 8-bit step, in linear space. Filtering units decode sRGB at a limited precision (an RTX 3080 Ti returns its means
-    // on a grid of 1/512), and a step still separates the linear mean from a mean taken in encoded space, which misses the
-    // values the cases use by over 0.09.
+    // 1/255, one 8-bit step, in linear space. This is the case's instrument, not a promise of the reference (chapter 15,
+    // part 3, "Guaranteed capabilities"): it tells a filter in linear space from one in encoded space, which misses
+    // the values the cases use by over 0.10. Filtering units decode sRGB at a limited precision (an RTX 3080 Ti returns
+    // its means on a grid of 1/512; blocks allow twice this bound).
     constexpr double kSrgbMeanBound = 1.0 / 255.0;
 
+    // `actual` against the mean of what a shader reads of `left` and `right`.
     std::string mismatchMean(Format format, const Float4& actual, const Float4& left, const Float4& right)
     {
         const Traits traits = traitsOf(format);
-        const Float4 mean = meanOf(visibleOf(format, left), visibleOf(format, right));
+        const Float4 mean = meanOf(withAbsentDefaults(format, visibleOf(format, left)), withAbsentDefaults(format, visibleOf(format, right)));
         bool agrees = true;
-        for (size_t channel = 0; channel < traits.channels; ++channel)
+        for (size_t channel = 0; channel < 4; ++channel)
         {
+            if (channel >= traits.channels)
+            {
+                if (traits.encoding != Encoding::Depth)
+                {
+                    agrees = agrees && actual[channel] == mean[channel];
+                }
+                continue;
+            }
             if (srgbColor(traits, channel))
             {
                 const double exact = (static_cast<double>(decodeSrgb(left[channel])) + decodeSrgb(right[channel])) / 2.0;
-                agrees = agrees && std::fabs(actual[channel] - exact) <= kSrgbMeanBound;
+                // A decoded block color may lie half a code off, up to 0.0045 in linear space, before the units' grid rounds the mean.
+                agrees = agrees && std::fabs(actual[channel] - exact) <= (traits.block ? 2.0 : 1.0) * kSrgbMeanBound;
             }
             else if (format == Format::D16Unorm)
             {
@@ -796,6 +855,76 @@ namespace {
             }
         }
         return describe(actual, mean, agrees);
+    }
+
+    // The codes a texel of a normalized color format holds, by channel, in the bytes `readTexture` returns it in.
+    std::array<uint32_t, 4> codesIn(Format format, std::span<const std::byte> texel)
+    {
+        const Traits traits = traitsOf(format);
+        std::array<uint32_t, 4> codes{};
+        if (format == Format::RGB10A2Unorm)
+        {
+            uint32_t packed = 0;
+            std::memcpy(&packed, texel.data(), sizeof(packed));
+            return { packed & 1023, (packed >> 10) & 1023, (packed >> 20) & 1023, packed >> 30 };
+        }
+        const size_t width = traits.maxCode[0] == 0xFFFF ? 2 : 1;
+        for (size_t channel = 0; channel < traits.channels; ++channel)
+        {
+            std::memcpy(&codes[channel], texel.data() + channel * width, width);
+        }
+        if (format == Format::BGRA8Unorm)
+        {
+            std::swap(codes[0], codes[2]);
+        }
+        return codes;
+    }
+
+    // The codes a sample of a normalized format holds, from what a shader read of it: linear for an sRGB color channel.
+    std::array<uint32_t, 4> codesRead(Format format, const Float4& read)
+    {
+        const Traits traits = traitsOf(format);
+        std::array<uint32_t, 4> codes{};
+        for (size_t channel = 0; channel < traits.channels; ++channel)
+        {
+            const float stored = srgbColor(traits, channel) ? static_cast<float>(encodeSrgb(read[channel])) : read[channel];
+            codes[channel] = codeOf(stored, traits.maxCode[channel]);
+        }
+        return codes;
+    }
+
+    // Whether `code` is the nearest to the mean of `samples` codes whose sum is `sum`; a mean halfway between two codes
+    // allows both.
+    bool isMeanCode(uint32_t code, uint64_t sum, uint32_t samples)
+    {
+        const int64_t distance = static_cast<int64_t>(uint64_t{ code } * samples) - static_cast<int64_t>(sum);
+        return 2 * std::abs(distance) <= static_cast<int64_t>(samples);
+    }
+
+    // IEC 61966-2-1 for an 8-bit code, in double precision.
+    double linearOfCode(uint32_t code)
+    {
+        const double encoded = code / 255.0;
+        return encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
+    }
+
+    // For an sRGB color channel, `code` stores some value within kSrgbMeanBound of `mean`, the exact linear mean, as the
+    // format rounds it. This threshold is the case's instrument, not a promise of the reference (chapter 07,
+    // "ColorAttachment"): it tells a resolve in linear space from one on stored codes. Near white, codes 254 and 255 have
+    // the mean 0.995551, and the values 0.991629 to 0.999473 store as 254 or 255. Near black, codes 0 and 1 have the mean
+    // 0.000152, and the values 0 to 0.004073 store as 0 to 13.
+    bool isLinearMeanCode(uint32_t code, double mean)
+    {
+        // What the double arithmetic here may be off by, in codes.
+        constexpr double kArithmetic = 1e-9;
+        const double least = 255.0 * encodeSrgb(std::max(mean - kSrgbMeanBound, 0.0)) - 0.5;
+        const double most = 255.0 * encodeSrgb(std::min(mean + kSrgbMeanBound, 1.0)) + 0.5;
+        return code >= least - kArithmetic && code <= most + kArithmetic;
+    }
+
+    std::string textOf(const std::array<double, 4>& codes)
+    {
+        return std::format("({:.2f}, {:.2f}, {:.2f}, {:.2f})", codes[0], codes[1], codes[2], codes[3]);
     }
 
     Float4 difference(const Float4& a, const Float4& b)
@@ -910,9 +1039,10 @@ namespace {
     // A split pass draws from the center of this column on. The fullscreen triangle has no edge inside the target and the
     // scissor admits whole texels, so the edge that decides coverage is the clip at the viewport's left side, the vertical
     // line through the column's centers; each sample of one of its texels holds the clear or the drawn value as its
-    // position falls. The case rests on the device's sample pattern placing a sample on each side of that line, which
-    // the standard patterns do but D3D12's quality 0, the vendor's pattern, does not promise: a failure confined to this
-    // column, with every sample on one side, is that assumption failing, not `rojoRHI::readSample`.
+    // position falls. The per-sample cases rest on the device's sample pattern placing a sample on each side of that line,
+    // which the standard patterns do but D3D12's quality 0, the vendor's pattern, does not promise: a failure confined to
+    // this column, with every sample on one side, is that assumption failing, not `rojoRHI::readSample`. The resolve case
+    // counts each side's samples and rests on no pattern.
     constexpr uint32_t kSplitColumn = kEdge / 2 - 1;
 
     Texture textureOf(Device device, Format format, TextureUsage usage, uint32_t samples = 1, std::span<const TextureData> initial = {})
@@ -1033,10 +1163,12 @@ namespace {
         }
     }
 
-    // As checkTexels after a split pass: every sample of kSplitColumn holds one side's value, and the column's texels
-    // each hold both, so a read that ignores its sample index fails there.
-    void checkSplitTexels(Format format, std::span<const Texel> values, uint32_t samples)
+    // As checkTexels after a split pass: every sample of kSplitColumn holds one side's value, and, when `mixed`, the
+    // column's texels each hold both, so a read that ignores its sample index fails there. Returns, for each row, how many
+    // samples of its kSplitColumn texel hold the right value.
+    std::array<uint32_t, kEdge> checkSplitTexels(Format format, std::span<const Texel> values, uint32_t samples, bool mixed = true)
     {
+        std::array<uint32_t, kEdge> drawn{};
         for (uint32_t texel = 0; texel < kTexels; ++texel)
         {
             const uint32_t column = texel % kEdge;
@@ -1062,10 +1194,15 @@ namespace {
             if (column == kSplitColumn)
             {
                 INFO(std::format("texel ({}, {}): {} samples hold the left value, {} the right", column, texel / kEdge, lefts, rights));
-                CHECK(lefts > 0);
-                CHECK(rights > 0);
+                if (mixed)
+                {
+                    CHECK(lefts > 0);
+                    CHECK(rights > 0);
+                }
+                drawn[texel / kEdge] = rights;
             }
         }
+        return drawn;
     }
 
     // The first `samples` of each texel's kMaxSamples values, as an oracle's per-sample read stores them.
@@ -1106,12 +1243,56 @@ namespace {
         }
     }
 
-    void checkStored(test::GpuKit& kit, Texture texture, Format format, const Float4* blendSource = nullptr)
+    // With `resolvedSplit`, `texture` is a split pass's resolve target, whose kSplitColumn holds a mean the caller checks.
+    void checkStored(test::GpuKit& kit, Texture texture, Format format, const Float4* blendSource = nullptr, bool resolvedSplit = false)
     {
-        const std::vector<std::byte> actual = kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format);
+        std::vector<std::byte> actual = kit.readTexture(texture, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format);
+        if (resolvedSplit)
+        {
+            // The column takes the bytes imageOf has there, the left value's, so the comparisons below cover the other columns.
+            const std::vector<std::byte> image = imageOf(format);
+            REQUIRE(actual.size() == image.size());
+            const size_t texelBytes = image.size() / kTexels;
+            for (uint32_t row = 0; row < kEdge; ++row)
+            {
+                const size_t offset = (row * kEdge + kSplitColumn) * texelBytes;
+                std::memcpy(actual.data() + offset, image.data() + offset, texelBytes);
+            }
+        }
         if (isUnorm16(traitsOf(format)))
         {
             checkUnorm16Bytes(actual, format, leftOf(format), rightOf(format), blendSource);
+        }
+        else if (blendSource != nullptr && traitsOf(format).encoding == Encoding::Srgb)
+        {
+            // Blending into an sRGB target decodes the destination, blends in linear space and encodes again. The
+            // one-code threshold is the case's instrument, not a promise of the reference (chapter 15, "sRGB
+            // formats"): it tells a blend on linear values from one on stored codes; the RGBA8Unorm_sRGB blend case
+            // below covers precision. Adding the linear draw value in encoded space gives (179, 237, 255), missing
+            // (210, 232, 250) by 31, 5 and 5 codes.
+            const std::vector<std::byte> expected = imageOf(format);
+            REQUIRE(actual.size() == expected.size());
+            constexpr size_t kTexelBytes = 4;
+            REQUIRE(expected.size() == kTexels * kTexelBytes);
+            for (uint32_t texel = 0; texel < kTexels; ++texel)
+            {
+                const bool rightHalf = texel % kEdge >= kEdge / 2;
+                for (size_t byte = 0; byte < kTexelBytes; ++byte)
+                {
+                    const size_t index = texel * kTexelBytes + byte;
+                    const auto actualByte = std::to_integer<int>(actual[index]);
+                    const auto expectedByte = std::to_integer<int>(expected[index]);
+                    INFO(std::format("texel ({}, {}) byte {}: {}, expected {}", texel % kEdge, texel / kEdge, byte, actualByte, expectedByte));
+                    if (rightHalf && byte < 3)
+                    {
+                        CHECK(std::abs(actualByte - expectedByte) <= 1);
+                    }
+                    else
+                    {
+                        CHECK(actualByte == expectedByte);
+                    }
+                }
+            }
         }
         else
         {
@@ -1161,6 +1342,11 @@ namespace {
     bool colorAttachmentClass(Format format)
     {
         return !traitsOf(format).block && traitsOf(format).encoding != Encoding::Depth;
+    }
+
+    bool resolveClass(Format format)
+    {
+        return colorAttachmentClass(format) && !isUint(format);
     }
 
     bool storageClass(Format format)
@@ -1259,8 +1445,9 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     // high byte of alpha in ASTC void-extent fixtures.
     image.back() ^= std::byte{ 0xFF };
 
-    constexpr uint32_t kPitch = 256;
-    std::array<std::byte, 2 * kPitch> padded{};
+    // Use a pitch above the 256-byte minimum and non-zero filler so ignoring rowPitch reads wrong bytes.
+    constexpr uint32_t kPitch = 512;
+    std::vector<std::byte> padded = test::pattern(2 * kPitch, 17);
     std::memcpy(padded.data(), image.data(), rowBytes);
     std::memcpy(padded.data() + kPitch, image.data() + rowBytes, rowBytes);
     const Buffer upload = kit.buffer(padded.size(), Memory::Upload, BufferUsage::None, padded);
@@ -1271,8 +1458,9 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     REQUIRE(copyResult.has_value());
     const Texture copiedTexture = *copyResult;
 
+    // Use a pitch above rowBytes and non-zero filler so ignoring bytesPerRow reads wrong bytes.
     const size_t initialPitch = 2 * rowBytes;
-    std::vector<std::byte> initialBytes(initialPitch + rowBytes, std::byte{ 0 });
+    std::vector<std::byte> initialBytes = test::pattern(initialPitch + rowBytes, 31);
     std::memcpy(initialBytes.data(), image.data(), rowBytes);
     std::memcpy(initialBytes.data() + initialPitch, image.data() + rowBytes, rowBytes);
     const Result<Texture> initialResult = kit.device.createTexture(
@@ -1282,12 +1470,23 @@ TEST_CASE("a block-compressed format round-trips two distinct block rows through
     REQUIRE(initialResult.has_value());
     const Texture initializedTexture = *initialResult;
 
+    // Seed the readback buffer from the CPU so padding bytes stay untouched and a wrong pitch leaves filler at kPitch.
+    const std::vector<std::byte> readbackFiller = test::pattern(2 * kPitch, 53);
+    const Buffer readback = kit.buffer(readbackFiller.size(), Memory::Readback);
+    std::memcpy(kit.device.cpuPointer(readback), readbackFiller.data(), readbackFiller.size());
+
     CommandList list = kit.list(QueueType::Graphics, "test.blockRowCopy");
     test::transition(list, copiedTexture, Layout::Undefined, Layout::CopyDst);
+    test::transition(list, initializedTexture, Layout::ShaderRead, Layout::CopySrc);
     list.copyBufferToTexture(upload, BufferTextureLayout{ .rowPitch = kPitch }, copiedTexture, region);
     test::transition(list, copiedTexture, Layout::CopyDst, Layout::CopySrc);
-    test::transition(list, initializedTexture, Layout::ShaderRead, Layout::CopySrc);
+    list.copyTextureToBuffer(copiedTexture, region, readback, BufferTextureLayout{ .rowPitch = kPitch });
     kit.run(std::array{ list });
+    std::vector<std::byte> expectedReadback = readbackFiller;
+    std::memcpy(expectedReadback.data(), image.data(), rowBytes);
+    std::memcpy(expectedReadback.data() + kPitch, image.data() + rowBytes, rowBytes);
+    const std::vector<std::byte> readbackBytes = kit.read(readback);
+    CHECK(readbackBytes == expectedReadback);
     const std::vector<std::byte> copiedTextureBytes = kit.readTexture(copiedTexture, region, format);
     CHECK(copiedTextureBytes == image);
     const std::vector<std::byte> initializedTextureBytes = kit.readTexture(initializedTexture, region, format);
@@ -1530,29 +1729,289 @@ TEST_CASE("a blendable format adds a drawn color to the cleared destination", "[
     checkStored(kit, target, format, &added);
 }
 
+// Checks RGBA8Unorm_sRGB blending over four destinations (bright and dark, under One/One and SrcAlpha/OneMinusSrcAlpha at
+// 0.5, where alpha uses Zero/One to keep the destination code) so a blend on stored codes and one rounded to 8-bit
+// linear space each miss by at least five codes. As in `checkStored`, the one-code threshold is the case's instrument,
+// not a promise of the reference (chapter 15, "sRGB formats").
+TEST_CASE("blending into RGBA8Unorm_sRGB separates linear blending from stored-code and 8-bit linear blends", "[conformance]")
+{
+    test::requireGpu();
+    constexpr Format kFormat = Format::RGBA8Unorm_sRGB;
+    CAPTURE(traitsOf(kFormat).name);
+    skipPending(kFormat);
+    test::GpuKit kit;
+    requireReported(kit.device.formatCapabilities(kFormat).blend, kFormat, "blend");
+    const Oracle oracle(kit);
+
+    struct Case
+    {
+        bool alpha;
+        bool checkPrecision; // false: bright/middle inputs catch a stored-code blend; true: dark inputs catch 8-bit linear.
+        std::array<uint8_t, 4> dst;
+        std::array<uint8_t, 3> targetOrSrc; // Target code for One/One; source code for alpha 0.5.
+        uint8_t srcAlphaCode;               // One/One alpha added to dst[3]; unused for alpha 0.5 (which keeps dst[3]).
+    };
+    constexpr std::array<Case, kEdge> kCases{ {
+        { false, false, { 16, 40, 56, 84 }, { 210, 180, 140 }, 84 },
+        { false, true, { 6, 5, 7, 40 }, { 7, 6, 8 }, 50 },
+        { true, false, { 240, 200, 30, 84 }, { 0, 16, 180 }, 0 },
+        { true, true, { 4, 4, 6, 170 }, { 10, 8, 10 }, 0 },
+    } };
+
+    const auto roundCode = [](double value) { return static_cast<int>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0)); };
+    const auto quantize8 = [](double value) { return std::round(std::clamp(value, 0.0, 1.0) * 255.0) / 255.0; };
+    const auto srgbCode = [](double linear) { return 255.0 * encodeSrgb(std::clamp(linear, 0.0, 1.0)); };
+
+    // Build source colors, expected codes and verify in double precision that inputs avoid ties and separate both faults.
+    std::array<Float4, kEdge> sources{};
+    std::array<std::array<int, 4>, kEdge> expected{};
+    for (size_t column = 0; column < kEdge; ++column)
+    {
+        const Case& c = kCases[column];
+        const double dstAlpha = c.dst[3] / 255.0;
+        const double srcAlpha = c.alpha ? 0.5 : c.srcAlphaCode / 255.0;
+        const double exactAlpha = 255.0 * (c.alpha ? dstAlpha : dstAlpha + srcAlpha);
+        expected[column][3] = static_cast<int>(std::lround(exactAlpha));
+        sources[column][3] = static_cast<float>(srcAlpha);
+        REQUIRE(std::fabs(exactAlpha - expected[column][3]) <= 0.3);
+        for (size_t ch = 0; ch < 3; ++ch)
+        {
+            const double dstLin = linearOfCode(c.dst[ch]);
+            const double dstStored = c.dst[ch] / 255.0;
+            const double srcLin = c.alpha ? linearOfCode(c.targetOrSrc[ch]) : linearOfCode(c.targetOrSrc[ch]) - dstLin;
+            const double exactLin = c.alpha ? 0.5 * srcLin + 0.5 * dstLin : dstLin + srcLin;
+            const double exactCode = srgbCode(exactLin);
+            const int exp = static_cast<int>(std::lround(exactCode));
+            sources[column][ch] = static_cast<float>(srcLin);
+            expected[column][ch] = exp;
+            REQUIRE(std::fabs(exactCode - exp) <= 0.3);
+            if (!c.checkPrecision)
+            {
+                const double storedVal = c.alpha ? 0.5 * srcLin + 0.5 * dstStored : dstStored + srcLin;
+                REQUIRE(std::abs(roundCode(storedVal) - exp) >= 5);
+                REQUIRE(std::abs(roundCode(encodeSrgb(std::clamp(storedVal, 0.0, 1.0))) - exp) >= 5);
+            }
+            else
+            {
+                const int sumQuantized = roundCode(encodeSrgb(quantize8(exactLin)));
+                REQUIRE(std::abs(sumQuantized - exp) >= 5);
+                if (!c.alpha)
+                {
+                    // Under alpha 0.5, rounding dst alone loses at most 0.25 * 12.92 = 3.23 codes; One/One catches it too.
+                    const int dstQuantized = roundCode(encodeSrgb(std::clamp(quantize8(dstLin) + srcLin, 0.0, 1.0)));
+                    REQUIRE(std::abs(dstQuantized - exp) >= 5);
+                }
+            }
+        }
+    }
+
+    // Seed exact destination bytes via copyBufferToTexture so each column begins at its exact code.
+    constexpr uint32_t kPitch = 256;
+    std::vector<std::byte> padded(kPitch * kEdge, std::byte{ 0 });
+    for (uint32_t row = 0; row < kEdge; ++row)
+    {
+        for (uint32_t column = 0; column < kEdge; ++column)
+        {
+            std::memcpy(padded.data() + row * kPitch + column * 4, kCases[column].dst.data(), 4);
+        }
+    }
+    const Buffer upload = kit.buffer(padded.size(), Memory::Upload, BufferUsage::None, padded);
+    const Texture target = textureOf(kit.device, kFormat, TextureUsage::RenderTarget);
+    const BlendState add{ .enable = true, .dstColor = BlendFactor::One, .dstAlpha = BlendFactor::One };
+    const BlendState over{
+        .enable = true,
+        .srcColor = BlendFactor::SrcAlpha,
+        .dstColor = BlendFactor::OneMinusSrcAlpha,
+        .srcAlpha = BlendFactor::Zero,
+        .dstAlpha = BlendFactor::One,
+    };
+    const Pipeline addPipeline = oracle.color(kFormat, 1, add);
+    const Pipeline overPipeline = oracle.color(kFormat, 1, over);
+
+    CommandList list = kit.list(QueueType::Graphics, "test.srgbBlendRounding");
+    test::transition(list, target, Layout::Undefined, Layout::CopyDst);
+    list.copyBufferToTexture(upload, BufferTextureLayout{ .rowPitch = kPitch }, target, TextureRegion{ .extent = { kEdge, kEdge, 1 } });
+    test::transition(list, target, Layout::CopyDst, Layout::ColorAttachment);
+    const std::array colors{ ColorAttachment{ .texture = target, .load = LoadOp::Load, .store = StoreOp::Store } };
+    list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kWhole, .label = "test.srgbBlendRoundingPass" });
+    for (uint32_t column = 0; column < kEdge; ++column)
+    {
+        list.setPipeline(kCases[column].alpha ? overPipeline : addPipeline);
+        list.setViewport(viewportAt());
+        list.setScissor(Rect2D{ column, 0, 1, kEdge });
+        list.pushRoot(bitsOf(sources[column]));
+        list.draw(3);
+    }
+    list.endRenderPass();
+    test::transition(list, target, Layout::ColorAttachment, Layout::CopySrc);
+    kit.run(std::array{ list });
+
+    const std::vector<std::byte> actual = kit.readTexture(target, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, kFormat);
+    constexpr size_t kTexelBytes = 4;
+    REQUIRE(actual.size() == kTexels * kTexelBytes);
+    for (uint32_t row = 0; row < kEdge; ++row)
+    {
+        for (uint32_t column = 0; column < kEdge; ++column)
+        {
+            for (size_t byte = 0; byte < kTexelBytes; ++byte)
+            {
+                const int actualByte = std::to_integer<int>(actual[(row * kEdge + column) * kTexelBytes + byte]);
+                const int expectedByte = expected[column][byte];
+                INFO(std::format("texel ({}, {}) byte {}: {}, expected {}", column, row, byte, actualByte, expectedByte));
+                if (byte < 3)
+                {
+                    CHECK(std::abs(actualByte - expectedByte) <= 1);
+                }
+                else
+                {
+                    CHECK(actualByte == expectedByte);
+                }
+            }
+        }
+    }
+}
+
+// A split pass resolves kSplitColumn to the mean of its samples, so a resolve that takes one sample fails there. Each
+// side's share of a texel is counted, not assumed: from the samples themselves, or, for a format that cannot be sampled,
+// from an RGBA8Unorm target of the same sample count drawn by the same split, which assumes one sample pattern per count
+// on a device. The verdict is on the bytes the resolve target holds. A row whose samples are all one side holds that
+// side's value; a count at which no row holds both sides skips. A unorm mean is the nearest code, either one at a tie.
+// Every float side is a multiple of 1/4, and every float format here holds their mean at any such share exactly. A device
+// without `Capabilities::linearSrgbResolve` may average an sRGB format's stored codes instead of linear values. For an
+// sRGB color channel, `isLinearMeanCode`'s `kSrgbMeanBound` allowance is the case's instrument, not a promise of the
+// reference (chapter 07, "ColorAttachment").
 TEST_CASE("a resolvable format receives the mean of a multisampled pass's samples", "[conformance]")
 {
     test::requireGpu();
-    const Format format = GENERATE(from_range(kFormats));
-    CAPTURE(traitsOf(format).name);
+    const Format format = GENERATE(from_range(formatsWhere(resolveClass)));
+    const uint32_t samples = GENERATE(2u, 4u, 8u);
+    CAPTURE(traitsOf(format).name, samples);
     skipPending(format);
     test::GpuKit kit;
     const FormatCapabilities capabilities = kit.device.formatCapabilities(format);
+    checkClassCovers(kit.device, format, resolveClass, &FormatCapabilities::resolve, "resolve");
     requireReported(capabilities.resolve, format, "resolve");
-    // Every sample of a texel receives the same input. For 16-bit unorm, their mean stays within the input's two permitted codes.
-    const uint32_t samples = capabilities.sampleCounts & ~1u & (0u - (capabilities.sampleCounts & ~1u));
-    requireReported(samples != 0, format, "a sample count above 1");
-    CAPTURE(samples);
+    requireReported((capabilities.sampleCounts & samples) != 0, format, std::format("{} samples", samples));
+    // The format whose samples show where they fall: `format`, or RGBA8Unorm where `format` cannot be sampled.
+    const Format counted = capabilities.sampled ? format : Format::RGBA8Unorm;
+    const FormatCapabilities counting = kit.device.formatCapabilities(counted);
+    requireReported(counting.sampled, counted, "sampled");
+    requireReported((counting.sampleCounts & samples) != 0, counted, std::format("{} samples", samples));
     const Oracle oracle(kit);
-    const Texture target = textureOf(kit.device, format, TextureUsage::RenderTarget, samples);
+    constexpr TextureUsage kReadTarget = TextureUsage::Sampled | TextureUsage::RenderTarget;
+    const Texture target = textureOf(kit.device, format, capabilities.sampled ? kReadTarget : TextureUsage::RenderTarget, samples);
+    const Texture counter = capabilities.sampled ? target : textureOf(kit.device, counted, kReadTarget, samples);
     const Texture resolve = textureOf(kit.device, format, TextureUsage::RenderTarget);
     CommandList list = kit.list(QueueType::Graphics, "test.formatResolve");
     test::transition(list, target, Layout::Undefined, Layout::ColorAttachment);
     test::transition(list, resolve, Layout::Undefined, Layout::ColorAttachment);
-    recordColorPass(list, format, target, oracle.color(format, samples), shaderValueOf(format, true), resolve);
+    recordColorPass(list, format, target, oracle.color(format, samples), shaderValueOf(format, true), resolve, true);
+    if (!capabilities.sampled)
+    {
+        test::transition(list, counter, Layout::Undefined, Layout::ColorAttachment);
+        recordColorPass(list, counted, counter, oracle.color(counted, samples), shaderValueOf(counted, true), {}, true);
+    }
+    test::transition(list, counter, Layout::ColorAttachment, Layout::ShaderRead);
     test::transition(list, resolve, Layout::ColorAttachment, Layout::CopySrc);
     kit.run(std::array{ list });
-    checkStored(kit, resolve, format);
+    const ViewIndex samplesView = sampledView(kit.device, counter, counted);
+    const std::vector<Texel> values = oracle.read(samplesEntryOf(counted), samplesView, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
+    const std::vector<Texel> read = samplesOf(values, samples);
+    const std::array<uint32_t, kEdge> drawn = checkSplitTexels(counted, read, samples, false);
+    if (traitsOf(counted).channels < 3)
+    {
+        const std::vector<Texel> fourValues = oracle.read(entryOf(counted, "readSamples"), samplesView, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
+        CHECK(checkSplitTexels(counted, samplesOf(fourValues, samples), samples, false) == drawn);
+    }
+    checkStored(kit, resolve, format, nullptr, true);
+
+    const std::vector<std::byte> stored = kit.readTexture(resolve, TextureRegion{ .extent = { kEdge, kEdge, 1 } }, format);
+    const size_t texelBytes = stored.size() / kTexels;
+    // Columns 0 and kEdge - 1 hold the left and the right value as the target stores them.
+    const auto texelAt = [&](uint32_t column, uint32_t row) {
+        return std::span<const std::byte>(stored).subspan((row * kEdge + column) * texelBytes, texelBytes);
+    };
+    const Traits traits = traitsOf(format);
+    const bool normalized = traits.maxCode[0] != 0;
+    const bool srgb = traits.encoding == Encoding::Srgb;
+    const bool linearPromised = kit.device.capabilities().linearSrgbResolve;
+    uint32_t mixedRows = 0;
+    for (uint32_t row = 0; row < kEdge; ++row)
+    {
+        const uint32_t rights = drawn[row];
+        const std::span<const std::byte> actual = texelAt(kSplitColumn, row);
+        INFO(std::format("texel ({}, {}), {} of {} samples drawn", kSplitColumn, row, rights, samples));
+        if (rights == 0 || rights == samples)
+        {
+            CHECK(std::ranges::equal(actual, texelAt(rights == 0 ? 0 : kEdge - 1, row)));
+            continue;
+        }
+        ++mixedRows;
+        // A normalized format: the sums of the samples' codes, and the means of their decoded values for sRGB. A
+        // floating-point one: the bytes of the mean.
+        std::array<uint64_t, 4> sums{};
+        std::array<double, 4> linear{};
+        std::vector<std::byte> mean;
+        std::string report;
+        if (normalized)
+        {
+            for (uint32_t sample = 0; sample < samples; ++sample)
+            {
+                const std::array<uint32_t, 4> codes = capabilities.sampled ? codesRead(format, floatsOf(read[(row * kEdge + kSplitColumn) * samples + sample]))
+                                                                           : codesIn(format, texelAt(sample < rights ? kEdge - 1 : 0, row));
+                for (size_t channel = 0; channel < traits.channels; ++channel)
+                {
+                    sums[channel] += codes[channel];
+                    linear[channel] += srgbColor(traits, channel) ? linearOfCode(codes[channel]) / samples : 0.0;
+                }
+            }
+            const std::array<uint32_t, 4> codes = codesIn(format, actual);
+            std::array<double, 4> result{};
+            std::array<double, 4> ofCodes{};
+            std::array<double, 4> ofLinear{};
+            for (size_t channel = 0; channel < traits.channels; ++channel)
+            {
+                result[channel] = codes[channel];
+                ofCodes[channel] = static_cast<double>(sums[channel]) / samples;
+                ofLinear[channel] = srgbColor(traits, channel) ? 255.0 * encodeSrgb(linear[channel]) : ofCodes[channel];
+            }
+            report = std::format("codes {}, mean of the stored codes {}", textOf(result), textOf(ofCodes));
+            if (srgb)
+            {
+                report += std::format(", linear mean {}", textOf(ofLinear));
+            }
+        }
+        else
+        {
+            const float share = static_cast<float>(rights) / static_cast<float>(samples);
+            appendTexel(mean, format, meanOf(leftOf(format), rightOf(format), share));
+        }
+        const auto accepts = [&](std::span<const std::byte> texel) {
+            if (!normalized)
+            {
+                return std::ranges::equal(texel, mean);
+            }
+            const std::array<uint32_t, 4> codes = codesIn(format, texel);
+            bool ofCodes = true;
+            bool ofLinear = true;
+            for (size_t channel = 0; channel < traits.channels; ++channel)
+            {
+                const bool nearest = isMeanCode(codes[channel], sums[channel], samples);
+                ofCodes = ofCodes && nearest;
+                ofLinear = ofLinear && (srgbColor(traits, channel) ? isLinearMeanCode(codes[channel], linear[channel]) : nearest);
+            }
+            return srgb ? ofLinear || (!linearPromised && ofCodes) : ofCodes;
+        };
+        INFO(report);
+        CHECK(accepts(actual));
+        // Either side's stored value fails the same rule, so no resolve that takes one sample passes it.
+        CHECK_FALSE(accepts(texelAt(0, row)));
+        CHECK_FALSE(accepts(texelAt(kEdge - 1, row)));
+    }
+    if (mixedRows == 0)
+    {
+        SKIP(std::format("no row of {} holds both sides among its {} samples, so no mean was checked", traits.name, samples));
+    }
 }
 
 // The drawn half of a color format begins inside kSplitColumn, so its texels hold both values among their samples and a
@@ -1591,7 +2050,8 @@ TEST_CASE("each reported sample count of a format holds the clear and the drawn 
     kit.run(std::array{ list });
     const ViewIndex view = sampledView(kit.device, target, format);
     // Read through `rojoRHI::readSample` at the format's own width, so the one- and two-channel formats read one- and
-    // two-component elements back.
+    // two-component elements back, then through the four-component entry so a color format's missing channels are
+    // checked too.
     const std::vector<Texel> values = oracle.read(samplesEntryOf(format), view, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
     const std::vector<Texel> read = samplesOf(values, samples);
     if (isDepth(format))
@@ -1601,6 +2061,19 @@ TEST_CASE("each reported sample count of a format holds the clear and the drawn 
     else
     {
         checkSplitTexels(format, read, samples);
+    }
+    if (traitsOf(format).channels < 3)
+    {
+        const std::vector<Texel> fourValues = oracle.read(entryOf(format, "readSamples"), view, ReadRoot{ .samples = samples }, kTexels * kMaxSamples);
+        const std::vector<Texel> fourRead = samplesOf(fourValues, samples);
+        if (isDepth(format))
+        {
+            checkTexels(format, fourRead, TexelSource::RenderPass, samples);
+        }
+        else
+        {
+            checkSplitTexels(format, fourRead, samples);
+        }
     }
 }
 

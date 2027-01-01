@@ -302,6 +302,7 @@ namespace rojoRHI {
         vulkan::PresentationState presentation;
 #endif
         bool depthRangeUnrestricted = false;  // True when `VK_EXT_depth_range_unrestricted` was enabled on the device.
+        bool forceSrgbResolve = false;        // Each resolve of an sRGB format asks for the conversion (`forcesSrgbResolve`).
         bool addressRead = false;             // Test seam (`ForceAddressRead`): use `vkCmdCopyImageToMemoryKHR` in `copyTextureToBuffer`.
         bool bufferUpload = false;            // Test seam (`ForceBufferUpload`): use `vkCmdCopyBufferToImage2` in `copyBufferToTexture`.
         std::array<QueueImpl, 3> queues = {}; // Indexed by `QueueType`.

@@ -1,7 +1,7 @@
 # 07. Command recording: copies and clears
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part of the command-recording chapter ([command recording](07-command-recording.md)) defines
 copies, fills and `ClearValue`; `CommandList::clearTexture` is in

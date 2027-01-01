@@ -93,9 +93,10 @@ namespace rojoRHI::vulkan {
     };
 
     // Vulkan reads timestamps directly from VkQueryPools. Scope takes each list pool's mutex for the list snapshot;
-    // recording can grow a list's query pools without a lock. Submission walks all retained queue attachments without
-    // a queue lock, taking each attachment's query-block mutex. The device must be idle on the host for these lookups:
-    // no recording, submission, retirement or setSubmitTiming on another thread.
+    // recording can grow or destroy a list's query pools without a lock, so returned Scope handles remain valid only
+    // until a list of the device records again. Submission walks all retained queue attachments without a queue lock,
+    // taking each attachment's query-block mutex. The device must be idle on the host for these lookups: no recording,
+    // submission, retirement or setSubmitTiming on another thread.
     std::vector<NativeTimestampPool> nativeTimestampPools(Device device, TimestampPoolRole role);
 
     struct NativeCommandList

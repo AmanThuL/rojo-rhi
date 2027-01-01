@@ -1,6 +1,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Base/Assert.h"
+#include "Support/MessageScope.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -182,6 +183,23 @@ TEST_CASE("the inside-callback flag is set only while a callback runs", "[contra
     rojoRHI::setMessageCallback(nullptr, nullptr);
     CHECK(seenInside);
     CHECK_FALSE(rojoRHI::base::insideMessageCallback());
+}
+
+TEST_CASE("a message arriving after MessageScope ends reaches no listener", "[contract]")
+{
+    int calls = 0;
+    const auto count = [](rojoRHI::MessageSeverity, std::string_view, void* user) { ++*static_cast<int*>(user); };
+    {
+        const rojoRHI::test::MessageScope scope(count, &calls);
+        rojoRHI::base::emitMessage(rojoRHI::MessageSeverity::Info, "while active");
+        CHECK(calls == 1);
+    }
+    rojoRHI::test::MessageScope::deliverLate(rojoRHI::MessageSeverity::Info, "after end");
+    CHECK(calls == 1);
+
+    const std::string text = captureStderr([] { rojoRHI::base::emitMessage(rojoRHI::MessageSeverity::Info, "after scope"); });
+    CHECK(text.find("after scope") != std::string::npos);
+    CHECK(calls == 1);
 }
 
 TEST_CASE("a satisfied ROJORHI_VU does not terminate", "[contract]")

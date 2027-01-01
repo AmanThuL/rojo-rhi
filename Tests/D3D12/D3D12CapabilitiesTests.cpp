@@ -187,6 +187,7 @@ TEST_CASE("capabilities report the features the device has", "[d3d12]")
     CHECK(capabilities.waveOps);
     CHECK_FALSE(capabilities.colorAttachmentRead);
     CHECK_FALSE(capabilities.memorylessAttachments);
+    CHECK(capabilities.linearSrgbResolve);
     CHECK(capabilities.scopeTimings);
     CHECK(capabilities.sdrSwapchainFormat == Format::BGRA8Unorm);
     destroyDevice(*created);

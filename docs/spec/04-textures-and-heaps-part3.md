@@ -1,7 +1,7 @@
 # 04. Textures and heaps: views and transient textures
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part of the textures-and-heaps chapter ([textures and heaps](04-textures-and-heaps.md))
 specifies texture views, `Device::createView`, `ViewIndex` and transient attachments. Samplers and

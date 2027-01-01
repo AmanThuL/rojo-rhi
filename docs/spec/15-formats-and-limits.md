@@ -1,7 +1,7 @@
 # 15. Formats and limits
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This chapter defines the texture formats the interface names. The numeric limits every other chapter
 checks against are in [part 2](15-formats-and-limits-part2.md), and what a device guarantees and
@@ -158,22 +158,38 @@ castable-format list or the family's typeless format (`R8G8B8A8_TYPELESS`, `BC1_
 extra.
 
 **sRGB formats.** A format named `_sRGB` decodes to linear values when sampled; `RGBA8Unorm_sRGB`,
-the one that is an attachment, encodes on attachment writes and blends in linear space. Shader
-storage access to an sRGB format is not part of the floor
-([part 3](15-formats-and-limits-part3.md#guaranteed-capabilities)). Two formats that differ only in
-sRGB transfer are copy-compatible: a copy between them
+the one that is an attachment, encodes on attachment writes. Shader storage access to an sRGB
+format is not part of the floor ([part 3](15-formats-and-limits-part3.md#guaranteed-capabilities)).
+Two formats that differ only in sRGB transfer are copy-compatible: a copy between them
 ([command recording](07-command-recording-part3.md#commandlistcopytexture)) moves the stored bits
 unchanged and neither encodes nor decodes. `BGRA8Unorm` has no sRGB partner in this version;
 presentation formats and their color spaces belong to [presentation](11-presentation.md). A D3D12
 flip-model swap chain cannot hold an `_SRGB` format, so sRGB presentation on the D3D12 backend
 would render through an sRGB view of a linear buffer.
 
+A blend into `RGBA8Unorm_sRGB` decodes the destination to linear, blends linear values and encodes
+the result. This is required by the [Direct3D 11.3 functional
+specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+1.17 (sections 5.6.6 and 17.4) and Vulkan 1.4.368 (framebuffer chapter); Apple's `MTLPixelFormat`
+documentation names the conversion on reading and writing and not the blend, so on Metal 4 the
+conformance case carries the promise, observed on one Apple M4 Pro (other Apple GPUs and iOS
+*unverified*). No native API fixes the rounding, so one blend may store different codes on different
+GPUs. This is measured and not promised: across
+two sweeps over destination codes on an RTX 3080 Ti,
+driver 621.14 (98,432 blends per backend on D3D12 and Vulkan), and an Apple M4 Pro (49,280 on Metal
+4), every blend stored a code within one of the nearest to the exact result; other GPUs are
+*unverified*. As advice drawn from that measurement, not as a bound: because one code is the
+measured distance from the nearest code to the exact result, allow at least two codes in an sRGB
+target blended into on the GPUs measured; unmeasured inputs or GPUs may differ by more.
+
 **Depth formats.** `D32Float` and `D16Unorm` hold depth only, as a 32-bit float and as a 16-bit
 normalized value; `D32FloatS8` adds an 8-bit stencil, which the stencil state in
 [pipelines](06-pipelines.md) and the stencil load and store operations in
-[command recording](07-command-recording.md) act on. All three are depth attachments and, sampled, a
-single-channel float depth read through `rojoRHI::texture`. Every rule that names a depth format
-holds for `D16Unorm` as it does for `D32Float`. The memory size of `D32FloatS8` is 8 bytes per
+[command recording](07-command-recording.md) act on. All three are depth attachments and, sampled,
+read their depth in the first component through
+[`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture), whose other components are undefined.
+Every rule that names a depth format holds for `D16Unorm` as it does for `D32Float`. The memory size
+of `D32FloatS8` is 8 bytes per
 texel on D3D12 and implementation-defined on Metal 4 and Vulkan, which may store the two aspects
 separately; no copy layout may assume a packed size for it. The D3D12 backend creates
 a sampled depth texture typeless and views it per aspect:

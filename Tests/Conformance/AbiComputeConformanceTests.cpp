@@ -228,11 +228,26 @@ namespace {
         return static_cast<uint32_t>(index);
     }
 
-    // Chapter 15 allows one 8-bit step of error from the exact linear mean for sRGB filtering.
-    constexpr float kSrgbMeanBound = 1.0f / 255.0f;
+    // IEC 61966-2-1.
+    double decodeSrgb(double encoded)
+    {
+        return encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
+    }
+
+    // Half an 8-bit step rejects a mean one code off on linear UNORM and alpha channels (a one-code error in a single
+    // endpoint shifts the mean by half a step and is not reliably caught); decoded sRGB color keeps one 8-bit step for
+    // limited filtering-unit decode precision.
+    constexpr double kHalfCode = 0.5 / 255.0;
+    constexpr double kSrgbMeanBound = 1.0 / 255.0;
 
     void checkCompressedViews(
-        test::GpuKit& kit, Format linearFormat, Format srgbFormat, std::span<const uint8_t> block, const Float4& linear, uint32_t blockEdge = kEdge
+        test::GpuKit& kit,
+        Format linearFormat,
+        Format srgbFormat,
+        std::span<const uint8_t> block,
+        const Float4& left,
+        const Float4& right,
+        uint32_t blockEdge = kEdge
     )
     {
         for (const Format format : { linearFormat, srgbFormat })
@@ -260,11 +275,14 @@ namespace {
         for (size_t channel = 0; channel < 3; ++channel)
         {
             CAPTURE(channel);
-            CHECK(std::abs(toLinear[channel] - linear[channel]) <= kSrgbMeanBound);
-            CHECK(std::abs(toSrgb[channel] - std::pow((linear[channel] + 0.055f) / 1.055f, 2.4f)) <= kSrgbMeanBound);
+            const double linearMean = (static_cast<double>(left[channel]) + right[channel]) / 2.0;
+            const double srgbMean = (decodeSrgb(left[channel]) + decodeSrgb(right[channel])) / 2.0;
+            CHECK(std::abs(toLinear[channel] - linearMean) <= kHalfCode);
+            CHECK(std::abs(toSrgb[channel] - srgbMean) <= kSrgbMeanBound);
         }
-        CHECK(std::abs(toLinear[3] - linear[3]) <= kSrgbMeanBound);
-        CHECK(std::abs(toSrgb[3] - linear[3]) <= kSrgbMeanBound);
+        const double alphaMean = (static_cast<double>(left[3]) + right[3]) / 2.0;
+        CHECK(std::abs(toLinear[3] - alphaMean) <= kHalfCode);
+        CHECK(std::abs(toSrgb[3] - alphaMean) <= kHalfCode);
     }
 
     Float4 sampledFetch(test::GpuKit& kit, std::string_view entry, TextureType type, uint32_t layers, TextureType viewType, uint32_t viewLayers)
@@ -478,11 +496,12 @@ TEST_CASE("AbiTextures texture2DMain samples a BC1 texture through its sRGB view
     test::GpuKit kit;
     test::requireSampled(kit.device, Format::BC1Unorm);
     test::requireSampled(kit.device, Format::BC1Unorm_sRGB);
-    // One block whose four-color palette index is 0 everywhere: every texel is color0 = RGB565 (r 17, g 34, b 9).
-    const std::vector<std::byte> block{ std::byte{ 0x49 }, std::byte{ 0x8C }, std::byte{ 0 }, std::byte{ 0 },
+    // One block whose four-color palette index is 0 everywhere: every texel is color0 = RGB565 (r 18, g 42, b 9) = 0x9549.
+    // c/31 and c/63 agree with the bit-replicated 8-bit codes (148, 170, 74) within 0.07 code (green 42 is exact).
+    const std::vector<std::byte> block{ std::byte{ 0x49 }, std::byte{ 0x95 }, std::byte{ 0 }, std::byte{ 0 },
                                         std::byte{ 0 },    std::byte{ 0 },    std::byte{ 0 }, std::byte{ 0 } };
-    const std::array<float, 3> linear{ static_cast<float>((17 << 3) | (17 >> 2)) / 255.0f,
-                                       static_cast<float>((34 << 2) | (34 >> 4)) / 255.0f,
+    const std::array<float, 3> linear{ static_cast<float>((18 << 3) | (18 >> 2)) / 255.0f,
+                                       static_cast<float>((42 << 2) | (42 >> 4)) / 255.0f,
                                        static_cast<float>((9 << 3) | (9 >> 2)) / 255.0f };
     const auto sampledAs = [&](Format format, Format viewFormat) {
         const Texture texture = test::requireCreated(
@@ -496,32 +515,43 @@ TEST_CASE("AbiTextures texture2DMain samples a BC1 texture through its sRGB view
         return fetch(kit, "texture2DMain", FetchRoot{ .view = static_cast<uint32_t>(view), .sampler = linearClamp(kit.device) });
     };
     // The same bits through each view: the sRGB texture read as linear returns the code, the linear texture read as sRGB
-    // returns its decode (IEC 61966-2-1).
+    // returns its decode (IEC 61966-2-1). Color0 > color1 selects the opaque 4-color mode, so alpha is 1.
     const Float4 toLinear = sampledAs(Format::BC1Unorm_sRGB, Format::BC1Unorm);
     const Float4 toSrgb = sampledAs(Format::BC1Unorm, Format::BC1Unorm_sRGB);
     for (size_t channel = 0; channel < 3; ++channel)
     {
-        CHECK(std::abs(toLinear[channel] - linear[channel]) <= kSrgbMeanBound);
-        CHECK(std::abs(toSrgb[channel] - std::pow((linear[channel] + 0.055f) / 1.055f, 2.4f)) <= kSrgbMeanBound);
+        CAPTURE(channel);
+        CHECK(std::abs(toLinear[channel] - linear[channel]) <= kHalfCode);
+        CHECK(std::abs(toSrgb[channel] - decodeSrgb(linear[channel])) <= kSrgbMeanBound);
     }
+    CHECK(std::abs(toLinear[3] - 1.0) <= kHalfCode);
+    CHECK(std::abs(toSrgb[3] - 1.0) <= kHalfCode);
 }
 
 TEST_CASE("AbiTextures texture2DMain samples a BC3 texture through its sRGB view and the reverse", "[conformance]")
 {
     test::requireGpu();
-    // Both alpha endpoints are 255. The color block repeats BC1's RGB565 endpoint 0, giving 8-bit RGBA (140, 138, 74, 255).
-    constexpr std::array<uint8_t, 16> block{ 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0x49, 0x8C, 0, 0, 0, 0, 0, 0 };
+    // Alpha: 8-value mode (180 > 84), row-major 3-bit indices 0, 0, 1, 1 per row (0x240240 twice).
+    // Color: 4-color mode (0xF81B > 0x2D80), RGB565 (31, 0, 27) and (5, 44, 0), 2-bit indices 0, 0, 1, 1 (0x50) per row.
+    // Filtering after decode exceeds filtering before decode by 0.123-0.215 across RGB at (0.5, 0.5).
+    constexpr std::array<uint8_t, 16> block{ 0xB4, 0x54, 0x40, 0x02, 0x24, 0x40, 0x02, 0x24, 0x1B, 0xF8, 0x80, 0x2D, 0x50, 0x50, 0x50, 0x50 };
+    constexpr Float4 left{ 255.0f / 255.0f, 0.0f, 222.0f / 255.0f, 180.0f / 255.0f };
+    constexpr Float4 right{ 41.0f / 255.0f, 178.0f / 255.0f, 0.0f, 84.0f / 255.0f };
     test::GpuKit kit;
-    checkCompressedViews(kit, Format::BC3Unorm, Format::BC3Unorm_sRGB, block, { 140.0f / 255.0f, 138.0f / 255.0f, 74.0f / 255.0f, 1.0f });
+    checkCompressedViews(kit, Format::BC3Unorm, Format::BC3Unorm_sRGB, block, left, right);
 }
 
 TEST_CASE("AbiTextures texture2DMain samples a BC7 texture through its sRGB view and the reverse", "[conformance]")
 {
     test::requireGpu();
-    // Mode 6, with zero indices and p-bits. The 7-bit endpoint 0 (64, 96, 32, 100) gives 8-bit RGBA (128, 192, 64, 200).
-    constexpr std::array<uint8_t, 16> block{ 0x40, 0x20, 0, 0x0C, 0, 0x01, 0xC8, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    // Mode 6, zero p-bits: 7-bit endpoints R=(120, 4), G=(2, 100), B=(108, 8), A=(42, 96).
+    // Row-major 4-bit indices (3-bit anchor at texel 0): 0, 0, 15, 15 per row (0x00, 0xFF repeated).
+    // Filtering after decode exceeds filtering before decode by 0.157-0.235 across RGB at (0.5, 0.5).
+    constexpr std::array<uint8_t, 16> block{ 0x40, 0x3C, 0x41, 0x40, 0x66, 0x23, 0x54, 0x60, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF };
+    constexpr Float4 left{ 240.0f / 255.0f, 4.0f / 255.0f, 216.0f / 255.0f, 84.0f / 255.0f };
+    constexpr Float4 right{ 8.0f / 255.0f, 200.0f / 255.0f, 16.0f / 255.0f, 192.0f / 255.0f };
     test::GpuKit kit;
-    checkCompressedViews(kit, Format::BC7Unorm, Format::BC7Unorm_sRGB, block, { 128.0f / 255.0f, 192.0f / 255.0f, 64.0f / 255.0f, 200.0f / 255.0f });
+    checkCompressedViews(kit, Format::BC7Unorm, Format::BC7Unorm_sRGB, block, left, right);
 }
 
 TEST_CASE("AbiTextures texture2DMain samples an ASTC or ETC2 texture through its sRGB view and the reverse", "[conformance]")
@@ -554,7 +584,7 @@ TEST_CASE("AbiTextures texture2DMain samples an ASTC or ETC2 texture through its
     );
     CAPTURE(static_cast<uint32_t>(pair.linear), static_cast<uint32_t>(pair.srgb));
     test::GpuKit kit;
-    checkCompressedViews(kit, pair.linear, pair.srgb, pair.block, pair.color, pair.edge);
+    checkCompressedViews(kit, pair.linear, pair.srgb, pair.block, pair.color, pair.color, pair.edge);
 }
 
 TEST_CASE("AbiTextures texture2DArrayMain samples layer 1 of a 2D array", "[conformance]")

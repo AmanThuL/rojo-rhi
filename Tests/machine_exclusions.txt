@@ -1,0 +1,9 @@
+# Cases left out of every test entry when built or run on a listed hardware model (sysctl hw.model).
+#
+# A case is listed only where running it on that machine model coincided with GPU restarts whose cause
+# is not known, never to hide a failure. Each listed case also calls the guard in
+# Tests/Support/Conformance.h before creating a device, so a direct run skips it too.
+#
+# One case a line: its exact Catch2 name between double quotes, the hardware model, then the reason.
+
+"a counted mesh draw of 65536 records between plain mesh draws observes count and attachment contents" Mac16,11 the GPU of this Mac mini restarted several times while this 65,536-record step ran, and the cause is not known

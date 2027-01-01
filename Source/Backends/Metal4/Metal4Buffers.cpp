@@ -207,18 +207,24 @@ namespace rojoRHI {
     Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkBufferAddress(record, offset, impl.core.capabilities().limits.maxAddrOffset);
-        const uint64_t value = static_cast<const metal4::BufferPayload*>(record.native)->address + offset;
+        const std::optional<uint64_t> base =
+            core::readBufferAddress(impl.core, buffer, offset, impl.core.capabilities().limits.maxAddrOffset, [](const core::BufferRecord& record) {
+                return static_cast<const metal4::BufferPayload*>(record.native)->address;
+            });
+        if (!base)
+        {
+            return Addr{};
+        }
+        const uint64_t value = *base + offset;
         return Addr{ static_cast<uint32_t>(value), static_cast<uint32_t>(value >> 32) };
     }
 
     std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkCpuAccess(record);
-        return static_cast<std::byte*>(static_cast<const metal4::BufferPayload*>(record.native)->buffer->contents());
+        return core::readBufferCpuPointer(impl.core, buffer, [](const core::BufferRecord& record) {
+            return static_cast<std::byte*>(static_cast<const metal4::BufferPayload*>(record.native)->buffer->contents());
+        });
     }
 
     void Device::destroy(Buffer buffer) noexcept

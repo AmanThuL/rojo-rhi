@@ -1,7 +1,7 @@
 # 02. Device (part 2)
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part specifies `Capabilities`, `Backend`, the frame calls and deferred destruction; the
 device's creation and teardown, `Device::capabilities` and the frame model are in
@@ -35,13 +35,14 @@ struct Capabilities {
     Backend backend = Backend::Null;             // this build's backend, see part 2; since 1.4.2
     std::string_view backendName;                // the backend's name, for people; since 1.4.2
     bool memorylessAttachments = false;          // asks for memory the device may leave unbacked; since 1.4.4
+    bool linearSrgbResolve = false;              // an sRGB resolve averages linear values; since 1.6.0
 };
 ```
 A device's capabilities are fixed for its lifetime. The device owns every string and span, valid
 until `destroyDevice`. Each `bool` gates the entries it names, and using a gated feature where it is
 `false` is a valid-usage violation of the owning chapter; the rule of `waveOps` judges each class
-alone. `uploadInDeviceMemory`, `scopeTimings`, `capture` and `memorylessAttachments` are
-informational: they gate nothing.
+alone. `uploadInDeviceMemory`, `scopeTimings`, `capture`, `memorylessAttachments` and
+`linearSrgbResolve` are informational: they gate nothing.
 
 - `adapterName` and `floorName` are for logs and bug reports; a caller branches on typed fields.
   `floorName` names Metal 4's GPU family, and D3D12's feature level and highest shader model.
@@ -103,6 +104,15 @@ informational: they gate nothing.
   backing memory when it needs to. A renderer that aliases attachments in a heap uses more memory
   with `Transient` where this bit is `false`, because a `Transient` texture cannot be placed
   (`VU-rojo-heap-0008`); read it first and keep the heap there.
+- `linearSrgbResolve`, since 1.6.0, reports whether a multisample resolve of an sRGB format averages
+  linear values ([command recording](07-command-recording.md#colorattachment)). It is
+  informational, defaults to `false` and gates nothing; `false` promises no space, and such a device
+  may average the stored codes. D3D12 and Metal 4 report it. Vulkan reports it where
+  `VK_KHR_maintenance10`, optional, shows that the device applies the conversion or lets a pass ask
+  for it. Null reports `false`, since it resolves nothing. The linear mean has been read on an NVIDIA
+  GeForce RTX 3080 Ti on driver 621.14, through D3D12 and Vulkan, and on an Apple M4 Pro under
+  macOS 27.3.1, through Metal 4 at 2 and 4 samples; other vendors on D3D12 and Vulkan, other Apple
+  GPUs, iOS and every Android device are *unverified*. The Android emulator follows its host GPU.
 - `upscalers` lists one `UpscalerSupport` ([upscaling](12-upscaling.md#upscalersupport)) per kind
   other than `Auto` that creation would accept, in the order `Auto` prefers; it may be empty.
 - `limits` holds the [`Limits`](15-formats-and-limits-part2.md#limits). Per-format support is
@@ -131,6 +141,7 @@ informational: they gate nothing.
 | `sdrSwapchainFormat` | `BGRA8Unorm` | `BGRA8Unorm` | `BGRA8Unorm` on Windows; `RGBA8Unorm` on Android |
 | `colorAttachmentRead` | always true, with no query: the Metal feature set tables list programmable blending from Apple2, below the floor's Apple7 (verified by the `[colorread]` conformance cases on Apple M4 Pro) | always false: a render target is in a write state, which D3D12 lets no read state join (*unverified*: not run on D3D12) | `VkPhysicalDeviceVulkan14Features::dynamicRenderingLocalRead`, core in Vulkan 1.4, or `VK_KHR_dynamic_rendering_local_read` on a Vulkan 1.3 device of the Android floor, and room for the feature above the floor's view count ([limits](15-formats-and-limits-part2.md#limits)); false otherwise (verified in Debug with validation layer, with the desktop bindings and with the Android floor's, on NVIDIA GeForce RTX 3080 Ti, driver 621.14; Android and other GPUs *unverified*) |
 | `memorylessAttachments` | always true (`MTL::StorageModeMemoryless`); iOS is *unverified* | always false: the backend allocates ordinary `Memory::Gpu` storage | true where `vkGetPhysicalDeviceMemoryProperties` reports a memory type with `VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT` and no excluded property (`PROTECTED_BIT`, `DEVICE_COHERENT_BIT_AMD` or `DEVICE_UNCACHED_BIT_AMD`), false otherwise; the lazily allocated path has run on no device (*unverified*) |
+| `linearSrgbResolve` | always true: Metal documents no rule; the linear mean was read on an Apple M4 Pro, macOS 27.3.1, at 2 and 4 samples (it has no 8-sample support for these formats); other Apple GPUs and iOS are *unverified* | always true: the [Direct3D 11.3 Functional Specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm), section 5.6.6, says a multisample resolve is performed in linear space, and D3D12's own pages do not repeat the rule; the linear mean was read on an RTX 3080 Ti, driver 621.14 | `VK_KHR_maintenance10` with its feature, and `VkPhysicalDeviceMaintenance10PropertiesKHR::resolveSrgbFormatAppliesTransferFunction`, or else `resolveSrgbFormatSupportsTransferFunctionControl`, with which each sRGB resolve asks for the conversion (`VK_RENDERING_ATTACHMENT_RESOLVE_ENABLE_TRANSFER_FUNCTION_BIT_KHR`) |
 | `upscalers` | `MTLFX::TemporalScalerDescriptor::supportsMetal4FX`; the range from `supportedInputContentMinScale` and `supportedInputContentMaxScale`; an iOS simulator build lists none and refuses `createUpscaler` ([12](12-upscaling.md)) | FSR when the FidelityFX runtime it loads is present beside the executable, with FidelityFX's documented range (unverified); DLSS and XeSS when built in and their runtime accepts the adapter | as D3D12: FSR, DLSS and XeSS have Vulkan variants |
 | Cost | native: queried once at creation | native: queried once at creation | native: queried once at creation |
 

@@ -362,6 +362,8 @@ namespace rojoRHI::vulkan {
             ROJORHI_VULKAN_FEATURE(v14, VkPhysicalDeviceVulkan14Features, dynamicRenderingLocalRead, Optional),
 #endif
             ROJORHI_VULKAN_FEATURE(unifiedImageLayouts, VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR, unifiedImageLayouts, Optional),
+            // Chapter 07's sRGB resolve, `Capabilities::linearSrgbResolve`.
+            ROJORHI_VULKAN_FEATURE(maintenance10, VkPhysicalDeviceMaintenance10FeaturesKHR, maintenance10, Optional),
         };
 #undef ROJORHI_VULKAN_BEYOND_ANDROID
 #undef ROJORHI_VULKAN_CORE_FEATURE
@@ -557,6 +559,7 @@ namespace rojoRHI::vulkan {
             set.depthRangeUnrestricted |= name == VK_EXT_DEPTH_RANGE_UNRESTRICTED_EXTENSION_NAME;
             set.calibratedTimestamps |= name == VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
             set.calibratedTimestampsExt |= name == VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+            set.maintenance10 |= name == VK_KHR_MAINTENANCE_10_EXTENSION_NAME;
             set.presentation.swapchain |= name == VK_KHR_SWAPCHAIN_EXTENSION_NAME;
             set.presentation.presentId2 |= name == VK_KHR_PRESENT_ID_2_EXTENSION_NAME;
             set.presentation.presentWait2 |= name == VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME;
@@ -600,6 +603,11 @@ namespace rojoRHI::vulkan {
         {
             names.push_back(VK_EXT_DEPTH_RANGE_UNRESTRICTED_EXTENSION_NAME);
         }
+        // Its dependency, VK_VERSION_1_1, and dynamic rendering, for the resolve's flag, are within every floor.
+        if (present.maintenance10)
+        {
+            names.push_back(VK_KHR_MAINTENANCE_10_EXTENSION_NAME);
+        }
         return names;
     }
 
@@ -621,6 +629,7 @@ namespace rojoRHI::vulkan {
         append(tail, rayQuery, extensions.rayQuery);
 #endif
         append(tail, unifiedImageLayouts, extensions.unifiedImageLayouts);
+        append(tail, maintenance10, extensions.maintenance10);
         *tail = nullptr;
     }
 
@@ -638,7 +647,8 @@ namespace rojoRHI::vulkan {
                              &accelerationStructure.pNext,
                              &rayQuery.pNext,
                              &unifiedImageLayouts.pNext,
-                             &dynamicRenderingLocalRead.pNext })
+                             &dynamicRenderingLocalRead.pNext,
+                             &maintenance10.pNext })
         {
             *next = nullptr;
         }
@@ -650,19 +660,18 @@ namespace rojoRHI::vulkan {
         append(tail, v11, true);
         append(tail, v12, true);
         append(tail, v13, true);
-#if defined(ROJORHI_VULKAN_SETS)
-        static_cast<void>(extensions);
-#else
+#if !defined(ROJORHI_VULKAN_SETS)
         append(tail, v14, true);
         append(tail, descriptorHeap, extensions.descriptorHeap);
         append(tail, meshShader, extensions.meshShader);
 #endif
+        append(tail, maintenance10, extensions.maintenance10);
         *tail = nullptr;
     }
 
     void PropertyChain::unlink()
     {
-        for (void** next : { &core.pNext, &v11.pNext, &v12.pNext, &v13.pNext, &v14.pNext, &descriptorHeap.pNext, &meshShader.pNext })
+        for (void** next : { &core.pNext, &v11.pNext, &v12.pNext, &v13.pNext, &v14.pNext, &descriptorHeap.pNext, &meshShader.pNext, &maintenance10.pNext })
         {
             *next = nullptr;
         }

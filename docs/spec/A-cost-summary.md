@@ -1,7 +1,7 @@
 # A. Cost summary
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 **Entries**: none
 
 This appendix lists every entry of the reference with the cost class its `Cost` row gives on each
@@ -35,7 +35,9 @@ entry that reads a color attachment, and through that usage `Layout::AttachmentR
 `ColorAttachment::readInPass`, `CommandList::colorReadBarrier` and `rojoRHI::readColorAttachment`.
 `Capabilities::memorylessAttachments`, since 1.4.4, is informational and gates nothing;
 `TextureUsage::Transient` is core (combining it with `AttachmentRead` stays behind
-`Capabilities::colorAttachmentRead`).
+`Capabilities::colorAttachmentRead`). `Capabilities::linearSrgbResolve`, since 1.6.0, is
+informational too; where the Vulkan backend asks for the conversion, it chains one constant
+structure to a resolving attachment.
 
 Read the table for its `costly` and `impossible` cells: they are the places where the design pays
 for one interface over three APIs, by emulating, tracking or giving an entry up on a backend. Every
@@ -120,7 +122,7 @@ two record rows `cheap`. A change to an entry's `Cost` row updates its row here 
 | [`rojoRHI::wTexture`](05-shader-abi-part2.md#rojorhiwtexture) | 05 | cheap | native | native | none |
 | [`rojoRHI::readSample`](05-shader-abi-part2.md#rojorhireadsample) | 05 | native | native | native | none |
 | [`rojoRHI::multisampleSize`](05-shader-abi-part2.md#rojorhimultisamplesize) | 05 | native | native | native | none |
-| [`rojoRHI::sampler`](05-shader-abi-part2.md#rojorhisampler) | 05 | cheap | native | native | none |
+| [`rojoRHI::sampler`](05-shader-abi-part3.md#rojorhisampler) | 05 | cheap | native | native | none |
 | [`rojoRHI::VertexIds`](05-shader-abi-part3.md#rojorhivertexids) | 05 | native | native | native | none |
 | [`rojoRHI::vertexIndex`](05-shader-abi-part3.md#rojorhivertexindex) | 05 | cheap | native | cheap | none |
 | [`rojoRHI::instanceIndex`](05-shader-abi-part3.md#rojorhiinstanceindex) | 05 | cheap | native | cheap | none |

@@ -12,7 +12,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
 
 namespace rojoRHI::core {
     // The one site of the description rules that creation and the placement query share.
@@ -32,12 +36,76 @@ namespace rojoRHI::core {
 
     void destroyBuffer(DeviceCore& core, Buffer buffer);
 
-    // The caller checks the device object itself (VU-rojo-core-0004).
-    BufferRecord& checkedBuffer(DeviceCore& core, Buffer buffer);
+    void checkBufferAddress(uint64_t size, Memory memory, std::string_view label, uint64_t offset, uint64_t maxAddrOffset);
 
-    void checkBufferAddress(const BufferRecord& record, uint64_t offset, uint64_t maxAddrOffset);
+    void checkCpuAccess(Memory memory, std::string_view label);
 
-    void checkCpuAccess(const BufferRecord& record);
+    // `read` copies the backend's address payload under the buffer pool's lock and applies no offset; the checks run after
+    // the lock is released, since a failing one calls the message callback. Nothing only for a handle that is not live,
+    // which only a Release build reaches.
+    template<typename Read>
+    auto readBufferAddress(DeviceCore& core, Buffer buffer, [[maybe_unused]] uint64_t offset, [[maybe_unused]] uint64_t maxAddrOffset, Read&& read)
+    {
+        using RawResult = std::invoke_result_t<Read&, const BufferRecord&>;
+        using Value = std::remove_cv_t<RawResult>;
+        static_assert(!std::is_reference_v<RawResult> && !std::is_pointer_v<Value>, "a buffer address read must copy a value out of the record");
+        struct Snapshot
+        {
+            bool live = false;
+            Value value = {};
+#ifndef NDEBUG
+            uint64_t size = 0;
+            Memory memory = Memory::Gpu;
+            std::string label;
+#endif
+        };
+        const Snapshot snapshot = core.pool<Buffer>().checkedRead(buffer, Snapshot{}, [&](const BufferRecord& record) {
+            Snapshot copy;
+            copy.live = true;
+#ifndef NDEBUG
+            copy.size = record.size;
+            copy.memory = record.memory;
+            copy.label = record.label;
+#endif
+            copy.value = read(record);
+            return copy;
+        });
+#ifndef NDEBUG
+        checkBufferAddress(snapshot.size, snapshot.memory, snapshot.label, offset, maxAddrOffset);
+#endif
+        return snapshot.live ? std::optional<Value>(snapshot.value) : std::nullopt;
+    }
+
+    // Reads the mapped pointer under the buffer pool's lock only for CPU-visible memory, then runs the check after
+    // releasing the lock. Returns nullptr in Release when the handle is not live.
+    template<typename Read> std::byte* readBufferCpuPointer(DeviceCore& core, Buffer buffer, Read&& read)
+    {
+        static_assert(std::is_same_v<std::invoke_result_t<Read&, const BufferRecord&>, std::byte*>, "a CPU pointer read must return std::byte*");
+        struct Snapshot
+        {
+            std::byte* pointer = nullptr;
+#ifndef NDEBUG
+            Memory memory = Memory::Gpu;
+            std::string label;
+#endif
+        };
+        const Snapshot snapshot = core.pool<Buffer>().checkedRead(buffer, Snapshot{}, [&](const BufferRecord& record) {
+            Snapshot copy;
+#ifndef NDEBUG
+            copy.memory = record.memory;
+            copy.label = record.label;
+#endif
+            if (record.memory != Memory::Gpu)
+            {
+                copy.pointer = read(record);
+            }
+            return copy;
+        });
+#ifndef NDEBUG
+        checkCpuAccess(snapshot.memory, snapshot.label);
+#endif
+        return snapshot.pointer;
+    }
 
     void checkCopySource(const BufferRecord& record);
 

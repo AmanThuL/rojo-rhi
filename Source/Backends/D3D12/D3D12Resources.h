@@ -57,11 +57,8 @@ namespace rojoRHI::d3d12 {
         std::byte* host = nullptr; // Upload or Readback memory only.
     };
 
-    // The caller has checked `offset` against the buffer and `kMaxAddrOffset`.
-    Addr encodeAddr(const BufferPayload& payload, uint64_t offset);
-
-    // As `encodeAddr`, for the buffer whose raw SRV sits at `viewIndex`; inline, for the upload path. Slot 0 of the view
-    // heap is reserved, so a buffer with no raw view, whose payload keeps `viewIndex` 0, fails the first check.
+    // The caller has checked `offset` against the buffer and `kMaxAddrOffset`. Slot 0 of the view heap is reserved, so a
+    // buffer with no raw view, whose payload keeps `viewIndex` 0, fails the first check.
     inline Addr encodeAddr(uint32_t viewIndex, uint64_t offset)
     {
         ROJORHI_INTERNAL_ASSERT(viewIndex != 0, "an address of a buffer with no raw view");

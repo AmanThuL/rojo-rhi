@@ -1,7 +1,7 @@
 # 07. Command recording
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 A command list comes from a per-frame pool and returns to it when its frame retires. One thread
 records one list at a time; many lists record in parallel and are submitted in order ([queues and
@@ -169,14 +169,21 @@ struct ColorAttachment {
 
 One color attachment: a single mip and array layer (a cube face counts as a layer) of `texture`.
 `clear` is used when `load` is `Clear`; an unsigned-integer format takes `clearUint` (`ClearValue`).
-A non-null `resolve` receives the average of the samples at the end of the pass, written to its
-mip 0 and layer 0. 3D textures are not attachments in 0.1.0. `readInPass` lets fragments of the
-pass read the attachment at their own pixel
+A non-null `resolve` receives the average of the samples at the end of the pass, written to its mip
+0 and layer 0. For an sRGB format, a device that reports
+[`Capabilities::linearSrgbResolve`](02-device-part2.md#capabilities) (since 1.6.0, whose entry
+gives the native sources per backend) averages linear values and encodes the mean; on any other
+device the average may be taken of the stored codes. No native text bounds the rounding, so stored
+codes may differ between GPUs. This is measured and not promised: with one
+input only, both an RTX 3080 Ti (driver 621.14, D3D12
+and Vulkan) and an Apple M4 Pro (Metal 4) stored the nearest code to the linear mean; other GPUs
+are *unverified*. 3D textures are not attachments in 0.1.0. `readInPass` lets fragments
+of the pass read the attachment at their own pixel
 ([render passes](07-command-recording-part4.md#reading-a-color-attachment-in-its-pass)); false is
-the behaviour before 1.4.3, and a pass none of whose attachments sets it is recorded as before.
-For a [`Transient`](04-textures-and-heaps-part3.md#transient-textures) `texture`, the defaults of
-`load` (`Load`) and `store` (`Store`) are invalid; it may be a resolve source or a `readInPass`
-target, never a resolve target.
+the behaviour before 1.4.3, and a pass none of whose attachments sets it is recorded as before. For
+a [`Transient`](04-textures-and-heaps-part3.md#transient-textures) `texture`, the defaults of `load`
+(`Load`) and `store` (`Store`) are invalid; it may be a resolve source or a `readInPass` target,
+never a resolve target.
 
 #### Valid usage
 

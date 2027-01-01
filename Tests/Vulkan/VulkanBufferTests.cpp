@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -148,6 +149,19 @@ namespace {
         impl.vkd.vkDestroyCommandPool(impl.device, pool, nullptr);
     }
 
+    // Memory types with these flags, on one device-local heap.
+    VkPhysicalDeviceMemoryProperties memoryOfTypes(std::initializer_list<VkMemoryPropertyFlags> types)
+    {
+        VkPhysicalDeviceMemoryProperties properties{};
+        properties.memoryHeapCount = 1;
+        properties.memoryHeaps[0] = { uint64_t{ 1 } << 30, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT };
+        for (const VkMemoryPropertyFlags flags : types)
+        {
+            properties.memoryTypes[properties.memoryTypeCount++] = { flags, 0 };
+        }
+        return properties;
+    }
+
     std::vector<std::byte> pattern(uint64_t size, uint32_t seed)
     {
         std::vector<std::byte> bytes(size);
@@ -188,14 +202,16 @@ TEST_CASE("Gpu heaps require a memory type shared by buffers and every floor ima
         { "D32FloatS8", 0b110111 },
         { "D16Unorm", 0b101111 },
     } };
-    const Result<uint32_t> common = vulkan::gpuHeapTypes(kBufferTypes, kImageTypes);
+    constexpr VkMemoryPropertyFlags kLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    const VkPhysicalDeviceMemoryProperties memory = memoryOfTypes({ kLocal, kLocal, kLocal, kLocal, kLocal, kLocal, kLocal });
+    const Result<uint32_t> common = vulkan::gpuHeapTypes(memory, kBufferTypes, kImageTypes);
     REQUIRE(common.has_value());
     CHECK(*common == 0b000001);
 
     // Here D16Unorm requires a type the color format excludes.
     auto disjointD16Types = kImageTypes;
     disjointD16Types.back().types = 0b000010;
-    const Result<uint32_t> none = vulkan::gpuHeapTypes(kBufferTypes, disjointD16Types);
+    const Result<uint32_t> none = vulkan::gpuHeapTypes(memory, kBufferTypes, disjointD16Types);
     REQUIRE_FALSE(none.has_value());
     CHECK(none.error().category == ErrorCategory::Unsupported);
     CHECK(none.error().message.find("buffers (0x1f)") != std::string::npos);
@@ -205,11 +221,37 @@ TEST_CASE("Gpu heaps require a memory type shared by buffers and every floor ima
     auto disjointBufferTypes = kImageTypes;
     disjointBufferTypes[2].types = 0b0100000;
     disjointBufferTypes.back().types = 0b1000000;
-    const Result<uint32_t> disjoint = vulkan::gpuHeapTypes(kBufferTypes, disjointBufferTypes);
+    const Result<uint32_t> disjoint = vulkan::gpuHeapTypes(memory, kBufferTypes, disjointBufferTypes);
     REQUIRE_FALSE(disjoint.has_value());
     CHECK(disjoint.error().message.find("D32FloatS8 (0x20)") != std::string::npos);
     CHECK(disjoint.error().message.find("D16Unorm (0x40)") != std::string::npos);
     CHECK(disjoint.error().message.find("RGBA8Unorm") == std::string::npos);
+}
+
+TEST_CASE("Gpu heaps require a shared memory type the allocator takes for Memory::Gpu", "[vulkan]")
+{
+    constexpr VkMemoryPropertyFlags kLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    constexpr std::array<vulkan::ImageMemoryTypes, 1> kSecondType{ { { "D32Float", 0b10 } } };
+    constexpr std::array<vulkan::ImageMemoryTypes, 1> kBothTypes{ { { "D32Float", 0b11 } } };
+
+    const Result<uint32_t> hostOnly = vulkan::gpuHeapTypes(memoryOfTypes({ kLocal, kHost }), 0b11, kSecondType);
+    REQUIRE_FALSE(hostOnly.has_value());
+    CHECK(hostOnly.error().category == ErrorCategory::Unsupported);
+    CHECK(hostOnly.error().message.find("(0x2)") != std::string::npos);
+    CHECK(hostOnly.error().message.find("is one the allocator takes for Memory::Gpu") != std::string::npos);
+
+    // One eligible type is enough, and the answer keeps every common type.
+    CHECK(vulkan::gpuHeapTypes(memoryOfTypes({ kLocal, kHost }), 0b11, kBothTypes) == uint32_t{ 0b11 });
+    // Unified memory.
+    CHECK(vulkan::gpuHeapTypes(memoryOfTypes({ kHost, kLocal | kHost }), 0b11, kSecondType) == uint32_t{ 0b10 });
+
+    for (const VkMemoryPropertyFlags never : { VK_MEMORY_PROPERTY_PROTECTED_BIT, VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD })
+    {
+        const Result<uint32_t> refused = vulkan::gpuHeapTypes(memoryOfTypes({ kLocal, kLocal | never }), 0b11, kSecondType);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().category == ErrorCategory::Unsupported);
+    }
 }
 
 TEST_CASE("5,000 Vulkan buffers made without a heap share a few memory objects and have distinct addresses", "[vulkan]")

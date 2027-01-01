@@ -7,6 +7,7 @@
 #include "D3D12Common.h"
 #include "D3D12Device.h"
 #include "Support/Death.h"
+#include "Support/MessageScope.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -45,19 +46,13 @@ namespace {
     class Recorder
     {
       public:
-        Recorder()
+        Recorder() : m_scope(&Recorder::record, this)
         {
-            setMessageCallback(&Recorder::record, this);
         }
 
         Recorder(const Recorder&) = delete;
 
         Recorder& operator=(const Recorder&) = delete;
-
-        ~Recorder()
-        {
-            setMessageCallback(nullptr, nullptr);
-        }
 
         size_t count(MessageSeverity severity, std::string_view needle)
         {
@@ -94,6 +89,8 @@ namespace {
 
         std::mutex m_mutex;
         std::vector<Seen> m_seen;
+        // Declared last so the scope detaches and waits for in-flight calls before the state above is destroyed.
+        test::MessageScope m_scope;
     };
 
     // Only a device with the debug layer on has one.

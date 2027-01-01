@@ -147,6 +147,11 @@ namespace rojoRHI::test {
         return true;
     }
 
+    bool refusesOneDimensionalRenderTargets()
+    {
+        return true;
+    }
+
     bool hostWaitsBlock()
     {
         return true;

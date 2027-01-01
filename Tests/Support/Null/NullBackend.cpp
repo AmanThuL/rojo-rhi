@@ -124,6 +124,11 @@ namespace rojoRHI::test {
         return gpu;
     }
 
+    bool refusesOneDimensionalRenderTargets()
+    {
+        return false;
+    }
+
     bool hostWaitsBlock()
     {
         return false;

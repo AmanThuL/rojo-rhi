@@ -8,6 +8,7 @@
 #include <rojoRHI/RHI.h>
 
 #include "Support/Backend.h"
+#include "Support/MessageScope.h"
 #include "Support/PassKit.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
@@ -329,23 +330,18 @@ namespace {
     struct Warnings
     {
         Warnings()
+            : scope(
+                  [](MessageSeverity severity, std::string_view message, void* user) {
+                      auto& warnings = *static_cast<Warnings*>(user);
+                      if (severity == MessageSeverity::Warning)
+                      {
+                          const std::lock_guard lock(warnings.mutex);
+                          warnings.messages.emplace_back(message);
+                      }
+                  },
+                  this
+              )
         {
-            setMessageCallback(
-                [](MessageSeverity severity, std::string_view message, void* user) {
-                    auto& warnings = *static_cast<Warnings*>(user);
-                    if (severity == MessageSeverity::Warning)
-                    {
-                        const std::lock_guard lock(warnings.mutex);
-                        warnings.messages.emplace_back(message);
-                    }
-                },
-                this
-            );
-        }
-
-        ~Warnings()
-        {
-            setMessageCallback(nullptr, nullptr);
         }
 
         size_t count(std::string_view text)
@@ -356,6 +352,8 @@ namespace {
 
         std::mutex mutex;
         std::vector<std::string> messages;
+        // Declared last so the scope detaches and waits for in-flight calls before the state above is destroyed.
+        test::MessageScope scope;
     };
 
     // The presents of the swapchain's current native swapchain that have not reached the display, read through present

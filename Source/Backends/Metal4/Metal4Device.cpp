@@ -347,6 +347,7 @@ namespace rojoRHI {
             capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
             capabilities.colorAttachmentRead = true;   // Programmable blending is in every GPU family from Apple2, below the floor.
             capabilities.memorylessAttachments = true; // Every GPU of the floor is an Apple family GPU.
+            capabilities.linearSrgbResolve = true;     // Metal documents no rule; measured.
             capabilities.upscalers = metal4::metalUpscalers(impl.device, impl.upscalerSupport);
             capabilities.backend = Backend::Metal4;
             capabilities.backendName = "Metal 4";

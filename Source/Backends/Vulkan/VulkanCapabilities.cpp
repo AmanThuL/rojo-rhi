@@ -192,6 +192,7 @@ namespace rojoRHI::vulkan {
 #endif
         capabilities.colorAttachmentRead = slots.colorAttachmentRead;
         capabilities.memorylessAttachments = vulkan::hasMemorylessAttachments(impl.memory.properties());
+        capabilities.linearSrgbResolve = hasLinearSrgbResolve(query);
         capabilities.upscalers = {};
         capabilities.backend = Backend::Vulkan;
         capabilities.backendName = "Vulkan";

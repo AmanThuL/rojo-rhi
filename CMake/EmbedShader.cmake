@@ -15,9 +15,10 @@ endfunction()
 # rojorhi_shader_target, in <dir>, with Tools/package_shaders.py, and embeds that library in <header> as
 # rojoRHI::embedded::k<stem>Library with Tools/embed_library.py, <stem> being the entry file's name without its
 # extension. On metal4 it checks the generated metallib with CMake/Metal4KernelTarget.cmake before embedding, defaulting
-# to macosx and ROJORHI_METAL_FLOOR (26.0). The library and the header hold the bytes xmake's rojorhi.slang rule writes,
-# so a source that includes the header compiles the same under both builds. SOURCE and HEADER are absolute paths, and a
-# target that includes the header depends on <name>. Needs Python 3.9 or later.
+# to macosx and ROJORHI_METAL_FLOOR (26.0), and packages again when the Metal compiler or the SDK that a configure finds
+# changes (CMake/Metal4CompilerIdentity.cmake). The library and the header hold the bytes xmake's rojorhi.slang rule
+# writes, so a source that includes the header compiles the same under both builds. SOURCE and HEADER are absolute
+# paths, and a target that includes the header depends on <name>. Needs Python 3.9 or later.
 function(rojorhi_embed_shader name)
     cmake_parse_arguments(PARSE_ARGV 1 shader "" "SLANGC;SOURCE;HEADER;LIBRARY_DIR;METAL_SDK;METAL_MIN_VERSION" "")
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
@@ -42,6 +43,7 @@ function(rojorhi_embed_shader name)
     set(metal_args "")
     set(metal_check "")
     set(metal_check_command "")
+    set(metal_identity "")
     if(target STREQUAL "metal4")
         set(metal_check "${tree}/CMake/Metal4KernelTarget.cmake")
         include("${metal_check}")
@@ -55,6 +57,19 @@ function(rojorhi_embed_shader name)
             set(metal_min_version "${shader_METAL_MIN_VERSION}")
             list(APPEND metal_args --metal-min-version "${shader_METAL_MIN_VERSION}")
         endif()
+        # A kept build folder holds a library of the compiler that packaged it, so the packaging depends on a file that
+        # holds the identity of the compiler and SDK this configure finds, and a changed compiler or SDK packages again.
+        # A call with the same SDK and floor as an earlier one in this configure reads nothing again, and each target
+        # has a file of its own that only a change of the identity writes. The file is named by the target's name, every
+        # character outside [A-Za-z0-9._-] replaced by "_", and the first 8 hex digits of the SHA-256 of the exact name,
+        # so that names that differ only in case, or in the characters replaced, keep separate files on a
+        # case-insensitive disk.
+        string(REGEX REPLACE "[^A-Za-z0-9._-]" "_" metal_identity_name "${name}")
+        string(SHA256 metal_identity_hash "${name}")
+        string(SUBSTRING "${metal_identity_hash}" 0 8 metal_identity_hash)
+        include("${tree}/CMake/Metal4CompilerIdentity.cmake")
+        rojorhi_metal_compiler_identity(metal_identity NAME "embed-${metal_identity_name}-${metal_identity_hash}"
+            SDK "${metal_sdk}" FLOOR "${metal_min_version}")
         # Keep unrelated .air files in shader_LIBRARY_DIR and remove the packaged library alongside a rejected metallib.
         set(metal_check_command
             COMMAND "${CMAKE_COMMAND}" "-DLIBRARY=${shader_LIBRARY_DIR}/${stem}.metallib"
@@ -88,7 +103,7 @@ function(rojorhi_embed_shader name)
         DEPENDS "${shader_SOURCE}" "${tree}/Shaders/RojoRHI/RojoRHI.slang" ${compiler}
                 "${tree}/Tools/package_shaders.py" "${tree}/Tools/shader_library.py"
                 "${tree}/Tools/metal_readonly_buffers.py" "${tree}/Tools/metal_wave_entries.py"
-                "${tree}/Tools/embed_library.py" ${checker} ${metal_check}
+                "${tree}/Tools/embed_library.py" ${checker} ${metal_check} ${metal_identity}
         COMMENT "Packaging ${stem}.slang for ${target}"
         VERBATIM)
     add_custom_target(${name} DEPENDS "${shader_HEADER}" "${library}")

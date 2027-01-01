@@ -756,33 +756,80 @@ target("RojoRHITests")
     else
         add_tests("abi", {runargs = {"[abi]"}, realtime_output = true})
     end
-    -- A forced-validation build leaves the listed cases out of every entry: each comma-separated clause of an entry's
-    -- Catch2 filter takes a ~"name" for each of them, ahead of its own text, which also works before a plain case name.
-    -- The list is read on load, in script scope: the description scope cannot read a file.
+    -- A forced-validation build leaves the listed cases out of every entry, and a macOS host building for macosx
+    -- leaves out the cases Tests/machine_exclusions.txt lists for its hw.model in every mode: each comma-separated
+    -- clause of an entry's Catch2 filter takes a ~"name" for each of them, ahead of its own text, which also works
+    -- before a plain case name. The lists are read on load, in script scope: the description scope cannot read a file.
     if has_config("rojorhi_force_validation") then
         set_values("rojorhi.validation_exclusions", path.join(component_dir, "Tests/forced_validation_exclusions.txt"))
     end
+    if is_host("macosx") and is_plat("macosx") and os.isdir(path.join(component_dir, "Tests")) then
+        set_values("rojorhi.machine_exclusions", path.join(component_dir, "Tests/machine_exclusions.txt"))
+    end
     on_load(function (target)
-        local file = table.wrap(target:values("rojorhi.validation_exclusions"))[1]
-        if not file then
+        local validation_file = table.wrap(target:values("rojorhi.validation_exclusions"))[1]
+        local machine_file = table.wrap(target:values("rojorhi.machine_exclusions"))[1]
+        if not validation_file and not machine_file then
             return
         end
-        assert(os.isfile(file), format("rojorhi_force_validation=y reads %s, which does not exist", file))
-        local excluded = ""
-        for line in io.lines(file) do
-            line = line:trim()
-            if line ~= "" and not line:startswith("#") then
-                local name = line:match('^"([^"]+)"%s+%S')
-                assert(name, format("%s: expected a quoted case name and a reason, got: %s", file, line))
-                -- A comma ends a filter and a bracket starts a tag, even between quotes, unless a backslash escapes it.
-                excluded = excluded .. '~"' .. name:gsub("[\\,%[%]]", "\\%0") .. '"'
+        local function read_exclusions(file, label, with_model, model)
+            assert(os.isfile(file), format("%s reads %s, which does not exist", label, file))
+            local names = {}
+            for line in io.lines(file) do
+                line = line:trim()
+                if line ~= "" and not line:startswith("#") then
+                    if with_model then
+                        local name, entry_model, reason = line:match('^"([^"]+)"%s+(%S+)%s+(%S.*)$')
+                        assert(name and entry_model and reason,
+                               format("%s: expected a quoted case name, a hardware model and a reason, got: %s",
+                                      file, line))
+                        if not model or entry_model == model then
+                            table.insert(names, name)
+                        end
+                    else
+                        local name = line:match('^"([^"]+)"%s+%S')
+                        assert(name, format("%s: expected a quoted case name and a reason, got: %s", file, line))
+                        table.insert(names, name)
+                    end
+                end
             end
+            return names
+        end
+        local seen = {}
+        local excluded = ""
+        local function add_excluded(names)
+            for _, name in ipairs(names) do
+                local key = name:lower()
+                if not seen[key] then
+                    seen[key] = true
+                    -- A comma ends a filter and a bracket starts a tag, even between quotes, unless a backslash escapes it.
+                    excluded = excluded .. '~"' .. name:gsub("[\\,%[%]]", "\\%0") .. '"'
+                end
+            end
+        end
+        local label = "rojorhi_force_validation=y"
+        if validation_file then
+            add_excluded(read_exclusions(validation_file, label, false))
+        end
+        if machine_file then
+            local out = try {function () return os.iorunv("/usr/sbin/sysctl", {"-n", "hw.model"}) end}
+            local model = out and out:trim() or ""
+            if model == "" or model:find("%s") then
+                model = nil
+                cprint("${yellow}warning: machine exclusions could not read the host hardware model with /usr/sbin/sysctl -n hw.model; leaving out every listed case")
+            end
+            local machine_label = model and ("machine exclusions for " .. model) or "machine exclusions"
+            label = validation_file and (label .. " and " .. machine_label) or machine_label
+            add_excluded(read_exclusions(machine_file, machine_label, true, model))
+        end
+        if excluded == "" then
+            return
         end
         for _, test in ipairs(table.wrap(target:get("tests"))) do
             -- An entry this cannot rewrite safely fails the configure.
             local function accept(ok, reason)
-                assert(ok, format("rojorhi_force_validation=y cannot leave the listed cases out of test %s: %s",
-                                  test, reason))
+                assert(ok, format("%s cannot leave the listed cases out of test %s: %s",
+                                  label, test, reason))
             end
             local args = {}
             local previous = nil

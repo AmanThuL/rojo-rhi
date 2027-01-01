@@ -17,6 +17,12 @@
 
 namespace rojoRHI {
     namespace {
+        // Chained to a resolving attachment of an sRGB format on a device that averages in linear space only when asked
+        // (VUID-VkRenderingAttachmentInfo-pNext-11752 and -11753). One constant serves every such attachment.
+        constexpr VkRenderingAttachmentFlagsInfoKHR kResolveInLinearSpace{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_FLAGS_INFO_KHR,
+                                                                           nullptr,
+                                                                           VK_RENDERING_ATTACHMENT_RESOLVE_ENABLE_TRANSFER_FUNCTION_BIT_KHR };
+
         VkRenderingAttachmentInfo colorAttachmentOf(DeviceImpl& impl, const vulkan::NativeTexture& texture, const ColorAttachment& color)
         {
             VkRenderingAttachmentInfo attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
@@ -34,6 +40,11 @@ namespace rojoRHI {
                 attachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
                 attachment.resolveImageView = vulkan::attachmentView(resolve, 0, 0);
                 attachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                // RGBA8Unorm_sRGB is the one sRGB format that is an attachment (chapter 15).
+                if (impl.forceSrgbResolve && texture.format == Format::RGBA8Unorm_sRGB)
+                {
+                    attachment.pNext = &kResolveInLinearSpace;
+                }
             }
             return attachment;
         }

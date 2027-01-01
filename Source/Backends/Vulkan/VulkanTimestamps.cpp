@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -31,15 +32,16 @@ namespace rojoRHI::vulkan {
         VkQueryPool createPool(DeviceImpl& impl, const ListNative& native, size_t number)
         {
             const std::string name = std::format("{}.timestamps.{}", native.name, number);
+            const uint32_t count = native.timestamps.poolQueries();
             VkQueryPoolCreateInfo info{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
             info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            info.queryCount = ListTimestamps::kPoolQueries;
+            info.queryCount = count;
             VkQueryPool pool = VK_NULL_HANDLE;
             requireSuccess(impl.vkd.vkCreateQueryPool(impl.device, &info, nullptr, &pool), "vkCreateQueryPool for {}", name);
             core::DeviceCounts::add(impl.core.counts().nativeCreateCalls);
             setName(impl.vki, impl.device, VK_OBJECT_TYPE_QUERY_POOL, reinterpret_cast<uint64_t>(pool), name);
             // A query starts in an undefined state; a pool is reset before its first use.
-            impl.vkd.vkResetQueryPool(impl.device, pool, 0, ListTimestamps::kPoolQueries);
+            impl.vkd.vkResetQueryPool(impl.device, pool, 0, count);
             core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
             return pool;
         }
@@ -173,13 +175,23 @@ namespace rojoRHI::vulkan {
             // A device created without scope timings claims nothing, so its lists make no query pool.
             const bool times = device.core.timesScopes() && native.ordinal <= kMaxOrdinal && device.timestamps.validBits(native.type) != 0;
             gate = times ? Gate::Open : Gate::Closed;
+            if (times && previous > poolQueries())
+            {
+                // The frame wait proved the GPU done, the scope hook read the ticks before `reuseSlot`, the command pool
+                // reset cleared this list's command buffer, and `pools` is cleared here, so no GPU work, later read or
+                // live handle can reach the destroyed pools.
+                core::DeviceCounts::add(device.core.counts().nativeCreateCalls, pools.size());
+                destroy(device);
+                poolShift = static_cast<uint32_t>(std::countr_zero(std::bit_ceil(previous)));
+                previous = 0;
+            }
         }
         if (gate == Gate::Closed || next + 2 > kMaxQueries)
         {
             return core::kNoTimestamp;
         }
         const uint32_t pair = next;
-        if (pair / kPoolQueries == pools.size())
+        if ((pair >> poolShift) == pools.size())
         {
             // The pool is the list's own, so its creation takes no lock.
             pools.push_back(createPool(device, native, pools.size()));
@@ -190,11 +202,23 @@ namespace rojoRHI::vulkan {
 
     void ListTimestamps::reset(DeviceImpl& impl)
     {
-        // The frame wait before this slot's reuse proved the GPU done with the queries, and the hook has read them.
-        for (uint32_t first = 0; first < next; first += kPoolQueries)
+        const uint32_t queries = poolQueries();
+        // When a recording needed more than one pool, the next claim destroys them and sizes one to hold it, so skip
+        // resetting them here. Keep `previous` above `poolQueries()` until that claim runs, so an empty recording in
+        // between neither resets discarded pools nor loses the unreset state.
+        if (next > queries || previous > queries)
         {
-            impl.vkd.vkResetQueryPool(impl.device, pools[first / kPoolQueries], 0, std::min(next - first, kPoolQueries));
-            core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
+            previous = std::max(previous, next);
+        }
+        else
+        {
+            // The frame wait before this slot's reuse proved the GPU done with the queries, and the hook has read them.
+            for (uint32_t first = 0; first < next; first += queries)
+            {
+                impl.vkd.vkResetQueryPool(impl.device, poolOf(first), 0, std::min(next - first, queries));
+                core::DeviceCounts::add(impl.core.counts().nativeHostCalls);
+            }
+            previous = next;
         }
         next = 0;
         read = false;
@@ -211,15 +235,16 @@ namespace rojoRHI::vulkan {
         read = true;
         ticks.assign(next, 0);
         available.assign(next, 0);
-        for (uint32_t first = 0; first < next; first += kPoolQueries)
+        const uint32_t queries = poolQueries();
+        for (uint32_t first = 0; first < next; first += queries)
         {
-            const uint32_t count = std::min(next - first, kPoolQueries);
+            const uint32_t count = std::min(next - first, queries);
             // Each query gives its tick and then its availability, nonzero once the GPU wrote it; without WAIT an unwritten
             // query leaves both zero and the call returns VK_NOT_READY. A written tick may itself be zero, at a wrap.
             results.assign(size_t{ 2 } * count, 0);
             const VkResult result = impl.vkd.vkGetQueryPoolResults(
                 impl.device,
-                pools[first / kPoolQueries],
+                poolOf(first),
                 0,
                 count,
                 results.size() * sizeof(uint64_t),
@@ -325,12 +350,7 @@ namespace rojoRHI::vulkan {
         }
         // ALL_COMMANDS: the tick is written once every earlier command of the queue completes, as D3D12's EndQuery is.
         DeviceImpl& impl = deviceOf(list);
-        impl.vkd.vkCmdWriteTimestamp2(
-            list.native.commands,
-            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            timestamps.pools[pair / ListTimestamps::kPoolQueries],
-            pair % ListTimestamps::kPoolQueries
-        );
+        impl.vkd.vkCmdWriteTimestamp2(list.native.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps.poolOf(pair), timestamps.indexOf(pair));
         core::noteNativeCall(list.core);
         // The frame wait finds the list by its ordinal and the ticks by the pair.
         list.core.scopeLog.back().timestamp = (list.native.ordinal << 16) | pair;
@@ -350,9 +370,8 @@ namespace rojoRHI::vulkan {
         {
             return;
         }
-        const uint32_t end = pair + 1;
         deviceOf(list).vkd.vkCmdWriteTimestamp2(
-            list.native.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps.pools[end / ListTimestamps::kPoolQueries], end % ListTimestamps::kPoolQueries
+            list.native.commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, timestamps.poolOf(pair), timestamps.indexOf(pair) + 1
         );
         core::noteNativeCall(list.core);
     }

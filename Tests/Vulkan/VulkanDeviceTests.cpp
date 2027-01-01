@@ -5,16 +5,23 @@
 #include <rojoRHI/RHI.h>
 
 #include "Core/Records.h"
+#include "Support/MessageScope.h"
+#include "Support/RequireCreated.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
 #include "VulkanDevice.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cstdint>
+#include <expected>
+#include <format>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rojoRHI;
@@ -29,12 +36,58 @@ namespace {
         physicals.resize(count);
         return physicals;
     }
+
+    // What creation asks of a physical device before it makes a `VkDevice`: the floor, then the queues.
+    vulkan::DeviceCandidate candidateOf(const DeviceImpl& impl, VkPhysicalDevice physical, const vulkan::PhysicalDeviceReport& report)
+    {
+        Result<void> floor = vulkan::floorOf(report);
+        if (floor)
+        {
+            uint32_t count = 0;
+            impl.vki.vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            impl.vki.vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
+            families.resize(count);
+            if (const Result<vulkan::QueueChoice> queues = vulkan::chooseQueues(families); !queues)
+            {
+                floor = std::unexpected(Error{ ErrorCategory::Unsupported, std::format("{} ({})", queues.error().message, report.name) });
+            }
+        }
+        return { report.name, report.type, std::move(floor) };
+    }
+
+    // `createDevice`, counting its `vkCreateDevice` calls; a Release build, which has no capture hook, counts none.
+    Result<Device> createCounted([[maybe_unused]] uint32_t& calls)
+    {
+#if !defined(NDEBUG)
+        const vulkan::CaptureDeviceCreateInfo capture([](const VkDeviceCreateInfo&, void* context) { ++*static_cast<uint32_t*>(context); }, &calls);
+#endif
+        return createDevice({ .pipelineCacheData = false });
+    }
+
+    // Destroys the device however the case leaves its scope.
+    struct DeviceGuard
+    {
+        Device device;
+
+        ~DeviceGuard()
+        {
+            destroyDevice(device);
+        }
+    };
+
+    void countError(MessageSeverity severity, std::string_view, void* errors)
+    {
+        *static_cast<uint32_t*>(errors) += severity == MessageSeverity::Error ? 1u : 0u;
+    }
 } // namespace
 
 TEST_CASE("a Vulkan device is created on the first discrete GPU that meets the floor", "[vulkan]")
 {
-    Result<Device> created = createDevice();
+    [[maybe_unused]] uint32_t calls = 0;
+    const Result<Device> created = createCounted(calls);
     REQUIRE(created.has_value());
+    const DeviceGuard guard{ *created };
     const DeviceImpl& impl = DeviceImpl::of(*created);
     CHECK(impl.device != VK_NULL_HANDLE);
     CHECK(vulkan::checkFloor(impl.floor.properties.core.properties.deviceName, impl.floor).has_value());
@@ -42,7 +95,6 @@ TEST_CASE("a Vulkan device is created on the first discrete GPU that meets the f
     const std::vector<VkPhysicalDevice> physicals = physicalDevices(impl);
     if (physicals.size() < 2)
     {
-        destroyDevice(*created);
         SKIP("one Vulkan physical device: no choice to check");
     }
     std::vector<vulkan::PhysicalDeviceReport> reports;
@@ -52,18 +104,96 @@ TEST_CASE("a Vulkan device is created on the first discrete GPU that meets the f
     {
         reports.push_back(vulkan::queryPhysicalDevice(impl.vki, physical));
     }
-    for (const vulkan::PhysicalDeviceReport& report : reports)
+    for (size_t i = 0; i < reports.size(); ++i)
     {
         // Each device's answer, a device below 1.4 queried for its version alone.
+        const vulkan::PhysicalDeviceReport& report = reports[i];
         INFO(report.name << ": " << (vulkan::floorOf(report) ? std::string("meets the floor") : vulkan::floorOf(report).error().message));
         CHECK(report.queried.has_value());
-        candidates.push_back({ report.name, report.type, vulkan::floorOf(report) });
+        candidates.push_back(candidateOf(impl, physicals[i], report));
     }
-    const Result<size_t> expected = vulkan::chooseDevice(candidates);
+    // Whether the heap types refuse a GPU takes a `VkDevice` to ask. So a GPU picked ahead of the created one is accepted
+    // as refused only if creation made a device for it too, one `vkCreateDevice` each.
+    uint32_t passedOver = 0;
+    Result<size_t> expected = vulkan::chooseDevice(candidates);
     REQUIRE(expected.has_value());
+    while (physicals[*expected] != impl.physical)
+    {
+#if defined(NDEBUG)
+        SKIP("a GPU picked ahead of the created one was passed over, which a Release build cannot confirm");
+#endif
+        candidates[*expected].floor = std::unexpected(Error{ ErrorCategory::Unsupported, "passed over" });
+        ++passedOver;
+        expected = vulkan::chooseDevice(candidates);
+        REQUIRE(expected.has_value());
+    }
     INFO("chosen: " << reports[*expected].name);
-    CHECK(impl.physical == physicals[*expected]);
-    destroyDevice(*created);
+#if !defined(NDEBUG)
+    CHECK(calls == passedOver + 1);
+#endif
+}
+
+TEST_CASE("a Vulkan device refused for its heap types is destroyed, and the next candidate's is made and works", "[vulkan]")
+{
+    uint32_t errors = 0;
+    const test::MessageScope scope(countError, &errors);
+    {
+        [[maybe_unused]] uint32_t calls = 0;
+        const Result<Device> created = [&] {
+            const vulkan::ListPhysicalDevicesTwice twice;
+            const vulkan::RefuseHeapTypes seam(1);
+            return createCounted(calls);
+        }();
+        REQUIRE(created.has_value());
+        const DeviceGuard guard{ *created };
+#if !defined(NDEBUG)
+        CHECK(calls == 2);
+#endif
+        Device device = *created;
+        const Heap heap = test::requireCreated(device.createHeap({ .size = 1 << 20, .memory = Memory::Gpu }), "heap");
+        const Buffer buffer = test::requireCreated(device.createBuffer({ .size = 4096 }, {}, { .heap = heap }), "placed buffer");
+        device.destroy(buffer);
+        device.destroy(heap);
+    }
+    // In a Debug build the validation layer reports a device left alive at vkDestroyInstance.
+    CHECK(errors == 0);
+}
+
+TEST_CASE("Vulkan creation whose every candidate is refused for its heap types fails as the first one does", "[vulkan]")
+{
+    uint32_t errors = 0;
+    const test::MessageScope scope(countError, &errors);
+    const Result<Device> refused = [] {
+        const vulkan::ListPhysicalDevicesTwice twice;
+        const vulkan::RefuseHeapTypes seam(UINT32_MAX);
+        return createDevice({ .pipelineCacheData = false });
+    }();
+    if (refused)
+    {
+        destroyDevice(*refused);
+    }
+    REQUIRE_FALSE(refused.has_value());
+
+    const Result<Device> again = createDevice({ .pipelineCacheData = false });
+    REQUIRE(again.has_value());
+    const DeviceGuard guard{ *again };
+    const DeviceImpl& impl = DeviceImpl::of(*again);
+    const VkPhysicalDevice physical = physicalDevices(impl).front();
+    const vulkan::PhysicalDeviceReport first = vulkan::queryPhysicalDevice(impl.vki, physical);
+    // The first listed GPU's answer is the error: its floor's or its queues', else the heap check's.
+    const Result<void> floor = candidateOf(impl, physical, first).floor;
+    if (floor)
+    {
+        CHECK(refused.error().category == ErrorCategory::Unsupported);
+        CHECK(refused.error().message.find("is one the allocator takes for Memory::Gpu") != std::string::npos);
+        CHECK(refused.error().message.ends_with(std::format("({})", first.name)));
+    }
+    else
+    {
+        CHECK(refused.error().category == floor.error().category);
+        CHECK(refused.error().message == floor.error().message);
+    }
+    CHECK(errors == 0);
 }
 
 TEST_CASE("a Vulkan device reports its adapter, the API version and the heaps' slots", "[vulkan]")
@@ -247,14 +377,15 @@ TEST_CASE("the Vulkan debug messenger skips formatting and emission for a droppe
     static uint32_t formatCalls;
     formatCalls = 0;
     uint32_t sinkCalls = 0;
-    setMessageCallback([](MessageSeverity, std::string_view, void* user) { ++*static_cast<uint32_t*>(user); }, &sinkCalls);
-    vulkan::forwardDebugMessage(
-        VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, data, [](std::string_view, std::string_view) {
-            ++formatCalls;
-            return std::string{};
-        }
-    );
-    setMessageCallback(nullptr, nullptr);
+    {
+        const test::MessageScope scope([](MessageSeverity, std::string_view, void* user) { ++*static_cast<uint32_t*>(user); }, &sinkCalls);
+        vulkan::forwardDebugMessage(
+            VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, data, [](std::string_view, std::string_view) {
+                ++formatCalls;
+                return std::string{};
+            }
+        );
+    }
 
     CHECK(formatCalls == 0);
     CHECK(sinkCalls == 0);
@@ -278,6 +409,8 @@ TEST_CASE("a Vulkan device enables VK_KHR_unified_image_layouts when listed and 
         const vulkan::CaptureDeviceCreateInfo capture(
             [](const VkDeviceCreateInfo& info, void* context) {
                 auto& out = *static_cast<CapturedDeviceCreate*>(context);
+                // Creation may try more than one GPU; the last call made the device.
+                out = {};
                 out.called = true;
                 for (uint32_t i = 0; i < info.enabledExtensionCount; ++i)
                 {
@@ -330,6 +463,94 @@ TEST_CASE("a Vulkan device enables VK_KHR_unified_image_layouts when listed and 
     CHECK(captured.unifiedStructCount == (advertisedUnified ? 1u : 0u));
     CHECK(captured.unifiedFeature == reportedUnified);
 #endif
+    destroyDevice(*created);
+#endif
+}
+
+TEST_CASE("a Vulkan device enables VK_KHR_maintenance10 and its feature only when listed", "[vulkan]")
+{
+#if defined(NDEBUG)
+    SKIP("VkDeviceCreateInfo capture seam is compiled in Debug builds only");
+#else
+    const bool hide = GENERATE(false, true);
+    CAPTURE(hide);
+    struct CapturedDeviceCreate
+    {
+        bool called = false;
+        uint32_t extensionCount = 0;
+        uint32_t structCount = 0;
+        VkBool32 feature = VK_FALSE;
+    };
+    CapturedDeviceCreate captured;
+    Result<Device> created;
+    {
+        std::optional<vulkan::HideMaintenance10> hidden;
+        if (hide)
+        {
+            hidden.emplace();
+        }
+        const vulkan::CaptureDeviceCreateInfo capture(
+            [](const VkDeviceCreateInfo& info, void* context) {
+                auto& out = *static_cast<CapturedDeviceCreate*>(context);
+                // Creation may try more than one GPU; the last call made the device.
+                out = {};
+                out.called = true;
+                for (uint32_t i = 0; i < info.enabledExtensionCount; ++i)
+                {
+                    if (std::string_view(info.ppEnabledExtensionNames[i]) == VK_KHR_MAINTENANCE_10_EXTENSION_NAME)
+                    {
+                        ++out.extensionCount;
+                    }
+                }
+                for (auto* item = static_cast<const VkBaseInStructure*>(info.pNext); item != nullptr; item = item->pNext)
+                {
+                    if (item->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_FEATURES_KHR)
+                    {
+                        ++out.structCount;
+                        out.feature = reinterpret_cast<const VkPhysicalDeviceMaintenance10FeaturesKHR*>(item)->maintenance10;
+                    }
+                }
+            },
+            &captured
+        );
+        created = createDevice({ .pipelineCacheData = false });
+    }
+    REQUIRE(created.has_value());
+    REQUIRE(captured.called);
+    const DeviceImpl& impl = DeviceImpl::of(*created);
+
+    const Result<std::vector<VkExtensionProperties>> advertised =
+        vulkan::enumerate<VkExtensionProperties>("vkEnumerateDeviceExtensionProperties", [&](uint32_t* count, VkExtensionProperties* data) {
+            return impl.vki.vkEnumerateDeviceExtensionProperties(impl.physical, nullptr, count, data);
+        });
+    REQUIRE(advertised.has_value());
+    const bool listed = vulkan::extensionSet(*advertised).maintenance10;
+    VkPhysicalDeviceMaintenance10FeaturesKHR features{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_FEATURES_KHR };
+    VkPhysicalDeviceMaintenance10PropertiesKHR properties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_PROPERTIES_KHR };
+    if (listed)
+    {
+        VkPhysicalDeviceFeatures2 queriedFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &features };
+        impl.vki.vkGetPhysicalDeviceFeatures2(impl.physical, &queriedFeatures);
+        VkPhysicalDeviceProperties2 queriedProperties{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &properties };
+        impl.vki.vkGetPhysicalDeviceProperties2(impl.physical, &queriedProperties);
+    }
+#if defined(ROJORHI_VULKAN_FEATURES_FLOOR)
+    const bool enabled = false;
+#else
+    const bool enabled = listed && !hide;
+#endif
+    if (enabled)
+    {
+        CHECK(impl.floor.properties.maintenance10.resolveSrgbFormatAppliesTransferFunction == properties.resolveSrgbFormatAppliesTransferFunction);
+        CHECK(
+            impl.floor.properties.maintenance10.resolveSrgbFormatSupportsTransferFunctionControl == properties.resolveSrgbFormatSupportsTransferFunctionControl
+        );
+    }
+    CHECK(impl.floor.extensions.maintenance10 == enabled);
+    CHECK(impl.floor.features.maintenance10.maintenance10 == (enabled ? features.maintenance10 : VK_FALSE));
+    CHECK(captured.extensionCount == (enabled ? 1u : 0u));
+    CHECK(captured.structCount == (enabled ? 1u : 0u));
+    CHECK(captured.feature == (enabled ? features.maintenance10 : VK_FALSE));
     destroyDevice(*created);
 #endif
 }

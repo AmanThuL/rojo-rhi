@@ -151,9 +151,10 @@ namespace rojoRHI::vulkan {
         {
             for (const CommandListImpl* list : impl.lists.all())
             {
+                const uint32_t count = list->native.timestamps.poolQueries();
                 for (const VkQueryPool pool : list->native.timestamps.pools)
                 {
-                    found.push_back({ pool, ListTimestamps::kPoolQueries });
+                    found.push_back({ pool, count });
                 }
             }
             return found;

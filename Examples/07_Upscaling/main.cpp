@@ -68,7 +68,9 @@ float halton(uint32_t index, uint32_t base)
 
 Targets createTargets(Device device, Extent2D output, float scale)
 {
-    const Extent2D input{ std::max(1u, uint32_t(float(output.width) * scale)), std::max(1u, uint32_t(float(output.height) * scale)) };
+    // Rounded up, so an odd output does not fall below the upscaler's smallest scale, and kept within [1, output].
+    const auto axis = [&](uint32_t size) { return std::clamp(uint32_t(std::ceil(double(size) * double(scale))), 1u, size); };
+    const Extent2D input{ axis(output.width), axis(output.height) };
     const auto texture = [&](Format format, Extent2D extent, TextureUsage usage, const char* label) {
         return check(device.createTexture({ .format = format, .extent = { extent.width, extent.height, 1 }, .usage = usage, .label = label }), "createTexture");
     };
@@ -103,13 +105,16 @@ int main()
     example::Window window("RojoRHI - Temporal Upscaling", 1280, 720);
 
     Device device = check(createDevice({ .validation = example::kValidation, .scopeTimings = true, .label = "upscaling" }), "createDevice");
-    if (device.capabilities().upscalers.empty())
+    // createTargets leaves the kind at `Auto`, which picks the first kind listed other than XeSS.
+    const auto upscalers = device.capabilities().upscalers;
+    const auto support = std::ranges::find_if(upscalers, [](const UpscalerSupport& entry) { return entry.kind != UpscalerKind::XeSS; });
+    if (support == upscalers.end())
     {
-        std::fprintf(stderr, "this device has no temporal upscaler\n");
+        std::fprintf(stderr, "this device has no temporal upscaler that Auto picks\n");
         destroyDevice(device);
         return 1;
     }
-    const float scale = std::max(0.5f, device.capabilities().upscalers[0].minInputScale);
+    const float scale = std::clamp(0.5f, support->minInputScale, support->maxInputScale);
 
     Queue graphics = device.queue(QueueType::Graphics);
     const Format swapchainFormat = device.capabilities().sdrSwapchainFormat;

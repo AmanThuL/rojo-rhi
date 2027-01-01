@@ -310,6 +310,88 @@ namespace {
     {
         return maxCount <= kHalfExact ? Format::RGBA16Float : Format::R32Float;
     }
+
+    void checkCountedMeshBetweenPlain(std::span<const uint32_t> wantedCounts)
+    {
+        test::GpuKit kit;
+        requireMeshTasksIndirect(kit.device);
+        test::requireIndirectDrawCount(kit.device);
+        const Oracle oracle(kit);
+        // Two extra rows keep the plain draws' pixels outside rows 0 to 255 even when 65,536 records cover all of them.
+        constexpr uint32_t kTallHeight = kEdge + 2;
+        constexpr Rect2D kTallRect{ 0, 0, kEdge, kTallHeight };
+        constexpr std::array<CountKind, 4> kKinds{ CountKind::Zero, CountKind::Quarter, CountKind::Full, CountKind::Above };
+
+        std::array<Pipeline, 2> pipelines{};
+        std::array<Texture, 2> targets{};
+        std::array<bool, 2> ready{};
+
+        for (const uint32_t wanted : wantedCounts)
+        {
+            const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
+            const Format format = formatFor(maxCount);
+            const size_t f = format == Format::RGBA16Float ? 0u : 1u;
+            if (!ready[f])
+            {
+                pipelines[f] = oracle.pipeline(format);
+                targets[f] = oracle.target(format, kTallHeight);
+            }
+            // Use a non-zero drawId for a single-record draw so a dropped identifier cannot match the direct draw's zero.
+            const uint32_t firstDrawId = maxCount == 1 ? 5u : 0u;
+            // A single task group per record keeps every drawId in [0, 65535] on its own unique pixel.
+            std::vector<DrawMeshTasksIndirectArgs> records;
+            records.reserve(maxCount);
+            for (uint32_t i = 0; i < maxCount; ++i)
+            {
+                records.push_back(DrawMeshTasksIndirectArgs{ .drawId = firstDrawId + drawIdOf(i, maxCount), .x = 1, .y = 1, .z = 1 });
+            }
+            const Buffer args =
+                kit.buffer(records.size() * sizeof(DrawMeshTasksIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records)));
+
+            for (const CountKind kind : kKinds)
+            {
+                const uint32_t count = countOf(kind, maxCount);
+                const uint32_t drawn = std::min(count, maxCount);
+                const Buffer countBuffer = oracle.count(count);
+                CAPTURE(maxCount, nameOf(kind), count, drawn);
+
+                CommandList list = kit.list(QueueType::Graphics, "test.meshBetweenPlain");
+                test::transition(list, targets[f], ready[f] ? Layout::CopySrc : Layout::Undefined, Layout::ColorAttachment);
+                ready[f] = true;
+                const std::array colors{ ColorAttachment{ .texture = targets[f], .load = LoadOp::Clear } };
+                list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kTallRect, .label = "test.meshBetweenPlain" });
+                list.setPipeline(pipelines[f]);
+                list.setViewport(Viewport{ .y = static_cast<float>(kEdge), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+                list.setScissor(Rect2D{ 0, kEdge, kEdge, 1 });
+                list.drawMeshTasks(1, 1, 1);
+                list.setViewport(kFull);
+                list.setScissor(kFullRect);
+                list.drawMeshTasksIndirect(kit.device.address(args), maxCount, kit.device.address(countBuffer));
+                list.setViewport(Viewport{ .y = static_cast<float>(kEdge + 1), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
+                list.setScissor(Rect2D{ 0, kEdge + 1, kEdge, 1 });
+                list.drawMeshTasks(1, 1, 1);
+                list.endRenderPass();
+                test::transition(list, targets[f], Layout::ColorAttachment, Layout::CopySrc);
+                kit.run(std::array{ list });
+
+                // MeshOracle's fragment entry decodes cell = x + 256 * y into (cell % 4096 + 1, cell / 16384 + 1).
+                Image expected(format, kTallHeight);
+                const auto setCell = [&](uint32_t cell) {
+                    expected.set(cell, { static_cast<float>(cell % kPlaneCells + 1), static_cast<float>(cell / kGroupCells + 1), 0.0f, 1.0f });
+                };
+                setCell(kEdge * kEdge);
+                for (uint32_t i = 0; i < drawn; ++i)
+                {
+                    setCell(records[i].drawId);
+                }
+                setCell(kEdge * (kEdge + 1));
+                const std::string difference = differences(oracle.read(targets[f], format, kTallHeight), expected);
+                INFO(difference);
+                CHECK(difference.empty());
+                kit.nextFrame();
+            }
+        }
+    }
 } // namespace
 
 TEST_CASE("a lone mesh record draws with its drawId", "[conformance]")
@@ -636,85 +718,17 @@ TEST_CASE("a mesh record with no groups in x, y or z draws nothing where the lis
 TEST_CASE("a counted mesh draw between plain mesh draws observes count and attachment contents", "[conformance]")
 {
     test::requireGpu();
-    test::GpuKit kit;
-    requireMeshTasksIndirect(kit.device);
-    test::requireIndirectDrawCount(kit.device);
-    const Oracle oracle(kit);
-    // Two extra rows keep the plain draws' pixels outside rows 0 to 255 even when 65,536 records cover all of them.
-    constexpr uint32_t kTallHeight = kEdge + 2;
-    constexpr Rect2D kTallRect{ 0, 0, kEdge, kTallHeight };
-    constexpr std::array<uint32_t, 3> kWanted{ 1u, 1024u, 65536u };
-    constexpr std::array<CountKind, 4> kKinds{ CountKind::Zero, CountKind::Quarter, CountKind::Full, CountKind::Above };
+    constexpr std::array<uint32_t, 2> kWanted{ 1u, 1024u };
+    checkCountedMeshBetweenPlain(kWanted);
+}
 
-    const std::array<Format, 2> formats{ Format::RGBA16Float, Format::R32Float };
-    std::array<Pipeline, 2> pipelines{};
-    std::array<Texture, 2> targets{};
-    std::array<bool, 2> ready{};
-    for (size_t f = 0; f < formats.size(); ++f)
-    {
-        pipelines[f] = oracle.pipeline(formats[f]);
-        targets[f] = oracle.target(formats[f], kTallHeight);
-    }
-
-    for (const uint32_t wanted : kWanted)
-    {
-        const uint32_t maxCount = test::withinIndirectLimit(kit.device, wanted);
-        const Format format = formatFor(maxCount);
-        const size_t f = format == Format::RGBA16Float ? 0u : 1u;
-        // Use a non-zero drawId for a single-record draw so a dropped identifier cannot match the direct draw's zero.
-        const uint32_t firstDrawId = maxCount == 1 ? 5u : 0u;
-        // A single task group per record keeps every drawId in [0, 65535] on its own unique pixel.
-        std::vector<DrawMeshTasksIndirectArgs> records;
-        records.reserve(maxCount);
-        for (uint32_t i = 0; i < maxCount; ++i)
-        {
-            records.push_back(DrawMeshTasksIndirectArgs{ .drawId = firstDrawId + drawIdOf(i, maxCount), .x = 1, .y = 1, .z = 1 });
-        }
-        const Buffer args = kit.buffer(records.size() * sizeof(DrawMeshTasksIndirectArgs), Memory::Gpu, BufferUsage::IndirectArgs, bytesOf(std::span(records)));
-
-        for (const CountKind kind : kKinds)
-        {
-            const uint32_t count = countOf(kind, maxCount);
-            const uint32_t drawn = std::min(count, maxCount);
-            const Buffer countBuffer = oracle.count(count);
-            CAPTURE(maxCount, nameOf(kind), count, drawn);
-
-            CommandList list = kit.list(QueueType::Graphics, "test.meshBetweenPlain");
-            test::transition(list, targets[f], ready[f] ? Layout::CopySrc : Layout::Undefined, Layout::ColorAttachment);
-            ready[f] = true;
-            const std::array colors{ ColorAttachment{ .texture = targets[f], .load = LoadOp::Clear } };
-            list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = kTallRect, .label = "test.meshBetweenPlain" });
-            list.setPipeline(pipelines[f]);
-            list.setViewport(Viewport{ .y = static_cast<float>(kEdge), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
-            list.setScissor(Rect2D{ 0, kEdge, kEdge, 1 });
-            list.drawMeshTasks(1, 1, 1);
-            list.setViewport(kFull);
-            list.setScissor(kFullRect);
-            list.drawMeshTasksIndirect(kit.device.address(args), maxCount, kit.device.address(countBuffer));
-            list.setViewport(Viewport{ .y = static_cast<float>(kEdge + 1), .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
-            list.setScissor(Rect2D{ 0, kEdge + 1, kEdge, 1 });
-            list.drawMeshTasks(1, 1, 1);
-            list.endRenderPass();
-            test::transition(list, targets[f], Layout::ColorAttachment, Layout::CopySrc);
-            kit.run(std::array{ list });
-
-            // MeshOracle's fragment entry decodes cell = x + 256 * y into (cell % 4096 + 1, cell / 16384 + 1).
-            Image expected(format, kTallHeight);
-            const auto setCell = [&](uint32_t cell) {
-                expected.set(cell, { static_cast<float>(cell % kPlaneCells + 1), static_cast<float>(cell / kGroupCells + 1), 0.0f, 1.0f });
-            };
-            setCell(kEdge * kEdge);
-            for (uint32_t i = 0; i < drawn; ++i)
-            {
-                setCell(records[i].drawId);
-            }
-            setCell(kEdge * (kEdge + 1));
-            const std::string difference = differences(oracle.read(targets[f], format, kTallHeight), expected);
-            INFO(difference);
-            CHECK(difference.empty());
-            kit.nextFrame();
-        }
-    }
+// The largest step is a case of its own so that a machine can leave it out by name.
+TEST_CASE("a counted mesh draw of 65536 records between plain mesh draws observes count and attachment contents", "[conformance]")
+{
+    test::requireGpu();
+    test::requireNotExcludedCountedMeshModel();
+    constexpr std::array<uint32_t, 1> kWanted{ 65536u };
+    checkCountedMeshBetweenPlain(kWanted);
 }
 
 TEST_CASE("a mesh-only pass with a plain mesh draw first executes later counted mesh draws written by an earlier dispatch", "[conformance]")

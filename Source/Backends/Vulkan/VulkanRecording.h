@@ -15,6 +15,7 @@
 #endif
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -95,14 +96,17 @@ namespace rojoRHI::vulkan {
         uint64_t m_warnedFrame = 0;
     };
 
-    // The list's own, so recording takes no lock. Pools of `kPoolQueries` timestamp queries are made when a recording first
-    // needs one more and kept for later recordings. A scope's pair begins at the even index and ends at the odd one; a pair
-    // never straddles two pools. Each pool is reset from the host (`vkResetQueryPool`, `hostQueryReset` is in the floor)
-    // when it is made and, over the queries the last recording claimed, at the list's next acquisition: the frame wait
-    // before that slot's reuse proved the GPU done with them and the scope-timing hook has read them.
+    // The list's own, so recording takes no lock. Pools of one size, starting at `kPoolQueries` timestamp queries, are
+    // made when a recording first needs one more and kept for later recordings. After a recording that needed more than
+    // one pool, the next recording's first claim destroys them and sizes the pool to the power of two that holds every
+    // query that recording claimed, at most `kMaxQueries`, never shrinking. A scope's pair begins at the even index and
+    // ends at the odd one; a pair never straddles two pools. Each pool is reset from the host (`vkResetQueryPool`,
+    // `hostQueryReset` is in the floor) when it is made and, unless the next claim will destroy the pools, over the
+    // queries the last recording claimed at the list's next acquisition: the frame wait before that slot's reuse proved
+    // the GPU done with them and the scope-timing hook has read them.
     struct ListTimestamps
     {
-        static constexpr uint32_t kPoolQueries = 256;     // 128 scopes a pool.
+        static constexpr uint32_t kPoolQueries = 256;     // The first pool size: 128 scopes.
         static constexpr uint32_t kMaxQueries = 1u << 16; // Per recording; the scopes past them go untimed.
         static constexpr uint32_t kMaxOrdinal = 0xFFFF;   // The highest list ordinal a scope's timestamp encodes.
 
@@ -118,6 +122,11 @@ namespace rojoRHI::vulkan {
 
         std::vector<VkQueryPool> pools;
         uint32_t next = 0;
+        // The queries the list's last recording claimed; stays above `poolQueries()` while a grow is pending so an empty
+        // recording in between neither resets pools the next claim destroys nor loses their unreset state.
+        uint32_t previous = 0;
+        // Each pool holds `1u << poolShift` queries: `kPoolQueries` until the list grows them.
+        uint32_t poolShift = static_cast<uint32_t>(std::countr_zero(kPoolQueries));
         Gate gate = Gate::Unknown;  // Reset at each acquisition unless closed.
         std::vector<uint32_t> open; // Innermost last; `core::kNoTimestamp` for an untimed scope.
         // The recording's ticks and whether the GPU wrote each, read on the hook's first look at the list after its frame
@@ -127,13 +136,32 @@ namespace rojoRHI::vulkan {
         std::vector<uint64_t> results; // One pool's value and availability pairs, kept so a read allocates only to grow.
         bool read = false;
 
+        uint32_t poolQueries() const
+        {
+            return 1u << poolShift;
+        }
+
+        // The pool that holds `query`, and the query's index in it.
+        VkQueryPool poolOf(uint32_t query) const
+        {
+            return pools[query >> poolShift];
+        }
+
+        uint32_t indexOf(uint32_t query) const
+        {
+            return query & (poolQueries() - 1);
+        }
+
         // `core::kNoTimestamp` on a device created without `DeviceDesc::scopeTimings`, once the recording has claimed
         // `kMaxQueries` queries, when the list's ordinal exceeds `kMaxOrdinal`, or on a queue that writes no timestamps. A
+        // recording's first claim after one that needed more than one pool destroys them first, counting one
+        // `nativeCreateCalls` each, and sizes the pool to the power of two holding that count, at most `kMaxQueries`. A
         // pair that needs one more pool makes it, counting one `nativeCreateCalls`, and resets it, one `nativeHostCalls`; a
         // refused creation logs and aborts, in every build. Takes no lock.
         uint32_t claimPair(CommandListImpl& list);
 
-        // At each acquisition: resets the queries the last recording claimed, one `nativeHostCalls` per pool.
+        // At each acquisition: skips resetting when the next claim will destroy the pools; otherwise resets the queries the
+        // last recording claimed, one `nativeHostCalls` per pool.
         void reset(DeviceImpl& impl);
 
         // One query's tick, as the clock wrote it; `std::nullopt` when the GPU had not written it.

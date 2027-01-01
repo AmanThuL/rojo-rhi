@@ -1,13 +1,13 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
-This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures and samplers
-by heap index and mark divergent indices. The model, the layout rules and the root block are in
-[part 1](05-shader-abi.md); the built-ins are in [part 3](05-shader-abi-part3.md), 16-bit floating
-point and the atomic functions in [part 5](05-shader-abi-part5.md). Every function lives in
-namespace `rojoRHI`. As [part 1](05-shader-abi.md#model) explains, each entry states its
+This part defines the `RojoRHI.slang` functions that dereference `Addr`, fetch textures by index
+and mark divergent indices. The model, the layout rules and the root block are in
+[part 1](05-shader-abi.md); samplers and the built-ins are in [part 3](05-shader-abi-part3.md),
+16-bit floating point and the atomic functions in [part 5](05-shader-abi-part5.md). Every function
+lives in namespace `rojoRHI`. As [part 1](05-shader-abi.md#model) explains, each entry states its
 requirements as normative prose, because no tier can diagnose a shader's use of them.
 
 Where a cell does not say `unverified`, the D3D12 lowerings below are verified
@@ -169,6 +169,30 @@ or marked with `rojoRHI::nonUniform`. In a `sets` build
 `texture2DMSArray` is dynamically uniform and may not be marked: a divergent index there is
 undefined, and no layer reports it.
 
+**Missing components** (since 1.6.0): a read of a color format that returns more components than
+the format has gives 0 for a missing red, green or blue and 1 for a missing alpha, in the read's
+numeric class (`1.0` for float-class formats, `1` for unsigned-integer formats), across sampled,
+storage and multisample reads, block-compressed formats included. A depth format gives its depth in
+the first component; its other components are undefined, because Metal leaves them so. The native
+APIs give these values and the module adds nothing. Evidence by backend:
+
+- Metal 4: Metal Shading Language Specification (2026-06-04), section 6.13, page 240
+  (<https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=240>),
+  defines 0 for missing non-alpha color components and 1 for alpha (integral `0x1` for integer
+  components), and leaves unspecified components of depth or stencil formats undefined.
+- D3D12: HLSL, "Texture Object", "Default Values for Missing Components in a Texture"
+  (<https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-type>),
+  defines 0 for non-alpha components and 1 for alpha (`1.0f` for UNORM or FLOAT, `0x1` for SINT or
+  UINT).
+- Vulkan: Vulkan 1.4.368, chapter "Images", "Component Substitution", substitutes `(0, 0, 0, 1)`
+  for missing `(R, G, B, A)` components; the chapter "Sampling" refers to it.
+
+Read on an RTX 3080 Ti, driver 621.14, through D3D12 and Vulkan, and on an Apple M4 Pro under macOS
+27.3.1 through Metal 4. The block-compressed formats with a missing component were BC4, BC5 and BC6H
+on both, and ETC2 RGB8, EAC R11 and EAC RG11 on the M4 Pro. The M4 Pro's storage reads cover
+one-channel formats only, without `R16Unorm`: it reports no other with a missing component. Other
+vendors, other Apple GPUs and iOS are *unverified*.
+
 #### Valid usage
 
 - None.
@@ -197,6 +221,7 @@ neither moved `ROJORHI_SHADER_ABI_VERSION`.
 Requirements: `texture` was returned by `rojoRHI::texture2DMS` or `rojoRHI::texture2DMSArray` and
 meets that function's requirements; `coord` is inside the view's extent, `layer` is below its layer
 count and `sample` is below its sample count. A read outside them is undefined on every backend.
+For missing components of a read, see [`rojoRHI::texture`](#rojorhitexture).
 
 #### Valid usage
 
@@ -270,31 +295,3 @@ type and array form match the function, and whose format reports `storageWrite`.
 |---|---|---|---|
 | Lowering | an `access::write` texture of the matching shape, read from the ID table at `buffer(1)` as for `rojoRHI::texture`; `Store` is `write` | `RWTexture*` of the matching shape from `ResourceDescriptorHeap[view]`, written by subscript and never read | storage image of `Unknown` format from the resource heap (the storage-image array of the descriptor set on the Android floor), written with `OpImageWrite`; it needs `StorageImageWriteWithoutFormat` alone, and Slang emits no `NonReadable` decoration |
 | Cost | cheap: one extra 8-byte load, as for `rojoRHI::texture` | native | native |
-
-### `rojoRHI::sampler`
-
-```slang
-SamplerState           sampler(uint index);             // `index` is a SamplerIndex
-SamplerComparisonState comparisonSampler(uint index);
-```
-
-Returns the sampler stored in slot `index` of the global sampler heap: `sampler` for filtering
-samplers and `comparisonSampler` for samplers with a comparison function, used by depth
-comparisons such as `SampleCmp`.
-
-Requirements: `index` is a slot filled by `Device::createSampler` or `Device::writeSampler` that is
-not destroyed or released before the access executes; the sampler in the slot has a comparison
-function exactly when it is read through `comparisonSampler`, which is used only for depth
-comparisons; and `index` is dynamically uniform across the wave or marked with
-`rojoRHI::nonUniform`.
-
-#### Valid usage
-
-- None.
-
-#### Mapping
-
-| | Metal 4 | D3D12 | Vulkan |
-|---|---|---|---|
-| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | the sampler heap, indexed at the sampler descriptor's stride; on the Android floor, the descriptor set's sampler array |
-| Cost | cheap: one extra 8-byte load, measured under 0.4% against a `constexpr` sampler in a fetch-only kernel | native | native |

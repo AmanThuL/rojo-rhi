@@ -6,6 +6,7 @@
 
 #include "Core/DeviceCore.h"
 #include "Metal4Device.h"
+#include "Support/MessageScope.h"
 #include "Support/RequireCreated.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -65,24 +66,6 @@ namespace {
         const std::lock_guard lock(capture->mutex);
         capture->messages.push_back({ severity, std::string(message) });
     }
-
-    // Routes messages to `capture` for its scope and clears the callback on every exit.
-    class MessageScope
-    {
-      public:
-        explicit MessageScope(MessageCapture& capture)
-        {
-            setMessageCallback(collectMessage, &capture);
-        }
-
-        MessageScope(const MessageScope&) = delete;
-        MessageScope& operator=(const MessageScope&) = delete;
-
-        ~MessageScope()
-        {
-            setMessageCallback(nullptr, nullptr);
-        }
-    };
 
     struct TimingCapture
     {
@@ -616,7 +599,7 @@ TEST_CASE("handleCommitFeedback reports failures only when requested and forward
     const metal4::CommitTime okTime{ QueueType::Compute, 9, 3.0, 4.5, false };
 
     MessageCapture capture;
-    const MessageScope scope(capture);
+    const test::MessageScope scope(collectMessage, &capture);
 
     SECTION("a failed submission with reporting on emits one Error naming the queue")
     {

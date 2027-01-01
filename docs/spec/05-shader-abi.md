@@ -1,11 +1,11 @@
 # 05. Shader ABI
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This chapter defines how a shader reaches data: the root block, the `RojoRHI.slang` module and the
 layout rules shared by C++ and Slang. It continues in parts [2](05-shader-abi-part2.md) (the `Addr`
-accessors and heap-index fetches), [3](05-shader-abi-part3.md) (the built-ins),
+accessors and texture fetches), [3](05-shader-abi-part3.md) (samplers and the built-ins),
 [4](05-shader-abi-part4.md) (packaged libraries, precise floating point and the bindings of Vulkan
 on the Android floor), [5](05-shader-abi-part5.md) (16-bit floating point, wave operations, the
 atomics and the color attachment read) and [6](05-shader-abi-part6.md) (Vulkan's color attachment

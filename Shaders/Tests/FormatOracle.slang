@@ -142,7 +142,8 @@ void writeTexelsUintMain(uint3 id : SV_DispatchThreadID)
 }
 
 // Every sample of each texel, read through `rojoRHI::readSample` at the element width of the format's channels: the
-// `1` and `2` entries read one and two components and store them widened with zeros, which no case compares.
+// `1` and `2` entries read one and two components and fill the missing ones with 0 for green and blue and 1 for alpha,
+// matching the defaults `readSamplesMain` and `readSamplesUintMain` return.
 [shader("compute")]
 [numthreads(4, 4, 1)]
 void readSamples1Main(uint3 id : SV_DispatchThreadID)
@@ -152,7 +153,7 @@ void readSamples1Main(uint3 id : SV_DispatchThreadID)
     for (uint sample = 0; sample < root.samples; ++sample)
     {
         float value = rojoRHI::readSample(view, id.xy, sample);
-        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 0, 0));
+        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 0, 1));
     }
 }
 
@@ -165,7 +166,7 @@ void readSamples2Main(uint3 id : SV_DispatchThreadID)
     for (uint sample = 0; sample < root.samples; ++sample)
     {
         float2 value = rojoRHI::readSample(view, id.xy, sample);
-        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 0));
+        rojoRHI::store<float4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, float4(value, 0, 1));
     }
 }
 
@@ -205,7 +206,7 @@ void readSamples1UintMain(uint3 id : SV_DispatchThreadID)
     for (uint sample = 0; sample < root.samples; ++sample)
     {
         uint value = rojoRHI::readSample(view, id.xy, sample);
-        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 0, 0));
+        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 0, 1));
     }
 }
 
@@ -218,7 +219,7 @@ void readSamples2UintMain(uint3 id : SV_DispatchThreadID)
     for (uint sample = 0; sample < root.samples; ++sample)
     {
         uint2 value = rojoRHI::readSample(view, id.xy, sample);
-        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 0));
+        rojoRHI::store<uint4>(root.output, texelIndex(id.xy) * kMaxSamples + sample, uint4(value, 0, 1));
     }
 }
 

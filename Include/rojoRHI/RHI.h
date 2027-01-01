@@ -16,8 +16,8 @@
 
 // Version
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 5
-#define ROJORHI_VERSION_PATCH 2
+#define ROJORHI_VERSION_MINOR 6
+#define ROJORHI_VERSION_PATCH 0
 
 namespace rojoRHI {
     // Fundamentals
@@ -1119,6 +1119,7 @@ namespace rojoRHI {
         Backend backend = Backend::Null;    ///< The backend this build was configured with. Since 1.4.2.
         std::string_view backendName;       ///< For people: "Null", "Metal 4", "D3D12" or "Vulkan". Since 1.4.2.
         bool memorylessAttachments = false; ///< Asks for memory the device may leave unbacked. Since 1.4.4.
+        bool linearSrgbResolve = false;     ///< An sRGB resolve averages linear values; false promises no space. Since 1.6.0.
     };
 
     // Objects

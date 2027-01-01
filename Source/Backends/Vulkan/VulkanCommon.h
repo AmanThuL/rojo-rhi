@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The functions each table holds, as X(name). A table is per instance or per device, never a process global,
@@ -456,6 +457,8 @@ namespace rojoRHI::vulkan {
         // `vkCmdWriteTimestamp2`), which a queue's begin times need; neither has a feature to enable.
         bool calibratedTimestamps = false;
         bool calibratedTimestampsExt = false;
+        // Says whether a resolve of an sRGB format averages linear values, and may let a pass require it.
+        bool maintenance10 = false;
         SwapchainExtensions presentation;
     };
 
@@ -484,6 +487,7 @@ namespace rojoRHI::vulkan {
         VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR dynamicRenderingLocalRead{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR
         };
+        VkPhysicalDeviceMaintenance10FeaturesKHR maintenance10{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_FEATURES_KHR };
 
         void link(const ExtensionSet& extensions);
 
@@ -499,6 +503,7 @@ namespace rojoRHI::vulkan {
         VkPhysicalDeviceVulkan14Properties v14{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_PROPERTIES };
         VkPhysicalDeviceDescriptorHeapPropertiesEXT descriptorHeap{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT };
         VkPhysicalDeviceMeshShaderPropertiesEXT meshShader{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT };
+        VkPhysicalDeviceMaintenance10PropertiesKHR maintenance10{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_PROPERTIES_KHR };
 
         void link(const ExtensionSet& extensions);
 
@@ -575,6 +580,27 @@ namespace rojoRHI::vulkan {
 #endif
     }
 
+    // Without VK_KHR_maintenance10 and its feature a device promises nothing of the space an sRGB resolve averages in. The
+    // two properties are read only where both hold: a query may hold them with the extension or feature cleared afterwards.
+    inline bool hasMaintenance10(const FloorQuery& query)
+    {
+        return query.extensions.maintenance10 && query.features.maintenance10.maintenance10 != VK_FALSE;
+    }
+
+    // Whether each resolve of an sRGB format asks for the conversion: the device does not apply it by itself and lets a pass
+    // ask (VUID-VkRenderingAttachmentFlagsInfoKHR-flags-11757).
+    inline bool forcesSrgbResolve(const FloorQuery& query)
+    {
+        return hasMaintenance10(query) && query.properties.maintenance10.resolveSrgbFormatAppliesTransferFunction == VK_FALSE &&
+               query.properties.maintenance10.resolveSrgbFormatSupportsTransferFunctionControl != VK_FALSE;
+    }
+
+    // `Capabilities::linearSrgbResolve`: the device applies the conversion by itself, or a pass asks for it.
+    inline bool hasLinearSrgbResolve(const FloorQuery& query)
+    {
+        return forcesSrgbResolve(query) || (hasMaintenance10(query) && query.properties.maintenance10.resolveSrgbFormatAppliesTransferFunction != VK_FALSE);
+    }
+
     // The view and sampler slots of the two heaps: the most slots of its descriptor's size, rounded up to the
     // descriptor's alignment, that leave room in the heap's largest size for the reserved range after them, at an
     // offset rounded up to the descriptor alignment (for the view heap, the larger of the image and buffer
@@ -632,6 +658,32 @@ namespace rojoRHI::vulkan {
     // The first discrete GPU in the loader's order that meets the floor, else the first of any type; with
     // none, the first candidate's floor error, or `Unsupported` when there is no candidate.
     Result<size_t> chooseDevice(std::span<const DeviceCandidate> candidates);
+
+    // Calls `attempt(index, passOver)` on the candidate `chooseDevice` picks, and returns that index once it succeeds. An
+    // `Unsupported` error with `passOver` set becomes the candidate's floor answer, and `chooseDevice` picks again; any
+    // other error is returned. With no candidate left, the error is `chooseDevice`'s.
+    template<typename Attempt> Result<size_t> openFirstDevice(std::span<DeviceCandidate> candidates, Attempt attempt)
+    {
+        for (;;)
+        {
+            const Result<size_t> chosen = chooseDevice(candidates);
+            if (!chosen)
+            {
+                return chosen;
+            }
+            bool passOver = false;
+            Result<void> attempted = attempt(*chosen, passOver);
+            if (attempted)
+            {
+                return chosen;
+            }
+            if (!passOver || attempted.error().category != ErrorCategory::Unsupported)
+            {
+                return std::unexpected(std::move(attempted.error()));
+            }
+            candidates[*chosen].floor = std::move(attempted);
+        }
+    }
 
     struct QueueSlot
     {

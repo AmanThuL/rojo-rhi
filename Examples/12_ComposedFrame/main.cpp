@@ -87,7 +87,7 @@ Targets createTargets(Device device, Extent2D output, const std::optional<Upscal
     Targets targets{ .output = output, .render = output };
     if (plan)
     {
-        // Rounded up and kept within [1, output], as the core sizes an input, so an odd output stays inside the device's scale range.
+        // Rounded up, so an odd output does not fall below the upscaler's smallest scale, and kept within [1, output].
         const auto axis = [&](uint32_t size) { return std::clamp(uint32_t(std::ceil(double(size) * double(plan->scale))), 1u, size); };
         const Extent2D input{ axis(output.width), axis(output.height) };
         // ReversedDepth matches the reverse-Z projection and its 0 depth clear. No HDR: the scene is display-referred, so the color

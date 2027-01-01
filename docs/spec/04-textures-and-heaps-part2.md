@@ -1,7 +1,7 @@
 # 04. Textures and heaps (part 2)
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part specifies samplers and caller-owned index ranges; textures are in
 [part 1](04-textures-and-heaps.md), and views, the view heap and transient textures are in
@@ -74,11 +74,12 @@ interface's. It replaces each such texel before filtering, so a linear fetch wit
 an edge, on either side, blends `border` with the edge texel. Vulkan 1.4.368 defines it so, Metal 4
 does so on an Apple9 GPU, and D3D12 passes the conformance case that samples across an edge.
 `border` is ignored when no axis is `ClampToBorder`. A border has no custom color in this version.
-It gives the components the view's format has, and a component the format lacks reads as it does
-from any texel of that format, 0 for green and blue and 1 for alpha: `OpaqueWhite` through an
-`R8Unorm` view is (1, 0, 0, 1), and `TransparentBlack` is (0, 0, 0, 1). Vulkan 1.4.368 defines it
-so in its border replacement table, D3D12 passes the conformance case that samples such a view, and
-Metal 4 does on an Apple9 GPU.
+It gives the components the view's format has, and a missing component follows
+[`rojoRHI::texture`](05-shader-abi-part2.md#rojorhitexture): for a color format, `OpaqueWhite`
+through an `R8Unorm` view is (1, 0, 0, 1), and `TransparentBlack` is (0, 0, 0, 1); for a depth
+format, the other components are undefined. Vulkan 1.4.368 defines the color replacement in its
+border replacement table, D3D12 passes the conformance case that samples `R8Unorm`, and Metal 4 does
+on an Apple9 GPU.
 A sampler with a `ClampToBorder` axis is for views of normalized, float and depth formats. Through
 a view of an integer format the value it returns is undefined: its border is a float color, which
 Vulkan makes poison against an integer view (1.4.368, texel input validation), and a sampler does
@@ -116,7 +117,7 @@ enum class SamplerIndex : uint32_t {};
 A 32-bit index into the global sampler heap, stored in shader data with `std::to_underlying`. A
 shader fetches a sampler index only as a sampler of the kind in its slot, and never fetches an empty
 or released slot; these shader-side requirements are stated with
-[`rojoRHI::sampler`](05-shader-abi-part2.md#rojorhisampler), and no tier diagnoses them.
+[`rojoRHI::sampler`](05-shader-abi-part3.md#rojorhisampler), and no tier diagnoses them.
 #### Valid usage
 - None.
 #### Mapping

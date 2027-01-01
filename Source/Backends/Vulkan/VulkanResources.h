@@ -491,11 +491,14 @@ namespace rojoRHI::vulkan {
         uint32_t types;
     };
 
-    Result<uint32_t> gpuHeapTypes(uint32_t bufferTypes, std::span<const ImageMemoryTypes> imageTypes);
+    // The types buffers and every image share. `Unsupported` when there is none, or when `chooseMemoryTypes` takes none of
+    // them for `Gpu`.
+    Result<uint32_t> gpuHeapTypes(const VkPhysicalDeviceMemoryProperties& properties, uint32_t bufferTypes, std::span<const ImageMemoryTypes> imageTypes);
 
     // A `Gpu` heap must serve buffers and optimal images of every probed floor format. An `Upload` or `Readback` heap
-    // holds buffers alone, so its types are a buffer's. Read once at creation.
-    Result<void> readHeapTypes(DeviceImpl& impl);
+    // holds buffers alone, so its types are a buffer's. Read once on each `VkDevice` created, before anything is made on
+    // it: its `Unsupported` passes creation on to another physical device.
+    Result<void> readHeapTypes(DeviceImpl& impl, const VkPhysicalDeviceMemoryProperties& properties);
 
     inline const NativeBuffer* bufferPayload(core::DeviceCore& core, Buffer buffer)
     {

@@ -393,19 +393,61 @@ namespace rojoRHI::core {
 
     TileShape tileShape(DeviceCore& core, Texture texture)
     {
-        const TextureRecord* record = core.pool<Texture>().checked(texture, false);
-        ROJORHI_INTERNAL_ASSERT(record != nullptr, "a checked lookup that does not allow null returned null");
-        checkNotSwapchainImage(*record, "tileShape");
-        ROJORHI_VU(isSparse(record->usage), "VU-rojo-sparse-0001", "tileShape is asked of the texture \"{}\", which is not Sparse", record->label);
-        return textureTileShape(core, *record);
+        struct Snapshot
+        {
+            TileShape shape = {};
+#ifndef NDEBUG
+            bool swapchainImage = false;
+            bool sparse = false;
+            std::string label;
+#endif
+        };
+        const Snapshot snapshot = core.pool<Texture>().checkedRead(texture, Snapshot{}, [&](const TextureRecord& record) {
+            Snapshot copy;
+#ifndef NDEBUG
+            copy.swapchainImage = record.swapchainImage;
+            copy.sparse = isSparse(record.usage);
+            copy.label = record.label;
+#endif
+            if (!record.swapchainImage && isSparse(record.usage))
+            {
+                copy.shape = textureTileShape(core, record);
+            }
+            return copy;
+        });
+#ifndef NDEBUG
+        checkNotSwapchainImage(snapshot.swapchainImage, snapshot.label, "tileShape");
+        ROJORHI_VU(snapshot.sparse, "VU-rojo-sparse-0001", "tileShape is asked of the texture \"{}\", which is not Sparse", snapshot.label);
+#endif
+        return snapshot.shape;
     }
 
     TileShape tileShape(DeviceCore& core, Buffer buffer)
     {
-        [[maybe_unused]] const BufferRecord* record = core.pool<Buffer>().checked(buffer, false);
-        ROJORHI_INTERNAL_ASSERT(record != nullptr, "a checked lookup that does not allow null returned null");
-        ROJORHI_VU(isSparse(record->usage), "VU-rojo-sparse-0001", "tileShape is asked of the buffer \"{}\", which is not Sparse", record->label);
-        return bufferTileShape();
+        struct Snapshot
+        {
+            TileShape shape = {};
+#ifndef NDEBUG
+            bool sparse = false;
+            std::string label;
+#endif
+        };
+        const Snapshot snapshot = core.pool<Buffer>().checkedRead(buffer, Snapshot{}, [](const BufferRecord& record) {
+            Snapshot copy;
+#ifndef NDEBUG
+            copy.sparse = isSparse(record.usage);
+            copy.label = record.label;
+#endif
+            if (isSparse(record.usage))
+            {
+                copy.shape = bufferTileShape();
+            }
+            return copy;
+        });
+#ifndef NDEBUG
+        ROJORHI_VU(snapshot.sparse, "VU-rojo-sparse-0001", "tileShape is asked of the buffer \"{}\", which is not Sparse", snapshot.label);
+#endif
+        return snapshot.shape;
     }
 
     void mapTiles(DeviceCore& core, QueueType queue, std::span<const TileMapping> mappings)

@@ -11,21 +11,15 @@
 #include "D3D12Device.h"
 #include "D3D12Recording.h"
 #include "D3D12Resources.h"
-#include "Support/Conformance.h"
 #include "Support/D3D12/D3D12Readback.h"
 #include "Support/D3D12/D3D12Waits.h"
-#include "Support/GpuKit.h"
-#include "Support/PassKit.h"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
-#include <format>
 #include <mutex>
 #include <span>
 #include <string>
@@ -1450,201 +1444,6 @@ TEST_CASE("a discard behind a source stage adds the global barrier chapter 09 lo
     }
     device.destroy(done);
     destroyDevice(device);
-}
-
-// Diagnoses whether one Barrier call orders a discard after writes through another resource on the same heap bytes.
-// A control round runs the same producer and render path with a host wait between them, and each round draws the other
-// half, so stale contents show. A mismatch in a round after a clean control is a difference to investigate, with the
-// single Barrier call the first suspect; a clean run shows only that none was observed in 64 rounds.
-TEST_CASE("a texture placed over heap bytes a slow dispatch wrote renders after a discard", "[d3d12-diagnostic][.]")
-{
-    test::requireGpu();
-#ifndef NDEBUG
-    test::GpuKit kit(2, false, true);
-#else
-    test::GpuKit kit;
-#endif
-
-    constexpr uint32_t kEdge = 512;
-    constexpr uint32_t kGroupSize = 64;
-    constexpr uint32_t kSlowSpins = 1u << 20;
-    constexpr uint32_t kRounds = 64;
-    constexpr uint32_t kRed = 0xFF0000FFu;
-    const TextureDesc textureDesc{ .type = TextureType::Tex2D,
-                                   .format = Format::RGBA8Unorm,
-                                   .extent = { kEdge, kEdge, 1 },
-                                   .usage = TextureUsage::RenderTarget,
-                                   .label = "test.alias.texture" };
-    const PlacementRequirements textureReq = kit.device.placementRequirements(textureDesc);
-    REQUIRE(textureReq.size != 0);
-    REQUIRE(textureReq.alignment != 0);
-    const BufferDesc bufferDesc{ .size = textureReq.size, .memory = Memory::Gpu, .usage = BufferUsage::ShaderWrite };
-    const PlacementRequirements bufferReq = kit.device.placementRequirements(bufferDesc);
-    REQUIRE(bufferReq.size != 0);
-    REQUIRE(bufferReq.alignment != 0);
-    const Result<Heap> heap =
-        kit.device.createHeap(HeapDesc{ .size = std::max(textureReq.size, bufferReq.size), .memory = Memory::Gpu, .label = "test.alias.heap" });
-    INFO("createHeap: " << (heap ? "ok" : heap.error().message));
-    REQUIRE(heap.has_value());
-    const Placement placement{ .heap = *heap, .offset = 0 };
-    const Buffer buffer = kit.buffer(bufferDesc.size, bufferDesc.memory, bufferDesc.usage, {}, placement);
-    const Result<Texture> createdTexture = kit.device.createTexture(textureDesc, {}, placement);
-    INFO("createTexture: " << (createdTexture ? "ok" : createdTexture.error().message));
-    REQUIRE(createdTexture.has_value());
-    const Texture texture = *createdTexture;
-
-    // The shader sees a runtime mask, so the zero mask preserves the spin loop and leaves every stored word red.
-    struct alignas(16) DelayBufferRoot
-    {
-        Addr target;
-        uint32_t spins;
-        uint32_t mask = 0;
-        uint32_t words;
-        uint32_t value;
-        uint32_t pad0 = 0;
-        uint32_t pad1 = 0;
-    };
-    static_assert(sizeof(DelayBufferRoot) == 32 && alignof(DelayBufferRoot) == 16 && offsetof(DelayBufferRoot, value) == 20);
-
-    const uint32_t words = static_cast<uint32_t>(bufferDesc.size / sizeof(uint32_t));
-    const uint32_t groups = (words + kGroupSize - 1) / kGroupSize;
-    const Addr target = kit.device.address(buffer);
-    const Result<ShaderLibrary> barrierOracle = kit.device.loadShaderLibrary(test::shaderLibraryFile("BarrierOracle"), "BarrierOracle");
-    INFO("load BarrierOracle: " << (barrierOracle ? "ok" : barrierOracle.error().message));
-    REQUIRE(barrierOracle.has_value());
-    const Result<Pipeline> delayedFill =
-        kit.device.createPipeline(ComputePipelineDesc{ .compute = { *barrierOracle, "delayedBufferFillMain" }, .label = "test.delayedBufferFill" });
-    INFO("create delayedBufferFillMain pipeline: " << (delayedFill ? "ok" : delayedFill.error().message));
-    REQUIRE(delayedFill.has_value());
-    const Result<ShaderLibrary> drawOracle = kit.device.loadShaderLibrary(test::shaderLibraryFile("DrawOracle"), "DrawOracle");
-    INFO("load DrawOracle: " << (drawOracle ? "ok" : drawOracle.error().message));
-    REQUIRE(drawOracle.has_value());
-    const std::array targets{ ColorTarget{ .format = Format::RGBA8Unorm } };
-    const Result<Pipeline> solid = kit.device.createPipeline(
-        GraphicsPipelineDesc{
-            .vertex = { *drawOracle, "fullscreenVertexMain" }, .fragment = { *drawOracle, "solidFragmentMain" }, .colors = targets, .label = "test.solid" }
-    );
-    INFO("create solid pipeline: " << (solid ? "ok" : solid.error().message));
-    REQUIRE(solid.has_value());
-
-    const std::array writes{ ResourceAccess{ .buffer = buffer, .stage = Stage::ComputeShader, .access = Access::ShaderWrite } };
-    const auto recordProducer = [&](CommandList& list, uint32_t spins) {
-        const DelayBufferRoot root{ .target = target, .spins = spins, .words = words, .value = kRed };
-        list.setPipeline(*delayedFill);
-        list.pushRoot(root);
-        list.declareAccess(writes);
-        list.dispatch(groups, 1, 1);
-    };
-
-    const TextureBarrier discard{ .texture = texture,
-                                  .srcStage = Stage::ComputeShader,
-                                  .srcAccess = Access::None,
-                                  .dstStage = Stage::ColorAttachment,
-                                  .dstAccess = Access::ColorAttachmentWrite,
-                                  .oldLayout = Layout::Undefined,
-                                  .newLayout = Layout::ColorAttachment };
-    const Rect2D area{ 0, 0, kEdge, kEdge };
-    const TextureRegion region{ .extent = textureDesc.extent };
-    const std::array colors{ ColorAttachment{ .texture = texture, .load = LoadOp::Clear, .clear = { 0.0f, 1.0f, 0.0f, 1.0f } } };
-    const auto recordRender = [&](CommandList& list, const TextureBarrier& discardBarrier, bool drawLeft) {
-        list.barrier({}, {}, std::array{ discardBarrier });
-        list.beginRenderPass(RenderPassDesc{ .colors = colors, .area = area, .label = "test.pass" });
-        list.setPipeline(*solid);
-        list.setViewport(Viewport{ .width = static_cast<float>(kEdge), .height = static_cast<float>(kEdge) });
-        list.setScissor(Rect2D{ drawLeft ? 0u : kEdge / 2, 0, kEdge / 2, kEdge });
-        list.draw(3);
-        list.endRenderPass();
-        test::transition(list, texture, Layout::ColorAttachment, Layout::CopySrc);
-    };
-
-    const auto countWrongPixels = [](std::span<const std::byte> got, bool drawLeft, const std::array<std::byte, 4>& expectedDrawn, int drawnRgbTolerance = 0) {
-        constexpr std::array kClear{ std::byte{ 0 }, std::byte{ 255 }, std::byte{ 0 }, std::byte{ 255 } };
-        REQUIRE(got.size() == size_t{ kEdge } * kEdge * 4);
-        uint32_t wrong = 0;
-        for (uint32_t y = 0; y < kEdge; ++y)
-        {
-            for (uint32_t x = 0; x < kEdge; ++x)
-            {
-                const bool drawn = (x < kEdge / 2) == drawLeft;
-                const auto& expected = drawn ? expectedDrawn : kClear;
-                for (size_t channel = 0; channel < 4; ++channel)
-                {
-                    const int tolerance = drawn && channel < 3 ? drawnRgbTolerance : 0;
-                    const int have = std::to_integer<int>(got[(size_t{ y } * kEdge + x) * 4 + channel]);
-                    const int want = std::to_integer<int>(expected[channel]);
-                    if (have < want - tolerance || have > want + tolerance)
-                    {
-                        if (wrong == 0)
-                        {
-                            UNSCOPED_INFO(std::format("first difference at ({}, {}) channel {}: {}, expected {}", x, y, channel, have, want));
-                        }
-                        ++wrong;
-                        break;
-                    }
-                }
-            }
-        }
-        return wrong;
-    };
-
-    {
-        CommandList list = kit.list(QueueType::Graphics, "test.alias.producer");
-        recordProducer(list, kSlowSpins);
-        kit.run(std::array{ list });
-        const std::vector<std::byte> got = kit.readBuffer(buffer);
-        REQUIRE(got.size() == size_t{ words } * sizeof(uint32_t));
-        uint32_t index = 0;
-        for (; index < words; ++index)
-        {
-            uint32_t word;
-            std::memcpy(&word, got.data() + size_t{ index } * sizeof(word), sizeof(word));
-            if (word != kRed)
-            {
-                UNSCOPED_INFO(std::format("first difference at word {}: {:#010x}, expected {:#010x}", index, word, kRed));
-                break;
-            }
-        }
-        REQUIRE(index == words);
-    }
-    kit.nextFrame();
-    std::array<std::byte, 4> drawnColor;
-    {
-        // The buffer readback's copy is the last use of the aliased bytes before the discard.
-        TextureBarrier controlDiscard = discard;
-        controlDiscard.srcStage = Stage::Copy;
-        CommandList list = kit.list(QueueType::Graphics, "test.alias.discard");
-        recordRender(list, controlDiscard, true);
-        kit.run(std::array{ list });
-        const std::vector<std::byte> got = kit.readTexture(texture, region, Format::RGBA8Unorm);
-        INFO("Control failed in the render path after the host wait completed.");
-        constexpr std::array kNominalDrawn{ std::byte{ 64 }, std::byte{ 128 }, std::byte{ 191 }, std::byte{ 255 } };
-        const uint32_t wrong = countWrongPixels(got, true, kNominalDrawn, 1);
-        REQUIRE(wrong == 0);
-        std::copy_n(got.begin(), drawnColor.size(), drawnColor.begin());
-        REQUIRE(countWrongPixels(got, true, drawnColor) == 0);
-    }
-    kit.nextFrame();
-
-    // The texture readback is the last use of the aliased bytes before each round reuses the buffer.
-    const std::array reuse{ GlobalBarrier{
-        .srcStage = Stage::Copy, .srcAccess = Access::CopyRead, .dstStage = Stage::ComputeShader, .dstAccess = Access::ShaderWrite } };
-    for (uint32_t round = 0; round < kRounds; ++round)
-    {
-        CAPTURE(round);
-        const bool drawLeft = round % 2 != 0;
-        CommandList list = kit.list(QueueType::Graphics, "test.alias.discard");
-        list.barrier(reuse);
-        recordProducer(list, kSlowSpins);
-        recordRender(list, discard, drawLeft);
-        kit.run(std::array{ list });
-        const std::vector<std::byte> got = kit.readTexture(texture, region, Format::RGBA8Unorm);
-        const uint32_t wrong = countWrongPixels(got, drawLeft, drawnColor);
-        CHECK(wrong == 0);
-        kit.nextFrame();
-    }
-    kit.device.destroy(texture);
-    kit.device.destroy(buffer);
-    kit.device.destroy(*heap);
 }
 
 TEST_CASE("discards that share their stages and destination add one global barrier between them", "[d3d12]")

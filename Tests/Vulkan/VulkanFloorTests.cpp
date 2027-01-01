@@ -256,6 +256,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     query.extensions.calibratedTimestampsExt = true;
     query.extensions.dynamicRenderingLocalRead = true;
     query.extensions.unifiedImageLayouts = true;
+    query.extensions.maintenance10 = true;
     query.extensions.presentation.swapchain = true;
     query.properties.v11.subgroupSize = 32;
     query.properties.v11.subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -279,6 +280,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
         cleared == std::vector<std::string_view>{ "drawIndirectCount",
                                                   "dynamicRenderingLocalRead",
                                                   "fillModeNonSolid",
+                                                  "maintenance10",
                                                   "multiDrawIndirect",
                                                   "shaderFloat16",
                                                   "textureCompressionASTC_LDR",
@@ -293,6 +295,7 @@ TEST_CASE("the Android floor's mask clears the optional features, the extensions
     CHECK_FALSE(query.extensions.calibratedTimestampsExt);
     CHECK_FALSE(query.extensions.dynamicRenderingLocalRead);
     CHECK_FALSE(query.extensions.unifiedImageLayouts);
+    CHECK_FALSE(query.extensions.maintenance10);
     CHECK(query.extensions.presentation.swapchain);
     CHECK(std::ranges::none_of(enabledExtensions(query.extensions), [](const char* name) {
         return std::string_view(name) == VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
@@ -448,6 +451,76 @@ TEST_CASE("a sets device without BC, vertex-stage writes, multi-draw and counted
     }
 }
 #endif
+
+TEST_CASE("an sRGB resolve is linear where maintenance10 reports the conversion or lets a pass ask for it", "[vulkan]")
+{
+    FloorQuery query = passingQuery();
+    VkPhysicalDeviceMaintenance10PropertiesKHR& properties = query.properties.maintenance10;
+    properties.resolveSrgbFormatAppliesTransferFunction = VK_TRUE;
+    properties.resolveSrgbFormatSupportsTransferFunctionControl = VK_TRUE;
+    // Without the extension and its feature, what the properties hold says nothing.
+    CHECK_FALSE(hasLinearSrgbResolve(query));
+    CHECK_FALSE(forcesSrgbResolve(query));
+    query.extensions.maintenance10 = true;
+    CHECK_FALSE(hasLinearSrgbResolve(query));
+    query.features.maintenance10.maintenance10 = VK_TRUE;
+    CHECK(hasLinearSrgbResolve(query));
+    CHECK_FALSE(forcesSrgbResolve(query));
+    // A device that applies the conversion needs no control of it.
+    properties.resolveSrgbFormatSupportsTransferFunctionControl = VK_FALSE;
+    CHECK(hasLinearSrgbResolve(query));
+    CHECK_FALSE(forcesSrgbResolve(query));
+    properties.resolveSrgbFormatSupportsTransferFunctionControl = VK_TRUE;
+    properties.resolveSrgbFormatAppliesTransferFunction = VK_FALSE;
+    CHECK(hasLinearSrgbResolve(query));
+    CHECK(forcesSrgbResolve(query));
+    properties.resolveSrgbFormatSupportsTransferFunctionControl = VK_FALSE;
+    CHECK_FALSE(hasLinearSrgbResolve(query));
+    CHECK_FALSE(forcesSrgbResolve(query));
+    CHECK(checkFloor("Test GPU", query).has_value());
+}
+
+TEST_CASE("VK_KHR_maintenance10 is enabled, queried and chained only when listed", "[vulkan]")
+{
+    VkExtensionProperties listed = {};
+    std::ranges::copy(std::string_view(VK_KHR_MAINTENANCE_10_EXTENSION_NAME), listed.extensionName);
+    const ExtensionSet with = extensionSet(std::array{ listed });
+    CHECK(with.maintenance10);
+    const ExtensionSet without{};
+
+    const auto featureRow = std::ranges::find(floorFeatures(), "VkPhysicalDeviceMaintenance10FeaturesKHR::maintenance10", &FloorFeature::name);
+    REQUIRE(featureRow != floorFeatures().end());
+    CHECK(featureRow->need == FeatureNeed::Optional);
+
+    const auto enables = [](const ExtensionSet& extensions) {
+        const std::vector<const char*> names = enabledExtensions(extensions);
+        return std::ranges::any_of(names, [](const char* name) { return std::string_view(name) == VK_KHR_MAINTENANCE_10_EXTENSION_NAME; });
+    };
+    CHECK(enables(with));
+    CHECK_FALSE(enables(without));
+
+    const auto chains = [](const void* first, VkStructureType type) {
+        for (auto* item = static_cast<const VkBaseInStructure*>(first); item != nullptr; item = item->pNext)
+        {
+            if (item->sType == type)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const ExtensionSet& extensions : { with, without })
+    {
+        FeatureChain features;
+        features.link(extensions);
+        CHECK(chains(features.core.pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_FEATURES_KHR) == extensions.maintenance10);
+        features.unlink();
+        PropertyChain properties;
+        properties.link(extensions);
+        CHECK(chains(properties.core.pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_10_PROPERTIES_KHR) == extensions.maintenance10);
+        properties.unlink();
+    }
+}
 
 TEST_CASE("the Vulkan floor is met without unified image layouts", "[vulkan]")
 {
@@ -1169,6 +1242,55 @@ TEST_CASE("the device chosen is the first discrete GPU that meets the floor, els
     const Result<size_t> empty = chooseDevice({});
     REQUIRE_FALSE(empty.has_value());
     CHECK(empty.error().category == ErrorCategory::Unsupported);
+}
+
+TEST_CASE("a Vulkan device the heap check refuses gives way to the next one picked, and any other failure ends", "[vulkan]")
+{
+    constexpr auto kDiscrete = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    constexpr auto kIntegrated = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    const auto refusal = [](const char* message, ErrorCategory category = ErrorCategory::Unsupported) {
+        return Result<void>(std::unexpected(Error{ category, message }));
+    };
+    struct Run
+    {
+        Result<size_t> opened;
+        std::vector<size_t> attempts;
+    };
+    // Each candidate's attempt gives its answer; `heapCheck` says whether a failure is the heap check's.
+    const auto run = [](std::vector<DeviceCandidate> candidates, const std::vector<Result<void>>& answers, bool heapCheck = true) {
+        std::vector<size_t> attempts;
+        Result<size_t> opened = openFirstDevice(candidates, [&](size_t index, bool& passOver) {
+            attempts.push_back(index);
+            passOver = heapCheck && !answers[index].has_value();
+            return answers[index];
+        });
+        return Run{ std::move(opened), std::move(attempts) };
+    };
+
+    const Run second = run({ { "A", kDiscrete, {} }, { "B", kDiscrete, {} } }, { refusal("A"), {} });
+    CHECK(second.opened == size_t{ 1 });
+    CHECK(second.attempts == std::vector<size_t>{ 0, 1 });
+
+    const Run integrated = run({ { "A", kIntegrated, {} }, { "B", kDiscrete, {} } }, { {}, refusal("B") });
+    CHECK(integrated.opened == size_t{ 0 });
+    CHECK(integrated.attempts == std::vector<size_t>{ 1, 0 });
+
+    // The first candidate's error, although the second was refused first.
+    const Run none = run({ { "A", kIntegrated, {} }, { "B", kDiscrete, {} } }, { refusal("A"), refusal("B") });
+    REQUIRE_FALSE(none.opened.has_value());
+    CHECK(none.opened.error().message == "A");
+    CHECK(none.attempts == std::vector<size_t>{ 1, 0 });
+
+    const Run lost = run({ { "A", kDiscrete, {} }, { "B", kDiscrete, {} } }, { refusal("lost", ErrorCategory::DriverFailure), {} });
+    REQUIRE_FALSE(lost.opened.has_value());
+    CHECK(lost.opened.error().category == ErrorCategory::DriverFailure);
+    CHECK(lost.attempts == std::vector<size_t>{ 0 });
+
+    // `vkCreateDevice` and a missing entry can be `Unsupported` too.
+    const Run missing = run({ { "A", kDiscrete, {} }, { "B", kDiscrete, {} } }, { refusal("missing"), {} }, false);
+    REQUIRE_FALSE(missing.opened.has_value());
+    CHECK(missing.opened.error().message == "missing");
+    CHECK(missing.attempts == std::vector<size_t>{ 0 });
 }
 
 TEST_CASE("every queue is in the graphics family, with its own index in the order graphics, compute, copy, upload while there is one", "[vulkan]")

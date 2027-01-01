@@ -1,7 +1,7 @@
 # 01. Fundamentals, part 2
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
 This part continues [fundamentals](01-fundamentals.md) with the rectangle type, labels, the message
 callback and the version macros. Notation and cost classes follow [conventions](00-conventions.md).
@@ -111,8 +111,8 @@ may arrive after the device is destroyed.
 ```cpp
 // <rojoRHI/RHI.h>
 #define ROJORHI_VERSION_MAJOR 1
-#define ROJORHI_VERSION_MINOR 5
-#define ROJORHI_VERSION_PATCH 2
+#define ROJORHI_VERSION_MINOR 6
+#define ROJORHI_VERSION_PATCH 0
 ```
 The version of the interface the headers declare. RojoRHI is built from source, so no binary
 compatibility is promised. Before `1.0.0` the interface shipped as `0.y.z`, and a breaking change

@@ -23,6 +23,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -351,17 +352,17 @@ namespace rojoRHI {
     Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkBufferAddress(record, offset, d3d12::kMaxAddrOffset);
-        return d3d12::encodeAddr(payloadOf(record), offset);
+        const std::optional<uint32_t> viewIndex =
+            core::readBufferAddress(impl.core, buffer, offset, d3d12::kMaxAddrOffset, [](const core::BufferRecord& record) {
+                return payloadOf(record).viewIndex;
+            });
+        return viewIndex ? d3d12::encodeAddr(*viewIndex, offset) : Addr{};
     }
 
     std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkCpuAccess(record);
-        return payloadOf(record).host;
+        return core::readBufferCpuPointer(impl.core, buffer, [](const core::BufferRecord& record) { return payloadOf(record).host; });
     }
 
     void Device::destroy(Buffer buffer) noexcept
@@ -395,13 +396,6 @@ namespace rojoRHI {
     // address; the indirect entries of D3D12Draws.cpp read its two words directly, `lo` to find the argument buffer and
     // `hi` as the offset `ExecuteIndirect` takes.
     namespace d3d12 {
-        Addr encodeAddr(const BufferPayload& payload, uint64_t offset)
-        {
-            ROJORHI_INTERNAL_ASSERT(payload.viewCount > 0, "an address of a buffer with no raw view");
-            ROJORHI_INTERNAL_ASSERT(offset < kMaxAddrOffset, "an address offset past maxAddrOffset");
-            return encodeAddr(payload.viewIndex, offset);
-        }
-
         void HeapDirectory::create(uint32_t capacity)
         {
             m_table = std::make_unique<core::NativeTable>(capacity);

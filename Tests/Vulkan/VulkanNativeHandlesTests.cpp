@@ -228,14 +228,17 @@ TEST_CASE("Vulkan native timestamp inventory returns scope and retained submissi
     vulkan::setSubmitTiming(queue, nullptr, nullptr);
 
     const auto scopes = vulkan::nativeTimestampPools(device, TimestampPoolRole::Scope);
-    const auto& expectedScopes = CommandListImpl::of(list).native.timestamps.pools;
+    const CommandListImpl* kept = &CommandListImpl::of(list);
+    const auto& expectedScopes = kept->native.timestamps.pools;
+    const uint32_t initialQueries = kept->native.timestamps.poolQueries();
     REQUIRE(scopes.size() == 2);
     REQUIRE(expectedScopes.size() == scopes.size());
+    CHECK(initialQueries == vulkan::ListTimestamps::kPoolQueries);
     for (size_t i = 0; i < scopes.size(); ++i)
     {
         CHECK(scopes[i].pool != VK_NULL_HANDLE);
         CHECK(scopes[i].pool == expectedScopes[i]);
-        CHECK(scopes[i].queryCount == vulkan::ListTimestamps::kPoolQueries);
+        CHECK(scopes[i].queryCount == initialQueries);
     }
     const auto submissions = vulkan::nativeTimestampPools(device, TimestampPoolRole::Submission);
     const auto& timings = QueueImpl::of(queue).timings;
@@ -259,6 +262,30 @@ TEST_CASE("Vulkan native timestamp inventory returns scope and retained submissi
             CHECK(submission.queryCount == vulkan::SubmitTimingState::kPairs * 2);
         }
     }
+
+    // Reusing the slot in frame 3 replaces the two 256-query pools with one 512-query pool; the inventory reports its
+    // grown query count.
+    device.beginFrame();
+    device.endFrame();
+    device.beginFrame();
+    CommandList grownList = device.acquireCommandList(QueueType::Graphics, "test.timed");
+    REQUIRE(&CommandListImpl::of(grownList) == kept);
+    for (uint32_t i = 0; i <= vulkan::ListTimestamps::kPoolQueries / 2; ++i)
+    {
+        grownList.beginScope("test.scope");
+        grownList.endScope();
+    }
+    grownList.end();
+    queue.submit(std::array{ grownList });
+    device.endFrame();
+
+    const auto grownScopes = vulkan::nativeTimestampPools(device, TimestampPoolRole::Scope);
+    REQUIRE(grownScopes.size() == 1);
+    REQUIRE(kept->native.timestamps.pools.size() == 1);
+    CHECK(grownScopes[0].pool != VK_NULL_HANDLE);
+    CHECK(grownScopes[0].pool == kept->native.timestamps.pools[0]);
+    CHECK(grownScopes[0].queryCount == kept->native.timestamps.poolQueries());
+    CHECK(grownScopes[0].queryCount == 2u * vulkan::ListTimestamps::kPoolQueries);
     destroyDevice(device);
 }
 

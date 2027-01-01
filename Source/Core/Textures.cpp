@@ -563,15 +563,20 @@ namespace rojoRHI::core {
         }
     }
 
-    void checkNotSwapchainImage([[maybe_unused]] const TextureRecord& texture, [[maybe_unused]] std::string_view use)
+    void checkNotSwapchainImage([[maybe_unused]] bool swapchainImage, [[maybe_unused]] std::string_view label, [[maybe_unused]] std::string_view use)
     {
         ROJORHI_VU(
-            !texture.swapchainImage,
+            !swapchainImage,
             "VU-rojo-present-0012",
             "the swapchain image \"{}\" is used by {}; it is used only as a color attachment and in texture barriers",
-            texture.label,
+            label,
             use
         );
+    }
+
+    void checkNotSwapchainImage(const TextureRecord& texture, std::string_view use)
+    {
+        checkNotSwapchainImage(texture.swapchainImage, texture.label, use);
     }
 
     void checkSubresourceRange([[maybe_unused]] const TextureRecord& texture, [[maybe_unused]] const SubresourceRange& range)

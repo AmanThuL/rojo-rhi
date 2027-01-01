@@ -25,6 +25,7 @@
 #include <cstring>
 #include <format>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -276,7 +277,7 @@ namespace rojoRHI {
 #endif
         }
 
-        Result<uint32_t> gpuHeapTypes(uint32_t bufferTypes, std::span<const ImageMemoryTypes> imageTypes)
+        Result<uint32_t> gpuHeapTypes(const VkPhysicalDeviceMemoryProperties& properties, uint32_t bufferTypes, std::span<const ImageMemoryTypes> imageTypes)
         {
             uint32_t common = bufferTypes;
             const ImageMemoryTypes* firstEmpty = nullptr;
@@ -291,6 +292,17 @@ namespace rojoRHI {
             }
             if (common != 0)
             {
+                if (chooseMemoryTypes(properties, MemoryUse::Gpu, common, false).empty())
+                {
+                    return std::unexpected(
+                        Error{ ErrorCategory::Unsupported,
+                               std::format(
+                                   "the Vulkan floor is not met: none of the memory types that serve buffers and every floor image format ({:#x}) is one the "
+                                   "allocator takes for Memory::Gpu",
+                                   common
+                               ) }
+                    );
+                }
                 return common;
             }
 
@@ -311,7 +323,7 @@ namespace rojoRHI {
             return std::unexpected(Error{ ErrorCategory::Unsupported, std::move(message) });
         }
 
-        Result<void> readHeapTypes(DeviceImpl& impl)
+        Result<void> readHeapTypes(DeviceImpl& impl, const VkPhysicalDeviceMemoryProperties& properties)
         {
             const VkBufferCreateInfo buffer = bufferCreateInfo(65'536);
             VkDeviceBufferMemoryRequirements bufferQuery{ VK_STRUCTURE_TYPE_DEVICE_BUFFER_MEMORY_REQUIREMENTS };
@@ -362,7 +374,7 @@ namespace rojoRHI {
                 impl.vkd.vkGetDeviceImageMemoryRequirements(impl.device, &imageQuery, &imageRequirements);
                 imageTypes[i] = { name, imageRequirements.memoryRequirements.memoryTypeBits };
             }
-            Result<uint32_t> gpuTypes = gpuHeapTypes(bufferTypes, imageTypes);
+            Result<uint32_t> gpuTypes = gpuHeapTypes(properties, bufferTypes, imageTypes);
             if (!gpuTypes)
             {
                 return std::unexpected(std::move(gpuTypes.error()));
@@ -547,17 +559,19 @@ namespace rojoRHI {
     Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkBufferAddress(record, offset, impl.core.capabilities().limits.maxAddrOffset);
-        return vulkan::encodeAddr(static_cast<const vulkan::NativeBuffer*>(record.native)->address + offset);
+        const std::optional<uint64_t> base =
+            core::readBufferAddress(impl.core, buffer, offset, impl.core.capabilities().limits.maxAddrOffset, [](const core::BufferRecord& record) {
+                return static_cast<const vulkan::NativeBuffer*>(record.native)->address;
+            });
+        return base ? vulkan::encodeAddr(*base + offset) : Addr{};
     }
 
     std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        const core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkCpuAccess(record);
-        return static_cast<const vulkan::NativeBuffer*>(record.native)->memory.host;
+        return core::readBufferCpuPointer(impl.core, buffer, [](const core::BufferRecord& record) {
+            return static_cast<const vulkan::NativeBuffer*>(record.native)->memory.host;
+        });
     }
 
     void Device::destroy(Buffer buffer) noexcept

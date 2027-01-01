@@ -10,6 +10,7 @@
 #include "Base/Assert.h"
 #include "SubmitTiming.h"
 #include "Support/Backend.h"
+#include "Support/MessageScope.h"
 #include "Support/PassKit.h"
 #include "TestSeams.h"
 #include "VulkanCommon.h"
@@ -401,7 +402,7 @@ namespace {
             info.pUserData = this;
             REQUIRE(m_impl.vki.vkCreateDebugUtilsMessengerEXT(m_impl.instance, &info, nullptr, &m_messenger) == VK_SUCCESS);
             m_impl.messenger.destroy(m_impl.vki, m_impl.instance);
-            setMessageCallback(
+            m_scope.emplace(
                 [](MessageSeverity severity, std::string_view message, void* user) {
                     if (severity != MessageSeverity::Info)
                     {
@@ -418,11 +419,11 @@ namespace {
         {
             if (m_messenger == VK_NULL_HANDLE)
             {
-                setMessageCallback(nullptr, nullptr);
+                m_scope.reset();
                 return;
             }
             m_impl.vki.vkDestroyDebugUtilsMessengerEXT(m_impl.instance, m_messenger, nullptr);
-            setMessageCallback(nullptr, nullptr);
+            m_scope.reset();
             if (const Result<void> restored = m_impl.messenger.create(m_impl.vki, m_impl.instance); !restored)
             {
                 base::emitFatal(restored.error().message);
@@ -483,6 +484,8 @@ namespace {
         PFN_vkDestroyInstance m_destroyInstance = nullptr;
         std::mutex m_mutex;
         std::vector<std::string> m_messages;
+        // Optional, so the destructor can remove the callback between the two messenger steps.
+        std::optional<test::MessageScope> m_scope;
     };
 
     class SwapchainDestroyProbe

@@ -1,18 +1,48 @@
 # 05. Shader ABI (continued)
 
 **Status**: Accepted
-**API version**: 1.5.2
+**API version**: 1.6.0
 
-This part defines the vertex-stage input struct and the built-ins that give the draw's vertex,
-instance and draw identifiers one definition on every target. The model, the layout rules and the
-root block are in [part 1](05-shader-abi.md); the `Addr` accessors, heap-index fetches and
-divergence markers are in [part 2](05-shader-abi-part2.md). Every function lives in namespace
-`rojoRHI`. Each entry states its requirements as normative prose, because no tier can diagnose a
-shader's use of them (see [part 1](05-shader-abi.md#model)).
+This part defines the sampler fetch, the vertex-stage input struct and the built-ins that give
+the draw's vertex, instance and draw identifiers one definition on every target. The model, the
+layout rules and the root block are in [part 1](05-shader-abi.md); the `Addr` accessors, texture
+fetches and divergence markers are in [part 2](05-shader-abi-part2.md). Every function lives in
+namespace `rojoRHI`. Each entry states its requirements as normative prose, because no tier can
+diagnose a shader's use of them (see [part 1](05-shader-abi.md#model)).
 
 The D3D12 lowerings below are verified on WARP and
 on one GPU: the draw, indirect, mesh and graphics
 ABI conformance cases ran them on both.
+
+## Samplers
+
+### `rojoRHI::sampler`
+
+```slang
+SamplerState           sampler(uint index);             // `index` is a SamplerIndex
+SamplerComparisonState comparisonSampler(uint index);
+```
+
+Returns the sampler stored in slot `index` of the global sampler heap: `sampler` for filtering
+samplers and `comparisonSampler` for samplers with a comparison function, used by depth
+comparisons such as `SampleCmp`.
+
+Requirements: `index` is a slot filled by `Device::createSampler` or `Device::writeSampler` that is
+not destroyed or released before the access executes; the sampler in the slot has a comparison
+function exactly when it is read through `comparisonSampler`, which is used only for depth
+comparisons; and `index` is dynamically uniform across the wave or marked with
+`rojoRHI::nonUniform`.
+
+#### Valid usage
+
+- None.
+
+#### Mapping
+
+| | Metal 4 | D3D12 | Vulkan |
+|---|---|---|---|
+| Lowering | sampler ID read from the ID table at `buffer(2)`, as for textures | `SamplerDescriptorHeap[index]` | the sampler heap, indexed at the sampler descriptor's stride; on the Android floor, the descriptor set's sampler array |
+| Cost | cheap: one extra 8-byte load, measured under 0.4% against a `constexpr` sampler in a fetch-only kernel | native | native |
 
 ## Built-ins
 

@@ -203,6 +203,7 @@ namespace rojoRHI {
         capabilities.sdrSwapchainFormat = Format::BGRA8Unorm;
         capabilities.colorAttachmentRead = true;
         capabilities.memorylessAttachments = false;
+        capabilities.linearSrgbResolve = false; // No pass writes a texel, so no resolve averages anything.
         capabilities.upscalers = kUpscalers;
         capabilities.backend = Backend::Null;
         capabilities.backendName = "Null";
@@ -401,17 +402,18 @@ namespace rojoRHI {
     Addr Device::address(Buffer buffer, uint64_t offset) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        core::checkBufferAddress(core::checkedBuffer(impl.core, buffer), offset, impl.core.capabilities().limits.maxAddrOffset);
         // The Null encoding is D3D12's, not a virtual address: the buffer's slot index and the byte offset.
-        return Addr{ core::HandlePool<Buffer, core::BufferRecord>::slotIndex(buffer), static_cast<uint32_t>(offset) };
+        const std::optional<uint32_t> slot =
+            core::readBufferAddress(impl.core, buffer, offset, impl.core.capabilities().limits.maxAddrOffset, [&](const core::BufferRecord&) {
+                return core::HandlePool<Buffer, core::BufferRecord>::slotIndex(buffer);
+            });
+        return slot ? Addr{ *slot, static_cast<uint32_t>(offset) } : Addr{};
     }
 
     std::byte* Device::cpuPointer(Buffer buffer) noexcept
     {
         DeviceImpl& impl = DeviceImpl::of(*this);
-        core::BufferRecord& record = core::checkedBuffer(impl.core, buffer);
-        core::checkCpuAccess(record);
-        return static_cast<std::byte*>(record.native);
+        return core::readBufferCpuPointer(impl.core, buffer, [](const core::BufferRecord& record) { return static_cast<std::byte*>(record.native); });
     }
 
     TileShape Device::tileShape(Texture texture) noexcept
